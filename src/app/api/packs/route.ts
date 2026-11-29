@@ -352,7 +352,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         packId, status: "COMPLETED", creditsCost, remainingBalance,
-        pack: { id: packId, status: "COMPLETED", masterImageUrl: readUrl, errorMessage: null, gridSize: effectiveGridSize },
+        pack: { id: packId, status: "COMPLETED", masterImageUrl: readUrl, errorMessage: null, gridSize: effectiveGridSize, ...(isAnimatedSprite ? { slotsConfig } : {}) },
       }, { status: 201 });
     } catch (err) {
       const message = signal.aborted

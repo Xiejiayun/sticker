@@ -1,5 +1,5 @@
 name: Sticker quality
-on: pull_request
+on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -16,3 +16,31 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: npm run typecheck
       - run: npm run test:slicer
+  export-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:4387
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: local-ui-fixture
+      AI_IMAGE_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run cf:build
+      - run: npm run typecheck && npx --no-install wrangler deploy --dry-run
+      - name: Test built Worker on loopback; no deployment or paid services
+        env:
+          VERIFICATION_UI_ORIGIN: http://127.0.0.1:4387
+        run: |
+          npx --no-install wrangler dev --local --ip 127.0.0.1 --port 4387 --show-interactive-dev-session=false > "$RUNNER_TEMP/preview.log" 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 --max-time 5 "$VERIFICATION_UI_ORIGIN/auth" > /dev/null
+          npm run test:home-ui
+          npm run test:verification-ui
+          npm run test:export-ui
