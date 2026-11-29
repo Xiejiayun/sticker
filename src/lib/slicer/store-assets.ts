@@ -492,16 +492,21 @@ function buildReadme(
 
 type StickerFileOptions = { masterImageUrl: string; sliceOptions: SliceOptions; platform: StorePlatformId; discordMode?: DiscordMode; motionPreset: MotionPreset };
 
-export async function renderStoreStickerFile(params: StickerFileOptions, index: number) {
+export function getStoreStickerTarget(params: Pick<StickerFileOptions, 'platform' | 'discordMode' | 'motionPreset'>) {
   const spec = STORE_PLATFORM_SPECS[params.platform];
   const discordSticker = params.platform === 'discord' && params.discordMode === 'sticker';
   const animated = params.motionPreset !== 'none' && spec.animatedFormat === 'gif';
   const width = discordSticker ? 320 : spec.stickerWidth, height = discordSticker ? 320 : spec.stickerHeight;
   const maxBytes = discordSticker ? 512 * 1024 : (animated ? spec.animatedMaxBytes : null) ?? spec.stickerMaxBytes;
+  const ext = animated ? 'gif' as const : spec.stickerFormat;
+  return { width, height, ext, maxBytes };
+}
+
+export async function renderStoreStickerFile(params: StickerFileOptions, index: number) {
+  const { width, height, ext, maxBytes } = getStoreStickerTarget(params);
   const tile = await renderSingleStickerCanvas(params.masterImageUrl, index, params.sliceOptions, { width, height });
   try {
-    const ext = animated ? 'gif' : spec.stickerFormat;
-    const blob = animated ? renderAnimatedGifWithinBudget(tile, params.motionPreset, { size: width, maxBytes }) :
+    const blob = ext === 'gif' ? renderAnimatedGifWithinBudget(tile, params.motionPreset, { size: width, maxBytes }) :
       ext === 'webp' ? await encodeWebpWithinBudget(tile, maxBytes) : await encodePngWithinBudget(tile, maxBytes);
     return { blob, ext, maxBytes };
   } finally { tile.width = tile.height = 0; }
