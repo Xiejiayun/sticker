@@ -81,10 +81,18 @@ function getFrameTransform(
   }
 }
 
+export function motionSamples(motion: MotionPreset, count = 12, cycleCs = 96) {
+  return Array.from({ length: count }, (_, index) => ({
+    ...getFrameTransform(motion, index / count, 1),
+    startCs: Math.round(index * cycleCs / count),
+    delayCs: Math.round((index + 1) * cycleCs / count) - Math.round(index * cycleCs / count),
+  }));
+}
+
 export function renderAnimatedStickerGif(
   sourceCanvas: HTMLCanvasElement,
   motion: MotionPreset,
-  { size = 240, frames = 12, delayCs = 8, maxColors = 255 }: RenderAnimatedGifOptions = {}
+  { size = 240, frames = 12, delayCs, maxColors = 255 }: RenderAnimatedGifOptions = {}
 ): Blob {
   const frameCanvas = document.createElement("canvas");
   frameCanvas.width = size;
@@ -98,20 +106,17 @@ export function renderAnimatedStickerGif(
   const baseH = sourceCanvas.height * scaleToFit;
 
   const gifFrames: GifFrameInput[] = [];
-  for (let i = 0; i < frames; i++) {
-    const progress = i / frames;
-    const tr = getFrameTransform(motion, progress, size);
-
+  for (const tr of motionSamples(motion, frames, delayCs === undefined ? 96 : frames * delayCs)) {
     ctx.clearRect(0, 0, size, size);
     ctx.save();
-    ctx.translate(size / 2 + tr.tx, size / 2 + tr.ty);
+    ctx.translate(size / 2 + tr.tx * size, size / 2 + tr.ty * size);
     if (tr.rotRad !== 0) ctx.rotate(tr.rotRad);
     ctx.scale(tr.scaleX, tr.scaleY);
     ctx.drawImage(sourceCanvas, -baseW / 2, -baseH / 2, baseW, baseH);
     ctx.restore();
 
     const imgData = ctx.getImageData(0, 0, size, size);
-    gifFrames.push({ rgba: new Uint8ClampedArray(imgData.data), delayCs });
+    gifFrames.push({ rgba: new Uint8ClampedArray(imgData.data), delayCs: tr.delayCs });
   }
 
   frameCanvas.width = 0;
@@ -129,17 +134,16 @@ export function renderAnimatedGifWithinBudget(
   const initial = renderAnimatedStickerGif(sourceCanvas, motion, {
     size,
     frames: 12,
-    delayCs: 8,
     maxColors: 255,
   });
   if (!maxBytes || initial.size <= maxBytes) return initial;
 
   let smallest = initial;
-  const steps: Array<{ maxColors: number; frames: number; delayCs: number }> = [
-    { maxColors: 128, frames: 12, delayCs: 8 },
-    { maxColors: 64, frames: 10, delayCs: 9 },
-    { maxColors: 48, frames: 8, delayCs: 11 },
-    { maxColors: 32, frames: 6, delayCs: 14 },
+  const steps = [
+    { maxColors: 128, frames: 12 },
+    { maxColors: 64, frames: 10 },
+    { maxColors: 48, frames: 8 },
+    { maxColors: 32, frames: 6 },
   ];
 
   for (const step of steps) {
@@ -148,7 +152,7 @@ export function renderAnimatedGifWithinBudget(
     if (candidate.size <= maxBytes) return candidate;
   }
 
-  return smallest;
+  throw new Error(`GIF 超出体积限制 / GIF exceeds budget: ${smallest.size} > ${maxBytes} bytes`);
 }
 
 export async function exportSingleAnimatedGif(

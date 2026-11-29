@@ -1,4 +1,5 @@
 import JSZip from './jszip.js';
+import { motionSamples, renderAnimatedStickerGif } from './animator.js';
 import { exportSpriteClipForPlatform } from './sprite-animator.js';
 import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview } from './sticker-processor.js';
 
@@ -123,6 +124,28 @@ async function run() {
       assert(Math.abs(durations.reduce((sum, ms) => sum + ms, 0) - 3750) <= 5, 'Cycle duration changed');
       if (platform === 'slack') assert(output.playback.reasons.includes('cycle-sampled'), 'Budget fallback not exercised');
     } finally { decoder.close(); }
+  });
+  await test('single-sticker shake uses preview poses and clock even at reduced frame count', async () => {
+    const tile = canvas(96), paint = tile.getContext('2d');
+    paint.fillRect(40,40,16,16);
+    for (const frames of [12, 8]) {
+      const poses = motionSamples('shake', frames);
+      const blob = renderAnimatedStickerGif(tile, 'shake', { size: 96, frames });
+      const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: 'image/gif' });
+      for (let index = 0; index < frames; index++) {
+        const { image } = await decoder.decode({ frameIndex: index });
+        const surface = canvas(96), ctx = surface.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const data = pixels(surface);
+        let mass = 0, sumX = 0, sumY = 0;
+        for (let pos = 0; pos < 96*96; pos++) if (data[pos*4+3]) { mass++; sumX += pos % 96; sumY += Math.floor(pos / 96); }
+        assert(Math.abs(sumX / mass - 47.5 - poses[index].tx * 96) < 1 && Math.abs(sumY / mass - 47.5 - poses[index].ty * 96) < 1, 'Preview and encoded pose differ');
+        assert(image.duration / 1000 === poses[index].delayCs * 10, 'Preview and encoded clock differ');
+        image.close();
+      }
+      decoder.close();
+      assert(poses.reduce((sum, pose) => sum + pose.delayCs, 0) === 96, 'Fallback changed cycle duration');
+    }
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;

@@ -1,5 +1,7 @@
 "use client";
 
+import { MotionPreview } from "./MotionPreview";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -1016,12 +1018,9 @@ export function PackExporter({
                   </div>
                   <div className="flex justify-end">
                     <div className="h-28 w-28 overflow-hidden rounded-xl p-1">
-                      <img
+                      <MotionPreview motion={motionPreset}
                         src={stickers[selectedChatIndex]?.dataUrl ?? stickers[0]?.dataUrl}
                         alt="Chat sticker preview"
-                        className={`h-full w-full object-contain ${
-                          motionPreset !== "none" ? `sticker-anim-${motionPreset}` : ""
-                        }`}
                       />
                     </div>
                   </div>
@@ -1087,12 +1086,9 @@ export function PackExporter({
                           }
                           title={isZh ? "点击打开单张精修" : "Click to polish"}
                         >
-                          <img
+                          <MotionPreview motion={motionPreset}
                             src={sticker.dataUrl}
                             alt={`Sticker ${sticker.index + 1}`}
-                            className={`h-full w-full object-contain ${
-                              motionPreset !== "none" ? `sticker-anim-${motionPreset}` : ""
-                            }`}
                           />
                           <span className="absolute left-2 top-2 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
                             #{sticker.index + 1}
