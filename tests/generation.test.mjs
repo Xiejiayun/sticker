@@ -430,6 +430,21 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
   assert.equal(parsedSlots[0].caption, "修Bug0");
 });
 
+test('animated variant identity is catalog-authoritative before charging, independent of truncated or stale text', async () => {
+  const chosen = getSlotAllPoseVariants(getThemePackById('daily-essentials').slots[0])[1];
+  assert.ok(chosen.pose.length > 60);
+  const {post,state} = fixture(async () => ({imageBytes:new Uint8Array([1]),mimeType:'image/png'}));
+  const send = variant => post(new Request('https://sticker.example/api/packs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
+    gridSize:'3x3',styleId:'test',themeId:ANIM_SPRITE_SINGLE_THEME_ID,captionMode:'none',userPrompt:'cat',
+    slots:Array.from({length:9},(_,index)=>({index,pose:'waving',caption:'',animActionId:'theme-slot',sourceThemeId:'daily-essentials',sourceSlotIndex:0,sourceVariantIndex:variant})) })}));
+  assert.equal((await send(99)).status,400);
+  assert.equal(state.holds,0);
+  assert.equal((await send(1)).status,201);
+  assert.equal(state.holds,1);
+  assert.ok(state.pack.slotsConfig.every(slot => slot.sourceVariantIndex===1));
+  assert.ok(state.pack.slotsConfig[0].pose.includes(chosen.pose));
+});
+
 test("POST /api/packs supports animated sprite-sheet themes (9-frame single & 4x4 quad)", async () => {
   const seenPrompts = [];
   const { post, state } = fixture(async (req) => {

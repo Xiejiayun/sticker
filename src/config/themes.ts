@@ -2346,6 +2346,7 @@ export function cycleSingleSlotPose(
   const next = all[(base + 1) % all.length];
   return {
     ...slot,
+    sourceVariantIndex: (base + 1) % all.length,
     pose: next.pose,
     poseZh: next.poseZh,
   };
@@ -2395,6 +2396,7 @@ export function buildRandomMixSlots(
       caption: getDefaultSlotCaption(item.slotPreset, captionMode),
       sourceThemeId: item.theme.id,
       sourceSlotIndex: item.slotIndex,
+      sourceVariantIndex: variantIndex,
     });
     if (result.length >= count) break;
   }
@@ -2489,6 +2491,7 @@ export function fillEmptySlotsFromLibrary(
       caption: getDefaultSlotCaption(chosenItem.slotPreset, captionMode),
       sourceThemeId: chosenItem.theme.id,
       sourceSlotIndex: chosenItem.slotIndex,
+      sourceVariantIndex: variantIndex,
     };
   }
 
@@ -2577,6 +2580,7 @@ export function buildDefaultSlots(
     const chosen = getSlotPoseVariant(slot, variantIndex);
     return {
       index,
+      sourceVariantIndex: normalizePoseVariant(variantIndex),
       pose: chosen.pose,
       poseZh: chosen.poseZh,
       caption: getDefaultSlotCaption(slot, captionMode),

@@ -877,12 +877,12 @@ export function getRecommendedLoopModeForFrameCount(
   return presetLoopMode;
 }
 
-export function sanitizeAnimatedActionText(raw: string): string {
+export function sanitizeAnimatedActionText(raw: string, limit = 60): string {
   return raw
     .replace(/["'`\r\n\t[\]{}<>]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 60);
+    .slice(0, limit);
 }
 
 export function buildPresetBeatSequence(
@@ -923,7 +923,7 @@ export function buildAnimationBeatsFromPose(
   poseZh: string,
   frameCount: 4 | 8 | 9 | 16
 ): AnimationFrameBeat[] {
-  const cleanEn = sanitizeAnimatedActionText(poseEn) || "cheerful expressive bounce";
+  const cleanEn = sanitizeAnimatedActionText(poseEn, 160) || "cheerful expressive bounce";
   const cleanZh = sanitizeAnimatedActionText(poseZh) || cleanEn;
 
   if (frameCount === 4) {
@@ -1002,6 +1002,7 @@ export interface AnimatedClipConfig {
   poseZh?: string;
   sourceThemeId?: string;
   sourceSlotIndex?: number;
+  sourceVariantIndex?: number;
   caption: string;
   fps?: number;
   loopMode?: AnimationLoopMode;
@@ -1074,6 +1075,7 @@ export function buildAnimatedSlots(input: {
           ? {
               sourceThemeId: clip.sourceThemeId,
               sourceSlotIndex: clip.sourceSlotIndex,
+              sourceVariantIndex: clip.sourceVariantIndex,
             }
           : {}),
         ...(useCustom ? { customPose: cleanCustom } : {}),
@@ -1125,6 +1127,7 @@ export function resolveAnimatedSlotsForGeneration(input: {
     caption: string;
     sourceThemeId?: string;
     sourceSlotIndex?: number;
+    sourceVariantIndex?: number;
     customPose?: string;
     animGroup?: number;
     animFrame?: number;
@@ -1135,7 +1138,8 @@ export function resolveAnimatedSlotsForGeneration(input: {
   lookupThemePose?: (
     sourceThemeId: string,
     sourceSlotIndex: number,
-    candidatePose: string
+    candidatePose: string,
+    sourceVariantIndex?: number
   ) => { pose: string; poseZh?: string } | null;
 }): StickerSlotSnapshot[] {
   const layout = getAnimatedPackLayout(
@@ -1167,7 +1171,8 @@ export function resolveAnimatedSlotsForGeneration(input: {
         ? input.lookupThemePose(
             firstSlot.sourceThemeId,
             firstSlot.sourceSlotIndex,
-            firstSlot.pose
+            firstSlot.pose,
+            firstSlot.sourceVariantIndex
           )
         : null;
 
@@ -1189,6 +1194,7 @@ export function resolveAnimatedSlotsForGeneration(input: {
         ? {
             sourceThemeId: firstSlot.sourceThemeId,
             sourceSlotIndex: firstSlot.sourceSlotIndex,
+            sourceVariantIndex: firstSlot.sourceVariantIndex,
             pose: resolvedThemePose.pose,
             poseZh: resolvedThemePose.poseZh,
           }

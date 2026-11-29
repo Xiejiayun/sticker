@@ -143,6 +143,7 @@ export interface StickerSlotSnapshot {
   caption: string;
   sourceThemeId?: string;
   sourceSlotIndex?: number;
+  sourceVariantIndex?: number;
   customPose?: string;
   animGroup?: number;
   animFrame?: number;
