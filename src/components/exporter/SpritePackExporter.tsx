@@ -264,6 +264,7 @@ export function SpritePackExporter({
       matteMode: softMatte ? 'coverage' : 'classic',
       pixelEdges: softMatte && primaryPack?.styleId === 'pixel-retro',
       cellIndices: group.cellIndices,
+      peakFrame: group.peakFrame,
       removeBackground,
       tolerance,
       whiteBorderPx,

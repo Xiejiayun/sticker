@@ -32,6 +32,7 @@ const CreatePackSchema = z.object({
   captionMode: z.enum(["none", "zh", "en"]),
   poseVariant: z.number().int().min(0).max(10).optional().default(0),
   userPrompt: z.string().max(600).default(""),
+  motionStoryboard: z.boolean().optional(),
   animBatch: z
     .object({
       batchId: z.string().uuid(),
@@ -194,6 +195,7 @@ export async function POST(request: Request) {
   const resolvedSlotsConfig = animatedThemeId
     ? resolveAnimatedSlotsForGeneration({
         themeId: animatedThemeId,
+        motionStoryboard: data.motionStoryboard,
         captionMode: data.captionMode,
         slots: data.slots,
         lookupThemePose: (sourceThemeId, sourceSlotIndex, candidatePose, variant) => {

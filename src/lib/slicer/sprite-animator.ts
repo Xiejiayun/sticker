@@ -453,7 +453,8 @@ async function buildStabilizedClipCanvases(
     rawCanvases.length,
     options.fps,
     Boolean(options.holdClimax),
-    explicitDelays
+    explicitDelays,
+    options.peakFrame
   );
   const outCanvases: HTMLCanvasElement[] = [];
 

@@ -109,9 +109,13 @@ export function buildAnimatedSpritePrompt(input: BuildAnimatedSpritePromptInput)
     `This is final animation artwork: after generation the sheet will be sliced into equal cells and compiled directly into an animated GIF/APNG sticker.`,
     ``,
     `[ANIMATION SPRITE SHEET — LOCKED CAMERA & REGISTRATION RULES]`,
-    `- STRICTLY LOCKED CAMERA: Use the exact same front-facing camera angle, focal distance, character height, head-to-body ratio, and horizontal/vertical anchor baseline across every frame of an animation sequence. NO camera zoom, pan, tilt, or sudden scale jumps between frames.`,
+    input.slots.some(slot => slot.animStoryboard === 2)
+      ? `- STRICTLY LOCKED CAMERA: Fix scale, ground plane and viewpoint, not the moving body. Follow the specified joint or body trajectory; preserve limb identity and proportions.`
+      : `- STRICTLY LOCKED CAMERA: Use the exact same front-facing camera angle, focal distance, character height, head-to-body ratio, and horizontal/vertical anchor baseline across every frame of an animation sequence. NO camera zoom, pan, tilt, or sudden scale jumps between frames.`,
     `- CONSISTENT CHARACTER IDENTITY: Keep the exact same character face, hair/fur markings, outfit, colors, and line thickness in every single cell.`,
-    `- SMALL INCREMENTAL MOTION & SEAMLESS LOOP: Keep pose changes between adjacent frames SMALL, GENTLE, and FLUID (true animation in-betweens rather than abrupt pose jumps). Follow anticipation -> rising action -> climax hold -> smooth follow-through, and make the final frame of each sequence ease smoothly back into Frame 1.`,
+    input.slots.some(slot => slot.animStoryboard === 2)
+      ? `- Honor the ordered poses. A ping-pong strip is drawn outbound ONLY: playback supplies the return. Forward loops end one normal step before the start; airborne particles exit the scene instead of reversing. Never duplicate the first pose as the last cell.`
+      : `- SMALL INCREMENTAL MOTION & SEAMLESS LOOP: Keep pose changes between adjacent frames SMALL, GENTLE, and FLUID (true animation in-betweens rather than abrupt pose jumps). Follow anticipation -> rising action -> climax hold -> smooth follow-through, and make the final frame of each sequence ease smoothly back into Frame 1.`,
     `- PURE VISUAL ANIMATION ONLY — NO TEXT: Do NOT draw any text, Chinese/English captions, letters, numbers, frame labels ("1", "2", "F1"), arrows, or speech bubbles anywhere on the image. Small iconic motion accents (tiny hearts, sparkles, sweat drops, steam puffs, motion arcs) are encouraged when requested.`,
     ``,
     `[ART STYLE — STRICTLY LOCKED]`,
@@ -149,7 +153,7 @@ export function buildAnimatedSpritePrompt(input: BuildAnimatedSpritePromptInput)
       const label = clipSlots[0]?.customPose || clipSlots[0]?.animActionId || `Animation ${g + 1}`;
       const startRow = g * 2 + 1;
       lines.push(
-        `Animation ${g + 1} (${label} — 8-frame smooth loop across Rows ${startRow}-${startRow + 1}, keep identical scale & baseline across all 8 frames):`
+        `Animation ${g + 1} (${label} — 8-frame smooth loop across Rows ${startRow}-${startRow + 1}, keep identical scale & ground plane across all 8 frames):`
       );
       clipSlots.forEach((slot, fIdx) => {
         const cellIdx = g * 8 + fIdx;
@@ -163,7 +167,7 @@ export function buildAnimatedSpritePrompt(input: BuildAnimatedSpritePromptInput)
     for (let row = 0; row < 4; row++) {
       const rowSlots = input.slots.slice(row * 4, row * 4 + 4);
       const label = rowSlots[0]?.customPose || rowSlots[0]?.animActionId || `Animation ${row + 1}`;
-      lines.push(`Row ${row + 1} (${label} — 4-frame loop, keep identical scale & baseline across Col 1..4):`);
+      lines.push(`Row ${row + 1} (${label} — 4-frame ${rowSlots[0]?.animStoryboard === 2 ? rowSlots[0].animLoopMode : 'loop'}, keep identical scale & ground plane across Col 1..4):`);
       rowSlots.forEach((slot, col) => {
         lines.push(`- (Row ${row + 1}, Col ${col + 1} | Frame ${col + 1}/4): ${slot.pose}`);
       });

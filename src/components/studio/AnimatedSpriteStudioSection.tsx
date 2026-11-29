@@ -8,6 +8,8 @@ import {
 import type { CaptionMode } from "@/db/schema";
 
 interface AnimatedSpriteStudioSectionProps {
+  motionStoryboard: boolean;
+  onChangeStoryboard: (enabled: boolean) => void;
   isZh: boolean;
   count: AnimatedPackCount;
   quality: AnimatedQualityTier;
@@ -71,6 +73,7 @@ const QUALITY_OPTIONS: Array<{
 ];
 
 export function AnimatedSpriteStudioSection({
+  motionStoryboard, onChangeStoryboard,
   isZh,
   count,
   quality,
@@ -94,6 +97,7 @@ export function AnimatedSpriteStudioSection({
 
   return (
     <section className="sticker-card p-6 space-y-5">
+      <label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" checked={motionStoryboard} onChange={event => onChangeStoryboard(event.target.checked)} />{isZh ? '试用新版动作分镜：挥手、点头、跳跃（不增加生成次数或积分）' : 'Try motion storyboards: wave, nod and jump (no extra generation or credits)'}</label>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
