@@ -88,6 +88,20 @@ async function run() {
     const center = (Math.floor(cutout.height / 2) * cutout.width + Math.floor(cutout.width / 2)) * 4;
     assert(data[center] === 255 && data[center + 3] === 255, 'Interior white highlight was removed');
   });
+  await test('Pale-material guard preserves the classic result on colored or ambiguous paper', async () => {
+    const opts = {gridSize:'3x3',removeBackground:true,tolerance:32,whiteBorderPx:0};
+    for (const mixed of [false,true]) {
+      const sheet=canvas(300), paint=sheet.getContext('2d');
+      paint.fillStyle='#f6d7b6'; paint.fillRect(0,0,300,300);
+      if (mixed) { paint.fillStyle='white'; paint.fillRect(0,0,50,100); }
+      paint.fillStyle='#f9e6db'; paint.fillRect(22,25,35,35);
+      paint.fillStyle='#4b3629'; paint.fillRect(50,20,20,60);
+      const url=sheet.toDataURL();
+      const baseline=pixels(await decode(await exportSingleStickerPng(url,0,opts,'original')));
+      const guarded=pixels(await decode(await exportSingleStickerPng(url,0,{...opts,protectPaleColors:true},'original')));
+      assert(baseline.length===guarded.length && baseline.every((value,index)=>value===guarded[index]),'Uncertain backgrounds must not use the neutral-paper guard');
+    }
+  });
   for (const platform of ['line', 'slack']) await test(`${platform}: encoded cycle matches actual reported frames, timing and loops`, async () => {
     const sheet = canvas(512), paint = sheet.getContext('2d');
     const noise = paint.createImageData(512, 512);

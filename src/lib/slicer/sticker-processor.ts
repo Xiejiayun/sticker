@@ -21,6 +21,7 @@ export interface CellAdjustment {
 
 export interface SliceOptions {
   matteMode?: MatteMode;
+  protectPaleColors?: boolean;
   pixelEdges?: boolean;
   gridSize: GridSize;
   removeBackground: boolean;
@@ -141,9 +142,11 @@ function estimateBackgroundColor(
  * Edge-connected BFS flood fill to remove solid outer background while preserving
  * interior white highlights (eyes, teeth, reflections) and decontaminating feather edges.
  */
-function floodFillRemoveBackground(imageData: ImageData, tolerance: number): void {
+function floodFillRemoveBackground(imageData: ImageData, tolerance: number, protectPaleColors = false): void {
   const { width: w, height: h, data } = imageData;
-  const [bgR, bgG, bgB] = estimateBackgroundColor(data, w, h);
+  const border = protectPaleColors ? sampleBorder(imageData) : null;
+  const paper = border && Math.min(...border) >= 235 && Math.max(...border) - Math.min(...border) <= 8 ? border : null;
+  const [bgR, bgG, bgB] = paper ?? estimateBackgroundColor(data, w, h);
   const tolSq = tolerance * tolerance * 3;
   const softTolSq = (tolerance + 16) * (tolerance + 16) * 3;
 
@@ -158,7 +161,11 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number): voi
     const dr = data[o] - bgR;
     const dg = data[o + 1] - bgG;
     const db = data[o + 2] - bgB;
-    return dr * dr + dg * dg + db * db;
+    const distance = dr * dr + dg * dg + db * db;
+    if (!paper) return distance;
+    // On neutral paper, a change in hue is stronger evidence of material than an equally small change in brightness.
+    const tint = 3 * (Math.max(dr, dg, db) - Math.min(dr, dg, db));
+    return Math.max(distance, 3 * tint * tint);
   };
 
   const enqueueIfBg = (x: number, y: number) => {
@@ -797,7 +804,7 @@ function processSingleCell(
   const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
   if (soft) {
     if (!hasCropAdjustment) recoverCoverage(imgData, cellTolerance, sheetBackground(img));
-  } else floodFillRemoveBackground(imgData, cellTolerance);
+  } else floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
   cellCtx.putImageData(imgData, 0, 0);
   const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
 

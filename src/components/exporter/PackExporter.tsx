@@ -114,6 +114,7 @@ export function PackExporter({
   // Canvas & slicing controls
   const [removeBackground, setRemoveBackground] = useState(false);
   const [softMatte, setSoftMatte] = useState(false);
+  const [protectMaterials, setProtectMaterials] = useState(true);
   const [tolerance, setTolerance] = useState(32);
   const [whiteBorderPx, setWhiteBorderPx] = useState(0);
   const [smartSeam, setSmartSeam] = useState(true);
@@ -277,9 +278,12 @@ export function PackExporter({
 
   const gridSize = pack?.gridSize ?? '3x3';
   const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
+  const clayPack = pack?.styleId === '3d-blindbox';
+  const protectPaleColors = clayPack && protectMaterials && !softMatte;
   const sliceOptions = useMemo<SliceOptions>(() => ({
     gridSize,
     matteMode: softMatte ? 'coverage' : 'classic',
+    protectPaleColors,
     pixelEdges,
     removeBackground,
     tolerance,
@@ -290,7 +294,7 @@ export function PackExporter({
     captionOverlay: overlayEnabled
       ? { enabled: true, style: overlayStyle, position: overlayPosition, captions: overlayCaptions }
       : undefined,
-  }), [gridSize, softMatte, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
+  }), [gridSize, softMatte, protectPaleColors, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
     autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, overlayCaptions]);
 
   // Re-slice previews whenever master image or settings change (static packs only)
@@ -757,6 +761,10 @@ export function PackExporter({
                       </label>
                       {removeBackground && (
                         <>
+                          {clayPack && !softMatte && <label className="flex items-center justify-between gap-2 text-xs font-bold">
+                            {isZh ? '保护浅色材质（白底；关闭还原经典）' : 'Protect pale materials on white (off: classic)'}
+                            <input type="checkbox" checked={protectMaterials} onChange={event => setProtectMaterials(event.target.checked)} />
+                          </label>}
                           <div className="space-y-1">
                             <div className="flex justify-between text-[11px] font-bold">
                               <span>{isZh ? "背景容差" : "Tolerance"}</span>
