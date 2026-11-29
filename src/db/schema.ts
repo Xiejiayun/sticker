@@ -147,6 +147,9 @@ export interface StickerSlotSnapshot {
   customPose?: string;
   animGroup?: number;
   animFrame?: number;
+  animStoryboard?: 2;
+  animPeak?: boolean;
+  animMotion?: 'wave' | 'nod' | 'jump';
   animActionId?: string;
   animLoopMode?: "loop" | "pingpong";
   animFps?: number;

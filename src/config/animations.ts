@@ -725,6 +725,7 @@ export interface PlannedAnimatedBatchJob {
  * of backend sprite-sheet API calls, hiding all underlying 3x3 / 4x4 grid packing details.
  */
 export function planAnimatedBatchJobs(input: {
+  motionStoryboard?: boolean;
   count: AnimatedPackCount;
   quality: AnimatedQualityTier;
   captionMode: CaptionMode;
@@ -776,6 +777,7 @@ export function planAnimatedBatchJobs(input: {
       themeId,
       captionMode,
       clips: slice,
+      motionStoryboard: input.motionStoryboard,
     });
     jobs.push({
       batchIndex: b,
@@ -1008,7 +1010,25 @@ export interface AnimatedClipConfig {
   loopMode?: AnimationLoopMode;
 }
 
+function buildActionBoard(family: NonNullable<ReturnType<typeof motionFamily>>, label: string, count: number) {
+  const reversible = count === 4 && family !== 'jump';
+  const peak = reversible ? count-1 : family === 'wave' ? Math.round(count/4) : family === 'nod' ? Math.round(count*0.36) : Math.floor(count/2);
+  const ease = (phase: number) => (1-Math.cos(Math.PI*phase))/2;
+  const beats = Array.from({ length: count }, (_,frame) => {
+    const phase = frame/count;
+    const rise = frame <= peak ? ease(frame/peak) : ease((count-frame)/(count-peak));
+    const angle = family === 'wave' ? Math.round(reversible ? -20+40*ease(frame/(count-1)) : 22*Math.sin(phase*Math.PI*2)) : Math.round(16*rise);
+    const pose = family === 'wave' ? `Keep torso, shoulder and upper arm fixed; rotate the same waving wrist to ${angle} degrees.` :
+      family === 'nod' ? `Keep shoulders and feet still; pitch the same head ${angle} degrees forward around the neck.` :
+      `Lock camera and floor, not the feet; lift the whole body ${Math.round(18*rise)}% of cell height; ${frame === 0 ? 'knees bent, takeoff' : frame === peak ? 'apex, legs tucked' : frame < peak ? 'rising along the vertical arc' : 'descending, knees soften for landing'}.`;
+    const zh = family === 'wave' ? `肩和上臂固定，同一只手腕摆到 ${angle}°` : family === 'nod' ? `肩和脚固定，头前倾 ${angle}°` : `镜头地面固定，角色离地 ${Math.round(18*rise)}% 格高`;
+    return { pose: `${pose} Action: ${label}`, poseZh: `${zh}${frame === peak ? '（峰值）' : ''}` };
+  });
+  return { beats, peak, loop: reversible ? 'pingpong' as const : 'loop' as const };
+}
+
 export function buildAnimatedSlots(input: {
+  motionStoryboard?: boolean;
   themeId: AnimatedSpriteThemeId;
   captionMode: CaptionMode;
   clips: AnimatedClipConfig[];
@@ -1038,11 +1058,14 @@ export function buildAnimatedSlots(input: {
 
     const useCustom = !preset && !hasThemeSlotPose && cleanCustom.length > 0;
     const activePreset = preset ?? fallbackPreset;
-    const beats = hasThemeSlotPose
+    const label = hasThemeSlotPose ? clip.pose! : useCustom ? cleanCustom : activePreset.nameEn;
+    const family = motionFamily(preset?.id ?? label) ?? motionFamily(clip?.poseZh ?? '');
+    const board = input.motionStoryboard && family ? buildActionBoard(family, label, framesPerGroup) : null;
+    const beats = board?.beats ?? (hasThemeSlotPose
       ? buildAnimationBeatsFromPose(clip.pose!, clip.poseZh || clip.pose!, framesPerGroup)
       : useCustom
         ? buildAnimationBeatsFromPose(cleanCustom, cleanCustom, framesPerGroup)
-        : buildPresetBeatSequence(activePreset, framesPerGroup);
+        : buildPresetBeatSequence(activePreset, framesPerGroup));
 
     const defaultCaption =
       input.captionMode === "none"
@@ -1082,7 +1105,9 @@ export function buildAnimatedSlots(input: {
         animGroup: g,
         animFrame: f,
         animActionId: hasThemeSlotPose ? "theme-slot" : useCustom ? "custom" : activePreset.id,
-        animLoopMode: loopMode,
+        animLoopMode: input.motionStoryboard ? board?.loop ?? 'loop' : loopMode,
+        ...(input.motionStoryboard ? { animStoryboard: 2 as const, ...(family ? { animMotion: family } : {}),
+          animPeak: f === (board?.peak ?? beats.findIndex(beat => /peak climax|climax peak|peak expressive|peak climax highlight/i.test(beat.pose))) } : {}),
         animFps: fps,
       });
     }
@@ -1093,7 +1118,8 @@ export function buildAnimatedSlots(input: {
 
 export function buildDefaultAnimatedSlots(
   themeId: AnimatedSpriteThemeId,
-  captionMode: CaptionMode
+  captionMode: CaptionMode,
+  motionStoryboard = false
 ): StickerSlotSnapshot[] {
   const layout = getAnimatedPackLayout(
     themeId,
@@ -1114,10 +1140,11 @@ export function buildDefaultAnimatedSlots(
       loopMode: getRecommendedLoopModeForFrameCount(layout.framesPerGroup, preset.defaultLoopMode),
     };
   });
-  return buildAnimatedSlots({ themeId, captionMode, clips });
+  return buildAnimatedSlots({ themeId, captionMode, clips, motionStoryboard });
 }
 
 export function resolveAnimatedSlotsForGeneration(input: {
+  motionStoryboard?: boolean;
   themeId: AnimatedSpriteThemeId;
   captionMode: CaptionMode;
   slots?: Array<{
@@ -1150,7 +1177,7 @@ export function resolveAnimatedSlotsForGeneration(input: {
   const expectedCount = groupCount * framesPerGroup;
 
   if (!input.slots || input.slots.length !== expectedCount) {
-    return buildDefaultAnimatedSlots(input.themeId, input.captionMode);
+    return buildDefaultAnimatedSlots(input.themeId, input.captionMode, input.motionStoryboard);
   }
 
   const clips: AnimatedClipConfig[] = [];
@@ -1216,10 +1243,12 @@ export function resolveAnimatedSlotsForGeneration(input: {
     themeId: input.themeId,
     captionMode: input.captionMode,
     clips,
+    motionStoryboard: input.motionStoryboard,
   });
 }
 
 export interface AnimatedClipGroup {
+  peakFrame?: number;
   groupIndex: number;
   cellIndices: number[];
   actionId: string;
@@ -1251,7 +1280,7 @@ export function extractAnimatedClipGroups(
     const cleanedPoseZh = first?.poseZh?.replace(/^第\d+帧（[^）]+）：/, "").trim();
     const fallbackCaption = first?.caption?.trim();
     const action = preset?.id ?? customLabel ?? first?.pose?.match(/"([^"]+)"/)?.[1] ?? first?.pose ?? '';
-    const family = motionFamily(action);
+    const family = first?.animMotion ?? motionFamily(action);
 
     // Ensure comfortable playback defaults even for older packs saved with fast 8–11 FPS on 4-frame clips
     const recommendedFps = getRecommendedFpsForFrameCount(
@@ -1264,12 +1293,13 @@ export function extractAnimatedClipGroups(
         ? savedFps
         : recommendedFps;
 
-    const defaultLoop = getRecommendedLoopModeForFrameCount(
+    const defaultLoop = first?.animStoryboard === 2 ? first.animLoopMode ?? 'loop' : getRecommendedLoopModeForFrameCount(
       layout.framesPerGroup,
       first?.animLoopMode ?? preset?.defaultLoopMode ?? "loop"
     );
 
     groups.push({
+      peakFrame: first?.animStoryboard === 2 ? cellIndices.findIndex(cell => slotsConfig[cell]?.animPeak) : undefined,
       groupIndex: g,
       cellIndices,
       actionId: first?.animActionId ?? preset?.id ?? "custom",

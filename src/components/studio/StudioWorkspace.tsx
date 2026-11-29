@@ -285,6 +285,7 @@ export function StudioWorkspace({
   const [gridSize, setGridSize] = useState<GridSize>("3x3");
   const [captionMode, setCaptionMode] = useState<CaptionMode>(isZh ? "zh" : "en");
   const [poseVariant, setPoseVariant] = useState(0);
+  const [motionStoryboard, setMotionStoryboard] = useState(false);
   const [userPrompt, setUserPrompt] = useState("");
   // Keep 16 distinct slots in the working pool so switching count (1/4/8/16 or 3x3/4x4) never duplicates or wipes edits
   const [slots, setSlots] = useState<StickerSlotSnapshot[]>(() =>
@@ -550,10 +551,11 @@ export function StudioWorkspace({
         quality: animQuality,
         captionMode,
         clips: animatedClipsFromSlots,
+        motionStoryboard,
         cost3x3,
         cost4x4,
       }),
-    [animCount, animQuality, captionMode, animatedClipsFromSlots, cost3x3, cost4x4]
+    [animCount, animQuality, captionMode, animatedClipsFromSlots, cost3x3, cost4x4, motionStoryboard]
   );
 
   const currentCost =
@@ -1198,6 +1200,7 @@ export function StudioWorkspace({
                 setThemeId: themeId,
               },
               slots: job.slots,
+              motionStoryboard,
               references: refPayload,
             }),
           });
@@ -1761,6 +1764,8 @@ export function StudioWorkspace({
       {/* Step 3: Animated Count/Smoothness OR Static Grid/Caption */}
       {creationMode === "animated" ? (
         <AnimatedSpriteStudioSection
+          motionStoryboard={motionStoryboard}
+          onChangeStoryboard={setMotionStoryboard}
           isZh={isZh}
           count={animCount}
           quality={animQuality}

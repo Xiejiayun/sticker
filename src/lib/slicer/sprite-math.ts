@@ -341,11 +341,12 @@ export function computeRhythmFrameDelays(
   frameCount: number,
   fps: number,
   holdClimax = false,
-  explicitDelaysMs?: Record<number, number | undefined>
+  explicitDelaysMs?: Record<number, number | undefined>,
+  markedPeak?: number
 ): number[] {
   const safeFps = Math.max(2, Math.min(14, fps));
   const baseMs = Math.max(50, Math.round(1000 / safeFps));
-  const peakIdx = frameCount >= 4 ? Math.floor(frameCount * 0.5) : Math.max(0, frameCount - 1);
+  const peakIdx = markedPeak ?? (frameCount >= 4 ? Math.floor(frameCount * 0.5) : Math.max(0, frameCount - 1));
 
   return Array.from({ length: frameCount }, (_, idx) => {
     const custom = explicitDelaysMs?.[idx];

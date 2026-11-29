@@ -179,6 +179,30 @@ test('body anchors correct camera jitter without erasing wrist travel or a verti
   assert.equal(group.recommendedAlign,'horizontal');
 });
 
+test('opt-in storyboards bind ordered poses, loop direction and the actual peak to each clip', () => {
+  const clips = ['wave-hi','nod-ok','jump straight up','throw confetti'].map((action,index) => index < 2 ? {actionId:action,caption:''} : {actionId:'custom',customAction:action,caption:''});
+  const opts={themeId:ANIM_SPRITE_QUAD_THEME_ID,captionMode:'none',clips};
+  const slots=buildAnimatedSlots({...opts,motionStoryboard:true});
+  const groups=extractAnimatedClipGroups(opts.themeId,'4x4',slots);
+  assert.deepEqual(groups.map(group => group.defaultLoopMode), ['pingpong','pingpong','loop','loop']);
+  assert.deepEqual(groups.slice(0,3).map(group => group.recommendedAlign), ['torso','torso','horizontal']);
+  assert.match(slots[3].pose,/wrist to 20 degrees/);
+  assert.match(slots[7].pose,/head 16 degrees/);
+  assert.match(slots[10].pose,/18%.*apex/);
+  assert.deepEqual(groups.slice(0,3).map(group => group.peakFrame), [3,3,2]);
+  assert.deepEqual(computeRhythmFrameDelays(4,5,true,{2:230},groups[0].peakFrame),[250,200,230,320]);
+  assert.deepEqual(expandPlaybackSequence(4,'pingpong',[true,true,true,false]),[0,1,2,1]);
+  const legacy=buildAnimatedSlots(opts);
+  assert.ok(legacy.every(slot => slot.animStoryboard === undefined));
+  assert.equal(extractAnimatedClipGroups(opts.themeId,'4x4',legacy)[3].defaultLoopMode,'pingpong');
+  for (const [themeId, grid, count] of [[ANIM_SPRITE_DUAL_THEME_ID,'4x4',8],[ANIM_SPRITE_SINGLE_THEME_ID,'3x3',9],[ANIM_SPRITE_SINGLE_16_THEME_ID,'4x4',16]]) {
+    const board=buildAnimatedSlots({themeId,captionMode:'none',clips,motionStoryboard:true});
+    const angles=board.slice(0,count).map(slot => Number(slot.pose.match(/wrist to (-?\d+) degrees/)[1]));
+    assert.ok(angles[1]>0 && angles.at(-1)<0 && angles.includes(0));
+    assert.equal(extractAnimatedClipGroups(themeId,grid,board)[0].peakFrame,Math.round(count/4));
+  }
+});
+
 test("playback sequence expansion and LINE APNG timing compliance", () => {
   assert.deepEqual(expandPlaybackSequence(2, 'loop', [false, false]), []);
   for (const sequence of [[], [0]]) assert.throws(() => normalizeLineApngTiming(sequence, [100]), /two frames/);
