@@ -57,6 +57,7 @@ import {
 } from "@/lib/slicer/sticker-processor";
 import {
   exportStoreSubmissionZip,
+  getStoreStickerTarget,
   renderStoreStickerFile,
   type BannerTemplateId,
   type StoreExportResult,
@@ -156,8 +157,8 @@ export function PackExporter({
   const [slicing, setSlicing] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
-  const [downloadingIndex, setDownloadingIndex] = useState<number | null>(null);
-  const [downloadedIndex, setDownloadedIndex] = useState<number | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [canShare, setCanShare] = useState(false);
 
@@ -425,20 +426,29 @@ export function PackExporter({
     return exportSingleStickerFile(masterImageUrl, index, sliceOptions, 'original');
   }, [masterImageUrl, sliceOptions, exportMode, storePlatform, discordMode, motionPreset]);
 
-  async function handleDownloadSingle(index: number) {
+  function singleKey(index: number, native: boolean) {
+    return `${index}:${native ? 'original' : getSingleExportPreset()}:${native ? 'none' : motionPreset}`;
+  }
+
+  async function handleDownloadSingle(index: number, native = false) {
     if (!pack?.masterImageUrl) return;
-    setDownloadingIndex(index);
+    const key = singleKey(index, native);
+    setDownloadingKey(key);
+    setError(null);
     try {
-      const { blob, ext } = await renderDownload(index);
-      triggerDownload(blob, `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${ext === 'gif' ? motionPreset : getSingleExportPreset()}.${ext}`);
-      setDownloadedIndex(index);
+      const { blob, ext } = native
+        ? await exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original')
+        : await renderDownload(index);
+      const suffix = native ? 'original' : ext === 'gif' ? motionPreset : getSingleExportPreset();
+      triggerDownload(blob, `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${suffix}.${ext}`);
+      setDownloadedKey(key);
       setTimeout(() => {
-        setDownloadedIndex((prev) => (prev === index ? null : prev));
+        setDownloadedKey((prev) => (prev === key ? null : prev));
       }, 1500);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Single sticker export failed");
     } finally {
-      setDownloadingIndex((prev) => (prev === index ? null : prev));
+      setDownloadingKey((prev) => (prev === key ? null : prev));
     }
   }
 
@@ -549,6 +559,19 @@ export function PackExporter({
   const style = getStylePresetById(pack.styleId);
   const themeDisplayName = getThemeDisplayName(pack.themeId, isZh);
   const totalCount = pack.gridSize === "4x4" ? 16 : 9;
+  const gridSide = pack.gridSize === '4x4' ? 4 : 3;
+  const storeTarget = getStoreStickerTarget({ platform: storePlatform, discordMode, motionPreset });
+  const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
+    : motionPreset !== 'none' ? '240×240 GIF' : isZh ? '原像素 PNG' : 'Native PNG';
+
+  function nativeAlternative(index: number) {
+    if (exportMode !== 'store') return null;
+    const key = singleKey(index, true);
+    return <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKey === key}
+      className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-xs font-bold text-[#0F605C] hover:underline disabled:opacity-60">
+      {downloadedKey === key ? (isZh ? '已保存原像素 PNG' : 'Saved native PNG') : (isZh ? '另存原像素 PNG' : 'Save native PNG instead')}
+    </button>;
+  }
   const activeStoreSpec = STORE_PLATFORM_SPECS[storePlatform];
   const storeAnimatedConflict =
     exportMode === "store" && motionPreset !== "none" && activeStoreSpec.animatedFormat === null;
@@ -615,6 +638,7 @@ export function PackExporter({
               <span>
                 {" "}
                 · {isZh ? "原图" : "Sheet"} {masterDims.w}×{masterDims.h}
+                {' · '}{isZh ? '每格约' : 'Each cell ≈'} {Math.round(masterDims.w / gridSide)}×{Math.round(masterDims.h / gridSide)} px
               </span>
             )}
           </p>
@@ -1013,8 +1037,8 @@ export function PackExporter({
                     />
                   ))
                 : stickers.map((sticker) => {
-                    const isDownloading = downloadingIndex === sticker.index;
-                    const isDownloaded = downloadedIndex === sticker.index;
+                    const isDownloading = downloadingKey === singleKey(sticker.index, false);
+                    const isDownloaded = downloadedKey === singleKey(sticker.index, false);
                     const isCopied = copiedIndex === sticker.index;
                     const isAdjusted = Boolean(cellAdjustments[sticker.index]);
                     const isChatSelected =
@@ -1092,7 +1116,7 @@ export function PackExporter({
                                 ? "bg-[#0F766E] text-white"
                                 : "bg-white text-[#1E1B2E] hover:bg-[#B8F2E6]"
                             }`}
-                            title={isZh ? "下载单张" : "Download"}
+                            title={`${isZh ? '下载单张' : 'Save sticker'} · ${downloadLabel}`}
                           >
                             {isDownloading ? (
                               <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
@@ -1101,7 +1125,7 @@ export function PackExporter({
                             ) : (
                               <Download className="h-3 w-3 shrink-0" />
                             )}
-                            <span>{isDownloaded ? (isZh ? "已存" : "Saved") : (isZh ? "下载" : "Save")}</span>
+                            <span className="whitespace-normal leading-tight">{isDownloaded ? (isZh ? "已存" : "Saved") : downloadLabel}</span>
                           </button>
 
                           {canShare && (
@@ -1117,6 +1141,7 @@ export function PackExporter({
                             </button>
                           )}
                         </div>
+                        {nativeAlternative(sticker.index)}
                       </div>
                     );
                   })}
@@ -1157,8 +1182,8 @@ export function PackExporter({
               <div className="space-y-4">
                 <p className="text-xs font-bold leading-relaxed text-[#645E78]">
                   {isZh
-                    ? "直接发微信、QQ、飞书群聊。保持最高清原像素，无需理会商店审核规格。"
-                    : "Ready for everyday messaging. High-res stickers with zero platform complexity."}
+                    ? "聊天或收藏选原像素 PNG。投稿版按平台尺寸输出；放大查看不会增加细节。"
+                    : "Choose native PNG for chat or archiving. Store files use fixed platform sizes; enlarging them adds no detail."}
                 </p>
 
                 <div className="space-y-2">
@@ -1171,13 +1196,13 @@ export function PackExporter({
                   >
                     <div>
                       <div className="text-xs font-black">
-                        {isZh ? "高清原像素 PNG（推荐）" : "Native HD PNG (Recommended)"}
+                        {isZh ? "原像素 PNG（推荐）" : "Native PNG (Recommended)"}
                       </div>
                       <div className="text-[11px] font-bold text-[#645E78]">
                         {removeBackground
                           ? isZh
-                            ? "透明无底，发聊天清晰锐利"
-                            : "Transparent cutout, ultra sharp"
+                            ? "从母图切出，保留透明底，不按投稿尺寸缩小"
+                            : "Cut from the sheet with transparency, without store downsizing"
                           : isZh
                             ? "保留原图细节与纯色背景"
                             : "Preserves original artwork details"}
@@ -1244,8 +1269,8 @@ export function PackExporter({
                             ? `下载整套动图 GIF (${totalCount}张)`
                             : `Download GIF ZIP (${totalCount})`
                           : isZh
-                            ? `下载整套高清 PNG (${totalCount}张)`
-                            : `Download HD PNG ZIP (${totalCount})`}
+                            ? `下载整套原像素 PNG (${totalCount}张)`
+                            : `Download native PNG ZIP (${totalCount})`}
                       </span>
                     </>
                   )}
@@ -1365,12 +1390,14 @@ export function PackExporter({
           sliceOptions={sliceOptions}
           motionPreset={motionPreset}
           renderDownload={renderDownload}
+          downloadLabel={downloadLabel}
+          nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}
           caption={polishIndex !== null ? (overlayCaptions[polishIndex] ?? "") : ""}
           overlayEnabled={overlayEnabled}
           previewBg={previewBg}
           chatDark={chatDark}
-          downloading={polishIndex !== null && downloadingIndex === polishIndex}
-          downloaded={polishIndex !== null && downloadedIndex === polishIndex}
+          downloading={polishIndex !== null && downloadingKey === singleKey(polishIndex, false)}
+          downloaded={polishIndex !== null && downloadedKey === singleKey(polishIndex, false)}
           copied={polishIndex !== null && copiedIndex === polishIndex}
           canShare={canShare}
           isCover={polishIndex !== null && !useAiCover && coverCellIndex === polishIndex}

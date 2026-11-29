@@ -37,6 +37,8 @@ interface StickerPolishModalProps {
   sliceOptions: SliceOptions;
   motionPreset: MotionPreset;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
+  downloadLabel: string;
+  nativeAlternative: React.ReactNode;
   caption: string;
   overlayEnabled: boolean;
   previewBg: PreviewBg;
@@ -78,6 +80,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     sliceOptions,
     motionPreset,
     renderDownload,
+    downloadLabel,
+    nativeAlternative,
     caption,
     overlayEnabled,
     previewBg,
@@ -103,6 +107,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   } = props;
 
   const [actual, setActual] = useState(false);
+  const [dimensions, setDimensions] = useState<{ url: string; width: number; height: number } | null>(null);
   const [backdrop, setBackdrop] = useState('#161616');
   const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload }),
     [actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload]);
@@ -250,7 +255,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               style={surfaceStyle}
             >
               {actual ? <div className="h-full overflow-auto" style={{ backgroundColor: backdrop }}>
-                {previewUrl && <img src={previewUrl} className="max-w-none" alt={isZh ? '实际导出文件' : 'Encoded file'} />}
+                {previewUrl && <img src={previewUrl} className="max-w-none" alt={isZh ? '实际导出文件' : 'Encoded file'} onLoad={event => {
+                  const image = event.currentTarget;
+                  setDimensions({ url: image.src, width: image.naturalWidth, height: image.naturalHeight });
+                }} />}
                 {fileError && <p role="alert" className="bg-white p-2 text-red-800">{fileError}</p>}
               </div> : previewBg === "chat" ? (
                 <div className="flex h-full flex-col justify-between p-3.5">
@@ -318,6 +326,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
             {/* Surface Selector */}
             <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={actual} onChange={event => setActual(event.target.checked)} />{isZh ? '查看实际导出文件（1:1）' : 'Inspect encoded file (1:1)'}</label>
+            {actual && dimensions && dimensions.url === previewUrl && <p className="text-xs font-bold">{isZh ? '文件尺寸' : 'File size'}: {dimensions.width}×{dimensions.height} px</p>}
             {actual && <select aria-label={isZh ? '成品底色' : 'File backdrop'} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
               <option value="#161616">{isZh ? '黑底' : 'Black'}</option><option value="#ffffff">{isZh ? '白底' : 'White'}</option><option value="#317eaf">{isZh ? '蓝底' : 'Blue'}</option></select>}
             <div className="grid grid-cols-4 gap-1.5">
@@ -370,7 +379,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 ) : (
                   <Download className="h-3.5 w-3.5" />
                 )}
-                <span>{downloaded ? (isZh ? "已保存" : "Saved") : (isZh ? "下载" : "Save")}</span>
+                <span>{downloaded ? (isZh ? "已保存" : "Saved") : downloadLabel}</span>
               </button>
 
               {canShare && (
@@ -384,6 +393,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 </button>
               )}
             </div>
+            {nativeAlternative}
           </div>
 
           {/* Right Controls Column */}
