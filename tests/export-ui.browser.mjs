@@ -81,12 +81,34 @@ test('static pack: change matte, inspect real file, save PNG and compare downloa
   await settings.click(); await page.getByLabel(/Soft matte/).check(); await settings.click();
   await page.getByTitle('Click to polish').first().click();
   const modal=page.getByRole('dialog');
+  const draft=modal.getByRole('img',{name:'Sticker 1',exact:true});
+  await draft.waitFor();
+  const draftUrl=await draft.getAttribute('src');
+  const stalePreview=await modal.evaluateHandle((root, draftUrl) => {
+    let displayed=false;
+    const check=node => {
+      if (!(node instanceof Element)) return;
+      for (const image of node.matches('img') ? [node] : node.querySelectorAll('img')) {
+        if (image.alt==='Encoded file' && image.src===draftUrl) displayed=true;
+      }
+    };
+    const observer=new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type==='attributes') check(record.target);
+        else record.addedNodes.forEach(check);
+      }
+    });
+    observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['src','alt']});
+    return () => { observer.disconnect(); return displayed; };
+  },draftUrl);
   await modal.getByLabel(/Inspect encoded file/).check();
   const preview=modal.getByRole('img',{name:'Encoded file'});
   await preview.waitFor();
   const viewed=await preview.evaluate(async img => [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
   const single=await download(page,modal.getByRole('button',{name:'Save',exact:true}));
   assert.deepEqual(single,Buffer.from(viewed));
+  assert.equal(await stalePreview.evaluate(stop=>stop()),false,'The editing raster must never be shown as the encoded file');
+  await stalePreview.dispose();
   assert.equal((await inspectFile(page,single,'image/png')).frames[0].soft,60);
   await modal.getByRole('button',{name:'Close',exact:true}).click();
   const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:/Download HD PNG ZIP/})));
