@@ -439,7 +439,9 @@ test('animated variant identity is catalog-authoritative before charging, indepe
     slots:Array.from({length:9},(_,index)=>({index,pose:'waving',caption:'',animActionId:'theme-slot',sourceThemeId:'daily-essentials',sourceSlotIndex:0,sourceVariantIndex:variant})) })}));
   assert.equal((await send(99)).status,400);
   assert.equal(state.holds,0);
-  assert.equal((await send(1)).status,201);
+  const completed = await send(1);
+  assert.equal(completed.status,201);
+  assert.deepEqual((await completed.json()).pack.slotsConfig, JSON.parse(JSON.stringify(state.pack.slotsConfig)));
   assert.equal(state.holds,1);
   assert.ok(state.pack.slotsConfig.every(slot => slot.sourceVariantIndex===1));
   assert.ok(state.pack.slotsConfig[0].pose.includes(chosen.pose));

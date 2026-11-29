@@ -84,6 +84,7 @@ interface UploadedReference {
 }
 
 interface ActivePackJob {
+  slotsConfig?: StickerSlotSnapshot[];
   id: string;
   status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
   masterImageUrl: string | null;
@@ -1159,14 +1160,7 @@ export function StudioWorkspace({
       }));
 
       if (creationMode === "animated") {
-        const plan = planAnimatedBatchJobs({
-          count: animCount,
-          quality: animQuality,
-          captionMode,
-          clips: animatedClipsFromSlots,
-          cost3x3,
-          cost4x4,
-        });
+        const plan = animatedBatchPlan;
 
         const batchId = crypto.randomUUID();
         const builtPacks: SpritePackDetail[] = [];
@@ -1250,7 +1244,7 @@ export function StudioWorkspace({
               styleId,
               themeId: job.themeId,
               userPrompt: userPrompt.trim(),
-              slotsConfig: job.slots,
+              slotsConfig: data.pack.slotsConfig ?? job.slots,
               masterImageUrl: data.pack.masterImageUrl,
               errorMessage: null,
               createdAt: new Date().toISOString(),

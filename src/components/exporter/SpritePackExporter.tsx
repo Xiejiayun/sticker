@@ -377,6 +377,7 @@ export function SpritePackExporter({
       const filename = `${BRAND.downloadPrefix}_anim_${exportPlatform}_${safeGroupIdx + 1}${safeTitle ? `_${safeTitle}` : ""}.${exported.ext}`;
       setEncoded({ key: encodeKey, result: exported });
       if (!download) return;
+      if (!exported.withinBudget && !window.confirm(isZh ? `文件 ${formatKb(exported.bytes)} 已超限，不能直接投稿。仍下载？` : `File exceeds the platform budget (${formatKb(exported.bytes)}). Download anyway?`)) return;
       triggerDownload(exported.blob, filename);
       setLastExportReport({
         filename,
@@ -435,6 +436,7 @@ export function SpritePackExporter({
         exportPlatform
       );
       const filename = `${BRAND.downloadPrefix}_animated_${exportPlatform}_${clipGroups.length}clips_${primaryPack.id.slice(0, 6)}.zip`;
+      if (summary.some(clip => !clip.withinBudget) && !window.confirm(isZh ? '有动图超过平台体积限制。仍下载 ZIP？' : 'Some clips exceed the platform budget. Download the ZIP anyway?')) return;
       triggerDownload(blob, filename);
       setLastExportReport({
         filename,

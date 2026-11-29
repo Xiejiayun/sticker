@@ -14,6 +14,10 @@ on:
         description: For full releases only, type sticker
         type: string
         required: false
+      expected_sha:
+        description: Optional exact main commit that passed the final E2E run
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -45,7 +49,11 @@ jobs:
           COST_4X4: ${{ vars.CREDITS_COST_4X4 || '15' }}
           MODE: ${{ inputs.mode || 'version' }}
           CONFIRM_FULL: ${{ inputs.confirm_full }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
+          if [[ -n "$EXPECTED_SHA" && "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo '::error::main no longer matches the E2E-tested commit; no release.'; exit 1
+          fi
           if [[ "$MODE" == full && "$CONFIRM_FULL" != "$PRODUCTION_WORKER" ]]; then
             echo "::error::Full deploy requires explicit confirmation: $PRODUCTION_WORKER."; exit 1
           fi
