@@ -1,4 +1,5 @@
 import JSZip from './jszip.js';
+import { encodePngWithinBudget, exportStoreSubmissionZip, renderStoreStickerFile } from './store-assets.js';
 import { motionSamples, renderAnimatedStickerGif } from './animator.js';
 import { exportSpriteClipForPlatform } from './sprite-animator.js';
 import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview } from './sticker-processor.js';
@@ -146,6 +147,54 @@ async function run() {
       decoder.close();
       assert(poses.reduce((sum, pose) => sum + pose.delayCs, 0) === 96, 'Fallback changed cycle duration');
     }
+  });
+  await test('soft matte: recover edge coverage in native/sized PNG and ZIP without eating white eyes', async () => {
+    const sheet = canvas(300), paint = sheet.getContext('2d');
+    paint.fillStyle = 'white'; paint.fillRect(0,0,300,300);
+    paint.fillStyle = 'black'; paint.fillRect(31,20,39,60);
+    paint.fillStyle = '#7f7f7f'; paint.fillRect(30,20,1,60);
+    paint.fillStyle = 'white'; paint.fillRect(44,40,12,12);
+    const master = sheet.toDataURL(), opts = { gridSize:'3x3', removeBackground:true, tolerance:32, whiteBorderPx:0, smartSeam:false, matteMode:'coverage' };
+    const check = image => {
+      const rgba = pixels(image);
+      let soft = 0, white = 0;
+      for (let offset = 0; offset < rgba.length; offset += 4) {
+        if (Math.abs(rgba[offset+3]-128) <= 8 && rgba[offset] <= 8) soft++;
+        if (rgba[offset+3] === 255 && rgba[offset] === 255) white++;
+      }
+      assert(soft === 60 && white === 144, `Lost edge or white eye: ${soft}/60, ${white}/144`);
+      for (const [bg, expected] of [['black',0],['white',127],['#4080c0',32]]) {
+        const composite = canvas(image.width, image.height), ctx = composite.getContext('2d');
+        ctx.fillStyle = bg; ctx.fillRect(0,0,image.width,image.height); ctx.drawImage(image,0,0);
+        const pos = rgba.findIndex((alpha, pos) => pos % 4 === 3 && Math.abs(alpha-128) <= 8)-3;
+        assert(Math.abs(pixels(composite)[pos]-expected) <= 8, `Visible fringe on ${bg}`);
+      }
+    };
+    check(await decode(await exportSingleStickerPng(master,0,opts,'original')));
+    const classic = pixels(await decode(await exportSingleStickerPng(master,0,{ ...opts, matteMode:'classic' },'original')));
+    assert(classic.some((value, offset) => offset%4 === 0 && value === 127 && classic[offset+3] === 255), 'Classic comparison changed');
+    const chat = await JSZip.loadAsync(await (await exportStickerPackZip(master,opts,'original')).arrayBuffer());
+    check(await decode(await chat.file('sticker_01.png').async('blob')));
+    const params = { packId:'fixture', masterImageUrl:master, gridSize:'3x3', sliceOptions:opts, platform:'telegram', motionPreset:'none', coverCellIndex:0, iconCellIndex:0, iconHeadCrop:false, iconZoom:1, iconFocusX:0.5, iconFocusY:0.5 };
+    const store = await renderStoreStickerFile(params,0);
+    check(await decode(store.blob));
+    const zipped = await JSZip.loadAsync(await (await exportStoreSubmissionZip(params)).blob.arrayBuffer());
+    const entry = await zipped.file('stickers/01.png').async('uint8array');
+    const newBytes = new Uint8Array(await store.blob.arrayBuffer());
+    assert(entry.length === newBytes.length && entry.every((byte, pos) => byte === newBytes[pos]), 'Store ZIP and single file differ');
+  });
+  await test('native faint alpha survives matte, crop and PNG budget fallback', async () => {
+    const sheet = canvas(300), paint = sheet.getContext('2d');
+    paint.fillRect(30,30,40,40); paint.fillStyle = 'rgba(0,0,0,0.05)'; paint.fillRect(20,45,10,1);
+    paint.fillStyle = 'white'; paint.fillRect(40,40,5,5);
+    const image = await decode(await exportSingleStickerPng(sheet.toDataURL(), 0, { gridSize:'3x3', removeBackground:true, tolerance:32, whiteBorderPx:0, matteMode:'coverage' }, 'original'));
+    assert(pixels(image).filter((value,pos) => pos%4 === 3 && value === 13).length === 10, 'Faint connected tips cropped');
+    const noisy = canvas(128), ctx = noisy.getContext('2d'), data = ctx.createImageData(128,128);
+    for (let pos = 0; pos < data.data.length/4; pos++) data.data.set([pos*31%255, pos*73%253, pos*37%251, pos%256],pos*4);
+    ctx.putImageData(data,0,0);
+    const budget = await encodePngWithinBudget(noisy, 1);
+    const result = pixels(await decode(budget));
+    assert(result.every((value,pos) => pos%4 !== 3 || Math.abs(value-data.data[pos]) <= 1), 'PNG budget changed alpha');
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;

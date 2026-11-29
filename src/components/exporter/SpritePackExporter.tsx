@@ -153,6 +153,7 @@ export function SpritePackExporter({
 
   // Global cutout & seam controls (transparent + subtle 4px white border ON by default for WeChat dark mode!)
   const [removeBackground, setRemoveBackground] = useState(true);
+  const [softMatte, setSoftMatte] = useState(false);
   const [tolerance, setTolerance] = useState(32);
   const [whiteBorderPx, setWhiteBorderPx] = useState(4);
   const [smartSeam, setSmartSeam] = useState(true);
@@ -257,6 +258,8 @@ export function SpritePackExporter({
     const st = clipStates[groupIndex];
     return {
       gridSize: group.gridSize,
+      matteMode: softMatte ? 'coverage' : 'classic',
+      pixelEdges: softMatte && primaryPack?.styleId === 'pixel-retro',
       cellIndices: group.cellIndices,
       removeBackground,
       tolerance,
@@ -311,7 +314,7 @@ export function SpritePackExporter({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clipGroups, removeBackground, tolerance, whiteBorderPx, smartSeam, clipStates]);
+  }, [clipGroups, removeBackground, tolerance, whiteBorderPx, smartSeam, clipStates, softMatte]);
 
   // Real-time frame animation clock (uses active clip's per-frame delay when playing)
   useEffect(() => {
@@ -346,7 +349,7 @@ export function SpritePackExporter({
   }, [activePreview, currentFrameIdx]);
 
   const encodeKey = JSON.stringify([activeGroup?.masterImageUrl, safeGroupIdx, activeState, exportPlatform,
-    removeBackground, tolerance, whiteBorderPx, smartSeam]);
+    removeBackground, tolerance, whiteBorderPx, smartSeam, softMatte]);
   async function handleDownloadCurrentClip(download = true) {
     if (!activeGroup?.masterImageUrl) return;
     setExportingSingle(true);
@@ -908,6 +911,7 @@ export function SpritePackExporter({
                 </div>
 
                 {/* 3. Cutout & Dark-Mode White Border */}
+                <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={softMatte} onChange={event => { setSoftMatte(event.target.checked); if (event.target.checked) setRemoveBackground(true); }} />{isZh ? '新版柔边抠图（关闭对比经典）' : 'Soft matte (off: classic)'}</label>
                 <div className="rounded-2xl border border-[#1E1B2E]/15 bg-[#FAF8F3] p-3.5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs font-black cursor-pointer">

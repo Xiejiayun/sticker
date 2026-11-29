@@ -180,6 +180,21 @@ function buildFilteredScanlines(
   return out;
 }
 
+function rgbaHeader(width: number, height: number) {
+  const header = new Uint8Array(13);
+  writeU32BE(header, 0, width);
+  writeU32BE(header, 4, height);
+  header[8] = 8; header[9] = 6;
+  return makeChunk('IHDR', header);
+}
+
+export async function encodeLosslessPng(image: ImageData) {
+  const { width, height, data } = image;
+  const compressed = await zlibDeflate(buildFilteredScanlines(data, width, 0, 0, width, height));
+  const chunks = [PNG_SIGNATURE, rgbaHeader(width, height), makeChunk('IDAT', compressed), makeChunk('IEND', new Uint8Array())];
+  return new Blob(chunks.map(chunk => chunk.buffer as ArrayBuffer), { type: 'image/png' });
+}
+
 function findNonZeroAlphaRect(
   rgba: Uint8ClampedArray,
   width: number,
@@ -236,15 +251,7 @@ export async function encodeAnimatedPng(
   const parts: Uint8Array[] = [PNG_SIGNATURE];
 
   // 1. IHDR (width, height, bitDepth=8, colorType=6 RGBA, compression=0, filter=0, interlace=0)
-  const ihdr = new Uint8Array(13);
-  writeU32BE(ihdr, 0, width);
-  writeU32BE(ihdr, 4, height);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-  parts.push(makeChunk("IHDR", ihdr));
+  parts.push(rgbaHeader(width, height));
 
   // 2. acTL (num_frames, num_plays)
   const actl = new Uint8Array(8);

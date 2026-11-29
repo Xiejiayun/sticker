@@ -57,6 +57,7 @@ import {
 } from "@/lib/slicer/sticker-processor";
 import {
   exportStoreSubmissionZip,
+  renderStoreStickerFile,
   type BannerTemplateId,
   type StoreExportResult,
 } from "@/lib/slicer/store-assets";
@@ -111,6 +112,7 @@ export function PackExporter({
 
   // Canvas & slicing controls
   const [removeBackground, setRemoveBackground] = useState(false);
+  const [softMatte, setSoftMatte] = useState(false);
   const [tolerance, setTolerance] = useState(32);
   const [whiteBorderPx, setWhiteBorderPx] = useState(0);
   const [smartSeam, setSmartSeam] = useState(true);
@@ -275,6 +277,8 @@ export function PackExporter({
   function buildSliceOptions(gridSize: GridSize): SliceOptions {
     return {
       gridSize,
+      matteMode: softMatte ? 'coverage' : 'classic',
+      pixelEdges: softMatte && pack?.styleId === 'pixel-retro',
       removeBackground,
       tolerance,
       whiteBorderPx,
@@ -321,6 +325,7 @@ export function PackExporter({
   }, [
     pack,
     removeBackground,
+    softMatte,
     tolerance,
     whiteBorderPx,
     smartSeam,
@@ -431,50 +436,24 @@ export function PackExporter({
     }
   }
 
+  async function renderDownload(index: number) {
+    if (!pack?.masterImageUrl) throw new Error('Missing master image');
+    const sliceOptions = buildSliceOptions(pack.gridSize);
+    if (exportMode === 'store') {
+      const file = await renderStoreStickerFile({ masterImageUrl: pack.masterImageUrl, sliceOptions, platform: storePlatform, discordMode, motionPreset }, index);
+      if (file.blob.size > file.maxBytes) throw new Error(`超出平台体积限制 / Over platform budget: ${file.blob.size} > ${file.maxBytes} bytes`);
+      return file;
+    }
+    if (motionPreset !== 'none') return { blob: await exportSingleAnimatedGif(pack.masterImageUrl, index, sliceOptions, motionPreset), ext: 'gif' };
+    return exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original');
+  }
+
   async function handleDownloadSingle(index: number) {
     if (!pack?.masterImageUrl) return;
     setDownloadingIndex(index);
     try {
-      const sliceOpts = buildSliceOptions(pack.gridSize);
-      const preset = getSingleExportPreset();
-      const spec = STORE_PLATFORM_SPECS[storePlatform];
-      const useGif =
-        motionPreset !== "none" &&
-        (exportMode === "chat" || spec.animatedFormat === "gif");
-
-      if (useGif) {
-        const gifSize =
-          exportMode === "store"
-            ? storePlatform === "discord" && discordMode === "sticker"
-              ? 320
-              : spec.stickerWidth
-            : 240;
-        const maxBytes =
-          exportMode === "store" ? spec.animatedMaxBytes ?? undefined : undefined;
-        const gifBlob = await exportSingleAnimatedGif(
-          pack.masterImageUrl,
-          index,
-          sliceOpts,
-          motionPreset,
-          gifSize,
-          maxBytes
-        );
-        triggerDownload(
-          gifBlob,
-          `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${motionPreset}.gif`
-        );
-      } else {
-        const { blob, ext } = await exportSingleStickerFile(
-          pack.masterImageUrl,
-          index,
-          sliceOpts,
-          preset
-        );
-        triggerDownload(
-          blob,
-          `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${preset}.${ext}`
-        );
-      }
+      const { blob, ext } = await renderDownload(index);
+      triggerDownload(blob, `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${ext === 'gif' ? motionPreset : getSingleExportPreset()}.${ext}`);
       setDownloadedIndex(index);
       setTimeout(() => {
         setDownloadedIndex((prev) => (prev === index ? null : prev));
@@ -747,6 +726,7 @@ export function PackExporter({
 
                   {openPopover === "cutout" && (
                     <div className="sticker-card absolute left-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
+                      <label className="flex justify-between font-bold text-xs">{isZh ? '新版柔边抠图（关闭对比经典）' : 'Soft matte (off: classic)'}<input type="checkbox" checked={softMatte} onChange={event => { setSoftMatte(event.target.checked); if (event.target.checked) toggleTransparentBackground(true); }} /></label>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
                         <span>{isZh ? "智能寻缝（防切边）" : "Smart Seam Slicing"}</span>
                         <input
@@ -1407,6 +1387,7 @@ export function PackExporter({
           gridSize={pack.gridSize}
           sliceOptions={buildSliceOptions(pack.gridSize)}
           motionPreset={motionPreset}
+          renderDownload={renderDownload}
           caption={polishIndex !== null ? (overlayCaptions[polishIndex] ?? "") : ""}
           overlayEnabled={overlayEnabled}
           previewBg={previewBg}

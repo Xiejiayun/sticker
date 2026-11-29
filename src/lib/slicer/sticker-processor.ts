@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import type { GridSize } from "@/db/schema";
 import { getGridCellRect } from "./grid";
+import { recoverCoverage, sampleBorder, type MatteMode } from './matte';
 
 export interface CaptionOverlayOptions {
   enabled: boolean;
@@ -19,6 +20,8 @@ export interface CellAdjustment {
 }
 
 export interface SliceOptions {
+  matteMode?: MatteMode;
+  pixelEdges?: boolean;
   gridSize: GridSize;
   removeBackground: boolean;
   tolerance: number; // 0 - 80
@@ -220,16 +223,29 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number): voi
 /**
  * Convenience helper for cutting out solid outer background on any standalone canvas.
  */
-export function removeSolidBackgroundOnCanvas(canvas: HTMLCanvasElement, tolerance = 32): void {
+const sheetColors = new WeakMap<HTMLImageElement, ReturnType<typeof sampleBorder>>();
+export function sheetBackground(image: HTMLImageElement) {
+  if (!sheetColors.has(image)) {
+    const surface = document.createElement('canvas');
+    surface.width = surface.height = 96;
+    const ctx = surface.getContext('2d')!;
+    ctx.drawImage(image, 0, 0, 96, 96);
+    sheetColors.set(image, sampleBorder(ctx.getImageData(0, 0, 96, 96)));
+  }
+  return sheetColors.get(image);
+}
+
+export function removeSolidBackgroundOnCanvas(canvas: HTMLCanvasElement, tolerance = 32, mode: MatteMode = 'classic', background?: ReturnType<typeof sampleBorder>): void {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  floodFillRemoveBackground(imgData, tolerance);
+  if (mode === 'coverage') recoverCoverage(imgData, tolerance, background);
+  else floodFillRemoveBackground(imgData, tolerance);
   ctx.putImageData(imgData, 0, 0);
 }
 
 export function findAlphaBounds(
-  imageData: ImageData
+  imageData: ImageData, threshold = 128
 ): { minX: number; minY: number; maxX: number; maxY: number } | null {
   const { width: w, height: h, data } = imageData;
   let minX = w;
@@ -239,7 +255,7 @@ export function findAlphaBounds(
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (data[(y * w + x) * 4 + 3] >= 128) {
+      if (data[(y * w + x) * 4 + 3] >= threshold) {
         if (x < minX) minX = x;
         if (y < minY) minY = y;
         if (x > maxX) maxX = x;
@@ -291,7 +307,7 @@ interface SeamBounds {
 
 const seamCache = new WeakMap<HTMLImageElement, Partial<Record<GridSize, SeamBounds>>>();
 
-function computeSmartGridSeams(img: HTMLImageElement, gridSize: GridSize): SeamBounds {
+export function computeSmartGridSeams(img: HTMLImageElement, gridSize: GridSize): SeamBounds {
   const existing = seamCache.get(img)?.[gridSize];
   if (existing) return existing;
 
@@ -461,7 +477,7 @@ function computeDistanceField(fgMask: Uint8Array, w: number, h: number): Float32
  * Renders a silky-smooth, anti-aliased die-cut white border underneath a transparent sticker
  * using an exact 2D Euclidean Distance Field (zero stair-steps, zero fuzzy gray halo).
  */
-function applyDieCutWhiteBorder(
+export function applyDieCutWhiteBorder(
   sourceCanvas: HTMLCanvasElement,
   borderRadius: number
 ): HTMLCanvasElement {
@@ -655,7 +671,16 @@ function processSingleCell(
   cellCanvas.height = nativeH;
   const cellCtx = cellCanvas.getContext("2d", { willReadFrequently: true })!;
 
-  if (!hasCropAdjustment) {
+  const soft = options.matteMode === 'coverage' && cellRemoveBg;
+  cellCtx.imageSmoothingEnabled = !options.pixelEdges;
+  if (hasCropAdjustment && soft) {
+    const source = document.createElement('canvas');
+    source.width = nativeW; source.height = nativeH;
+    source.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, nativeW, nativeH);
+    removeSolidBackgroundOnCanvas(source, cellTolerance, 'coverage', sheetBackground(img));
+    cellCtx.drawImage(source, nativeW * ((1-zoom)/2 + offsetX*zoom), nativeH * ((1-zoom)/2 + offsetY*zoom), nativeW*zoom, nativeH*zoom);
+    source.width = source.height = 0;
+  } else if (!hasCropAdjustment) {
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
   } else {
     // Fill canvas with white fallback before shifted/zoomed draw so edges remain clean
@@ -770,9 +795,11 @@ function processSingleCell(
 
   // Step 2: Optional flood-fill background removal
   const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
-  floodFillRemoveBackground(imgData, cellTolerance);
+  if (soft) {
+    if (!hasCropAdjustment) recoverCoverage(imgData, cellTolerance, sheetBackground(img));
+  } else floodFillRemoveBackground(imgData, cellTolerance);
   cellCtx.putImageData(imgData, 0, 0);
-  const bounds = findAlphaBounds(imgData);
+  const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
 
   // Step 3: Place into output canvas
   if (targetDims === null) {
@@ -811,7 +838,7 @@ function processSingleCell(
   centeredCanvas.width = outW;
   centeredCanvas.height = outH;
   const centeredCtx = centeredCanvas.getContext("2d")!;
-  centeredCtx.imageSmoothingEnabled = true;
+  centeredCtx.imageSmoothingEnabled = !options.pixelEdges;
   centeredCtx.imageSmoothingQuality = "high";
 
   if (bounds) {
