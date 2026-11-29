@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useLocale } from "next-intl";
-import { ShieldCheck } from "lucide-react";
+import { Mail, ShieldCheck } from "lucide-react";
 import { BRAND } from "@/config/brand";
 
 export function Footer() {
@@ -27,6 +27,16 @@ export function Footer() {
                   ? "🔒 上传照片仅用于本次生成，绝不公开展示或用于模型训练"
                   : "🔒 Photos are only used for your generation—never public or used for model training"}
               </span>
+            </p>
+            <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#645E78]">
+              <Mail className="h-3.5 w-3.5 shrink-0 text-[#1E1B2E]" />
+              <span>{isZh ? "联系我们：" : "Contact:"}</span>
+              <a
+                href={`mailto:${BRAND.contactEmail}`}
+                className="font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 transition-colors hover:text-[#E04848] hover:decoration-[#E04848]"
+              >
+                {BRAND.contactEmail}
+              </a>
             </p>
           </div>
 

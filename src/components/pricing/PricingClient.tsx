@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
-import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon } from "lucide-react";
+import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
+import { BRAND } from "@/config/brand";
 import { DEFAULT_CREDIT_PACKAGES } from "@/config/pricing";
 import { useSession } from "@/lib/auth-client";
 
@@ -261,6 +262,19 @@ export function PricingClient({ checkoutStatus }: { checkoutStatus?: string }) {
           </div>
         </div>
       </div>
+
+      <p className="flex flex-wrap items-center justify-center gap-1.5 text-center text-xs font-semibold text-[#645E78]">
+        <Mail className="h-3.5 w-3.5 shrink-0 text-[#1E1B2E]" />
+        <span>
+          {isZh ? "遇到支付、积分或账号问题？请联系我们：" : "Questions about billing, credits, or your account? Contact "}
+        </span>
+        <a
+          href={`mailto:${BRAND.contactEmail}`}
+          className="font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 transition-colors hover:text-[#E04848] hover:decoration-[#E04848]"
+        >
+          {BRAND.contactEmail}
+        </a>
+      </p>
 
       {/* Credit Ledger History */}
       {session?.user && ledger.length > 0 && (
