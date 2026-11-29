@@ -39,6 +39,7 @@ import {
   exportSpriteClipForPlatform,
   renderSpriteClipPreview,
   type PerFrameOverride,
+  type ExportedSpriteAnimation,
   type RenderedSpriteClipPreview,
   type SpriteCaptionConfig,
   type SpriteClipRenderOptions,
@@ -216,6 +217,14 @@ export function SpritePackExporter({
     withinBudget: boolean;
     hasThumb?: boolean;
   } | null>(null);
+  const [encoded, setEncoded] = useState<{ key: string; result: ExportedSpriteAnimation } | null>(null);
+  const [encodedUrl, setEncodedUrl] = useState('');
+  useEffect(() => {
+    if (!encoded) return;
+    const url = URL.createObjectURL(encoded.result.blob);
+    setEncodedUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [encoded]);
 
   const safeGroupIdx = Math.min(activeGroupIdx, Math.max(0, clipGroups.length - 1));
   const activeGroup = clipGroups[safeGroupIdx] ?? clipGroups[0];
@@ -336,14 +345,16 @@ export function SpritePackExporter({
     return enabled[pos - 1];
   }, [activePreview, currentFrameIdx]);
 
-  async function handleDownloadCurrentClip() {
+  const encodeKey = JSON.stringify([activeGroup?.masterImageUrl, safeGroupIdx, activeState, exportPlatform,
+    removeBackground, tolerance, whiteBorderPx, smartSeam]);
+  async function handleDownloadCurrentClip(download = true) {
     if (!activeGroup?.masterImageUrl) return;
     setExportingSingle(true);
     setError(null);
     setLastExportReport(null);
     try {
       const opts = buildClipOptions(safeGroupIdx);
-      const exported = await exportSpriteClipForPlatform(
+      const exported = encoded?.key === encodeKey ? encoded.result : await exportSpriteClipForPlatform(
         activeGroup.masterImageUrl,
         opts,
         exportPlatform,
@@ -353,6 +364,8 @@ export function SpritePackExporter({
         .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "")
         .slice(0, 12);
       const filename = `${BRAND.downloadPrefix}_anim_${exportPlatform}_${safeGroupIdx + 1}${safeTitle ? `_${safeTitle}` : ""}.${exported.ext}`;
+      setEncoded({ key: encodeKey, result: exported });
+      if (!download) return;
       triggerDownload(exported.blob, filename);
       setLastExportReport({
         filename,
@@ -412,11 +425,10 @@ export function SpritePackExporter({
       );
       const filename = `${BRAND.downloadPrefix}_animated_${exportPlatform}_${clipGroups.length}clips_${primaryPack.id.slice(0, 6)}.zip`;
       triggerDownload(blob, filename);
-      const totalBytes = summary.reduce((s, item) => s + item.bytes, 0);
       setLastExportReport({
         filename,
-        bytes: totalBytes,
-        frameCount: summary[0]?.frameCount ?? activeSequence.length,
+        bytes: blob.size,
+        frameCount: summary.reduce((sum, item) => sum + item.frameCount, 0),
         withinBudget: summary.every((item) => item.withinBudget),
         hasThumb: exportPlatform === "wechat",
       });
@@ -1255,8 +1267,8 @@ export function SpritePackExporter({
               <Check className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {isZh
-                  ? `输出规格：${activeSpec.width}×${activeSpec.height} ${activeSpec.format.toUpperCase()} · 自动压缩 ≤ ${Math.round(activeSpec.maxBytes / 1024)}KB`
-                  : `Output: ${activeSpec.width}×${activeSpec.height} ${activeSpec.format.toUpperCase()} · auto-fit ≤ ${Math.round(activeSpec.maxBytes / 1024)}KB`}
+                  ? `输出规格：${activeSpec.width}×${activeSpec.height} ${activeSpec.format.toUpperCase()} · 目标 ≤ ${Math.round(activeSpec.maxBytes / 1024)}KB`
+                  : `Output: ${activeSpec.width}×${activeSpec.height} ${activeSpec.format.toUpperCase()} · target ≤ ${Math.round(activeSpec.maxBytes / 1024)}KB`}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1264,7 +1276,7 @@ export function SpritePackExporter({
               <span>
                 {exportPlatform === "line"
                   ? isZh
-                    ? "LINE APNG 自动确保 5~20 帧且总时长 ≤4 秒（4帧自动往返补足）"
+                    ? "LINE APNG：全周期 5–20 帧，总时长 ≤4 秒"
                     : "LINE APNG auto-ensures 5–20 frames & ≤4s duration"
                   : isZh
                     ? `永久循环播放（Loop=0）· 当前 ${activeSequence.length} 帧 (${cycleDurationSec.toFixed(2)}s)`
@@ -1285,9 +1297,15 @@ export function SpritePackExporter({
 
           {/* Export Action Buttons */}
           <div className="space-y-2.5">
+            <button type="button" className="sticker-btn w-full p-2" disabled={exportingSingle || exportingZip || rendering}
+              onClick={() => handleDownloadCurrentClip(false)}>{isZh ? '预览平台成品' : 'Preview encoded file'}</button>
+            {encoded?.key === encodeKey && encodedUrl && <figure className="text-center text-xs">
+              <img src={encodedUrl} width={activeSpec.width} height={activeSpec.height} className="mx-auto max-w-full" alt={isZh ? '实际编码文件' : 'Encoded file'} />
+              <figcaption>{encoded.result.frameCount} {isZh ? '帧' : 'frames'} · {encoded.result.playback.delaysMs.reduce((sum, ms) => sum + ms, 0)} ms × {encoded.result.playback.numPlays || '∞'} · {formatKb(encoded.result.bytes)} · {encoded.result.playback.reasons.join(', ')} {!encoded.result.withinBudget && (isZh ? '超出平台体积限制' : 'Over platform budget')}</figcaption>
+            </figure>}
             <button
               type="button"
-              onClick={handleDownloadCurrentClip}
+              onClick={() => handleDownloadCurrentClip()}
               disabled={exportingSingle || exportingZip || rendering}
               className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#E04848] py-3 text-sm font-black text-white cursor-pointer disabled:opacity-60"
             >
