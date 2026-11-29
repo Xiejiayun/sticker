@@ -53,6 +53,7 @@ import {
   cycleSingleSlotPose,
   fillEmptySlotsFromLibrary,
   getDefaultSlotCaption,
+  getSlotAllPoseVariants,
   getSlotPoseVariant,
   getSlotSourcePreset,
   getThemePackById,
@@ -515,11 +516,16 @@ export function StudioWorkspace({
         slot.sourceThemeId ?? (isCustomThemeId(themeId) ? undefined : themeId);
       const resolvedSlotIndex =
         typeof slot.sourceSlotIndex === "number" ? slot.sourceSlotIndex : idx;
-      if (resolvedThemeId && slot.pose.trim()) {
+      const source = resolvedThemeId && getThemePackById(resolvedThemeId)?.slots[resolvedSlotIndex];
+      const variants = source ? getSlotAllPoseVariants(source) : [];
+      const variant = slot.sourceVariantIndex !== undefined && variants[slot.sourceVariantIndex]?.pose === slot.pose
+        ? slot.sourceVariantIndex : variants.findIndex(candidate => candidate.pose === slot.pose);
+      if (resolvedThemeId && variant >= 0) {
         return {
           actionId: "theme-slot",
           sourceThemeId: resolvedThemeId,
           sourceSlotIndex: resolvedSlotIndex,
+          sourceVariantIndex: variant,
           pose: slot.pose,
           poseZh: slot.poseZh,
           caption: slot.caption,
@@ -706,6 +712,7 @@ export function StudioWorkspace({
             const chosen = getSlotPoseVariant(source.slotPreset, nextVariant);
             return {
               ...existing,
+              sourceVariantIndex: nextVariant,
               pose: chosen.pose,
               poseZh: chosen.poseZh,
               caption: currentCaption,
@@ -931,6 +938,7 @@ export function StudioWorkspace({
         return {
           index: targetIdx,
           pose: pick.pose,
+          sourceVariantIndex: 0,
           poseZh: pick.poseZh,
           caption: pick.applyCaption ? pick.caption : slot.caption,
           sourceThemeId: isSameDefaultSlot ? undefined : pick.sourceThemeId,
@@ -965,12 +973,13 @@ export function StudioWorkspace({
         }
         if (isCustom) {
           const custom = buildCustomCaptionPose(trimmed, poseVariant);
-          return { ...slot, caption, pose: custom.pose, poseZh: custom.poseZh };
+          return { ...slot, caption, pose: custom.pose, poseZh: custom.poseZh, sourceVariantIndex: undefined };
         }
         return {
           ...slot,
           caption,
           pose: presetDefault?.pose ?? slot.pose,
+          sourceVariantIndex: presetDefault?.sourceVariantIndex,
           poseZh: presetDefault?.poseZh ?? slot.poseZh,
         };
       })

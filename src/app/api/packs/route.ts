@@ -50,6 +50,7 @@ const CreatePackSchema = z.object({
         caption: z.string().max(16),
         sourceThemeId: z.string().max(64).optional(),
         sourceSlotIndex: z.number().int().min(0).max(15).optional(),
+        sourceVariantIndex: z.number().int().min(0).optional(),
         customPose: z.string().max(60).optional(),
         animGroup: z.number().int().min(0).max(3).optional(),
         animFrame: z.number().int().min(0).max(15).optional(),
@@ -184,16 +185,23 @@ export async function POST(request: Request) {
     );
   }
 
+  if (animatedThemeId && data.slots?.some(slot => {
+    if (slot.sourceVariantIndex === undefined) return false;
+    const source = slot.sourceThemeId && slot.sourceSlotIndex !== undefined && getThemePackById(slot.sourceThemeId)?.slots?.[slot.sourceSlotIndex];
+    return !source || !getSlotAllPoseVariants(source)[slot.sourceVariantIndex];
+  })) return NextResponse.json({ error: 'Invalid theme action variant' }, { status: 400 });
+
   const resolvedSlotsConfig = animatedThemeId
     ? resolveAnimatedSlotsForGeneration({
         themeId: animatedThemeId,
         captionMode: data.captionMode,
         slots: data.slots,
-        lookupThemePose: (sourceThemeId, sourceSlotIndex, candidatePose) => {
+        lookupThemePose: (sourceThemeId, sourceSlotIndex, candidatePose, variant) => {
           const theme = getThemePackById(sourceThemeId);
           const presetSlot = theme?.slots[sourceSlotIndex];
           if (!presetSlot) return null;
           const variants = getSlotAllPoseVariants(presetSlot);
+          if (variant !== undefined) return variants[variant] ?? null;
           const matched = variants.find((v) => candidatePose.includes(v.pose));
           return matched ?? variants[0];
         },
