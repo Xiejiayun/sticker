@@ -332,9 +332,6 @@ export function expandPlaybackSequence(
       active.push(i);
     }
   }
-  if (active.length === 0) {
-    return frameCount > 0 ? [0] : [];
-  }
   if (loopMode === "pingpong" && active.length >= 3) {
     const reversedMiddle = active.slice(1, -1).reverse();
     return [...active, ...reversedMiddle];
@@ -342,53 +339,78 @@ export function expandPlaybackSequence(
   return active;
 }
 
-/**
- * Ensures LINE APNG compliance:
- * - Frame count must be 5..20 (auto-expands short 3-4 frame loops via ping-pong or duplication)
- * - Total playback duration <= 4000ms (with 1..4 loops)
- */
-export function normalizeLineApngTiming(
-  sequence: number[],
-  frameDelaysMs: number[]
-): {
+export interface PlaybackPlan {
   sequence: number[];
   delaysMs: number[];
   numPlays: number;
-  totalDurationMs: number;
-} {
-  let seq = [...sequence];
-  let delays = seq.map((idx) => Math.max(40, Math.round(frameDelaysMs[idx] ?? 100)));
+  reasons: string[];
+}
 
-  // LINE requires 5..20 frames
-  if (seq.length < 5 && seq.length >= 2) {
-    if (seq.length >= 3) {
-      const back = seq.slice(1, -1).reverse();
-      seq = [...seq, ...back];
-    }
-    while (seq.length < 5) {
-      seq = [...seq, ...sequence].slice(0, 8);
-    }
-    delays = seq.map((idx) => Math.max(40, Math.round(frameDelaysMs[idx] ?? 100)));
+export function samplePlaybackCycle(plan: PlaybackPlan, limit: number, landmarks: number[] = []): PlaybackPlan {
+  const { sequence, delaysMs } = plan;
+  if (sequence.length <= limit) return plan;
+  const length = sequence.length;
+  const mirrored = length % 2 === 0 && sequence.slice(1).every((id, pos) => id === sequence[length - 1 - pos]);
+  const last = mirrored ? length / 2 : length - 1;
+  const capacity = mirrored ? Math.floor(limit / 2) + 1 : limit;
+  const retained = new Set([0, last]);
+  for (const id of landmarks) {
+    const index = sequence.indexOf(id);
+    if (retained.size < capacity && index >= 0 && index <= last) retained.add(index);
   }
-
-  if (seq.length > 20) {
-    seq = seq.slice(0, 20);
-    delays = delays.slice(0, 20);
+  while (retained.size < capacity) {
+    const sorted = [...retained].sort((left, right) => left - right);
+    let start = 0, gap = 0;
+    sorted.slice(1).forEach((stop, pos) => {
+      if (stop - sorted[pos] > gap) { gap = stop - sorted[pos]; start = sorted[pos]; }
+    });
+    retained.add(start + Math.round(gap / 2));
   }
+  if (mirrored) for (const pos of [...retained]) if (pos > 0) retained.add(length - pos);
+  const positions = [...retained].sort((left, right) => left - right);
+  return { ...plan, sequence: positions.map(pos => sequence[pos]),
+    delaysMs: positions.map((pos, index) => delaysMs.slice(pos, positions[index + 1] ?? length).reduce((sum, ms) => sum + ms, 0)),
+    reasons: [...plan.reasons, 'cycle-sampled'] };
+}
 
-  let singleLoopMs = delays.reduce((sum, d) => sum + d, 0);
-  if (singleLoopMs > 4000) {
-    const ratio = 3950 / singleLoopMs;
-    delays = delays.map((d) => Math.max(40, Math.floor(d * ratio)));
-    singleLoopMs = delays.reduce((sum, d) => sum + d, 0);
+export function gifPlaybackTiming(plan: PlaybackPlan): PlaybackPlan {
+  let exact = 0, encoded = 0;
+  return { ...plan, delaysMs: plan.delaysMs.map(ms => {
+    exact += ms;
+    const next = Math.max(encoded + 20, Math.round(exact / 10) * 10);
+    const delay = next - encoded;
+    encoded = next;
+    return delay;
+  }) };
+}
+
+export function normalizeLineApngTiming(
+  sequence: number[],
+  frameDelaysMs: number[],
+  landmarks: number[] = []
+): PlaybackPlan & { totalDurationMs: number } {
+  if (new Set(sequence).size < 2) throw new Error('动画至少需要两张启用帧 / Enable at least two frames');
+  const plan = samplePlaybackCycle({ sequence: [...sequence], delaysMs: sequence.map(id => frameDelaysMs[id]), numPlays: 1, reasons: [] }, 20, landmarks);
+  if (plan.sequence.length < 5) plan.reasons.push('split-holds');
+  while (plan.sequence.length < 5) {
+    const pos = plan.delaysMs.indexOf(Math.max(...plan.delaysMs));
+    const duration = plan.delaysMs[pos];
+    plan.sequence.splice(pos, 0, plan.sequence[pos]);
+    plan.delaysMs.splice(pos, 1, Math.floor(duration / 2), Math.ceil(duration / 2));
   }
-
-  // LINE allows 1..4 loops as long as loops * singleLoopMs <= 4000ms
-  const maxLoops = Math.max(1, Math.min(4, Math.floor(4000 / Math.max(1, singleLoopMs))));
-  return {
-    sequence: seq,
-    delaysMs: delays,
-    numPlays: maxLoops,
-    totalDurationMs: singleLoopMs * maxLoops,
-  };
+  const cycleMs = plan.delaysMs.reduce((sum, ms) => sum + ms, 0);
+  if (cycleMs > 4000) {
+    let elapsed = 0, written = 0;
+    const available = 4000 - 10 * plan.delaysMs.length;
+    plan.delaysMs = plan.delaysMs.map(ms => {
+      elapsed += ms - 10;
+      const next = Math.round(elapsed * available / (cycleMs - 10 * plan.delaysMs.length));
+      const duration = 10 + next - written;
+      written = next;
+      return duration;
+    });
+    plan.reasons.push('duration-capped');
+  }
+  plan.numPlays = Math.min(4, Math.floor(4000 / Math.min(cycleMs, 4000)));
+  return { ...plan, totalDurationMs: Math.min(cycleMs, 4000) * plan.numPlays };
 }

@@ -10,7 +10,10 @@ import {
   computeRhythmFrameDelays,
   computeUniformPlacement,
   expandPlaybackSequence,
+  gifPlaybackTiming,
+  samplePlaybackCycle,
   normalizeLineApngTiming,
+  type PlaybackPlan,
   type FrameAlphaMetrics,
 } from "./sprite-math";
 import { loadStickerImage, removeSolidBackgroundOnCanvas } from "./sticker-processor";
@@ -115,6 +118,7 @@ export interface SpriteClipRenderOptions {
   fps: number;
   loopMode: AnimationLoopMode;
   holdClimax?: boolean;
+  peakFrame?: number;
   frameOverrides?: Record<number, PerFrameOverride>;
   caption?: SpriteCaptionConfig;
 }
@@ -552,6 +556,7 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 }
 
 export interface ExportedSpriteAnimation {
+  playback: PlaybackPlan;
   blob: Blob;
   ext: "gif" | "png";
   mimeType: "image/gif" | "image/png";
@@ -574,6 +579,8 @@ export async function exportSpriteClipForPlatform(
   coverFrameIndex = 0
 ): Promise<ExportedSpriteAnimation> {
   const spec = SPRITE_EXPORT_PLATFORMS[platformId];
+  const enabled = options.cellIndices.filter((_, pos) => options.frameOverrides?.[pos]?.enabled !== false);
+  if (enabled.length < 2) throw new Error('动画至少需要两张启用帧 / Enable at least two frames');
   const built = await buildStabilizedClipCanvases(
     masterImageUrl,
     options,
@@ -597,7 +604,7 @@ export async function exportSpriteClipForPlatform(
   let thumbnailBlob: Blob | undefined;
   if (spec.includeThumb120) {
     const safeCoverIdx =
-      coverFrameIndex >= 0 && coverFrameIndex < built.canvases.length
+      built.enabledMask[coverFrameIndex]
         ? coverFrameIndex
         : sequence[0] ?? 0;
     const thumbCanvas = document.createElement("canvas");
@@ -618,8 +625,10 @@ export async function exportSpriteClipForPlatform(
     c.height = 0;
   }
 
+  const landmarks = [options.peakFrame ?? Math.floor(options.cellIndices.length / 2),
+    ...Object.keys(options.frameOverrides ?? {}).map(Number).filter(index => options.frameOverrides?.[index]?.delayMs)];
   if (spec.format === "apng") {
-    const linePlan = normalizeLineApngTiming(sequence, built.delaysMs);
+    const linePlan = normalizeLineApngTiming(sequence, built.delaysMs, landmarks);
     const apngFrames = linePlan.sequence.map((fIdx, pos) => ({
       rgba: rgbaByFrame[fIdx],
       delayMs: linePlan.delaysMs[pos],
@@ -636,6 +645,7 @@ export async function exportSpriteClipForPlatform(
       width: spec.width,
       height: spec.height,
       frameCount: apngFrames.length,
+      playback: linePlan,
       bytes: blob.size,
       withinBudget: blob.size <= spec.maxBytes,
       thumbnailBlob,
@@ -643,35 +653,37 @@ export async function exportSpriteClipForPlatform(
   }
 
   // GIF89a with adaptive color-table compression to respect WeChat 500KB / Discord 256KB / Slack 128KB
-  const makeGifFrames = (seq: number[]): GifFrameInput[] =>
-    seq.map((fIdx) => ({
+  const original = { sequence, delaysMs: sequence.map(id => built.delaysMs[id]), numPlays: 0, reasons: [] };
+  const makeGifFrames = (plan: PlaybackPlan): GifFrameInput[] =>
+    plan.sequence.map((fIdx, pos) => ({
       rgba: rgbaByFrame[fIdx],
-      delayCs: Math.max(2, Math.round((built.delaysMs[fIdx] ?? 100) / 10)),
+      delayCs: plan.delaysMs[pos] / 10,
     }));
 
-  const gifFrames = makeGifFrames(sequence);
+  let playback = gifPlaybackTiming(original);
+  const gifFrames = makeGifFrames(playback);
   let bestBytes = encodeAnimatedGif(spec.width, spec.height, gifFrames, { maxColors: 255 });
 
   if (bestBytes.byteLength > spec.maxBytes) {
     for (const maxColors of [160, 112, 80, 56, 40, 28]) {
       const candidate = encodeAnimatedGif(spec.width, spec.height, gifFrames, { maxColors });
-      if (candidate.byteLength < bestBytes.byteLength) bestBytes = candidate;
+      if (candidate.byteLength < bestBytes.byteLength) {
+        bestBytes = candidate;
+        playback = { ...playback, reasons: [`palette-${maxColors}`] };
+      }
       if (candidate.byteLength <= spec.maxBytes) break;
     }
   }
 
   // Last-resort stride reduction if still above strict budget (e.g. Slack 128KB with 16 pingpong frames)
   if (bestBytes.byteLength > spec.maxBytes && sequence.length > 6) {
-    const decimated = sequence.filter((_, idx) => idx % 2 === 0);
-    const decimatedFrames = decimated.map((fIdx) => ({
-      rgba: rgbaByFrame[fIdx],
-      delayCs: Math.max(4, Math.round(((built.delaysMs[fIdx] ?? 100) * 1.8) / 10)),
-    }));
-    const candidate = encodeAnimatedGif(spec.width, spec.height, decimatedFrames, {
+    const sampled = gifPlaybackTiming(samplePlaybackCycle(original, Math.max(6, Math.ceil(sequence.length / 2)), landmarks));
+    const candidate = encodeAnimatedGif(spec.width, spec.height, makeGifFrames(sampled), {
       maxColors: 64,
     });
     if (candidate.byteLength < bestBytes.byteLength) {
       bestBytes = candidate;
+      playback = { ...sampled, reasons: [...sampled.reasons, 'palette-64'] };
     }
   }
 
@@ -682,7 +694,8 @@ export async function exportSpriteClipForPlatform(
     mimeType: "image/gif",
     width: spec.width,
     height: spec.height,
-    frameCount: gifFrames.length,
+    frameCount: playback.sequence.length,
+    playback,
     bytes: blob.size,
     withinBudget: blob.size <= spec.maxBytes,
     thumbnailBlob,
@@ -692,6 +705,8 @@ export async function exportSpriteClipForPlatform(
 /**
  * Exports all animated clips in a sprite pack (1 clip for 3x3, 4 clips for 4x4 quad) as a structured ZIP.
  */
+type ClipSummary = Pick<ExportedSpriteAnimation, 'bytes' | 'frameCount' | 'withinBudget' | 'playback'> & { name: string };
+
 export async function exportAllSpriteClipsZip(
   masterImageUrl: string,
   clips: Array<{
@@ -701,9 +716,9 @@ export async function exportAllSpriteClipsZip(
     coverFrameIndex?: number;
   }>,
   platformId: SpriteExportPlatformId
-): Promise<{ blob: Blob; summary: Array<{ name: string; bytes: number; frameCount: number; withinBudget: boolean }> }> {
+): Promise<{ blob: Blob; summary: ClipSummary[] }> {
   const zip = new JSZip();
-  const summary: Array<{ name: string; bytes: number; frameCount: number; withinBudget: boolean }> = [];
+  const summary: ClipSummary[] = [];
 
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
@@ -733,10 +748,12 @@ export async function exportAllSpriteClipsZip(
       name: `${baseName}.${exported.ext}`,
       bytes: exported.bytes,
       frameCount: exported.frameCount,
+      playback: exported.playback,
       withinBudget: exported.withinBudget,
     });
   }
 
+  zip.file('manifest.json', JSON.stringify({ platform: platformId, clips: summary }, null, 2));
   const blob = await zip.generateAsync({ type: "blob" });
   return { blob, summary };
 }

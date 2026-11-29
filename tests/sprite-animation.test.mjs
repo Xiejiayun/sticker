@@ -26,6 +26,7 @@ import {
   computeRhythmFrameDelays,
   computeUniformPlacement,
   expandPlaybackSequence,
+  gifPlaybackTiming,
   normalizeLineApngTiming,
 } from "../src/lib/slicer/sprite-math.ts";
 
@@ -156,6 +157,16 @@ test("cross-frame stabilization recovers synthetic pixel drift under centroid, b
 });
 
 test("playback sequence expansion and LINE APNG timing compliance", () => {
+  assert.deepEqual(expandPlaybackSequence(2, 'loop', [false, false]), []);
+  for (const sequence of [[], [0]]) assert.throws(() => normalizeLineApngTiming(sequence, [100]), /two frames/);
+  const sequence = expandPlaybackSequence(16, 'pingpong');
+  const cycle = normalizeLineApngTiming(sequence, Array(16).fill(125), [8]);
+  assert.ok(cycle.sequence.includes(8) && cycle.sequence.includes(15));
+  assert.deepEqual(cycle.sequence.slice(1), cycle.sequence.slice(1).reverse());
+  assert.ok(cycle.sequence.every((value, pos) => Math.abs(value - cycle.sequence[(pos + 1) % cycle.sequence.length]) <= 2));
+  assert.equal(cycle.delaysMs.reduce((sum, ms) => sum + ms, 0), 3750);
+  const rounded = gifPlaybackTiming({ sequence: [0,1,2], delaysMs: [125,125,125], numPlays: 0, reasons: [] });
+  assert.deepEqual(rounded.delaysMs, [130,120,130]);
   // 4-frame Ping-Pong -> 6 frames: [0, 1, 2, 3, 2, 1]
   assert.deepEqual(expandPlaybackSequence(4, "pingpong"), [0, 1, 2, 3, 2, 1]);
   // 9-frame Ping-Pong -> 16 frames

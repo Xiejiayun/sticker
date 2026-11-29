@@ -1,4 +1,5 @@
 import JSZip from './jszip.js';
+import { exportSpriteClipForPlatform } from './sprite-animator.js';
 import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview } from './sticker-processor.js';
 
 // Real browser Canvas/PNG regression checks; no AI, account or backend needed.
@@ -84,6 +85,44 @@ async function run() {
     assert(data[3] === 0, 'Optional background removal did not clear corners');
     const center = (Math.floor(cutout.height / 2) * cutout.width + Math.floor(cutout.width / 2)) * 4;
     assert(data[center] === 255 && data[center + 3] === 255, 'Interior white highlight was removed');
+  });
+  for (const platform of ['line', 'slack']) await test(`${platform}: encoded cycle matches actual reported frames, timing and loops`, async () => {
+    const sheet = canvas(512), paint = sheet.getContext('2d');
+    const noise = paint.createImageData(512, 512);
+    let seed = 17;
+    for (let offset = 0; offset < noise.data.length; offset += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      noise.data.set([seed >>> 24, seed >>> 16 & 255, seed >>> 8 & 255, 255], offset);
+    }
+    paint.putImageData(noise, 0, 0);
+    for (let id = 0; id < 16; id++) {
+      paint.fillStyle = `rgb(${id * 16},0,0)`;
+      paint.fillRect(id % 4 * 128 + 56, Math.floor(id / 4) * 128 + 56, 16, 16);
+    }
+    const output = await exportSpriteClipForPlatform(sheet.toDataURL(), { gridSize: '4x4',
+      cellIndices: Array.from({ length: 16 }, (_, id) => id), removeBackground: false, tolerance: 32,
+      whiteBorderPx: 0, smartSeam: false, alignMode: 'none', fps: 8, loopMode: 'pingpong' }, platform);
+    const decoder = new ImageDecoder({ data: await output.blob.arrayBuffer(), type: output.mimeType });
+    try {
+      await decoder.tracks.ready;
+      const track = decoder.tracks.selectedTrack;
+      assert(track.frameCount === output.frameCount && track.frameCount === output.playback.sequence.length, 'Incorrect encoded frame count');
+      assert(track.repetitionCount === (output.playback.numPlays ? output.playback.numPlays - 1 : Infinity), 'Wrong loop count');
+      const durations = [];
+      for (let pos = 0; pos < track.frameCount; pos++) {
+        const { image } = await decoder.decode({ frameIndex: pos });
+        durations.push(image.duration / 1000);
+        if (platform === 'line') {
+          const sample = canvas(1).getContext('2d');
+          sample.drawImage(image, 135, 135, 1, 1, 0, 0, 1, 1);
+          assert(sample.getImageData(0,0,1,1).data[0] === output.playback.sequence[pos] * 16, 'Missing or out-of-order APNG pose');
+        }
+        image.close();
+      }
+      assert(JSON.stringify(durations) === JSON.stringify(output.playback.delaysMs), 'Incorrect encoded frame delays');
+      assert(Math.abs(durations.reduce((sum, ms) => sum + ms, 0) - 3750) <= 5, 'Cycle duration changed');
+      if (platform === 'slack') assert(output.playback.reasons.includes('cycle-sampled'), 'Budget fallback not exercised');
+    } finally { decoder.close(); }
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
