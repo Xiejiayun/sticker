@@ -16,8 +16,8 @@ import {
   type PlaybackPlan,
   type FrameAlphaMetrics,
 } from "./sprite-math";
-import { applyDieCutWhiteBorder, computeSmartGridSeams, loadStickerImage, removeSolidBackgroundOnCanvas, sheetBackground } from "./sticker-processor";
-import type { MatteMode } from './matte';
+import { applyDieCutWhiteBorder, computeSmartGridSeams, findAlphaBounds, loadStickerImage, removeSolidBackgroundOnCanvas, sheetBackground } from "./sticker-processor";
+import { recoverCoverage, type MatteMode } from './matte';
 
 export type SpriteExportPlatformId = "wechat" | "line" | "discord" | "slack" | "hd-gif";
 
@@ -137,6 +137,7 @@ export interface RenderedSpriteFrame {
 }
 
 export interface RenderedSpriteClipPreview {
+  suspectTransition?: [number, number];
   frames: RenderedSpriteFrame[];
   playbackSequence: number[];
   previewSize: number;
@@ -420,7 +421,12 @@ async function buildStabilizedClipCanvases(
     }
 
     const imgData = ctx.getImageData(0, 0, c.width, c.height);
-    metricsList.push(computeFrameAlphaMetrics(imgData.data, c.width, c.height));
+    if (!options.removeBackground && (options.alignMode === 'torso' || options.alignMode === 'horizontal')) {
+      recoverCoverage(imgData, options.tolerance, sheetBackground(img));
+    }
+    const metrics = computeFrameAlphaMetrics(imgData.data, c.width, c.height);
+    if (soft) metrics.visibleBounds = findAlphaBounds(imgData, 1);
+    metricsList.push(metrics);
     rawCanvases.push(c);
   }
 
@@ -522,6 +528,14 @@ export async function renderSpriteClipPreview(
     previewSize
   );
 
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 32;
+  const probeCtx = probe.getContext('2d', { willReadFrequently: true })!;
+  const samples = built.canvases.map(canvas => {
+    probeCtx.clearRect(0,0,32,32);
+    probeCtx.drawImage(canvas,0,0,32,32);
+    return probeCtx.getImageData(0,0,32,32).data;
+  });
   const frames: RenderedSpriteFrame[] = built.canvases.map((canvas, fIdx) => {
     const dataUrl = canvas.toDataURL("image/png");
     canvas.width = 0;
@@ -543,7 +557,19 @@ export async function renderSpriteClipPreview(
     built.enabledMask
   );
 
+  const steps = playbackSequence.map((id,pos) => {
+    const next = playbackSequence[(pos+1) % playbackSequence.length];
+    let change = 0;
+    for (let offset=0; offset<samples[id].length; offset+=4) {
+      const alpha = samples[id][offset+3]/255, nextAlpha = samples[next][offset+3]/255;
+      change += Math.abs(alpha-nextAlpha)*255;
+      for (let channel=0; channel<3; channel++) change += Math.abs(samples[id][offset+channel]*alpha - samples[next][offset+channel]*nextAlpha);
+    }
+    return { id, next, change: change / (32*32*4*255) };
+  }).sort((left,right) => left.change-right.change);
+  const worst = steps[steps.length-1];
   return {
+    suspectTransition: worst && worst.change > Math.max(0.035, steps[Math.floor(steps.length/2)].change*2.5) ? [worst.id,worst.next] : undefined,
     frames,
     playbackSequence,
     previewSize,

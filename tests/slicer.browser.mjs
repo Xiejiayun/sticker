@@ -1,7 +1,7 @@
 import JSZip from './jszip.js';
 import { encodePngWithinBudget, exportStoreSubmissionZip, renderStoreStickerFile } from './store-assets.js';
 import { motionSamples, renderAnimatedStickerGif } from './animator.js';
-import { exportSpriteClipForPlatform } from './sprite-animator.js';
+import { exportSpriteClipForPlatform, renderSpriteClipPreview } from './sprite-animator.js';
 import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview } from './sticker-processor.js';
 
 // Real browser Canvas/PNG regression checks; no AI, account or backend needed.
@@ -195,6 +195,19 @@ async function run() {
     const budget = await encodePngWithinBudget(noisy, 1);
     const result = pixels(await decode(budget));
     assert(result.every((value,pos) => pos%4 !== 3 || Math.abs(value-data.data[pos]) <= 1), 'PNG budget changed alpha');
+  });
+  await test('jump: retain vertical trajectory and remove horizontal drift even on an opaque background', async () => {
+    const sheet=canvas(384), paint=sheet.getContext('2d');
+    paint.fillStyle='white'; paint.fillRect(0,0,384,384); paint.fillStyle='black';
+    const rise=[0,-4,-8,-12,-16,-12,-8,-4,0], jitter=[0,3,-4,2,-5,2,4,-3,0];
+    rise.forEach((dy,id) => { paint.beginPath(); paint.arc(id%3*128+64+jitter[id], Math.floor(id/3)*128+68+dy,23,0,2*Math.PI); paint.fill(); });
+    for (const cut of [false,true]) {
+      const clip = await renderSpriteClipPreview(sheet.toDataURL(), { gridSize:'3x3', cellIndices:rise.map((_,id)=>id), removeBackground:cut, matteMode:'coverage', tolerance:32, whiteBorderPx:0, smartSeam:false, alignMode:'horizontal', fps:8, loopMode:'loop' },128);
+      clip.frames.forEach((frame,id) => {
+        assert(Math.abs(frame.autoDx+jitter[id])<=2 && frame.autoDy===0, `Incorrect correction in ${id}: ${frame.autoDx},${frame.autoDy}`);
+      });
+      assert(Math.abs(rise[4]+clip.frames[4].autoDy)>=14,'Jump flattened');
+    }
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;

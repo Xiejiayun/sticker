@@ -82,6 +82,8 @@ const CHECKER_STYLE: React.CSSProperties = {
 };
 
 const ALIGN_MODES: Array<{ id: SpriteAlignMode; zh: string; en: string; hintZh: string; hintEn: string }> = [
+  { id: 'torso', zh: '锁定躯干', en: 'Anchor torso', hintZh: '跟踪躯干，手和头仍可自由运动', hintEn: 'Anchor the body, not the waving hand or nodding head' },
+  { id: 'horizontal', zh: '保留起跳', en: 'Keep jump', hintZh: '只校正横漂，保留纵向起落', hintEn: 'Correct horizontal drift only; preserve vertical travel' },
   { id: "ncc", zh: "自动稳像", en: "Auto NCC", hintZh: "互相关搜索消除 AI 帧间微抖动", hintEn: "Auto-cancels AI frame drift" },
   { id: "bottom-center", zh: "锁底对齐", en: "Lock Base", hintZh: "锁死脚底与中轴，适合站立挥手跳舞", hintEn: "Locks feet & center baseline" },
   { id: "centroid", zh: "重心对齐", en: "Centroid", hintZh: "按像素重心对齐，抗挥手外框拉扯", hintEn: "Aligns alpha center of mass" },
@@ -162,6 +164,7 @@ export function SpritePackExporter({
   const [previewBg, setPreviewBg] = useState<PreviewBg>("chat");
   const [chatDark, setChatDark] = useState(false);
   const [playing, setPlaying] = useState(true);
+  const [stage, setStage] = useState<'source' | 'matte' | 'aligned'>('aligned');
   const [activeGroupIdx, setActiveGroupIdx] = useState(0);
   const [inspectFrameIdx, setInspectFrameIdx] = useState<number | null>(null);
   const [showOnionSkin, setShowOnionSkin] = useState(true);
@@ -173,7 +176,7 @@ export function SpritePackExporter({
       fps: g.defaultFps,
       loopMode: g.defaultLoopMode,
       holdClimax: true,
-      alignMode: "ncc",
+      alignMode: g.recommendedAlign,
       coverFrameIndex: 0,
       frameOverrides: {},
       captionEnabled: Boolean(g.caption.trim()),
@@ -192,7 +195,7 @@ export function SpritePackExporter({
             fps: g.defaultFps,
             loopMode: g.defaultLoopMode,
             holdClimax: true,
-            alignMode: "ncc",
+            alignMode: g.recommendedAlign,
             coverFrameIndex: 0,
             frameOverrides: {},
             captionEnabled: Boolean(g.caption.trim()),
@@ -290,15 +293,17 @@ export function SpritePackExporter({
 
     const timer = setTimeout(async () => {
       try {
-        const rendered = await Promise.all(
-          clipGroups.map((group, gIdx) =>
-            renderSpriteClipPreview(
-              group.masterImageUrl,
-              buildClipOptions(gIdx),
-              clipGroups.length > 1 ? 220 : 300
-            )
-          )
-        );
+        const rendered = [];
+        for (const [gIdx, group] of clipGroups.entries()) {
+          if (cancelled) return;
+          const opts = buildClipOptions(gIdx);
+          if (stage !== 'aligned') {
+            opts.alignMode = 'none'; opts.caption = undefined; opts.whiteBorderPx = 0;
+            opts.removeBackground = stage === 'matte';
+            opts.frameOverrides = Object.fromEntries(Object.entries(opts.frameOverrides ?? {}).map(([id, frame]) => [id, { enabled:frame.enabled, delayMs:frame.delayMs }]));
+          }
+          rendered.push(await renderSpriteClipPreview(group.masterImageUrl, opts, clipGroups.length > 1 ? 220 : 300));
+        }
         if (!cancelled) setPreviews(rendered);
       } catch (err) {
         if (!cancelled) {
@@ -314,12 +319,13 @@ export function SpritePackExporter({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clipGroups, removeBackground, tolerance, whiteBorderPx, smartSeam, clipStates, softMatte]);
+  }, [clipGroups, removeBackground, tolerance, whiteBorderPx, smartSeam, clipStates, softMatte, stage]);
 
   // Real-time frame animation clock (uses active clip's per-frame delay when playing)
   useEffect(() => {
     if (!playing || inspectFrameIdx !== null) return;
     const seq = activePreview?.playbackSequence;
+    if (!seq || seq.length < 2) return;
     const activeFramePos = seq && seq.length > 0 ? seq[playTick % seq.length] : 0;
     const delayMs =
       activePreview?.frames[activeFramePos]?.delayMs ??
@@ -454,14 +460,7 @@ export function SpritePackExporter({
         : `Animated Set (${clipGroups.length} clips)`
       : getThemeDisplayName(primaryPack.themeId, isZh);
   const activeSpec = SPRITE_EXPORT_PLATFORMS[exportPlatform];
-  const cycleDurationSec = useMemo(() => {
-    if (!activePreview || activeSequence.length === 0) return 0;
-    const ms = activeSequence.reduce(
-      (sum, fIdx) => sum + (activePreview.frames[fIdx]?.delayMs ?? 100),
-      0
-    );
-    return ms / 1000;
-  }, [activePreview, activeSequence]);
+  const cycleDurationSec = activeSequence.reduce((sum, id) => sum + (activePreview?.frames[id]?.delayMs ?? 0), 0) / 1000;
 
   const surfaceStyle: React.CSSProperties =
     previewBg === "checker"
@@ -600,7 +599,7 @@ export function SpritePackExporter({
                       {group.emoji} {isZh ? group.titleZh : group.titleEn}
                     </span>
                     <span className="shrink-0 text-[10px] font-extrabold text-[#0F766E]">
-                      {seq.length || group.cellIndices.length}{isZh ? "帧" : "f"}
+                      {previews[idx] ? seq.length : group.cellIndices.length}{isZh ? "帧" : "f"}
                     </span>
                   </div>
                 </button>
@@ -627,6 +626,10 @@ export function SpritePackExporter({
               </div>
 
               {/* Surface switcher */}
+              <select aria-label={isZh ? '动作诊断阶段' : 'Motion inspection stage'} value={stage} onChange={event => setStage(event.target.value as typeof stage)}>
+                <option value="source">{isZh ? '① 原格' : '① Source cells'}</option><option value="matte">{isZh ? '② 仅去底' : '② Cutout only'}</option><option value="aligned">{isZh ? '③ 校正后' : '③ Edited'}</option>
+              </select>
+              {activePreview?.suspectTransition && <span className="text-xs">{isZh ? '建议检查帧间跳变：' : 'Inspect transition: '}{activePreview.suspectTransition.map(id => id+1).join(' → ')}</span>}
               <div className="flex items-center gap-1">
                 {(
                   [
