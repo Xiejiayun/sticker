@@ -2,7 +2,7 @@
 
 import { MotionPreview } from "./MotionPreview";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -77,6 +77,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     masterImageUrl,
     sliceOptions,
     motionPreset,
+    renderDownload,
     caption,
     overlayEnabled,
     previewBg,
@@ -101,11 +102,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     onSetAsIcon,
   } = props;
 
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [rendering, setRendering] = useState(false);
   const [actual, setActual] = useState(false);
   const [backdrop, setBackdrop] = useState('#161616');
-  const [fileError, setFileError] = useState('');
+  const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload }),
+    [actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload]);
+  const [result, setResult] = useState<{ request: typeof request; url?: string; error?: string } | null>(null);
+  const current = result?.request === request ? result : null;
+  const previewUrl = current?.url;
+  const fileError = current?.error;
+  const rendering = !current;
 
   useEffect(() => {
     if (stickerIndex === null) return;
@@ -127,17 +132,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   }, [stickerIndex, totalCount, onClose, onSelectIndex]);
 
   useEffect(() => {
+    const { actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload } = request;
     if (stickerIndex === null) return;
     let cancelled = false;
     let fileUrl = '';
-    setRendering(true);
-    setFileError('');
-    setPreviewUrl(null);
     const timer = setTimeout(async () => {
       try {
         if (actual) {
-          const { blob } = await props.renderDownload(stickerIndex);
-          if (!cancelled) { fileUrl = URL.createObjectURL(blob); setPreviewUrl(fileUrl); }
+          const { blob } = await renderDownload(stickerIndex);
+          if (!cancelled) { fileUrl = URL.createObjectURL(blob); setResult({ request, url: fileUrl }); }
           return;
         }
         const canvas = await renderSingleStickerCanvas(
@@ -147,14 +150,12 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           384
         );
         if (!cancelled) {
-          setPreviewUrl(canvas.toDataURL("image/png"));
+          setResult({ request, url: canvas.toDataURL("image/png") });
         }
         canvas.width = 0;
         canvas.height = 0;
       } catch (error) {
-        if (!cancelled) setFileError(error instanceof Error ? error.message : 'Preview failed');
-      } finally {
-        if (!cancelled) setRendering(false);
+        if (!cancelled) setResult({ request, error: error instanceof Error ? error.message : 'Preview failed' });
       }
     }, 60);
 
@@ -163,7 +164,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
       if (fileUrl) URL.revokeObjectURL(fileUrl);
       clearTimeout(timer);
     };
-  }, [stickerIndex, masterImageUrl, sliceOptions, actual, props.renderDownload]);
+  }, [request]);
 
   if (stickerIndex === null) return null;
 

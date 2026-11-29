@@ -2,7 +2,7 @@
 
 import { MotionPreview } from "./MotionPreview";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import {
@@ -274,41 +274,34 @@ export function PackExporter({
     };
   }, [isAnimatedPack, packStatus, masterImageUrl]);
 
-  function buildSliceOptions(gridSize: GridSize): SliceOptions {
-    return {
-      gridSize,
-      matteMode: softMatte ? 'coverage' : 'classic',
-      pixelEdges: softMatte && pack?.styleId === 'pixel-retro',
-      removeBackground,
-      tolerance,
-      whiteBorderPx,
-      smartSeam,
-      autoCenter,
-      cellAdjustments,
-      captionOverlay: overlayEnabled
-        ? {
-            enabled: true,
-            style: overlayStyle,
-            position: overlayPosition,
-            captions: overlayCaptions,
-          }
-        : undefined,
-    };
-  }
+  const gridSize = pack?.gridSize ?? '3x3';
+  const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
+  const sliceOptions = useMemo<SliceOptions>(() => ({
+    gridSize,
+    matteMode: softMatte ? 'coverage' : 'classic',
+    pixelEdges,
+    removeBackground,
+    tolerance,
+    whiteBorderPx,
+    smartSeam,
+    autoCenter,
+    cellAdjustments,
+    captionOverlay: overlayEnabled
+      ? { enabled: true, style: overlayStyle, position: overlayPosition, captions: overlayCaptions }
+      : undefined,
+  }), [gridSize, softMatte, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
+    autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, overlayCaptions]);
 
   // Re-slice previews whenever master image or settings change (static packs only)
   useEffect(() => {
-    if (!pack || isAnimatedPack || pack.status !== "COMPLETED" || !pack.masterImageUrl) return;
+    if (isAnimatedPack || packStatus !== "COMPLETED" || !masterImageUrl) return;
     setSlicing(true);
     setError(null);
     let cancelled = false;
 
     const timeout = setTimeout(async () => {
       try {
-        const items = await sliceStickerPreview(
-          pack.masterImageUrl!,
-          buildSliceOptions(pack.gridSize)
-        );
+        const items = await sliceStickerPreview(masterImageUrl, sliceOptions);
         if (!cancelled) setStickers(items);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Slicing failed");
@@ -321,21 +314,7 @@ export function PackExporter({
       cancelled = true;
       clearTimeout(timeout);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    pack,
-    removeBackground,
-    softMatte,
-    tolerance,
-    whiteBorderPx,
-    smartSeam,
-    autoCenter,
-    cellAdjustments,
-    overlayEnabled,
-    overlayStyle,
-    overlayPosition,
-    overlayCaptions,
-  ]);
+  }, [isAnimatedPack, packStatus, masterImageUrl, sliceOptions]);
 
   function toggleTransparentBackground(next: boolean) {
     setRemoveBackground(next);
@@ -375,7 +354,6 @@ export function PackExporter({
     setError(null);
     setLastStoreResult(null);
     try {
-      const sliceOpts = buildSliceOptions(pack.gridSize);
       const captionsForNames = overlayEnabled
         ? overlayCaptions
         : pack.slotsConfig.map((s) => s.caption);
@@ -385,7 +363,7 @@ export function PackExporter({
           packId: pack.id,
           masterImageUrl: pack.masterImageUrl,
           gridSize: pack.gridSize,
-          sliceOptions: sliceOpts,
+          sliceOptions,
           platform: storePlatform,
           discordMode,
           motionPreset,
@@ -409,7 +387,7 @@ export function PackExporter({
       } else if (motionPreset !== "none") {
         const zipBlob = await exportAnimatedPackZip(
           pack.masterImageUrl,
-          sliceOpts,
+          sliceOptions,
           motionPreset,
           captionsForNames
         );
@@ -420,7 +398,7 @@ export function PackExporter({
       } else {
         const zipBlob = await exportStickerPackZip(
           pack.masterImageUrl,
-          sliceOpts,
+          sliceOptions,
           "original",
           captionsForNames
         );
@@ -436,17 +414,16 @@ export function PackExporter({
     }
   }
 
-  async function renderDownload(index: number) {
-    if (!pack?.masterImageUrl) throw new Error('Missing master image');
-    const sliceOptions = buildSliceOptions(pack.gridSize);
+  const renderDownload = useCallback(async (index: number) => {
+    if (!masterImageUrl) throw new Error('Missing master image');
     if (exportMode === 'store') {
-      const file = await renderStoreStickerFile({ masterImageUrl: pack.masterImageUrl, sliceOptions, platform: storePlatform, discordMode, motionPreset }, index);
+      const file = await renderStoreStickerFile({ masterImageUrl, sliceOptions, platform: storePlatform, discordMode, motionPreset }, index);
       if (file.blob.size > file.maxBytes) throw new Error(`超出平台体积限制 / Over platform budget: ${file.blob.size} > ${file.maxBytes} bytes`);
       return file;
     }
-    if (motionPreset !== 'none') return { blob: await exportSingleAnimatedGif(pack.masterImageUrl, index, sliceOptions, motionPreset), ext: 'gif' };
-    return exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original');
-  }
+    if (motionPreset !== 'none') return { blob: await exportSingleAnimatedGif(masterImageUrl, index, sliceOptions, motionPreset), ext: 'gif' };
+    return exportSingleStickerFile(masterImageUrl, index, sliceOptions, 'original');
+  }, [masterImageUrl, sliceOptions, exportMode, storePlatform, discordMode, motionPreset]);
 
   async function handleDownloadSingle(index: number) {
     if (!pack?.masterImageUrl) return;
@@ -479,7 +456,7 @@ export function PackExporter({
       const pngBlob = await exportSingleStickerPng(
         pack.masterImageUrl,
         index,
-        buildSliceOptions(pack.gridSize),
+        sliceOptions,
         getSingleExportPreset()
       );
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
@@ -501,7 +478,7 @@ export function PackExporter({
       const { blob, ext } = await exportSingleStickerFile(
         pack.masterImageUrl,
         index,
-        buildSliceOptions(pack.gridSize),
+        sliceOptions,
         getSingleExportPreset()
       );
       const mimeType = ext === "webp" ? "image/webp" : "image/png";
@@ -1285,7 +1262,7 @@ export function PackExporter({
                 <StoreAssetWorkshop
                   packId={pack.id}
                   masterImageUrl={pack.masterImageUrl}
-                  sliceOptions={buildSliceOptions(pack.gridSize)}
+                  sliceOptions={sliceOptions}
                   animated={motionPreset !== "none"}
                   stickerCount={totalCount}
                   stickers={stickers}
@@ -1385,7 +1362,7 @@ export function PackExporter({
           totalCount={totalCount}
           masterImageUrl={pack.masterImageUrl}
           gridSize={pack.gridSize}
-          sliceOptions={buildSliceOptions(pack.gridSize)}
+          sliceOptions={sliceOptions}
           motionPreset={motionPreset}
           renderDownload={renderDownload}
           caption={polishIndex !== null ? (overlayCaptions[polishIndex] ?? "") : ""}
