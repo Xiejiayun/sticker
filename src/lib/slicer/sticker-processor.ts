@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import type { GridSize } from "@/db/schema";
 import { getGridCellRect } from "./grid";
-import { recoverCoverage, sampleBorder, type MatteMode } from './matte';
+import { recoverCoverage, sampleBorder, sampleNeutralPaper, type MatteMode } from './matte';
 
 export interface CaptionOverlayOptions {
   enabled: boolean;
@@ -144,9 +144,11 @@ function estimateBackgroundColor(
  */
 function floodFillRemoveBackground(imageData: ImageData, tolerance: number, protectPaleColors = false): void {
   const { width: w, height: h, data } = imageData;
-  const border = protectPaleColors ? sampleBorder(imageData) : null;
-  const paper = border && Math.min(...border) >= 235 && Math.max(...border) - Math.min(...border) <= 8 ? border : null;
-  const [bgR, bgG, bgB] = paper ?? estimateBackgroundColor(data, w, h);
+  const paper = protectPaleColors ? sampleNeutralPaper(imageData) : null;
+  const [bgR, bgG, bgB] = paper?.color ?? estimateBackgroundColor(data, w, h);
+  // Keep the fill wide enough for measured paper noise, but not wide enough to erase a pale neutral object.
+  const paperLimit = paper ? Math.min(tolerance, Math.max(tolerance / 4, paper.noise + 2)) : tolerance;
+  const brightnessWeight = paperLimit > 0 ? (tolerance / paperLimit) ** 2 : 1;
   const tolSq = tolerance * tolerance * 3;
   const softTolSq = (tolerance + 16) * (tolerance + 16) * 3;
 
@@ -165,7 +167,7 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number, prot
     if (!paper) return distance;
     // On neutral paper, a change in hue is stronger evidence of material than an equally small change in brightness.
     const tint = 3 * (Math.max(dr, dg, db) - Math.min(dr, dg, db));
-    return Math.max(distance, 3 * tint * tint);
+    return Math.max(distance * brightnessWeight, 3 * tint * tint);
   };
 
   const enqueueIfBg = (x: number, y: number) => {

@@ -1,7 +1,7 @@
 export type MatteMode = 'classic' | 'coverage';
 type Color = [number, number, number];
 
-export function sampleBorder({ data, width, height }: ImageData): Color | null {
+function borderConsensus({ data, width, height }: ImageData) {
   const samples: Color[] = [];
   function sample(col: number, row: number) {
     const offset = (row * width + col) * 4;
@@ -14,7 +14,19 @@ export function sampleBorder({ data, width, height }: ImageData): Color | null {
   if (!samples.length) return null;
   const median = [0,1,2].map(channel => samples.map(color => color[channel]).sort((a,b) => a-b)[Math.floor(samples.length / 2)]) as Color;
   const agree = samples.filter(color => color.every((value, channel) => Math.abs(value - median[channel]) <= 12));
-  return agree.length >= samples.length * 0.7 ? median : null;
+  return agree.length >= samples.length * 0.7 ? { color: median, samples: agree } : null;
+}
+
+export function sampleBorder(image: ImageData): Color | null {
+  return borderConsensus(image)?.color ?? null;
+}
+
+export function sampleNeutralPaper(image: ImageData) {
+  const border = borderConsensus(image);
+  if (!border || Math.min(...border.color) < 235 || Math.max(...border.color) - Math.min(...border.color) > 8) return null;
+  const residuals = border.samples.map(sample => Math.sqrt(sample.reduce((sum, value, channel) =>
+    sum + (value - border.color[channel]) ** 2, 0) / 3)).sort((left, right) => left - right);
+  return { color: border.color, noise: residuals[Math.floor((residuals.length - 1) * 0.95)] };
 }
 
 const directions = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];

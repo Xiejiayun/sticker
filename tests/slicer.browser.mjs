@@ -102,6 +102,25 @@ async function run() {
       assert(baseline.length===guarded.length && baseline.every((value,index)=>value===guarded[index]),'Uncertain backgrounds must not use the neutral-paper guard');
     }
   });
+  await test('Measured neutral paper noise clears without swallowing a light gray foreground', async () => {
+    const sheet=canvas(300), paint=sheet.getContext('2d');
+    paint.fillStyle='#fcfcfc'; paint.fillRect(0,0,300,300);
+    paint.fillStyle='#f1f1f1';
+    for (let col=4;col<100;col+=12) paint.fillRect(col,0,2,100);
+    paint.fillStyle='#303030'; paint.fillRect(40,25,20,20);
+    paint.fillStyle='#e6e6e6'; paint.fillRect(25,45,50,24);
+    const url=sheet.toDataURL(), opts={gridSize:'3x3',removeBackground:true,tolerance:32,whiteBorderPx:0};
+    for (const protectPaleColors of [false,true]) {
+      const data=pixels(await decode(await exportSingleStickerPng(url,0,{...opts,protectPaleColors},'original')));
+      let gray=0, otherInk=0;
+      for (let offset=0;offset<data.length;offset+=4) {
+        if (data[offset+3]===0) continue;
+        if (data[offset]===230 && data[offset+3]===255) gray++; else otherInk++;
+      }
+      assert(gray===(protectPaleColors ? 50*24 : 0),'The gray foreground should survive only under the protected matte');
+      assert(otherInk===20*20,'The anchor should remain and even the darker paper stripes must clear');
+    }
+  });
   for (const platform of ['line', 'slack']) await test(`${platform}: encoded cycle matches actual reported frames, timing and loops`, async () => {
     const sheet = canvas(512), paint = sheet.getContext('2d');
     const noise = paint.createImageData(512, 512);
