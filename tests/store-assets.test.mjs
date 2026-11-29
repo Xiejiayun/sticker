@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
+import * as matte from '../src/lib/slicer/matte.ts';
 import { STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
@@ -38,6 +39,7 @@ const { buildStoreAssetPrompt } = loadModule("../src/lib/prompt/asset-builder.ts
 const { getExportPresetDimensions } = loadModule("../src/lib/slicer/sticker-processor.ts", {
   jszip: require("jszip"),
   "./grid": {},
+  './matte': matte,
 });
 
 const VALID_UUID = "11111111-2222-4333-8444-555555555555";

@@ -16,7 +16,8 @@ import {
   type PlaybackPlan,
   type FrameAlphaMetrics,
 } from "./sprite-math";
-import { loadStickerImage, removeSolidBackgroundOnCanvas } from "./sticker-processor";
+import { applyDieCutWhiteBorder, computeSmartGridSeams, loadStickerImage, removeSolidBackgroundOnCanvas, sheetBackground } from "./sticker-processor";
+import type { MatteMode } from './matte';
 
 export type SpriteExportPlatformId = "wechat" | "line" | "discord" | "slack" | "hd-gif";
 
@@ -108,6 +109,8 @@ export interface SpriteCaptionConfig {
 }
 
 export interface SpriteClipRenderOptions {
+  matteMode?: MatteMode;
+  pixelEdges?: boolean;
   gridSize: GridSize;
   cellIndices: number[];
   removeBackground: boolean;
@@ -387,7 +390,8 @@ async function buildStabilizedClipCanvases(
 ): Promise<StabilizedClipCanvases> {
   const img = await loadStickerImage(masterImageUrl);
   const dims = options.gridSize === "4x4" ? 4 : 3;
-  const seams = options.smartSeam ? computeSpriteSeams(img, options.gridSize) : null;
+  const soft = options.matteMode === 'coverage';
+  const seams = options.smartSeam ? (soft ? computeSmartGridSeams : computeSpriteSeams)(img, options.gridSize) : null;
 
   // Step 1: Extract raw cells and remove background per frame
   const rawCanvases: HTMLCanvasElement[] = [];
@@ -412,7 +416,7 @@ async function buildStabilizedClipCanvases(
     ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
 
     if (options.removeBackground) {
-      removeSolidBackgroundOnCanvas(c, options.tolerance);
+      removeSolidBackgroundOnCanvas(c, options.tolerance, options.matteMode, soft ? sheetBackground(img) : undefined);
     }
 
     const imgData = ctx.getImageData(0, 0, c.width, c.height);
@@ -459,7 +463,7 @@ async function buildStabilizedClipCanvases(
     frameCanvas.width = targetW;
     frameCanvas.height = targetH;
     const ctx = frameCanvas.getContext("2d", { willReadFrequently: true })!;
-    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingEnabled = !options.pixelEdges;
     ctx.imageSmoothingQuality = "high";
 
     if (!options.removeBackground) {
@@ -484,7 +488,7 @@ async function buildStabilizedClipCanvases(
 
     let finalCanvas = frameCanvas;
     if (scaledBorder > 0) {
-      const bordered = applyWhiteBorderSimple(frameCanvas, scaledBorder);
+      const bordered = (soft ? applyDieCutWhiteBorder : applyWhiteBorderSimple)(frameCanvas, scaledBorder);
       frameCanvas.width = 0;
       frameCanvas.height = 0;
       finalCanvas = bordered;

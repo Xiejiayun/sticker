@@ -18,7 +18,7 @@ const routes = {
 };
 for (const name of fs.readdirSync(new URL('src/lib/slicer/', root)).filter(name => name.endsWith('.ts'))) {
   routes[`/${name.replace(/\.ts$/, '.js')}`] = ['text/javascript', compile(`src/lib/slicer/${name}`)
-    .replaceAll('from "jszip"', 'from "./jszip.js"').replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"')];
+    .replaceAll('from "jszip"', 'from "./jszip.js"').replace(/from ["'](\.\/[\w-]+)["']/g, 'from "$1.js"')];
 }
 const interactive = process.argv.includes('--serve');
 const server = http.createServer((req, res) => {

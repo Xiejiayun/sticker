@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { encodeLosslessPng } from './apng-encoder';
 import type { GridSize } from "@/db/schema";
 import { renderAnimatedGifWithinBudget, type MotionPreset } from "./animator";
 import {
@@ -88,21 +89,24 @@ export async function encodePngWithinBudget(
   const h = canvas.height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return original;
-  const srcData = ctx.getImageData(0, 0, w, h).data;
+  const image = ctx.getImageData(0, 0, w, h);
+  const lossless = await encodeLosslessPng(image);
+  if (lossless.size <= maxBytes) return lossless;
+  const srcData = image.data;
 
   const scratch = document.createElement("canvas");
   scratch.width = w;
   scratch.height = h;
   const sCtx = scratch.getContext("2d")!;
 
-  let best = original;
+  let best = lossless.size < original.size ? lossless : original;
   for (const levels of [64, 32, 24, 16, 12, 8]) {
     const out = sCtx.createImageData(w, h);
     const dst = out.data;
     const step = 255 / (levels - 1);
     for (let i = 0; i < srcData.length; i += 4) {
       const a = srcData[i + 3];
-      if (a < 24) {
+      if (a === 0) {
         dst[i] = 0;
         dst[i + 1] = 0;
         dst[i + 2] = 0;
@@ -111,7 +115,7 @@ export async function encodePngWithinBudget(
         dst[i] = Math.round(Math.round(srcData[i] / step) * step);
         dst[i + 1] = Math.round(Math.round(srcData[i + 1] / step) * step);
         dst[i + 2] = Math.round(Math.round(srcData[i + 2] / step) * step);
-        dst[i + 3] = a > 235 ? 255 : Math.round(a / 32) * 32;
+        dst[i + 3] = a;
       }
     }
     sCtx.putImageData(out, 0, 0);
@@ -486,6 +490,23 @@ function buildReadme(
   ].join("\n");
 }
 
+type StickerFileOptions = { masterImageUrl: string; sliceOptions: SliceOptions; platform: StorePlatformId; discordMode?: DiscordMode; motionPreset: MotionPreset };
+
+export async function renderStoreStickerFile(params: StickerFileOptions, index: number) {
+  const spec = STORE_PLATFORM_SPECS[params.platform];
+  const discordSticker = params.platform === 'discord' && params.discordMode === 'sticker';
+  const animated = params.motionPreset !== 'none' && spec.animatedFormat === 'gif';
+  const width = discordSticker ? 320 : spec.stickerWidth, height = discordSticker ? 320 : spec.stickerHeight;
+  const maxBytes = discordSticker ? 512 * 1024 : (animated ? spec.animatedMaxBytes : null) ?? spec.stickerMaxBytes;
+  const tile = await renderSingleStickerCanvas(params.masterImageUrl, index, params.sliceOptions, { width, height });
+  try {
+    const ext = animated ? 'gif' : spec.stickerFormat;
+    const blob = animated ? renderAnimatedGifWithinBudget(tile, params.motionPreset, { size: width, maxBytes }) :
+      ext === 'webp' ? await encodeWebpWithinBudget(tile, maxBytes) : await encodePngWithinBudget(tile, maxBytes);
+    return { blob, ext, maxBytes };
+  } finally { tile.width = tile.height = 0; }
+}
+
 export async function exportStoreSubmissionZip(params: {
   packId: string;
   masterImageUrl: string;
@@ -514,16 +535,6 @@ export async function exportStoreSubmissionZip(params: {
   const count = dims * dims;
   const discordMode = params.discordMode ?? "emoji";
   const animated = params.motionPreset !== "none" && spec.animatedFormat === "gif";
-  const stickerW =
-    params.platform === "discord" && discordMode === "sticker" ? 320 : spec.stickerWidth;
-  const stickerH =
-    params.platform === "discord" && discordMode === "sticker" ? 320 : spec.stickerHeight;
-  const stickerMaxBytes =
-    params.platform === "discord" && discordMode === "sticker"
-      ? 512 * 1024
-      : animated && spec.animatedMaxBytes
-        ? spec.animatedMaxBytes
-        : spec.stickerMaxBytes;
 
   const zip = new JSZip();
   let fileCount = 0;
@@ -541,28 +552,8 @@ export async function exportStoreSubmissionZip(params: {
 
   for (let i = 0; i < count; i++) {
     const num = String(i + 1).padStart(2, "0");
-    const cellCanvas = await renderSingleStickerCanvas(
-      params.masterImageUrl,
-      i,
-      params.sliceOptions,
-      { width: stickerW, height: stickerH }
-    );
-
-    if (animated) {
-      const gifBlob = renderAnimatedGifWithinBudget(cellCanvas, params.motionPreset, {
-        size: stickerW,
-        maxBytes: stickerMaxBytes,
-      });
-      addBlob(`${mainFolder}/${num}.gif`, gifBlob, stickerMaxBytes);
-    } else if (spec.stickerFormat === "webp") {
-      const webpBlob = await encodeWebpWithinBudget(cellCanvas, stickerMaxBytes);
-      addBlob(`${mainFolder}/${num}.webp`, webpBlob, stickerMaxBytes);
-    } else {
-      const pngBlob = await encodePngWithinBudget(cellCanvas, stickerMaxBytes);
-      addBlob(`${mainFolder}/${num}.png`, pngBlob, stickerMaxBytes);
-    }
-    cellCanvas.width = 0;
-    cellCanvas.height = 0;
+    const file = await renderStoreStickerFile(params, i);
+    addBlob(`${mainFolder}/${num}.${file.ext}`, file.blob, file.maxBytes);
 
     if (spec.thumbnails) {
       const thumbCanvas = await renderSingleStickerCanvas(

@@ -36,6 +36,7 @@ interface StickerPolishModalProps {
   gridSize: GridSize;
   sliceOptions: SliceOptions;
   motionPreset: MotionPreset;
+  renderDownload: (index: number) => Promise<{ blob: Blob }>;
   caption: string;
   overlayEnabled: boolean;
   previewBg: PreviewBg;
@@ -102,6 +103,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
+  const [actual, setActual] = useState(false);
+  const [backdrop, setBackdrop] = useState('#161616');
+  const [fileError, setFileError] = useState('');
 
   useEffect(() => {
     if (stickerIndex === null) return;
@@ -125,9 +129,17 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   useEffect(() => {
     if (stickerIndex === null) return;
     let cancelled = false;
+    let fileUrl = '';
     setRendering(true);
+    setFileError('');
+    setPreviewUrl(null);
     const timer = setTimeout(async () => {
       try {
+        if (actual) {
+          const { blob } = await props.renderDownload(stickerIndex);
+          if (!cancelled) { fileUrl = URL.createObjectURL(blob); setPreviewUrl(fileUrl); }
+          return;
+        }
         const canvas = await renderSingleStickerCanvas(
           masterImageUrl,
           stickerIndex,
@@ -139,6 +151,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
         }
         canvas.width = 0;
         canvas.height = 0;
+      } catch (error) {
+        if (!cancelled) setFileError(error instanceof Error ? error.message : 'Preview failed');
       } finally {
         if (!cancelled) setRendering(false);
       }
@@ -146,9 +160,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
     return () => {
       cancelled = true;
+      if (fileUrl) URL.revokeObjectURL(fileUrl);
       clearTimeout(timer);
     };
-  }, [stickerIndex, masterImageUrl, sliceOptions]);
+  }, [stickerIndex, masterImageUrl, sliceOptions, actual, props.renderDownload]);
 
   if (stickerIndex === null) return null;
 
@@ -233,7 +248,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               className="relative aspect-square w-full overflow-hidden rounded-2xl border-2 border-[#1E1B2E]"
               style={surfaceStyle}
             >
-              {previewBg === "chat" ? (
+              {actual ? <div className="h-full overflow-auto" style={{ backgroundColor: backdrop }}>
+                {previewUrl && <img src={previewUrl} className="max-w-none" alt={isZh ? '实际导出文件' : 'Encoded file'} />}
+                {fileError && <p role="alert" className="bg-white p-2 text-red-800">{fileError}</p>}
+              </div> : previewBg === "chat" ? (
                 <div className="flex h-full flex-col justify-between p-3.5">
                   <div className="flex items-center justify-between">
                     <span
@@ -298,6 +316,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             </div>
 
             {/* Surface Selector */}
+            <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={actual} onChange={event => setActual(event.target.checked)} />{isZh ? '查看实际导出文件（1:1）' : 'Inspect encoded file (1:1)'}</label>
+            {actual && <select aria-label={isZh ? '成品底色' : 'File backdrop'} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
+              <option value="#161616">{isZh ? '黑底' : 'Black'}</option><option value="#ffffff">{isZh ? '白底' : 'White'}</option><option value="#317eaf">{isZh ? '蓝底' : 'Blue'}</option></select>}
             <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
