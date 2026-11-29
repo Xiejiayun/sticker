@@ -130,7 +130,7 @@ test('studio: opt-in generation sends one catalog job and immediate export uses 
     return route.fulfill({status:201,json:{pack:{...pack, gridSize:body.gridSize,themeId:body.themeId,slotsConfig:body.slots.map(slot=>({...slot,caption:'Saved'}))},remainingBalance:90}});
   });
   await page.goto(new URL('/en/studio?theme=daily-essentials',origin).href);
-  await page.getByRole('link',{name:/Credits:\s*100/}).waitFor();
+  await page.getByRole('link',{name:'Credits: 100',exact:true}).waitFor();
   await page.getByRole('button',{name:/AI Animated Stickers \(Recommended\)/}).click();
   await page.getByRole('button',{name:/Single hero/}).click();
   await page.getByLabel(/Try motion storyboards/).check();
