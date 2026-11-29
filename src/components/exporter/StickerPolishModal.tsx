@@ -1,5 +1,7 @@
 "use client";
 
+import { MotionPreview } from "./MotionPreview";
+
 import { useEffect, useState } from "react";
 import {
   Check,
@@ -268,12 +270,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <div className="flex justify-end">
                       <div className="h-36 w-36 p-1">
                         {previewUrl && (
-                          <img
+                          <MotionPreview motion={motionPreset}
                             src={previewUrl}
                             alt={`Sticker ${stickerIndex + 1}`}
-                            className={`h-full w-full object-contain ${
-                              motionPreset !== "none" ? `sticker-anim-${motionPreset}` : ""
-                            }`}
                           />
                         )}
                       </div>
@@ -283,12 +282,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               ) : (
                 <div className="flex h-full w-full items-center justify-center p-4">
                   {previewUrl && (
-                    <img
+                    <MotionPreview motion={motionPreset}
                       src={previewUrl}
                       alt={`Sticker ${stickerIndex + 1}`}
-                      className={`h-full w-full object-contain ${
-                        motionPreset !== "none" ? `sticker-anim-${motionPreset}` : ""
-                      }`}
                     />
                   )}
                 </div>
