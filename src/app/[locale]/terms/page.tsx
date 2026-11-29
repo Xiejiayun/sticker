@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { setRequestLocale } from "next-intl/server";
-import { ArrowLeft, FileText } from "lucide-react";
+import { ArrowLeft, FileText, Mail } from "lucide-react";
+import { BRAND } from "@/config/brand";
 
 export default async function TermsPage({
   params,
@@ -27,7 +28,7 @@ export default async function TermsPage({
         },
         {
           title: "4. 退款与账号安全",
-          body: "未消耗的完整积分包如因重复扣款或支付故障需申请核退，请联系客服提供订单号核实处理。请妥善保管账号密码与登录凭据。",
+          body: `未消耗的完整积分包如因重复扣款或支付故障需申请核退，请发送订单号至 ${BRAND.contactEmail} 联系我们核实处理。请妥善保管账号密码与登录凭据。`,
         },
       ]
     : [
@@ -45,7 +46,7 @@ export default async function TermsPage({
         },
         {
           title: "4. Billing Support",
-          body: "If you encounter duplicate charges or checkout issues for unused credit packs, reach out with your order ID for prompt resolution.",
+          body: `If you encounter duplicate charges or checkout issues for unused credit packs, email ${BRAND.contactEmail} with your order ID for prompt resolution.`,
         },
       ];
 
@@ -80,6 +81,25 @@ export default async function TermsPage({
               <p className="text-sm leading-relaxed text-[#645E78]">{item.body}</p>
             </section>
           ))}
+
+          <section className="space-y-1.5 border-t border-[#1E1B2E]/10 pt-5">
+            <h2 className="text-base font-black text-[#1E1B2E]">
+              {isZh ? "5. 联系我们" : "5. Contact Us"}
+            </h2>
+            <p className="text-sm leading-relaxed text-[#645E78]">
+              {isZh
+                ? "如有产品反馈、订单核查或商务合作需求，请发送邮件至："
+                : "For product feedback, billing inquiries, or partnerships, reach us at "}
+              <a
+                href={`mailto:${BRAND.contactEmail}`}
+                className="inline-flex items-center gap-1 font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 hover:text-[#E04848] hover:decoration-[#E04848]"
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0" />
+                <span>{BRAND.contactEmail}</span>
+              </a>
+              {isZh ? "。" : "."}
+            </p>
+          </section>
         </div>
       </div>
     </div>

@@ -243,3 +243,7 @@ npm run dev
 - 🔑 **[外部资源与配置指南 (`docs/RESOURCES_AND_SETUP.md`)](./docs/RESOURCES_AND_SETUP.md)** — Neon、Better Auth、Cloudflare R2、AI 中转、Google OAuth 与 Stripe 配置步骤
 - ☁️ **[Cloudflare 部署与运行说明 (`docs/CLOUDFLARE_DEPLOYMENT.md`)](./docs/CLOUDFLARE_DEPLOYMENT.md)** — GitHub Actions 自动发布、本地发布、静态路由与 Free 套餐限制
 - 🖼️ **[R2 私有存储与数据清理恢复 (`docs/R2_STORAGE.md`)](./docs/R2_STORAGE.md)** — 签名上传/读取数据流、安全策略与备份恢复流程
+
+## 📬 联系方式
+
+如有使用反馈、问题求助或合作意向，欢迎发送邮件至：**[furnace2026@gmail.com](mailto:furnace2026@gmail.com)**。

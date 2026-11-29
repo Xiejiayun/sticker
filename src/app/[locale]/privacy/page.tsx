@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { setRequestLocale } from "next-intl/server";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Mail, ShieldCheck } from "lucide-react";
+import { BRAND } from "@/config/brand";
 
 export default async function PrivacyPage({
   params,
@@ -23,7 +24,7 @@ export default async function PrivacyPage({
         },
         {
           title: "3. 账号数据与作品清理",
-          body: "您可以在“我的作品库”中随时删除已生成的表情包，对应原图对象将同步从云端存储中删除。如需注销账号或清理全部历史数据，可通过账号绑定邮箱联系支持团队处理。",
+          body: `您可以在“我的作品库”中随时删除已生成的表情包，对应原图对象将同步从云端存储中删除。如需注销账号或清理全部历史数据，可通过账号绑定邮箱发信至 ${BRAND.contactEmail} 联系支持团队处理。`,
         },
         {
           title: "4. Cookie 与支付安全",
@@ -45,7 +46,7 @@ export default async function PrivacyPage({
         },
         {
           title: "3. Deletion & Data Retention",
-          body: "You can delete any sticker pack directly from My Packs at any time, which removes the associated sheet from cloud storage. You may also contact support from your registered email to purge your account.",
+          body: `You can delete any sticker pack directly from My Packs at any time, which removes the associated sheet from cloud storage. You may also email ${BRAND.contactEmail} from your registered address to purge your account.`,
         },
         {
           title: "4. Cookies & Payment Security",
@@ -88,6 +89,25 @@ export default async function PrivacyPage({
               <p className="text-sm leading-relaxed text-[#645E78]">{item.body}</p>
             </section>
           ))}
+
+          <section className="space-y-1.5 border-t border-[#1E1B2E]/10 pt-5">
+            <h2 className="text-base font-black text-[#1E1B2E]">
+              {isZh ? "6. 联系我们" : "6. Contact Us"}
+            </h2>
+            <p className="text-sm leading-relaxed text-[#645E78]">
+              {isZh
+                ? "如对隐私政策、数据删除或账号支持有任何疑问，欢迎发送邮件至："
+                : "If you have questions about this privacy policy, data deletion, or account support, email us at "}
+              <a
+                href={`mailto:${BRAND.contactEmail}`}
+                className="inline-flex items-center gap-1 font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 hover:text-[#E04848] hover:decoration-[#E04848]"
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0" />
+                <span>{BRAND.contactEmail}</span>
+              </a>
+              {isZh ? "。" : "."}
+            </p>
+          </section>
         </div>
       </div>
     </div>
