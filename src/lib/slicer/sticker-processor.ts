@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import type { GridSize } from "@/db/schema";
 import { getGridCellRect } from "./grid";
-import { recoverCoverage, sampleBorder, type MatteMode } from './matte';
+import { recoverCoverage, sampleBorder, sampleNeutralPaper, type MatteMode } from './matte';
 
 export interface CaptionOverlayOptions {
   enabled: boolean;
@@ -21,6 +21,7 @@ export interface CellAdjustment {
 
 export interface SliceOptions {
   matteMode?: MatteMode;
+  protectPaleColors?: boolean;
   pixelEdges?: boolean;
   gridSize: GridSize;
   removeBackground: boolean;
@@ -141,9 +142,13 @@ function estimateBackgroundColor(
  * Edge-connected BFS flood fill to remove solid outer background while preserving
  * interior white highlights (eyes, teeth, reflections) and decontaminating feather edges.
  */
-function floodFillRemoveBackground(imageData: ImageData, tolerance: number): void {
+function floodFillRemoveBackground(imageData: ImageData, tolerance: number, protectPaleColors = false): void {
   const { width: w, height: h, data } = imageData;
-  const [bgR, bgG, bgB] = estimateBackgroundColor(data, w, h);
+  const paper = protectPaleColors ? sampleNeutralPaper(imageData) : null;
+  const [bgR, bgG, bgB] = paper?.color ?? estimateBackgroundColor(data, w, h);
+  // Keep the fill wide enough for measured paper noise, but not wide enough to erase a pale neutral object.
+  const paperLimit = paper ? Math.min(tolerance, Math.max(tolerance / 4, paper.noise + 2)) : tolerance;
+  const brightnessWeight = paperLimit > 0 ? (tolerance / paperLimit) ** 2 : 1;
   const tolSq = tolerance * tolerance * 3;
   const softTolSq = (tolerance + 16) * (tolerance + 16) * 3;
 
@@ -158,7 +163,11 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number): voi
     const dr = data[o] - bgR;
     const dg = data[o + 1] - bgG;
     const db = data[o + 2] - bgB;
-    return dr * dr + dg * dg + db * db;
+    const distance = dr * dr + dg * dg + db * db;
+    if (!paper) return distance;
+    // On neutral paper, a change in hue is stronger evidence of material than an equally small change in brightness.
+    const tint = 3 * (Math.max(dr, dg, db) - Math.min(dr, dg, db));
+    return Math.max(distance * brightnessWeight, 3 * tint * tint);
   };
 
   const enqueueIfBg = (x: number, y: number) => {
@@ -797,7 +806,7 @@ function processSingleCell(
   const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
   if (soft) {
     if (!hasCropAdjustment) recoverCoverage(imgData, cellTolerance, sheetBackground(img));
-  } else floodFillRemoveBackground(imgData, cellTolerance);
+  } else floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
   cellCtx.putImageData(imgData, 0, 0);
   const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
 

@@ -8,14 +8,14 @@ assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].inclu
 const id = '11111111-2222-4333-8444-555555555555';
 const user = { id:'quality-fixture', name:'Quality Tester', email:'quality@example.invalid' };
 
-async function browserFixture(suite, animated, submit, { dims = animated ? 4 : 3, cellSize = 100 } = {}) {
+async function browserFixture(suite, animated, submit, { dims = animated ? 4 : 3, cellSize = 100, styleId = 'flat-vector' } = {}) {
   const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
   suite.after(() => browser.close());
   const page = await browser.newPage({ locale:'en-US', serviceWorkers:'block' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   suite.after(() => assert.deepEqual(errors, []));
-  const master = await page.evaluate(({ animated, dims, cellSize }) => {
+  const master = await page.evaluate(({ animated, dims, cellSize, styleId }) => {
     const sheet = document.createElement('canvas');
     sheet.width = sheet.height = dims*cellSize;
     const paint = sheet.getContext('2d');
@@ -24,6 +24,9 @@ async function browserFixture(suite, animated, submit, { dims = animated ? 4 : 3
       const col=index%dims*cellSize, row=Math.floor(index/dims)*cellSize;
       paint.fillStyle=`rgb(${animated ? index*16 : 0},0,0)`; paint.fillRect(col+31,row+20,39,60);
       paint.fillStyle='#7f7f7f'; paint.fillRect(col+30,row+20,1,60);
+      if (styleId === '3d-blindbox') {
+        paint.fillStyle='rgb(249,230,219)'; paint.fillRect(col+20,row+35,15,20);
+      }
       if (cellSize > 100) {
         paint.fillStyle='#232323'; paint.fillRect(col+20,row+20,cellSize-40,cellSize-40);
         paint.fillStyle='#efefef';
@@ -31,8 +34,8 @@ async function browserFixture(suite, animated, submit, { dims = animated ? 4 : 3
       }
     }
     return sheet.toDataURL().split(',')[1];
-  },{ animated, dims, cellSize });
-  const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId:animated ? 'anim-sprite-16' : 'daily-essentials', styleId:'flat-vector', userPrompt:'fixture',
+  },{ animated, dims, cellSize, styleId });
+  const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId:animated ? 'anim-sprite-16' : 'daily-essentials', styleId, userPrompt:'fixture',
     masterImageUrl:new URL('/media/fixture.png',origin).href, errorMessage:null, createdAt:'2026-11-29T00:00:00Z',
     slotsConfig:Array.from({length:dims*dims},(_,index) => ({ index,pose:'jump in place',caption:'', ...(animated ? {animActionId:'custom',customPose:'jump in place', animGroup:0,animFrame:index,animLoopMode:'pingpong',animFps:8}: {}) })) };
   await page.route('**/*', route => {
@@ -146,6 +149,33 @@ test('store cards identify the small file and offer native detail without changi
   },[...native]);
   assert.ok(scan.width>384); assert.equal(scan.corner,0);
   assert.deepEqual(scan.stripe.sort((left,right)=>left-right),[35,35,239,239]);
+});
+
+test('clay downloads protect a cream surface adjoining white paper and can restore the old matte', async suite => {
+  const page=await browserFixture(suite,false,undefined,{styleId:'3d-blindbox'});
+  await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
+  await page.getByRole('button',{name:'Store Pack'}).click();
+  const settings=page.getByRole('button',{name:'Cutout settings'});
+  await settings.click();
+  const protection=page.getByLabel(/Protect pale materials/);
+  assert.ok(await protection.isChecked()); await settings.click();
+  const native=page.getByRole('button',{name:/^(Save native PNG instead|Saved native PNG)$/}).first();
+  async function checkCream(expected) {
+    const bytes=await download(page,native,/_original\.png$/);
+    const result=await page.evaluate(async bytes => {
+      const bitmap=await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
+      const surface=document.createElement('canvas'); surface.width=bitmap.width; surface.height=bitmap.height;
+      const ctx=surface.getContext('2d'); ctx.drawImage(bitmap,0,0); bitmap.close();
+      const rgba=ctx.getImageData(0,0,surface.width,surface.height).data;
+      let cream=0;
+      for (let offset=0;offset<rgba.length;offset+=4) if (rgba[offset]===249 && rgba[offset+1]===230 && rgba[offset+2]===219 && rgba[offset+3]===255) cream++;
+      return {cream,corner:rgba[3]};
+    },[...bytes]);
+    assert.deepEqual(result,{cream:expected,corner:0});
+  }
+  await checkCream(15*20);
+  await settings.click(); await protection.uncheck(); await settings.click();
+  await checkCream(0);
 });
 
 test('animated pack: inspect, download and decode the actual GIF/APNG and ZIP manifest', async suite => {
