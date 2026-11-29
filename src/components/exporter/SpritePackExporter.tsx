@@ -222,13 +222,14 @@ export function SpritePackExporter({
     hasThumb?: boolean;
   } | null>(null);
   const [encoded, setEncoded] = useState<{ key: string; result: ExportedSpriteAnimation } | null>(null);
-  const [encodedUrl, setEncodedUrl] = useState('');
+  const encodedBlob = encoded?.result.blob;
+  const [encodedFile, setEncodedFile] = useState<{ blob: Blob; url: string } | null>(null);
   useEffect(() => {
-    if (!encoded) return;
-    const url = URL.createObjectURL(encoded.result.blob);
-    setEncodedUrl(url);
+    if (!encodedBlob) return;
+    const url = URL.createObjectURL(encodedBlob);
+    setEncodedFile({ blob: encodedBlob, url });
     return () => URL.revokeObjectURL(url);
-  }, [encoded]);
+  }, [encodedBlob]);
 
   const safeGroupIdx = Math.min(activeGroupIdx, Math.max(0, clipGroups.length - 1));
   const activeGroup = clipGroups[safeGroupIdx] ?? clipGroups[0];
@@ -1307,8 +1308,8 @@ export function SpritePackExporter({
           <div className="space-y-2.5">
             <button type="button" className="sticker-btn w-full p-2" disabled={exportingSingle || exportingZip || rendering}
               onClick={() => handleDownloadCurrentClip(false)}>{isZh ? '预览平台成品' : 'Preview encoded file'}</button>
-            {encoded?.key === encodeKey && encodedUrl && <figure className="text-center text-xs">
-              <img src={encodedUrl} width={activeSpec.width} height={activeSpec.height} className="mx-auto max-w-full" alt={isZh ? '实际编码文件' : 'Encoded file'} />
+            {encoded?.key === encodeKey && encodedFile?.blob === encoded.result.blob && <figure className="text-center text-xs">
+              <img src={encodedFile.url} width={activeSpec.width} height={activeSpec.height} className="mx-auto max-w-full" alt={isZh ? '实际编码文件' : 'Encoded file'} />
               <figcaption>{encoded.result.frameCount} {isZh ? '帧' : 'frames'} · {encoded.result.playback.delaysMs.reduce((sum, ms) => sum + ms, 0)} ms × {encoded.result.playback.numPlays || '∞'} · {formatKb(encoded.result.bytes)} · {encoded.result.playback.reasons.join(', ')} {!encoded.result.withinBudget && (isZh ? '超出平台体积限制' : 'Over platform budget')}</figcaption>
             </figure>}
             <button
