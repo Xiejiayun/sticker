@@ -156,6 +156,29 @@ test("cross-frame stabilization recovers synthetic pixel drift under centroid, b
   assert.ok(placement.scale > 1);
 });
 
+test('body anchors correct camera jitter without erasing wrist travel or a vertical jump', () => {
+  const mask = (dx, dy, hand) => {
+    const rgba = new Uint8ClampedArray(128*128*4);
+    for (let row=20; row<95; row++) for (let col=10; col<115; col++) {
+      const body = col>=45 && col<80 && row>=44;
+      const wrist = row>=28 && row<48 && col>=hand && col<hand+12;
+      if (body || wrist) rgba[((row+dy)*128+col+dx)*4+3]=255;
+    }
+    return computeFrameAlphaMetrics(rgba,128,128);
+  };
+  const jitter = [[0,0],[4,-3],[-5,4],[2,1],[0,0]], hands=[24,36,55,72,24];
+  const plan = computeClipStabilization(jitter.map(([dx,dy],id) => mask(dx,dy,hands[id])), 'torso');
+  plan.transforms.forEach(({dx,dy},id) => {
+    assert.ok(Math.abs(dx+jitter[id][0]) <= 2 && Math.abs(dy+jitter[id][1]) <= 2, `Shoulder jumped at ${id}: ${dx},${dy}`);
+  });
+  assert.ok(hands[3]+jitter[3][0]+plan.transforms[3].dx - hands[0] >= 46);
+  const offsets=[0,-4,-8,-12,-16,-12,-8,-4,0];
+  const jump=computeClipStabilization(offsets.map(dy => computeFrameAlphaMetrics(makeDiscFrame(128,128,64,68+dy,23),128,128)), 'horizontal');
+  assert.ok(16-jump.transforms[4].dy >= 14);
+  const group = extractAnimatedClipGroups(ANIM_SPRITE_SINGLE_THEME_ID,'3x3',buildAnimatedSlots({themeId:ANIM_SPRITE_SINGLE_THEME_ID,captionMode:'none',clips:[{actionId:'custom',customAction:'jump in place'}]}))[0];
+  assert.equal(group.recommendedAlign,'horizontal');
+});
+
 test("playback sequence expansion and LINE APNG timing compliance", () => {
   assert.deepEqual(expandPlaybackSequence(2, 'loop', [false, false]), []);
   for (const sequence of [[], [0]]) assert.throws(() => normalizeLineApngTiming(sequence, [100]), /two frames/);

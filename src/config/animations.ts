@@ -14,7 +14,14 @@ export type AnimatedSpriteThemeId =
 export type AnimatedSpriteLayoutKind = "single" | "single-16" | "dual" | "quad";
 
 export type AnimationLoopMode = "loop" | "pingpong";
-export type SpriteAlignMode = "ncc" | "bottom-center" | "centroid" | "none";
+export type SpriteAlignMode = "torso" | "horizontal" | "ncc" | "bottom-center" | "centroid" | "none";
+
+export function motionFamily(action: string) {
+  if (/\b(jump\w*|hopp?ing|leap\w*|bounc\w*)\b|跳跃|蹦跳|起跳|跳起/i.test(action)) return 'jump';
+  if (/\b(wav(e|es|ed|ing)|wave-hi)\b|挥手|招手/i.test(action)) return 'wave';
+  if (/\bnod\w*\b|点头/i.test(action)) return 'nod';
+  return null;
+}
 export type AnimationActionCategory = "daily" | "funny" | "love" | "work-life";
 
 export interface AnimationFrameBeat {
@@ -1237,6 +1244,8 @@ export function extractAnimatedClipGroups(
     const customLabel = first?.customPose?.trim();
     const cleanedPoseZh = first?.poseZh?.replace(/^第\d+帧（[^）]+）：/, "").trim();
     const fallbackCaption = first?.caption?.trim();
+    const action = preset?.id ?? customLabel ?? first?.pose?.match(/"([^"]+)"/)?.[1] ?? first?.pose ?? '';
+    const family = motionFamily(action);
 
     // Ensure comfortable playback defaults even for older packs saved with fast 8–11 FPS on 4-frame clips
     const recommendedFps = getRecommendedFpsForFrameCount(
@@ -1268,7 +1277,7 @@ export function extractAnimatedClipGroups(
       caption: first?.caption ?? "",
       defaultFps: safeDefaultFps,
       defaultLoopMode: defaultLoop,
-      recommendedAlign: preset?.recommendedAlign ?? "ncc",
+      recommendedAlign: family === 'jump' ? 'horizontal' : family ? 'torso' : preset?.recommendedAlign ?? 'none',
     });
   }
 

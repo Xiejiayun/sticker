@@ -9,6 +9,7 @@ export interface AlphaBounds {
 
 export interface FrameAlphaMetrics {
   bounds: AlphaBounds | null;
+  visibleBounds?: AlphaBounds | null;
   centroidX: number;
   centroidY: number;
   mass: number;
@@ -177,6 +178,37 @@ export function estimateNccShift(
  * Using the joint union bounding box ensures every frame shares a single global scale factor
  * (zero "size pumping" when limbs or particles extend in some frames).
  */
+function estimateBodyShift(ref: FrameAlphaMetrics, cur: FrameAlphaMetrics): FrameStabilizationTransform | null {
+  if (!ref.bounds || !cur.bounds) return null;
+  const box = ref.bounds, other = cur.bounds;
+  const limit = Math.min(ref.width, ref.height) * 0.12;
+  const dx = box.minX - other.minX, dy = box.maxY - other.maxY;
+  if (Math.abs(dx) <= limit && Math.abs(dy) <= limit && Math.abs(ref.mass-cur.mass) < 1 &&
+      dx === box.maxX-other.maxX && dy === box.minY-other.minY &&
+      Math.abs(ref.centroidX-cur.centroidX-dx) < 0.5 && Math.abs(ref.centroidY-cur.centroidY-dy) < 0.5) return { dx, dy };
+
+  const side = ref.thumbSide, sx = side/ref.width, sy = side/ref.height;
+  const width = box.maxX-box.minX+1, height = box.maxY-box.minY+1;
+  const left = Math.max(0, Math.floor((box.minX + width*0.12)*sx)-1), right = Math.min(side-1, Math.ceil((box.maxX-width*0.12)*sx)+1);
+  const top = Math.max(0, Math.floor((box.minY+height*0.48)*sy)), bottom = Math.min(side-1, Math.ceil(box.maxY*sy)+2);
+  const range = Math.max(1, Math.round(side*0.12));
+  let best = Infinity, bestX = 0, bestY = 0;
+  for (let ty = -range; ty <= range; ty++) for (let tx = -range; tx <= range; tx++) {
+    let error = 0, mass = 0;
+    for (let row = top; row <= bottom; row++) for (let col = left; col <= right; col++) {
+      const pos = row*side+col, x = col-tx, y = row-ty;
+      const candidate = x>=0 && x<side && y>=0 && y<side ? y*side+x : -1;
+      const coverage = cur.thumbAlpha[candidate] ?? 0;
+      mass += ref.thumbAlpha[pos];
+      error += Math.abs(ref.thumbAlpha[pos]-coverage) + 0.5*Math.abs(ref.thumbLuma[pos]-(cur.thumbLuma[candidate] ?? 0));
+    }
+    if (mass < 6) continue;
+    const score = error / mass + 0.0004*(tx*tx+ty*ty);
+    if (score < best) { best = score; bestX = tx; bestY = ty; }
+  }
+  return best < 0.3 ? { dx: Math.round(bestX/sx), dy: Math.round(bestY/sy) } : null;
+}
+
 export function computeClipStabilization(
   metrics: FrameAlphaMetrics[],
   alignMode: SpriteAlignMode,
@@ -198,6 +230,7 @@ export function computeClipStabilization(
   const ref = metrics[refIdx];
   const refBounds = ref.bounds ?? { minX: 0, minY: 0, maxX: ref.width - 1, maxY: ref.height - 1 };
 
+  let previous = refIdx, correction = { dx: 0, dy: 0 };
   const transforms: FrameStabilizationTransform[] = metrics.map((m, idx) => {
     if (alignMode === "none" || !m.bounds || idx === refIdx) {
       return { dx: 0, dy: 0 };
@@ -210,6 +243,22 @@ export function computeClipStabilization(
         dx: Math.round(refCenterX - curCenterX),
         dy: Math.round(refBounds.maxY - m.bounds.maxY),
       };
+    }
+
+    if (alignMode === 'torso' || alignMode === 'horizontal') {
+      if (enabledMask?.[idx] === false) return { dx: 0, dy: 0 };
+      const absolute = estimateBodyShift(ref, m);
+      const relative = previous === refIdx ? absolute : estimateBodyShift(metrics[previous], m);
+      const bounded = (axis: 'dx' | 'dy') => {
+        if (axis === 'dy' && alignMode === 'horizontal') return 0;
+        const anchor = absolute?.[axis], adjacent = relative && correction[axis]+relative[axis];
+        if (anchor === undefined || adjacent === null) return anchor ?? 0;
+        const limit = Math.min(ref.width,ref.height)*0.12;
+        return Math.abs(anchor-adjacent) <= 3 ? Math.round((2*anchor+adjacent)/3) : Math.abs(anchor) <= limit ? anchor : 0;
+      };
+      correction = { dx: bounded('dx'), dy: bounded('dy') };
+      previous = idx;
+      return correction;
     }
 
     if (alignMode === "centroid") {
@@ -231,7 +280,7 @@ export function computeClipStabilization(
 
   const indicesForUnion = activeIndices.length > 0 ? activeIndices : metrics.map((_, i) => i);
   for (const idx of indicesForUnion) {
-    const b = metrics[idx].bounds;
+    const b = metrics[idx].visibleBounds ?? metrics[idx].bounds;
     if (!b) continue;
     const t = transforms[idx];
     uMinX = Math.min(uMinX, b.minX + t.dx);
