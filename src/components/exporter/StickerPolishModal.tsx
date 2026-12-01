@@ -1,7 +1,5 @@
 "use client";
 
-import { MotionPreview } from "./MotionPreview";
-
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -19,7 +17,6 @@ import {
   X,
 } from "lucide-react";
 import type { GridSize } from "@/db/schema";
-import type { MotionPreset } from "@/lib/slicer/animator";
 import {
   renderSingleStickerCanvas,
   type CellAdjustment,
@@ -35,7 +32,6 @@ interface StickerPolishModalProps {
   masterImageUrl: string;
   gridSize: GridSize;
   sliceOptions: SliceOptions;
-  motionPreset: MotionPreset;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
   downloadLabel: string;
   nativeAlternative: React.ReactNode;
@@ -78,7 +74,6 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     totalCount,
     masterImageUrl,
     sliceOptions,
-    motionPreset,
     renderDownload,
     downloadLabel,
     nativeAlternative,
@@ -297,9 +292,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <div className="flex justify-end">
                       <div className="h-36 w-36 p-1">
                         {previewUrl && (
-                          <MotionPreview motion={motionPreset}
+                          <img
                             src={previewUrl}
                             alt={`Sticker ${stickerIndex + 1}`}
+                            className="h-full w-full object-contain"
                           />
                         )}
                       </div>
@@ -309,9 +305,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               ) : (
                 <div className="flex h-full w-full items-center justify-center p-4">
                   {previewUrl && (
-                    <MotionPreview motion={motionPreset}
+                    <img
                       src={previewUrl}
                       alt={`Sticker ${stickerIndex + 1}`}
+                      className="h-full w-full object-contain"
                     />
                   )}
                 </div>

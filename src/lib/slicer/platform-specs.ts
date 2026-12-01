@@ -30,8 +30,6 @@ export interface StorePlatformSpec {
   stickerHeight: number;
   stickerFormat: "png" | "webp";
   stickerMaxBytes: number;
-  animatedFormat: "gif" | null;
-  animatedMaxBytes: number | null;
   requiresTransparency: boolean;
   validCounts: number[] | { min: number; max: number } | null;
   thumbnails?: PlatformCompanionSpec;
@@ -53,8 +51,6 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     stickerHeight: 240,
     stickerFormat: "png",
     stickerMaxBytes: 100 * 1024,
-    animatedFormat: "gif",
-    animatedMaxBytes: 500 * 1024,
     requiresTransparency: true,
     validCounts: [16, 24],
     thumbnails: {
@@ -106,8 +102,6 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     stickerHeight: 320,
     stickerFormat: "png",
     stickerMaxBytes: 1024 * 1024,
-    animatedFormat: null,
-    animatedMaxBytes: null,
     requiresTransparency: true,
     validCounts: [8, 16, 24, 32, 40],
     cover: {
@@ -141,8 +135,6 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     stickerHeight: 512,
     stickerFormat: "webp",
     stickerMaxBytes: 100 * 1024,
-    animatedFormat: null,
-    animatedMaxBytes: null,
     requiresTransparency: true,
     validCounts: { min: 3, max: 30 },
     icon: {
@@ -167,8 +159,6 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     stickerHeight: 512,
     stickerFormat: "png",
     stickerMaxBytes: 512 * 1024,
-    animatedFormat: null,
-    animatedMaxBytes: null,
     requiresTransparency: true,
     validCounts: { min: 1, max: 120 },
     icon: {
@@ -193,8 +183,6 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     stickerHeight: 128,
     stickerFormat: "png",
     stickerMaxBytes: 256 * 1024,
-    animatedFormat: "gif",
-    animatedMaxBytes: 256 * 1024,
     requiresTransparency: false,
     validCounts: null,
   },
@@ -204,14 +192,12 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     nameEn: "Slack Custom Emoji",
     badgeZh: "严控 <128KB",
     badgeEn: "Strict <128KB",
-    summaryZh: "128×128 正方形 PNG 或 GIF，单文件严格小于 128KB",
-    summaryEn: "128×128 square PNG or GIF, strictly under 128KB per file",
+    summaryZh: "128×128 正方形 PNG，单文件严格小于 128KB",
+    summaryEn: "128×128 square PNG, strictly under 128KB per file",
     stickerWidth: 128,
     stickerHeight: 128,
     stickerFormat: "png",
     stickerMaxBytes: 127 * 1024,
-    animatedFormat: "gif",
-    animatedMaxBytes: 127 * 1024,
     requiresTransparency: false,
     validCounts: null,
   },
@@ -228,7 +214,6 @@ export function evaluatePlatformChecklist(input: {
   platform: StorePlatformId;
   stickerCount: number;
   removeBackground: boolean;
-  animated: boolean;
   hasAiCover?: boolean;
   hasAiIcon?: boolean;
   hasAiBanner?: boolean;
@@ -310,22 +295,13 @@ export function evaluatePlatformChecklist(input: {
           maxKb: Math.round(spec.stickerMaxBytes / 1024),
         };
 
-  if (input.animated && spec.animatedFormat === null) {
-    items.push({
-      id: "animation",
-      status: "warn",
-      labelZh: `${spec.nameZh} 静态投稿路径将导出合规静态 ${spec.stickerFormat.toUpperCase()}（如需动图请留意平台 APNG/WebM 规范）`,
-      labelEn: `${spec.nameEn} store bundle exports compliant static ${spec.stickerFormat.toUpperCase()}`,
-    });
-  } else {
-    const fmt = input.animated && spec.animatedFormat ? "GIF" : spec.stickerFormat.toUpperCase();
-    items.push({
-      id: "size",
-      status: "pass",
-      labelZh: `主图自动对齐 ${activeDims.w}×${activeDims.h} ${fmt} 且自动压至 ≤${activeDims.maxKb}KB`,
-      labelEn: `Stickers sized to ${activeDims.w}×${activeDims.h} ${fmt} and compressed ≤${activeDims.maxKb}KB`,
-    });
-  }
+  const fmt = spec.stickerFormat.toUpperCase();
+  items.push({
+    id: "size",
+    status: "pass",
+    labelZh: `主图自动对齐 ${activeDims.w}×${activeDims.h} ${fmt} 且自动压至 ≤${activeDims.maxKb}KB`,
+    labelEn: `Stickers sized to ${activeDims.w}×${activeDims.h} ${fmt} and compressed ≤${activeDims.maxKb}KB`,
+  });
 
   // 4. Companion assets check
   if (input.platform === "wechat") {

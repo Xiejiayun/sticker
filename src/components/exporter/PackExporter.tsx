@@ -1,7 +1,5 @@
 "use client";
 
-import { MotionPreview } from "./MotionPreview";
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -21,24 +19,15 @@ import {
   Scissors,
   Share2,
   SlidersHorizontal,
-  Sparkles,
   Store,
   Type,
 } from "lucide-react";
 import { BRAND } from "@/config/brand";
-import { isAnimatedSpriteThemeId } from "@/config/animations";
 import { getStylePresetById } from "@/config/styles";
 import { getThemeDisplayName } from "@/config/themes";
 import type { GridSize, StickerPackStatus, StickerSlotSnapshot } from "@/db/schema";
-import { SpritePackExporter } from "./SpritePackExporter";
 import type { StoreAssetKind } from "@/lib/ai/types";
 import { useSession } from "@/lib/auth-client";
-import {
-  MOTION_PRESETS,
-  exportAnimatedPackZip,
-  exportSingleAnimatedGif,
-  type MotionPreset,
-} from "@/lib/slicer/animator";
 import {
   STORE_PLATFORM_SPECS,
   type DiscordMode,
@@ -79,7 +68,7 @@ interface PackDetail {
 }
 
 type ExportMode = "chat" | "store";
-type OpenPopover = "cutout" | "caption" | "motion" | null;
+type OpenPopover = "cutout" | "caption" | null;
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -106,7 +95,6 @@ export function PackExporter({
   const { data: session } = useSession();
 
   const [pack, setPack] = useState<PackDetail | null>(null);
-  const [setPacks, setSetPacks] = useState<PackDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,11 +115,10 @@ export function PackExporter({
   const [overlayPosition, setOverlayPosition] = useState<CaptionOverlayOptions["position"]>("bottom");
   const [overlayCaptions, setOverlayCaptions] = useState<string[]>([]);
 
-  // Preview & motion
+  // Preview
   const [previewBg, setPreviewBg] = useState<PreviewBg>("wechat");
   const [chatDark, setChatDark] = useState(false);
   const [selectedChatIndex, setSelectedChatIndex] = useState(0);
-  const [motionPreset, setMotionPreset] = useState<MotionPreset>("none");
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
   const [polishIndex, setPolishIndex] = useState<number | null>(null);
 
@@ -184,12 +171,9 @@ export function PackExporter({
         if (!res.ok) {
           throw new Error(isZh ? "未找到该表情包或无权访问" : "Sticker pack not found");
         }
-        const data = (await res.json()) as { pack: PackDetail; packs?: PackDetail[] };
+        const data = (await res.json()) as { pack: PackDetail };
         if (!active) return;
-        const resolvedSet =
-          Array.isArray(data.packs) && data.packs.length > 0 ? data.packs : [data.pack];
         setPack(data.pack);
-        setSetPacks(resolvedSet);
         setOverlayCaptions((prev) =>
           prev.length > 0 ? prev : data.pack.slotsConfig.map((s) => s.caption)
         );
@@ -198,10 +182,7 @@ export function PackExporter({
         }
         setLoading(false);
 
-        const allSettled = resolvedSet.every(
-          (item) => item.status === "COMPLETED" || item.status === "FAILED"
-        );
-        if (allSettled) {
+        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
           if (timer) clearInterval(timer);
         }
       } catch (err) {
@@ -222,11 +203,10 @@ export function PackExporter({
   }, [packId, isZh]);
 
   const packThemeId = pack?.themeId ?? null;
-  const isAnimatedPack = Boolean(packThemeId && isAnimatedSpriteThemeId(packThemeId));
 
-  // Load any previously generated AI store assets for this pack (static packs only)
+  // Load any previously generated AI store assets for this pack
   useEffect(() => {
-    if (!packThemeId || isAnimatedPack) return;
+    if (!packThemeId) return;
     let active = true;
     async function fetchAssets() {
       try {
@@ -252,13 +232,13 @@ export function PackExporter({
     return () => {
       active = false;
     };
-  }, [packId, packThemeId, isAnimatedPack]);
+  }, [packId, packThemeId]);
 
   const packStatus = pack?.status ?? null;
   const masterImageUrl = pack?.masterImageUrl ?? null;
 
   useEffect(() => {
-    if (isAnimatedPack || packStatus !== "COMPLETED" || !masterImageUrl) {
+    if (packStatus !== "COMPLETED" || !masterImageUrl) {
       setMasterDims(null);
       return;
     }
@@ -274,7 +254,7 @@ export function PackExporter({
     return () => {
       cancelled = true;
     };
-  }, [isAnimatedPack, packStatus, masterImageUrl]);
+  }, [packStatus, masterImageUrl]);
 
   const gridSize = pack?.gridSize ?? '3x3';
   const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
@@ -297,9 +277,9 @@ export function PackExporter({
   }), [gridSize, softMatte, protectPaleColors, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
     autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, overlayCaptions]);
 
-  // Re-slice previews whenever master image or settings change (static packs only)
+  // Re-slice previews whenever master image or settings change
   useEffect(() => {
-    if (isAnimatedPack || packStatus !== "COMPLETED" || !masterImageUrl) return;
+    if (packStatus !== "COMPLETED" || !masterImageUrl) return;
     setSlicing(true);
     setError(null);
     let cancelled = false;
@@ -319,7 +299,7 @@ export function PackExporter({
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, [isAnimatedPack, packStatus, masterImageUrl, sliceOptions]);
+  }, [packStatus, masterImageUrl, sliceOptions]);
 
   function toggleTransparentBackground(next: boolean) {
     setRemoveBackground(next);
@@ -371,7 +351,6 @@ export function PackExporter({
           sliceOptions,
           platform: storePlatform,
           discordMode,
-          motionPreset,
           coverCellIndex,
           iconCellIndex,
           iconHeadCrop,
@@ -389,17 +368,6 @@ export function PackExporter({
         });
         setLastStoreResult(result);
         triggerDownload(result.blob, result.filename);
-      } else if (motionPreset !== "none") {
-        const zipBlob = await exportAnimatedPackZip(
-          pack.masterImageUrl,
-          sliceOptions,
-          motionPreset,
-          captionsForNames
-        );
-        triggerDownload(
-          zipBlob,
-          `${BRAND.downloadPrefix}_${pack.gridSize}_gif_${motionPreset}_${pack.id.slice(0, 6)}.zip`
-        );
       } else {
         const zipBlob = await exportStickerPackZip(
           pack.masterImageUrl,
@@ -422,16 +390,15 @@ export function PackExporter({
   const renderDownload = useCallback(async (index: number) => {
     if (!masterImageUrl) throw new Error('Missing master image');
     if (exportMode === 'store') {
-      const file = await renderStoreStickerFile({ masterImageUrl, sliceOptions, platform: storePlatform, discordMode, motionPreset }, index);
+      const file = await renderStoreStickerFile({ masterImageUrl, sliceOptions, platform: storePlatform, discordMode }, index);
       if (file.blob.size > file.maxBytes) throw new Error(`超出平台体积限制 / Over platform budget: ${file.blob.size} > ${file.maxBytes} bytes`);
       return file;
     }
-    if (motionPreset !== 'none') return { blob: await exportSingleAnimatedGif(masterImageUrl, index, sliceOptions, motionPreset), ext: 'gif' };
     return exportSingleStickerFile(masterImageUrl, index, sliceOptions, 'original');
-  }, [masterImageUrl, sliceOptions, exportMode, storePlatform, discordMode, motionPreset]);
+  }, [masterImageUrl, sliceOptions, exportMode, storePlatform, discordMode]);
 
   function singleKey(index: number, native: boolean) {
-    return `${index}:${native ? 'original' : getSingleExportPreset()}:${native ? 'none' : motionPreset}`;
+    return `${index}:${native ? 'original' : getSingleExportPreset()}`;
   }
 
   async function handleDownloadSingle(index: number, native = false) {
@@ -443,7 +410,7 @@ export function PackExporter({
       const { blob, ext } = native
         ? await exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original')
         : await renderDownload(index);
-      const suffix = native ? 'original' : ext === 'gif' ? motionPreset : getSingleExportPreset();
+      const suffix = native ? 'original' : getSingleExportPreset();
       triggerDownload(blob, `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${suffix}.${ext}`);
       setDownloadedKey(key);
       setTimeout(() => {
@@ -544,29 +511,13 @@ export function PackExporter({
     );
   }
 
-  if (isAnimatedSpriteThemeId(pack.themeId)) {
-    const completedSetPacks = setPacks.filter(
-      (item) => item.status === "COMPLETED" && Boolean(item.masterImageUrl)
-    );
-    if (completedSetPacks.length > 0) {
-      return (
-        <SpritePackExporter
-          pack={completedSetPacks[0]}
-          packs={completedSetPacks}
-          justCompleted={justCompleted}
-          onStartNew={onStartNew}
-        />
-      );
-    }
-  }
-
   const style = getStylePresetById(pack.styleId);
   const themeDisplayName = getThemeDisplayName(pack.themeId, isZh);
   const totalCount = pack.gridSize === "4x4" ? 16 : 9;
   const gridSide = pack.gridSize === '4x4' ? 4 : 3;
-  const storeTarget = getStoreStickerTarget({ platform: storePlatform, discordMode, motionPreset });
+  const storeTarget = getStoreStickerTarget({ platform: storePlatform, discordMode });
   const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
-    : motionPreset !== 'none' ? '240×240 GIF' : isZh ? '原像素 PNG' : 'Native PNG';
+    : isZh ? '原像素 PNG' : 'Native PNG';
 
   function nativeAlternative(index: number) {
     if (exportMode !== 'store') return null;
@@ -577,8 +528,6 @@ export function PackExporter({
     </button>;
   }
   const activeStoreSpec = STORE_PLATFORM_SPECS[storePlatform];
-  const storeAnimatedConflict =
-    exportMode === "store" && motionPreset !== "none" && activeStoreSpec.animatedFormat === null;
 
   const previewBgStyle: React.CSSProperties =
     previewBg === "checker"
@@ -890,54 +839,6 @@ export function PackExporter({
                     </div>
                   )}
                 </div>
-
-                {/* Pill 3: Animated Motion */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setOpenPopover((p) => (p === "motion" ? null : "motion"))}
-                    className={`flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E] px-3 py-1 text-xs font-extrabold cursor-pointer ${
-                      motionPreset !== "none" ? "bg-[#FFF3C4]" : "bg-white hover:bg-[#FFFDF7]"
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-[#E04848]" />
-                    <span>
-                      {isZh
-                        ? MOTION_PRESETS.find((m) => m.id === motionPreset)?.zh ?? "静态"
-                        : MOTION_PRESETS.find((m) => m.id === motionPreset)?.en ?? "Static"}
-                    </span>
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-
-                  {openPopover === "motion" && (
-                    <div className="sticker-card absolute left-0 top-10 z-30 w-60 p-3 space-y-2 bg-white">
-                      <div className="text-[11px] font-black">{isZh ? "选择动态效果 (GIF)" : "Motion Effect (GIF)"}</div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {MOTION_PRESETS.map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => {
-                              setMotionPreset(m.id);
-                              setOpenPopover(null);
-                            }}
-                            className={`rounded-lg border border-[#1E1B2E] py-1.5 text-[11px] font-extrabold cursor-pointer ${
-                              motionPreset === m.id ? "bg-[#FFF3C4]" : "bg-white hover:bg-[#FFFDF7]"
-                            }`}
-                          >
-                            {isZh ? m.zh : m.en}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {storeAnimatedConflict && (
-                  <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#92400E]">
-                    {isZh ? `${activeStoreSpec.nameZh}投稿包当前仅导出静态` : `${activeStoreSpec.nameEn} exports static`}
-                  </span>
-                )}
               </div>
 
               {/* Right Preview Surface Switcher */}
@@ -1007,9 +908,10 @@ export function PackExporter({
                   </div>
                   <div className="flex justify-end">
                     <div className="h-28 w-28 overflow-hidden rounded-xl p-1">
-                      <MotionPreview motion={motionPreset}
+                      <img
                         src={stickers[selectedChatIndex]?.dataUrl ?? stickers[0]?.dataUrl}
                         alt="Chat sticker preview"
+                        className="h-full w-full object-contain"
                       />
                     </div>
                   </div>
@@ -1075,9 +977,10 @@ export function PackExporter({
                           }
                           title={isZh ? "点击打开单张精修" : "Click to polish"}
                         >
-                          <MotionPreview motion={motionPreset}
+                          <img
                             src={sticker.dataUrl}
                             alt={`Sticker ${sticker.index + 1}`}
+                            className="h-full w-full object-contain"
                           />
                           <span className="absolute left-2 top-2 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
                             #{sticker.index + 1}
@@ -1194,68 +1097,23 @@ export function PackExporter({
                     : "Choose native PNG for chat or archiving. Store files use fixed platform sizes; enlarging them adds no detail."}
                 </p>
 
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setMotionPreset("none")}
-                    className={`flex w-full items-center justify-between rounded-2xl border-2 border-[#1E1B2E] p-3 text-left cursor-pointer ${
-                      motionPreset === "none" ? "bg-[#B8F2E6]" : "bg-[#FFFDF7]"
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-black">
-                        {isZh ? "原像素 PNG（推荐）" : "Native PNG (Recommended)"}
-                      </div>
-                      <div className="text-[11px] font-bold text-[#645E78]">
-                        {removeBackground
-                          ? isZh
-                            ? "从母图切出，保留透明底，不按投稿尺寸缩小"
-                            : "Cut from the sheet with transparency, without store downsizing"
-                          : isZh
-                            ? "保留原图细节与纯色背景"
-                            : "Preserves original artwork details"}
-                      </div>
+                <div className="flex w-full items-center justify-between rounded-2xl border-2 border-[#1E1B2E] bg-[#B8F2E6] p-3 text-left">
+                  <div>
+                    <div className="text-xs font-black">
+                      {isZh ? "原像素 PNG（推荐）" : "Native PNG (Recommended)"}
                     </div>
-                    {motionPreset === "none" && <Check className="h-4 w-4 shrink-0" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setMotionPreset((m) => (m === "none" ? "bounce" : m))}
-                    className={`flex w-full items-center justify-between rounded-2xl border-2 border-[#1E1B2E] p-3 text-left cursor-pointer ${
-                      motionPreset !== "none" ? "bg-[#FFF3C4]" : "bg-[#FFFDF7]"
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-black">
-                        {isZh ? "动态表情包 GIF（240×240）" : "Animated Sticker GIF (240×240)"}
-                      </div>
-                      <div className="text-[11px] font-bold text-[#645E78]">
-                        {isZh ? "自适应色彩调色板，循环播放" : "Adaptive palette, looping GIF"}
-                      </div>
+                    <div className="text-[11px] font-bold text-[#645E78]">
+                      {removeBackground
+                        ? isZh
+                          ? "从母图切出，保留透明底，不按投稿尺寸缩小"
+                          : "Cut from the sheet with transparency, without store downsizing"
+                        : isZh
+                          ? "保留原图细节与纯色背景"
+                          : "Preserves original artwork details"}
                     </div>
-                    {motionPreset !== "none" && <Check className="h-4 w-4 shrink-0" />}
-                  </button>
-                </div>
-
-                {motionPreset !== "none" && (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {MOTION_PRESETS.filter((m) => m.id !== "none").map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setMotionPreset(m.id)}
-                        className={`rounded-xl border border-[#1E1B2E] py-1.5 text-[11px] font-extrabold cursor-pointer ${
-                          motionPreset === m.id
-                            ? "bg-[#FFF3C4] shadow-[2px_2px_0px_#1E1B2E]"
-                            : "bg-white"
-                        }`}
-                      >
-                        {isZh ? m.zh : m.en}
-                      </button>
-                    ))}
                   </div>
-                )}
+                  <Check className="h-4 w-4 shrink-0" />
+                </div>
 
                 <button
                   type="button"
@@ -1272,13 +1130,9 @@ export function PackExporter({
                     <>
                       <Download className="h-4 w-4" />
                       <span>
-                        {motionPreset !== "none"
-                          ? isZh
-                            ? `下载整套动图 GIF (${totalCount}张)`
-                            : `Download GIF ZIP (${totalCount})`
-                          : isZh
-                            ? `下载整套原像素 PNG (${totalCount}张)`
-                            : `Download native PNG ZIP (${totalCount})`}
+                        {isZh
+                          ? `下载整套原像素 PNG (${totalCount}张)`
+                          : `Download native PNG ZIP (${totalCount})`}
                       </span>
                     </>
                   )}
@@ -1296,7 +1150,6 @@ export function PackExporter({
                   packId={pack.id}
                   masterImageUrl={pack.masterImageUrl}
                   sliceOptions={sliceOptions}
-                  animated={motionPreset !== "none"}
                   stickerCount={totalCount}
                   stickers={stickers}
                   isZh={isZh}
@@ -1396,7 +1249,6 @@ export function PackExporter({
           masterImageUrl={pack.masterImageUrl}
           gridSize={pack.gridSize}
           sliceOptions={sliceOptions}
-          motionPreset={motionPreset}
           renderDownload={renderDownload}
           downloadLabel={downloadLabel}
           nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}

@@ -10,7 +10,6 @@ import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { imageUrl, ownedPackMaster, validObjectKey } from "../src/lib/storage/media.ts";
 import { evaluatePlatformChecklist } from "../src/lib/slicer/platform-specs.ts";
-import { encodeAnimatedGif } from "../src/lib/slicer/gif-encoder.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -95,12 +94,11 @@ test("buildStoreAssetPrompt enforces no-text banner rules and includes user dire
   assert.match(iconPrompt, /50x50/);
 });
 
-test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, and animated conflicts", () => {
+test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slack", () => {
   const wechatOk = evaluatePlatformChecklist({
     platform: "wechat",
     stickerCount: 16,
     removeBackground: true,
-    animated: false,
     hasAiBanner: true,
     hasAiCover: true,
     hasAiIcon: false,
@@ -111,19 +109,17 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, and animated conf
     platform: "wechat",
     stickerCount: 9,
     removeBackground: false,
-    animated: false,
   });
   assert.equal(wechat9.find((i) => i.id === "count")?.status, "warn");
   assert.equal(wechat9.find((i) => i.id === "transparency")?.status, "warn");
 
-  const lineAnim = evaluatePlatformChecklist({
+  const lineOk = evaluatePlatformChecklist({
     platform: "line",
     stickerCount: 16,
     removeBackground: true,
-    animated: true,
   });
-  assert.equal(lineAnim.find((i) => i.id === "count")?.status, "pass");
-  assert.equal(lineAnim.find((i) => i.id === "animation")?.status, "warn");
+  assert.equal(lineOk.find((i) => i.id === "count")?.status, "pass");
+  assert.equal(lineOk.find((i) => i.id === "size")?.status, "pass");
 
   assert.deepEqual(getExportPresetDimensions("discord-sticker"), {
     width: 320,
@@ -135,27 +131,6 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, and animated conf
     height: 128,
     ext: "png",
   });
-});
-
-test("encodeAnimatedGif builds adaptive palette with maxColors cap and transparency", () => {
-  const w = 32;
-  const h = 32;
-  const frame = new Uint8ClampedArray(w * h * 4);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const o = (y * w + x) * 4;
-      if (x < 4 || y < 4) continue; // transparent border
-      frame[o] = (x * 7) % 256;
-      frame[o + 1] = (y * 7) % 256;
-      frame[o + 2] = 140;
-      frame[o + 3] = 255;
-    }
-  }
-  const gifFull = encodeAnimatedGif(w, h, [{ rgba: frame, delayCs: 8 }], { maxColors: 255 });
-  const gifLow = encodeAnimatedGif(w, h, [{ rgba: frame, delayCs: 8 }], { maxColors: 16 });
-  assert.equal(Buffer.from(gifLow.slice(0, 6)).toString("ascii"), "GIF89a");
-  assert.equal(gifLow[gifLow.length - 1], 0x3b);
-  assert.ok(gifLow.length <= gifFull.length);
 });
 
 function assetRouteFixture(generateAsset, options = {}) {

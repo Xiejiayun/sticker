@@ -50,7 +50,6 @@ interface StoreAssetWorkshopProps {
   packId: string;
   masterImageUrl: string;
   sliceOptions: SliceOptions;
-  animated: boolean;
   stickerCount: number;
   stickers: ProcessedSticker[];
   isZh: boolean;
@@ -93,7 +92,6 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     packId,
     masterImageUrl,
     sliceOptions,
-    animated,
     stickerCount,
     stickers,
     isZh,
@@ -308,7 +306,6 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     platform,
     stickerCount,
     removeBackground: sliceOptions.removeBackground,
-    animated,
     hasAiCover: Boolean(useAiCover && aiAssets.cover),
     hasAiIcon: Boolean(useAiIcon && aiAssets.icon),
     hasAiBanner: Boolean(useAiBanner && aiAssets.banner),

@@ -7,22 +7,10 @@ import ts from "typescript";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
 import {
-  getSlotAllPoseVariants,
   getThemePackById,
   isCustomThemeId,
   resolveSlotsForGeneration,
 } from "../src/config/themes.ts";
-import {
-  ANIM_SPRITE_DUAL_THEME_ID,
-  ANIM_SPRITE_QUAD_THEME_ID,
-  ANIM_SPRITE_SINGLE_16_THEME_ID,
-  ANIM_SPRITE_SINGLE_THEME_ID,
-  buildDefaultAnimatedSlots,
-  getAnimatedPackLayout,
-  isAnimatedSpriteThemeId,
-  resolveAnimatedSlotsForGeneration,
-} from "../src/config/animations.ts";
-import * as packGroupsMod from "../src/lib/pack-groups.ts";
 
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL("../src/app/api/packs/route.ts", import.meta.url), "utf8");
@@ -59,18 +47,12 @@ function fixture(generate, options = {}) {
     "@/config/pricing": { getGridCreditCost: () => 15 },
     "@/config/styles": { getStylePresetById: () => ({}) },
     "@/config/themes": {
-      getSlotAllPoseVariants,
       getThemePackById: id => getThemePackById(id) ?? (id === "test" ? {} : undefined),
       isCustomThemeId,
       resolveSlotsForGeneration: input =>
         input.themeId === "test"
           ? Array.from({ length: input.gridSize === "4x4" ? 16 : 9 }, (_, index) => ({ index, pose: "wave", caption: "" }))
           : resolveSlotsForGeneration(input),
-    },
-    "@/config/animations": {
-      getAnimatedPackLayout,
-      isAnimatedSpriteThemeId,
-      resolveAnimatedSlotsForGeneration,
     },
     "@/lib/credits": {
       holdCredits: async (userId, cost) => {
@@ -95,10 +77,8 @@ function fixture(generate, options = {}) {
     "@/lib/prompt/enhancer": { enhanceSubjectDescription: options.enhance ?? (async value => value) },
     "@/lib/prompt/builder": {
       buildStickerGridPrompt: () => "test prompt",
-      buildAnimatedSpritePrompt: (input) => `animated sprite prompt (${input.layoutKind}:${input.gridSize})`,
     },
     "@/lib/ai/factory": { getImageProvider: () => ({ generateGrid: generate }) },
-    "@/lib/pack-groups": packGroupsMod,
   };
   const mod = { exports: {} };
   compileFunction(compiled, ["require", "module", "exports"])(id => {
@@ -430,231 +410,24 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
   assert.equal(parsedSlots[0].caption, "修Bug0");
 });
 
-test('animated variant identity is catalog-authoritative before charging, independent of truncated or stale text', async () => {
-  const chosen = getSlotAllPoseVariants(getThemePackById('daily-essentials').slots[0])[1];
-  assert.ok(chosen.pose.length > 60);
-  const {post,state} = fixture(async () => ({imageBytes:new Uint8Array([1]),mimeType:'image/png'}));
-  const send = variant => post(new Request('https://sticker.example/api/packs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
-    gridSize:'3x3',styleId:'test',themeId:ANIM_SPRITE_SINGLE_THEME_ID,captionMode:'none',userPrompt:'cat',
-    slots:Array.from({length:9},(_,index)=>({index,pose:'waving',caption:'',animActionId:'theme-slot',sourceThemeId:'daily-essentials',sourceSlotIndex:0,sourceVariantIndex:variant})) })}));
-  assert.equal((await send(99)).status,400);
-  assert.equal(state.holds,0);
-  const completed = await send(1);
-  assert.equal(completed.status,201);
-  assert.deepEqual((await completed.json()).pack.slotsConfig, JSON.parse(JSON.stringify(state.pack.slotsConfig)));
-  assert.equal(state.holds,1);
-  assert.ok(state.pack.slotsConfig.every(slot => slot.sourceVariantIndex===1));
-  assert.ok(state.pack.slotsConfig[0].pose.includes(chosen.pose));
-});
-
-test("POST /api/packs supports animated sprite-sheet themes (9-frame single & 4x4 quad)", async () => {
-  const seenPrompts = [];
-  const { post, state } = fixture(async (req) => {
-    seenPrompts.push({ prompt: req.prompt, gridSize: req.gridSize });
-    return { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" };
-  });
-
-  // 1. 3x3 single 9-frame animated sprite
-  const singleSlots = buildDefaultAnimatedSlots(ANIM_SPRITE_SINGLE_THEME_ID, "zh");
-  const singleRes = await post(
-    new Request("https://sticker.example/api/packs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        gridSize: "3x3",
-        styleId: "test",
-        themeId: ANIM_SPRITE_SINGLE_THEME_ID,
-        captionMode: "zh",
-        userPrompt: "chubby tabby cat",
-        slots: singleSlots,
-        references: [],
-      }),
-    })
-  );
-  assert.equal(singleRes.status, 201);
-  assert.equal(state.pack.themeId, ANIM_SPRITE_SINGLE_THEME_ID);
-  assert.equal(state.pack.gridSize, "3x3");
-  assert.equal(state.pack.slotsConfig.length, 9);
-  assert.equal(seenPrompts[0].prompt, "animated sprite prompt (single:3x3)");
-
-  // 2. 4x4 quad 4-in-1 animated pack with one custom action row
-  const quadSlots = buildDefaultAnimatedSlots(ANIM_SPRITE_QUAD_THEME_ID, "zh").map((s, idx) =>
-    idx < 4
-      ? { ...s, animActionId: "custom", customPose: "抱奶茶蹦迪", caption: "续命" }
-      : s
-  );
-  const quadRes = await post(
-    new Request("https://sticker.example/api/packs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        gridSize: "3x3", // Server must enforce 4x4 for anim-sprite-quad
-        styleId: "test",
-        themeId: ANIM_SPRITE_QUAD_THEME_ID,
-        captionMode: "zh",
-        userPrompt: "office shiba",
-        slots: quadSlots,
-        references: [],
-      }),
-    })
-  );
-  assert.equal(quadRes.status, 201);
-  assert.equal(state.pack.themeId, ANIM_SPRITE_QUAD_THEME_ID);
-  assert.equal(state.pack.gridSize, "4x4");
-  assert.equal(state.pack.slotsConfig.length, 16);
-  assert.equal(state.pack.slotsConfig[0].customPose, "抱奶茶蹦迪");
-  assert.equal(state.pack.slotsConfig[0].caption, "续命");
-  assert.equal(seenPrompts[1].prompt, "animated sprite prompt (quad:4x4)");
-  assert.equal(seenPrompts[1].gridSize, "4x4");
-
-  // 3. 4x4 dual 2x8 animated pack and 16-frame hero pack
-  for (const [tid, expectedLayout] of [
-    [ANIM_SPRITE_DUAL_THEME_ID, "dual"],
-    [ANIM_SPRITE_SINGLE_16_THEME_ID, "single-16"],
-  ]) {
+test("POST /api/packs rejects legacy animated themeIds without charging credits", async () => {
+  const { post, state } = fixture(async () => assert.fail("AI must not run"));
+  for (const themeId of ["anim-sprite-9", "anim-sprite-16", "anim-sprite-dual", "anim-sprite-quad"]) {
     const res = await post(
       new Request("https://sticker.example/api/packs", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          gridSize: "4x4",
+          gridSize: "3x3",
           styleId: "test",
-          themeId: tid,
+          themeId,
           captionMode: "zh",
           userPrompt: "cute cat",
-          slots: buildDefaultAnimatedSlots(tid, "zh"),
           references: [],
         }),
       })
     );
-    assert.equal(res.status, 201);
-    assert.equal(state.pack.themeId, tid);
-    assert.equal(state.pack.gridSize, "4x4");
-    assert.equal(state.pack.slotsConfig.length, 16);
-    assert.equal(seenPrompts[seenPrompts.length - 1].prompt, `animated sprite prompt (${expectedLayout}:4x4)`);
+    assert.equal(res.status, 400);
   }
-
-  // 4. Unified 12-theme slot passed into animated dual 2x8 mode resolves trusted theme pose into 8-frame beats
-  const petTheme = getThemePackById("cute-pet");
-  assert.ok(petTheme);
-  const themeAnimatedSlots = Array.from({ length: 16 }, (_, idx) => {
-    const group = Math.floor(idx / 8);
-    const petSlot = petTheme.slots[group];
-    return {
-      index: idx,
-      pose: petSlot.pose,
-      poseZh: petSlot.poseZh,
-      caption: petSlot.captionZh,
-      sourceThemeId: "cute-pet",
-      sourceSlotIndex: group,
-      animGroup: group,
-      animFrame: idx % 8,
-      animActionId: "theme-slot",
-      animLoopMode: "loop",
-      animFps: 6,
-    };
-  });
-  const themeAnimRes = await post(
-    new Request("https://sticker.example/api/packs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        gridSize: "4x4",
-        styleId: "test",
-        themeId: ANIM_SPRITE_DUAL_THEME_ID,
-        captionMode: "zh",
-        userPrompt: "orange cat",
-        slots: themeAnimatedSlots,
-        references: [],
-      }),
-    })
-  );
-  assert.equal(themeAnimRes.status, 201);
-  assert.equal(state.pack.slotsConfig[0].sourceThemeId, "cute-pet");
-  assert.equal(state.pack.slotsConfig[0].sourceSlotIndex, 0);
-  assert.match(state.pack.slotsConfig[0].pose, /Frame 1\/8/);
-  assert.match(state.pack.slotsConfig[4].pose, /Frame 5\/8/);
-
-  // 5. POST /api/packs stamps animBatch metadata onto slotsConfig[0], and GET /api/packs groups sheets into 1 set
-  const batchId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-  const batchRes = await post(
-    new Request("https://sticker.example/api/packs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        gridSize: "4x4",
-        styleId: "test",
-        themeId: ANIM_SPRITE_SINGLE_16_THEME_ID,
-        captionMode: "zh",
-        userPrompt: "",
-        animBatch: {
-          batchId,
-          batchIndex: 1,
-          batchTotal: 4,
-          setCount: 4,
-          setThemeId: "daily-essentials",
-        },
-        slots: buildDefaultAnimatedSlots(ANIM_SPRITE_SINGLE_16_THEME_ID, "zh"),
-        references: [{ url: referenceUrl, role: "character", mimeType: "image/jpeg" }],
-      }),
-    })
-  );
-  assert.equal(batchRes.status, 201);
-  assert.equal(state.pack.slotsConfig[0].animBatchId, batchId);
-  assert.equal(state.pack.slotsConfig[0].animBatchIndex, 1);
-  assert.equal(state.pack.slotsConfig[0].animBatchTotal, 4);
-  assert.equal(state.pack.slotsConfig[0].animSetCount, 4);
-  assert.equal(state.pack.slotsConfig[0].animSetThemeId, "daily-essentials");
-
-  const groupedFixture = fixture(() => assert.fail("AI must not run"), {
-    rows: [
-      {
-        id: "11111111-1111-4111-8111-111111111111",
-        status: "COMPLETED",
-        gridSize: "4x4",
-        styleId: "3d-blindbox",
-        themeId: ANIM_SPRITE_SINGLE_16_THEME_ID,
-        captionMode: "zh",
-        userPrompt: "",
-        creditsCost: 15,
-        createdAt: new Date("2026-11-25T07:01:00Z"),
-        masterImageUrl: "https://sticker.example/media/packs/user-a/1/master.png",
-        slotsConfig: packGroupsMod.stampAnimatedBatchMeta(
-          buildDefaultAnimatedSlots(ANIM_SPRITE_SINGLE_16_THEME_ID, "zh"),
-          { batchId, batchIndex: 1, batchTotal: 2, setCount: 2, setThemeId: "daily-essentials" }
-        ),
-        referenceImages: [{ url: referenceUrl, role: "character", mimeType: "image/jpeg" }],
-      },
-      {
-        id: "00000000-0000-4000-8000-000000000000",
-        status: "COMPLETED",
-        gridSize: "4x4",
-        styleId: "3d-blindbox",
-        themeId: ANIM_SPRITE_SINGLE_16_THEME_ID,
-        captionMode: "zh",
-        userPrompt: "",
-        creditsCost: 15,
-        createdAt: new Date("2026-11-25T07:00:00Z"),
-        masterImageUrl: "https://sticker.example/media/packs/user-a/0/master.png",
-        slotsConfig: packGroupsMod.stampAnimatedBatchMeta(
-          buildDefaultAnimatedSlots(ANIM_SPRITE_SINGLE_16_THEME_ID, "zh"),
-          { batchId, batchIndex: 0, batchTotal: 2, setCount: 2, setThemeId: "daily-essentials" }
-        ),
-        referenceImages: [{ url: referenceUrl, role: "character", mimeType: "image/jpeg" }],
-      },
-    ],
-  });
-  const listRes = await groupedFixture.get(new Request("https://sticker.example/api/packs"));
-  assert.equal(listRes.status, 200);
-  const listBody = await listRes.json();
-  assert.equal(listBody.packs.length, 1);
-  assert.equal(listBody.packs[0].clipCount, 2);
-  assert.equal(listBody.packs[0].sheetCount, 2);
-  assert.equal(listBody.packs[0].framesPerClip, 16);
-  assert.equal(listBody.packs[0].setThemeId, "daily-essentials");
-  assert.deepEqual(listBody.packs[0].packIds, [
-    "00000000-0000-4000-8000-000000000000",
-    "11111111-1111-4111-8111-111111111111",
-  ]);
-  assert.equal(listBody.packs[0].previewImageUrls.length, 2);
+  assert.equal(state.holds, 0);
 });

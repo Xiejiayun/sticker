@@ -17,18 +17,8 @@ import {
   Repeat2,
 } from "lucide-react";
 import { useSession } from "@/lib/auth-client";
-import {
-  ANIM_SPRITE_QUAD_THEME_ID,
-  ANIM_SPRITE_SINGLE_16_THEME_ID,
-  getAnimatedActionPresetById,
-  getAnimatedPackLayout,
-  isAnimatedSpriteThemeId,
-  type AnimatedPackCount,
-  type AnimatedQualityTier,
-} from "@/config/animations";
 import { getStylePresetById } from "@/config/styles";
 import {
-  CUSTOM_THEME_ID,
   buildCustomActionPose,
   buildCustomCaptionPose,
   buildDefaultSlots,
@@ -37,7 +27,6 @@ import {
   getSlotSourcePreset,
   getThemeDisplayName,
   getThemePackById,
-  isCustomThemeId,
   isDefaultSlotCaption,
   normalizePoseVariant,
 } from "@/config/themes";
@@ -51,24 +40,14 @@ import type {
 
 interface PackSummary {
   id: string;
-  packIds?: string[];
   status: StickerPackStatus;
   gridSize: GridSize;
   styleId: string;
   themeId: string;
-  setThemeId?: string | null;
   userPrompt: string;
   masterImageUrl: string | null;
-  previewImageUrls?: string[];
   creditsCost: number;
   createdAt: string;
-  isAnimated?: boolean;
-  sheetCount?: number;
-  completedSheetCount?: number;
-  failedSheetCount?: number;
-  clipCount?: number;
-  totalClipCount?: number;
-  framesPerClip?: number | null;
 }
 
 interface PackRemixDetail {
@@ -78,131 +57,6 @@ interface PackRemixDetail {
   captionMode?: CaptionMode;
   slotsConfig?: StickerSlotSnapshot[];
   referenceImages?: Array<ReferenceImageRecord & { previewUrl?: string }>;
-}
-
-function snapAnimatedCount(count: number): AnimatedPackCount {
-  if (count <= 1) return 1;
-  if (count <= 4) return 4;
-  if (count <= 8) return 8;
-  return 16;
-}
-
-function inferAnimatedQuality(themeId: string): AnimatedQualityTier {
-  if (themeId === ANIM_SPRITE_SINGLE_16_THEME_ID) return "ultra-16";
-  if (themeId === ANIM_SPRITE_QUAD_THEME_ID) return "lite-4";
-  return "smooth-8";
-}
-
-function reconstructAnimatedRemixDraft(
-  pack: PackSummary,
-  sheets: PackRemixDetail[],
-  captionMode: CaptionMode,
-  isZh: boolean
-): {
-  animCount: AnimatedPackCount;
-  animQuality: AnimatedQualityTier;
-  themeId: string;
-  slots: StickerSlotSnapshot[];
-} {
-  const reconstructedClips: StickerSlotSnapshot[] = [];
-  let firstSourceThemeId: string | undefined;
-  let hasCustomOrPresetClip = false;
-
-  for (const sheet of sheets) {
-    const sheetThemeId = sheet.themeId ?? pack.themeId;
-    const sheetGridSize: GridSize = sheet.gridSize ?? pack.gridSize;
-    const layout = getAnimatedPackLayout(sheetThemeId, sheetGridSize);
-    const sheetSlots = Array.isArray(sheet.slotsConfig) ? sheet.slotsConfig : [];
-
-    for (let g = 0; g < layout.groupCount; g++) {
-      const idx = reconstructedClips.length;
-      if (idx >= 16) break;
-      const first = sheetSlots[g * layout.framesPerGroup];
-      const caption =
-        captionMode === "none" ? "" : (first?.caption ?? "").trim().slice(0, 12);
-
-      if (first?.sourceThemeId && typeof first.sourceSlotIndex === "number") {
-        if (!firstSourceThemeId) firstSourceThemeId = first.sourceThemeId;
-        const source = getSlotSourcePreset(first.sourceThemeId, {
-          index: idx,
-          sourceThemeId: first.sourceThemeId,
-          sourceSlotIndex: first.sourceSlotIndex,
-        });
-        if (source) {
-          const chosen = getSlotPoseVariant(source.slotPreset, 0);
-          reconstructedClips.push({
-            index: idx,
-            pose: chosen.pose,
-            poseZh: chosen.poseZh,
-            caption,
-            sourceThemeId: source.theme.id,
-            sourceSlotIndex: source.slotIndex,
-          });
-          continue;
-        }
-      }
-
-      hasCustomOrPresetClip = true;
-      const customText = first?.customPose?.trim();
-      if (customText) {
-        const built = buildCustomActionPose(customText, 0);
-        reconstructedClips.push({
-          index: idx,
-          pose: built.pose,
-          poseZh: built.poseZh,
-          caption,
-          customPose: customText,
-        });
-        continue;
-      }
-
-      const preset = first?.animActionId
-        ? getAnimatedActionPresetById(first.animActionId)
-        : undefined;
-      if (preset) {
-        const label = isZh ? preset.nameZh : preset.nameEn;
-        const built = buildCustomActionPose(label, 0);
-        reconstructedClips.push({
-          index: idx,
-          pose: built.pose,
-          poseZh: built.poseZh,
-          caption,
-          customPose: label,
-        });
-        continue;
-      }
-
-      const cleanedPoseZh = first?.poseZh?.replace(/^第\d+帧（[^）]+）：/, "").trim();
-      const fallbackAction = cleanedPoseZh || caption || (isZh ? `动作 ${idx + 1}` : `Action ${idx + 1}`);
-      const built = buildCustomActionPose(fallbackAction, 0);
-      reconstructedClips.push({
-        index: idx,
-        pose: built.pose,
-        poseZh: built.poseZh,
-        caption,
-        customPose: fallbackAction,
-      });
-    }
-  }
-
-  const candidateThemeId = pack.setThemeId ?? firstSourceThemeId;
-  const resolvedThemeId =
-    candidateThemeId && (getThemePackById(candidateThemeId) || isCustomThemeId(candidateThemeId))
-      ? candidateThemeId
-      : hasCustomOrPresetClip
-        ? CUSTOM_THEME_ID
-        : "daily-essentials";
-
-  const defaults = buildDefaultSlots(resolvedThemeId, "4x4", captionMode, 0);
-  const paddedSlots = defaults.map((def, idx) => reconstructedClips[idx] ?? def);
-  const effectiveClipCount = reconstructedClips.length || pack.totalClipCount || pack.clipCount || 1;
-
-  return {
-    animCount: snapAnimatedCount(effectiveClipCount),
-    animQuality: inferAnimatedQuality(pack.themeId),
-    themeId: resolvedThemeId,
-    slots: paddedSlots,
-  };
 }
 
 export function PacksGallery() {
@@ -226,14 +80,10 @@ export function PacksGallery() {
     if (remixingId) return;
     setRemixingId(pack.id);
 
-    const animated = pack.isAnimated ?? isAnimatedSpriteThemeId(pack.themeId);
     let nextVariant = 1;
     let captionMode: CaptionMode = isZh ? "zh" : "en";
     let nextSlots: StickerSlotSnapshot[] | undefined;
     let editedIndices: number[] = [];
-    let animCount: AnimatedPackCount | undefined;
-    let animQuality: AnimatedQualityTier | undefined;
-    let resolvedThemeId = pack.themeId;
     let references: Array<{
       url: string;
       previewUrl: string;
@@ -246,7 +96,6 @@ export function PacksGallery() {
       if (res.ok) {
         const data = (await res.json()) as {
           pack?: PackRemixDetail;
-          packs?: PackRemixDetail[];
         };
         const detail = data.pack;
         if (detail) {
@@ -258,88 +107,77 @@ export function PacksGallery() {
             captionMode = detail.captionMode;
           }
 
-          if (animated) {
-            const setSheets =
-              Array.isArray(data.packs) && data.packs.length > 0 ? data.packs : [detail];
-            const rebuilt = reconstructAnimatedRemixDraft(pack, setSheets, captionMode, isZh);
-            animCount = rebuilt.animCount;
-            animQuality = rebuilt.animQuality;
-            resolvedThemeId = rebuilt.themeId;
-            nextSlots = rebuilt.slots;
-            nextVariant = 0;
-          } else {
-            const prevVariant = detectPoseVariantIndex(pack.themeId, detail.slotsConfig);
-            nextVariant = normalizePoseVariant(prevVariant + 1);
-            const variantDefaults = buildDefaultSlots(
-              pack.themeId,
-              pack.gridSize,
-              captionMode,
-              nextVariant
-            );
+          const prevVariant = detectPoseVariantIndex(pack.themeId, detail.slotsConfig);
+          nextVariant = normalizePoseVariant(prevVariant + 1);
+          const variantDefaults = buildDefaultSlots(
+            pack.themeId,
+            pack.gridSize,
+            captionMode,
+            nextVariant
+          );
 
-            if (Array.isArray(detail.slotsConfig) && detail.slotsConfig.length > 0) {
-              const nextEdited: number[] = [];
-              nextSlots = variantDefaults.map((def, idx) => {
-                const prevSlot = detail.slotsConfig?.[idx];
-                const caption =
-                  captionMode === "none"
-                    ? ""
-                    : (prevSlot?.caption ?? def.caption).trim().slice(0, 12);
+          if (Array.isArray(detail.slotsConfig) && detail.slotsConfig.length > 0) {
+            const nextEdited: number[] = [];
+            nextSlots = variantDefaults.map((def, idx) => {
+              const prevSlot = detail.slotsConfig?.[idx];
+              const caption =
+                captionMode === "none"
+                  ? ""
+                  : (prevSlot?.caption ?? def.caption).trim().slice(0, 12);
 
-                if (prevSlot?.customPose?.trim()) {
-                  const customAction = buildCustomActionPose(prevSlot.customPose, nextVariant);
-                  return {
-                    index: idx,
-                    pose: customAction.pose,
-                    poseZh: customAction.poseZh,
-                    caption,
-                    customPose: prevSlot.customPose.trim(),
-                  };
-                }
-
-                if (prevSlot?.sourceThemeId && typeof prevSlot.sourceSlotIndex === "number") {
-                  const source = getSlotSourcePreset(pack.themeId, {
-                    index: idx,
-                    sourceThemeId: prevSlot.sourceThemeId,
-                    sourceSlotIndex: prevSlot.sourceSlotIndex,
-                  });
-                  if (source) {
-                    const chosen = getSlotPoseVariant(source.slotPreset, nextVariant);
-                    return {
-                      index: idx,
-                      pose: chosen.pose,
-                      poseZh: chosen.poseZh,
-                      caption,
-                      sourceThemeId: source.theme.id,
-                      sourceSlotIndex: source.slotIndex,
-                    };
-                  }
-                }
-
-                if (
-                  captionMode !== "none" &&
-                  caption.length > 0 &&
-                  !isDefaultSlotCaption(pack.themeId, idx, captionMode, caption)
-                ) {
-                  nextEdited.push(idx);
-                  const customPose = buildCustomCaptionPose(caption, nextVariant);
-                  return {
-                    index: idx,
-                    pose: customPose.pose,
-                    poseZh: customPose.poseZh,
-                    caption,
-                  };
-                }
-
+              if (prevSlot?.customPose?.trim()) {
+                const customAction = buildCustomActionPose(prevSlot.customPose, nextVariant);
                 return {
-                  ...def,
+                  index: idx,
+                  pose: customAction.pose,
+                  poseZh: customAction.poseZh,
+                  caption,
+                  customPose: prevSlot.customPose.trim(),
+                };
+              }
+
+              if (prevSlot?.sourceThemeId && typeof prevSlot.sourceSlotIndex === "number") {
+                const source = getSlotSourcePreset(pack.themeId, {
+                  index: idx,
+                  sourceThemeId: prevSlot.sourceThemeId,
+                  sourceSlotIndex: prevSlot.sourceSlotIndex,
+                });
+                if (source) {
+                  const chosen = getSlotPoseVariant(source.slotPreset, nextVariant);
+                  return {
+                    index: idx,
+                    pose: chosen.pose,
+                    poseZh: chosen.poseZh,
+                    caption,
+                    sourceThemeId: source.theme.id,
+                    sourceSlotIndex: source.slotIndex,
+                  };
+                }
+              }
+
+              if (
+                captionMode !== "none" &&
+                caption.length > 0 &&
+                !isDefaultSlotCaption(pack.themeId, idx, captionMode, caption)
+              ) {
+                nextEdited.push(idx);
+                const customPose = buildCustomCaptionPose(caption, nextVariant);
+                return {
+                  index: idx,
+                  pose: customPose.pose,
+                  poseZh: customPose.poseZh,
                   caption,
                 };
-              });
-              editedIndices = nextEdited;
-            } else {
-              nextSlots = variantDefaults;
-            }
+              }
+
+              return {
+                ...def,
+                caption,
+              };
+            });
+            editedIndices = nextEdited;
+          } else {
+            nextSlots = variantDefaults;
           }
 
           if (Array.isArray(detail.referenceImages)) {
@@ -364,16 +202,9 @@ export function PacksGallery() {
       sessionStorage.setItem(
         "stickerjam_studio_draft_v1",
         JSON.stringify({
-          creationMode: animated ? "animated" : "static",
-          ...(animated
-            ? {
-                animCount: animCount ?? snapAnimatedCount(pack.totalClipCount ?? pack.clipCount ?? 1),
-                animQuality: animQuality ?? inferAnimatedQuality(pack.themeId),
-              }
-            : {}),
           userPrompt: pack.userPrompt,
           styleId: pack.styleId,
-          themeId: resolvedThemeId,
+          themeId: pack.themeId,
           gridSize: pack.gridSize,
           captionMode,
           poseVariant: nextVariant,
@@ -386,13 +217,9 @@ export function PacksGallery() {
       // Ignore storage errors
     }
 
-    if (animated) {
-      router.push(`/studio?style=${encodeURIComponent(pack.styleId)}&remix=1`);
-    } else {
-      router.push(
-        `/studio?style=${encodeURIComponent(pack.styleId)}&theme=${encodeURIComponent(pack.themeId)}&remix=1`
-      );
-    }
+    router.push(
+      `/studio?style=${encodeURIComponent(pack.styleId)}&theme=${encodeURIComponent(pack.themeId)}&remix=1`
+    );
   }
 
   const filteredPacks = useMemo(() => {
@@ -403,18 +230,14 @@ export function PacksGallery() {
       if (!q) return true;
       const style = getStylePresetById(pack.styleId);
       const theme = getThemePackById(pack.themeId);
-      const setTheme = pack.setThemeId ? getThemePackById(pack.setThemeId) : undefined;
       const haystack = [
         pack.userPrompt,
         style?.nameZh,
         style?.nameEn,
         theme?.nameZh,
         theme?.nameEn,
-        setTheme?.nameZh,
-        setTheme?.nameEn,
         pack.styleId,
         pack.themeId,
-        pack.setThemeId,
       ]
         .filter(Boolean)
         .join(" ")
@@ -468,10 +291,8 @@ export function PacksGallery() {
   async function handleDelete(pack: PackSummary) {
     setDeleteError(null);
     setDeletingId(pack.id);
-    const isMultiSheetSet = (pack.packIds?.length ?? 1) > 1;
     try {
-      const url = `/api/packs/${encodeURIComponent(pack.id)}${isMultiSheetSet ? "?scope=set" : ""}`;
-      const res = await fetch(url, { method: "DELETE" });
+      const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, { method: "DELETE" });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -622,41 +443,8 @@ export function PacksGallery() {
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredPacks.map((pack) => {
                 const style = getStylePresetById(pack.styleId);
-                const animated = pack.isAnimated ?? isAnimatedSpriteThemeId(pack.themeId);
-                const previews =
-                  pack.previewImageUrls && pack.previewImageUrls.length > 0
-                    ? pack.previewImageUrls
-                    : pack.masterImageUrl
-                      ? [pack.masterImageUrl]
-                      : [];
-                const clipCount =
-                  pack.clipCount ??
-                  (animated
-                    ? getAnimatedPackLayout(pack.themeId, pack.gridSize).groupCount
-                    : pack.gridSize === "4x4"
-                      ? 16
-                      : 9);
-                const framesPerClip =
-                  pack.framesPerClip ??
-                  (animated
-                    ? getAnimatedPackLayout(pack.themeId, pack.gridSize).framesPerGroup
-                    : null);
-                const sheetCount = pack.sheetCount ?? pack.packIds?.length ?? 1;
-                const completedSheets = pack.completedSheetCount ?? (pack.status === "COMPLETED" ? sheetCount : 0);
-                const failedSheets = pack.failedSheetCount ?? (pack.status === "FAILED" ? sheetCount : 0);
-                const isMultiSheetSet = sheetCount > 1;
-                const extraSheets = Math.max(0, completedSheets - previews.length);
-
                 const styleTitle = style ? (isZh ? style.nameZh : style.nameEn) : pack.styleId;
-                const themeTitle = animated
-                  ? pack.setThemeId
-                    ? getThemeDisplayName(pack.setThemeId, isZh)
-                    : isMultiSheetSet || clipCount > 1
-                      ? isZh
-                        ? `整套动图 (${clipCount}个${framesPerClip ? ` · ${framesPerClip}帧` : ""})`
-                        : `Animated Set (${clipCount} clips${framesPerClip ? ` · ${framesPerClip}f` : ""})`
-                      : getThemeDisplayName(pack.themeId, isZh)
-                  : getThemeDisplayName(pack.themeId, isZh);
+                const themeTitle = getThemeDisplayName(pack.themeId, isZh);
 
                 return (
                   <div key={pack.id} className="sticker-card overflow-hidden flex flex-col">
@@ -664,35 +452,9 @@ export function PacksGallery() {
                       href={`/packs/view?id=${encodeURIComponent(pack.id)}`}
                       className="relative aspect-square bg-[#FFFDF7] border-b-2 border-[#1E1B2E] flex items-center justify-center overflow-hidden"
                     >
-                      {previews.length > 1 ? (
-                        <div
-                          className={`grid h-full w-full gap-0.5 bg-[#1E1B2E]/15 ${
-                            previews.length === 2 ? "grid-cols-2" : "grid-cols-2 grid-rows-2"
-                          }`}
-                        >
-                          {previews.slice(0, 4).map((url, idx) => (
-                            <div key={`${pack.id}-p-${idx}`} className="relative h-full w-full overflow-hidden bg-white">
-                              <img
-                                src={url}
-                                alt={`Animated Sheet ${idx + 1}`}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-full w-full object-cover hover:scale-[1.03] transition-transform"
-                              />
-                            </div>
-                          ))}
-                          {previews.length === 3 && (
-                            <div className="flex flex-col items-center justify-center bg-[#FFFDF7] text-center p-2">
-                              <span className="text-lg font-black text-[#1E1B2E]">{clipCount}</span>
-                              <span className="text-[11px] font-extrabold text-[#645E78]">
-                                {isZh ? "个动图" : "clips"}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ) : previews.length === 1 ? (
+                      {pack.masterImageUrl ? (
                         <img
-                          src={previews[0]}
+                          src={pack.masterImageUrl}
                           alt="Sticker Sheet"
                           loading="lazy"
                           decoding="async"
@@ -719,31 +481,8 @@ export function PacksGallery() {
                         {pack.status === "FAILED" && (
                           <AlertCircle className="h-3.5 w-3.5 text-[#EE5253]" />
                         )}
-                        <span>
-                          {animated
-                            ? isZh
-                              ? `${clipCount} 个动图`
-                              : `${clipCount} ${clipCount === 1 ? "clip" : "clips"}`
-                            : pack.gridSize}
-                        </span>
+                        <span>{pack.gridSize}</span>
                       </span>
-
-                      {animated && (
-                        <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-0.5 text-[10px] font-black text-[#1E1B2E]">
-                          <span>🎬</span>
-                          <span>
-                            {isZh
-                              ? `${clipCount > 1 ? "整套动图" : "逐帧动图"}${framesPerClip ? ` · ${framesPerClip}帧` : ""}`
-                              : `Animated${framesPerClip ? ` · ${framesPerClip}f` : ""}`}
-                          </span>
-                        </span>
-                      )}
-
-                      {extraSheets > 0 && (
-                        <span className="absolute bottom-2.5 right-2.5 rounded-full border-2 border-[#1E1B2E] bg-[#1E1B2E]/90 px-2.5 py-0.5 text-[10px] font-black text-white">
-                          {isZh ? `+${extraSheets} 组序列图` : `+${extraSheets} more`}
-                        </span>
-                      )}
                     </Link>
 
                     <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
@@ -754,13 +493,6 @@ export function PacksGallery() {
                         <p className="line-clamp-2 text-xs font-medium text-[#645E78]">
                           {pack.userPrompt || (isZh ? "参考图生成" : "Reference photo pack")}
                         </p>
-                        {failedSheets > 0 && completedSheets > 0 && (
-                          <p className="text-[11px] font-bold text-[#B45309]">
-                            {isZh
-                              ? `已完成 ${completedSheets}/${sheetCount} 批（失败批次已退积分）`
-                              : `${completedSheets}/${sheetCount} batches completed (failed refunded)`}
-                          </p>
-                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1E1B2E]/10">
@@ -770,15 +502,7 @@ export function PacksGallery() {
                             className="inline-flex items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-3 py-1 text-xs font-extrabold hover:bg-[#FFE680]"
                           >
                             <Scissors className="h-3.5 w-3.5" />
-                            <span>
-                              {animated
-                                ? isZh
-                                  ? "动图稳像"
-                                  : "Animate"
-                                : isZh
-                                  ? "切图"
-                                  : "Slice"}
-                            </span>
+                            <span>{isZh ? "切图" : "Slice"}</span>
                           </Link>
                           <button
                             type="button"
@@ -805,15 +529,7 @@ export function PacksGallery() {
                               className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#EE5253] px-2.5 py-1 text-[11px] font-extrabold text-white disabled:opacity-60"
                             >
                               {deletingId === pack.id && <Loader2 className="h-3 w-3 animate-spin" />}
-                              <span>
-                                {isMultiSheetSet
-                                  ? isZh
-                                    ? "删除整套"
-                                    : "Delete Set"
-                                  : isZh
-                                    ? "确认删除"
-                                    : "Confirm"}
-                              </span>
+                              <span>{isZh ? "确认删除" : "Confirm"}</span>
                             </button>
                             <button
                               type="button"

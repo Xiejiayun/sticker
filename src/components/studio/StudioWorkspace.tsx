@@ -22,24 +22,8 @@ import {
   Coins,
   Image as ImageIcon,
   ShieldCheck,
-  Film,
 } from "lucide-react";
 import { STYLE_PRESETS, type StyleCategory } from "@/config/styles";
-import {
-  ANIM_SPRITE_QUAD_THEME_ID,
-  ANIM_SPRITE_SINGLE_16_THEME_ID,
-  getAnimatedPackLayout,
-  getFramesPerStickerForQuality,
-  getRecommendedFpsForFrameCount,
-  getRecommendedLoopModeForFrameCount,
-  isAnimatedSpriteThemeId,
-  planAnimatedBatchJobs,
-  type AnimatedClipConfig,
-  type AnimatedPackCount,
-  type AnimatedQualityTier,
-} from "@/config/animations";
-import { AnimatedSpriteStudioSection } from "./AnimatedSpriteStudioSection";
-import { SpritePackExporter, type SpritePackDetail } from "../exporter/SpritePackExporter";
 import {
   CUSTOM_THEME_ID,
   THEME_CATEGORIES,
@@ -53,7 +37,6 @@ import {
   cycleSingleSlotPose,
   fillEmptySlotsFromLibrary,
   getDefaultSlotCaption,
-  getSlotAllPoseVariants,
   getSlotPoseVariant,
   getSlotSourcePreset,
   getThemePackById,
@@ -84,7 +67,6 @@ interface UploadedReference {
 }
 
 interface ActivePackJob {
-  slotsConfig?: StickerSlotSnapshot[];
   id: string;
   status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
   masterImageUrl: string | null;
@@ -100,9 +82,6 @@ interface SavedDraftReference {
 }
 
 interface StudioDraft {
-  creationMode?: "animated" | "static";
-  animCount?: AnimatedPackCount;
-  animQuality?: AnimatedQualityTier;
   userPrompt: string;
   styleId: string;
   themeId: string;
@@ -112,14 +91,6 @@ interface StudioDraft {
   slots: StickerSlotSnapshot[];
   editedIndices?: number[];
   references?: SavedDraftReference[];
-}
-
-interface BatchAnimationProgress {
-  totalBatches: number;
-  completedBatches: number;
-  totalStickers: number;
-  completedStickers: number;
-  completedPacks: SpritePackDetail[];
 }
 
 const DRAFT_STORAGE_KEY = "stickerjam_studio_draft_v1";
@@ -246,31 +217,10 @@ export function StudioWorkspace({
 
   const validInitialStyle =
     STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ?? STYLE_PRESETS[0].id;
-  const initialIsExplicitStaticTheme = Boolean(
-    initialThemeId &&
-      !isAnimatedSpriteThemeId(initialThemeId) &&
-      (initialThemeId === CUSTOM_THEME_ID || THEME_PACKS.some((t) => t.id === initialThemeId))
-  );
   const validInitialTheme =
     initialThemeId === CUSTOM_THEME_ID
       ? CUSTOM_THEME_ID
       : THEME_PACKS.find((t) => t.id === initialThemeId)?.id ?? THEME_PACKS[0].id;
-
-  const [creationMode, setCreationMode] = useState<"animated" | "static">(() =>
-    initialIsExplicitStaticTheme ? "static" : "animated"
-  );
-  const [animCount, setAnimCount] = useState<AnimatedPackCount>(() =>
-    initialThemeId && isAnimatedSpriteThemeId(initialThemeId)
-      ? (getAnimatedPackLayout(initialThemeId, "4x4").groupCount === 1 ? 1 : 4)
-      : 4
-  );
-  const [animQuality, setAnimQuality] = useState<AnimatedQualityTier>(() => {
-    if (initialThemeId === ANIM_SPRITE_SINGLE_16_THEME_ID) return "ultra-16";
-    if (initialThemeId === ANIM_SPRITE_QUAD_THEME_ID) return "lite-4";
-    return "smooth-8";
-  });
-  const [batchProgress, setBatchProgress] = useState<BatchAnimationProgress | null>(null);
-  const [completedAnimPacks, setCompletedAnimPacks] = useState<SpritePackDetail[] | null>(null);
 
   const [styleId, setStyleId] = useState(validInitialStyle);
   const [styleCategory, setStyleCategory] = useState<"all" | StyleCategory>("all");
@@ -286,9 +236,8 @@ export function StudioWorkspace({
   const [gridSize, setGridSize] = useState<GridSize>("3x3");
   const [captionMode, setCaptionMode] = useState<CaptionMode>(isZh ? "zh" : "en");
   const [poseVariant, setPoseVariant] = useState(0);
-  const [motionStoryboard, setMotionStoryboard] = useState(false);
   const [userPrompt, setUserPrompt] = useState("");
-  // Keep 16 distinct slots in the working pool so switching count (1/4/8/16 or 3x3/4x4) never duplicates or wipes edits
+  // Keep 16 distinct slots in the working pool so switching 3x3/4x4 never duplicates or wipes edits
   const [slots, setSlots] = useState<StickerSlotSnapshot[]>(() =>
     buildDefaultSlots(validInitialTheme, "4x4", isZh ? "zh" : "en")
   );
@@ -330,59 +279,6 @@ export function StudioWorkspace({
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<StudioDraft>;
         if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
-        if (!initialThemeId && (parsed.creationMode === "animated" || parsed.creationMode === "static")) {
-          setCreationMode(parsed.creationMode);
-        }
-        if (initialThemeId && isAnimatedSpriteThemeId(initialThemeId)) {
-          const layoutInfo = getAnimatedPackLayout(initialThemeId, "4x4");
-          setCreationMode("animated");
-          setAnimCount(layoutInfo.groupCount === 1 ? 1 : 4);
-          setAnimQuality(
-            layoutInfo.kind === "single-16"
-              ? "ultra-16"
-              : layoutInfo.kind === "quad"
-                ? "lite-4"
-                : "smooth-8"
-          );
-        } else {
-          if (
-            parsed.animCount === 1 ||
-            parsed.animCount === 4 ||
-            parsed.animCount === 8 ||
-            parsed.animCount === 16
-          ) {
-            setAnimCount(parsed.animCount);
-          }
-          if (
-            parsed.animQuality === "smooth-8" ||
-            parsed.animQuality === "ultra-16" ||
-            parsed.animQuality === "lite-4"
-          ) {
-            setAnimQuality(parsed.animQuality);
-          }
-        }
-        if (
-          isRemix &&
-          parsed.themeId &&
-          isAnimatedSpriteThemeId(parsed.themeId) &&
-          Array.isArray(parsed.slots) &&
-          parsed.slots.length > 0
-        ) {
-          const layoutInfo = getAnimatedPackLayout(
-            parsed.themeId,
-            parsed.gridSize === "4x4" ? "4x4" : "3x3"
-          );
-          const remixCount: AnimatedPackCount = layoutInfo.groupCount === 1 ? 1 : 4;
-          const remixQuality: AnimatedQualityTier =
-            layoutInfo.kind === "single-16"
-              ? "ultra-16"
-              : layoutInfo.kind === "quad"
-                ? "lite-4"
-                : "smooth-8";
-          setCreationMode("animated");
-          setAnimCount(remixCount);
-          setAnimQuality(remixQuality);
-        }
         if (!initialStyleId && parsed.styleId && STYLE_PRESETS.some((s) => s.id === parsed.styleId)) {
           setStyleId(parsed.styleId);
         }
@@ -410,10 +306,7 @@ export function StudioWorkspace({
           parsed.themeId &&
           (parsed.themeId === CUSTOM_THEME_ID || THEME_PACKS.some((t) => t.id === parsed.themeId))
         ) {
-          const effectiveThemeId =
-            initialThemeId && !isAnimatedSpriteThemeId(initialThemeId)
-              ? validInitialTheme
-              : parsed.themeId;
+          const effectiveThemeId = initialThemeId ? validInitialTheme : parsed.themeId;
           setThemeId(effectiveThemeId);
           setPoseVariant(nextVariant);
           const fullDefaults = buildDefaultSlots(effectiveThemeId, "4x4", nextMode, nextVariant);
@@ -425,7 +318,7 @@ export function StudioWorkspace({
           if (Array.isArray(parsed.editedIndices)) {
             setEditedIndices(parsed.editedIndices);
           }
-        } else if (initialThemeId && !isAnimatedSpriteThemeId(initialThemeId)) {
+        } else if (initialThemeId) {
           setPoseVariant(isRemix ? nextVariant : 0);
           setSlots(buildDefaultSlots(validInitialTheme, "4x4", nextMode, isRemix ? nextVariant : 0));
         }
@@ -470,9 +363,6 @@ export function StudioWorkspace({
           role: ref.role,
         }));
       const payload: StudioDraft = {
-        creationMode,
-        animCount,
-        animQuality,
         userPrompt,
         styleId,
         themeId,
@@ -487,84 +377,16 @@ export function StudioWorkspace({
     } catch {
       // Ignore quota / private browsing errors
     }
-  }, [draftHydrated, creationMode, animCount, animQuality, userPrompt, styleId, themeId, gridSize, captionMode, poseVariant, slots, editedIndices, references]);
+  }, [draftHydrated, userPrompt, styleId, themeId, gridSize, captionMode, poseVariant, slots, editedIndices, references]);
 
-  const activeSlotCount =
-    creationMode === "animated" ? animCount : gridSize === "4x4" ? 16 : 9;
+  const activeSlotCount = gridSize === "4x4" ? 16 : 9;
 
   const visibleSlots = useMemo(
     () => slots.slice(0, activeSlotCount),
     [slots, activeSlotCount]
   );
 
-  const animatedClipsFromSlots = useMemo((): AnimatedClipConfig[] => {
-    const framesPerClip = getFramesPerStickerForQuality(animCount, animQuality);
-    const defaultFps = getRecommendedFpsForFrameCount(framesPerClip, 8);
-    const defaultLoop = getRecommendedLoopModeForFrameCount(framesPerClip, "loop");
-    return slots.slice(0, animCount).map((slot, idx) => {
-      const cleanCustom = slot.customPose?.trim()
-        ? sanitizeCustomAction(slot.customPose)
-        : "";
-      if (cleanCustom) {
-        return {
-          actionId: "custom",
-          customAction: cleanCustom,
-          caption: slot.caption,
-          fps: defaultFps,
-          loopMode: defaultLoop,
-        };
-      }
-      const resolvedThemeId =
-        slot.sourceThemeId ?? (isCustomThemeId(themeId) ? undefined : themeId);
-      const resolvedSlotIndex =
-        typeof slot.sourceSlotIndex === "number" ? slot.sourceSlotIndex : idx;
-      const source = resolvedThemeId && getThemePackById(resolvedThemeId)?.slots[resolvedSlotIndex];
-      const variants = source ? getSlotAllPoseVariants(source) : [];
-      const variant = slot.sourceVariantIndex !== undefined && variants[slot.sourceVariantIndex]?.pose === slot.pose
-        ? slot.sourceVariantIndex : variants.findIndex(candidate => candidate.pose === slot.pose);
-      if (resolvedThemeId && variant >= 0) {
-        return {
-          actionId: "theme-slot",
-          sourceThemeId: resolvedThemeId,
-          sourceSlotIndex: resolvedSlotIndex,
-          sourceVariantIndex: variant,
-          pose: slot.pose,
-          poseZh: slot.poseZh,
-          caption: slot.caption,
-          fps: defaultFps,
-          loopMode: defaultLoop,
-        };
-      }
-      return {
-        actionId: "custom",
-        customAction: slot.poseZh || slot.pose || slot.caption || "cheerful bounce",
-        caption: slot.caption,
-        fps: defaultFps,
-        loopMode: defaultLoop,
-      };
-    });
-  }, [slots, animCount, animQuality, themeId]);
-
-  const animatedBatchPlan = useMemo(
-    () =>
-      planAnimatedBatchJobs({
-        count: animCount,
-        quality: animQuality,
-        captionMode,
-        clips: animatedClipsFromSlots,
-        motionStoryboard,
-        cost3x3,
-        cost4x4,
-      }),
-    [animCount, animQuality, captionMode, animatedClipsFromSlots, cost3x3, cost4x4, motionStoryboard]
-  );
-
-  const currentCost =
-    creationMode === "animated"
-      ? animatedBatchPlan.totalCredits
-      : gridSize === "4x4"
-        ? cost4x4
-        : cost3x3;
+  const currentCost = gridSize === "4x4" ? cost4x4 : cost3x3;
   const isGenerating =
     submitting || activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
   const hasInsufficientCredits =
@@ -1150,124 +972,12 @@ export function StudioWorkspace({
 
     setSubmitting(true);
     setActiveJob(null);
-    setCompletedAnimPacks(null);
-    setBatchProgress(null);
     try {
       const refPayload = references.map((r) => ({
         url: r.url,
         role: r.role,
         mimeType: r.mimeType,
       }));
-
-      if (creationMode === "animated") {
-        const plan = animatedBatchPlan;
-
-        const batchId = crypto.randomUUID();
-        const builtPacks: SpritePackDetail[] = [];
-        let completedStickers = 0;
-
-        setBatchProgress({
-          totalBatches: plan.jobs.length,
-          completedBatches: 0,
-          totalStickers: animCount,
-          completedStickers: 0,
-          completedPacks: [],
-        });
-
-        for (let bIdx = 0; bIdx < plan.jobs.length; bIdx++) {
-          const job = plan.jobs[bIdx];
-          const res = await fetch("/api/packs", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              gridSize: job.gridSize,
-              styleId,
-              themeId: job.themeId,
-              captionMode,
-              poseVariant,
-              userPrompt: userPrompt.trim(),
-              animBatch: {
-                batchId,
-                batchIndex: bIdx,
-                batchTotal: plan.jobs.length,
-                setCount: animCount,
-                setThemeId: themeId,
-              },
-              slots: job.slots,
-              motionStoryboard,
-              references: refPayload,
-            }),
-          });
-
-          const data = (await res.json().catch(() => ({}))) as {
-            pack?: ActivePackJob;
-            packId?: string;
-            remainingBalance?: number;
-            error?: string;
-            code?: string;
-          };
-
-          if (typeof data.remainingBalance === "number") setBalance(data.remainingBalance);
-
-          if (!res.ok) {
-            if (data.code === "INSUFFICIENT_CREDITS") {
-              setError(
-                isZh
-                  ? `积分不足（需要 ${currentCost} 积分），请先前往积分页面充值`
-                  : `Not enough credits (needs ${currentCost}). Please top up on Pricing.`
-              );
-            } else {
-              setError(
-                data.error ||
-                  (isZh
-                    ? `第 ${bIdx + 1}/${plan.jobs.length} 批生成失败（积分已自动退还）`
-                    : `Batch ${bIdx + 1}/${plan.jobs.length} failed (credits auto-refunded)`)
-              );
-            }
-            if (builtPacks.length > 0) {
-              setBatchProgress({
-                totalBatches: plan.jobs.length,
-                completedBatches: bIdx,
-                totalStickers: animCount,
-                completedStickers,
-                completedPacks: [...builtPacks],
-              });
-            }
-            return;
-          }
-
-          if (data.pack?.status === "COMPLETED" && data.pack.masterImageUrl) {
-            builtPacks.push({
-              id: data.pack.id,
-              status: "COMPLETED",
-              gridSize: job.gridSize,
-              styleId,
-              themeId: job.themeId,
-              userPrompt: userPrompt.trim(),
-              slotsConfig: data.pack.slotsConfig ?? job.slots,
-              masterImageUrl: data.pack.masterImageUrl,
-              errorMessage: null,
-              createdAt: new Date().toISOString(),
-            });
-            completedStickers += job.clipCount;
-            setBatchProgress({
-              totalBatches: plan.jobs.length,
-              completedBatches: bIdx + 1,
-              totalStickers: animCount,
-              completedStickers,
-              completedPacks: [...builtPacks],
-            });
-          } else if (data.pack) {
-            setActiveJob(data.pack);
-            return;
-          }
-        }
-
-        if (builtPacks.length > 0) {
-          setCompletedAnimPacks(builtPacks);
-        }
-        return;
-      }
 
       const payloadSlots = visibleSlots.map((s) => {
         const cleanCustom = s.customPose?.trim() ? sanitizeCustomAction(s.customPose) : "";
@@ -1337,20 +1047,6 @@ export function StudioWorkspace({
     }
   }
 
-  if (completedAnimPacks && completedAnimPacks.length > 0) {
-    return (
-      <SpritePackExporter
-        packs={completedAnimPacks}
-        justCompleted
-        onStartNew={() => {
-          setCompletedAnimPacks(null);
-          setBatchProgress(null);
-          handleShufflePoses();
-        }}
-      />
-    );
-  }
-
   if (activeJob?.status === "COMPLETED") {
     return (
       <PackExporter
@@ -1404,13 +1100,9 @@ export function StudioWorkspace({
       {showRemixBanner && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0F766E]/40 bg-[#E8FAF8] px-4 py-3 text-xs sm:text-sm font-bold text-[#0F766E]">
           <span>
-            {creationMode === "animated"
-              ? isZh
-                ? `✨ 已载入原动图套组的角色、参考图与 ${animCount} 个动作配置，微调后即可再画一套！`
-                : `✨ Restored your animated set's character, references, and ${animCount} clip action(s) — tweak anything and generate again!`
-              : isZh
-                ? `✨ 已保留原作品的角色、文案与格子顺序，并自动切换为第 ${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT} 套动作演法！`
-                : `✨ Kept your character, captions & slot order, and switched to pose take ${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT}!`}
+            {isZh
+              ? `✨ 已保留原作品的角色、文案与格子顺序，并自动切换为第 ${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT} 套动作演法！`
+              : `✨ Kept your character, captions & slot order, and switched to pose take ${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT}!`}
           </span>
           <button
             type="button"
@@ -1422,69 +1114,6 @@ export function StudioWorkspace({
           </button>
         </div>
       )}
-
-      {/* Creation Mode Switcher (Animated-First!) */}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={() => setCreationMode("animated")}
-          className={`sticker-card relative flex items-start gap-3.5 p-4 text-left cursor-pointer transition-all ${
-            creationMode === "animated"
-              ? "!bg-[#FFF3C4] -translate-y-0.5"
-              : "bg-white hover:bg-[#FFFDF7]"
-          }`}
-        >
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border-2 border-[#1E1B2E] bg-[#E04848] text-white">
-            <Film className="h-5 w-5" />
-          </div>
-          <div className="space-y-0.5 pr-12">
-            <div className="flex items-center gap-2">
-              <span className="text-sm sm:text-base font-black text-[#1E1B2E]">
-                {isZh ? "AI 逐帧动图（主推）" : "AI Animated Stickers (Recommended)"}
-              </span>
-            </div>
-            <p className="text-xs font-semibold text-[#645E78]">
-              {isZh
-                ? "直接生成连续动作序列帧 · 自动跨帧稳像切割 · 一键导出微信 GIF (≤500KB) 与 LINE APNG"
-                : "Generate true frame-by-frame sprite sheets · Auto-stabilized · WeChat GIF & LINE APNG"}
-            </p>
-          </div>
-          {creationMode === "animated" && (
-            <span className="absolute right-3 top-3 rounded-full border-2 border-[#1E1B2E] bg-[#0F766E] px-2.5 py-0.5 text-[10px] font-black text-white">
-              {isZh ? "当前模式" : "Active"}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setCreationMode("static")}
-          className={`sticker-card relative flex items-start gap-3.5 p-4 text-left cursor-pointer transition-all ${
-            creationMode === "static"
-              ? "!bg-[#FFF3C4] -translate-y-0.5"
-              : "bg-white hover:bg-[#FFFDF7]"
-          }`}
-        >
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border-2 border-[#1E1B2E] bg-[#8ECAE6] text-[#1E1B2E]">
-            <LayoutGrid className="h-5 w-5" />
-          </div>
-          <div className="space-y-0.5 pr-12">
-            <div className="text-sm sm:text-base font-black text-[#1E1B2E]">
-              {isZh ? "静态表情宫格 (9 / 16 张)" : "Static Sticker Sheet (9 / 16 pcs)"}
-            </div>
-            <p className="text-xs font-semibold text-[#645E78]">
-              {isZh
-                ? "一次出 9 或 16 张不同静态聊天表情，支持 12 大高频主题与自定义主题"
-                : "9 or 16 distinct static reactions across 12 curated themes + custom builder"}
-            </p>
-          </div>
-          {creationMode === "static" && (
-            <span className="absolute right-3 top-3 rounded-full border-2 border-[#1E1B2E] bg-[#0F766E] px-2.5 py-0.5 text-[10px] font-black text-white">
-              {isZh ? "当前模式" : "Active"}
-            </span>
-          )}
-        </button>
-      </div>
 
       {/* Step 1: Subject & Reference Photos */}
       <section className="sticker-card p-6 space-y-5">
@@ -1755,110 +1384,94 @@ export function StudioWorkspace({
         </div>
       </section>
 
-      {/* Step 3: Animated Count/Smoothness OR Static Grid/Caption */}
-      {creationMode === "animated" ? (
-        <AnimatedSpriteStudioSection
-          motionStoryboard={motionStoryboard}
-          onChangeStoryboard={setMotionStoryboard}
-          isZh={isZh}
-          count={animCount}
-          quality={animQuality}
-          captionMode={captionMode}
-          cost3x3={cost3x3}
-          cost4x4={cost4x4}
-          onChangeCount={setAnimCount}
-          onChangeQuality={setAnimQuality}
-          onChangeCaptionMode={handleSelectCaptionMode}
-        />
-      ) : (
-        <section className="sticker-card p-6 space-y-5">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
-              3
-            </span>
-            <h2 className="text-lg font-black">
-              {isZh ? "宫格数量与配文模式" : "Grid Layout & Caption Mode"}
-            </h2>
-          </div>
+      {/* Step 3: Grid Layout & Caption Mode */}
+      <section className="sticker-card p-6 space-y-5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
+            3
+          </span>
+          <h2 className="text-lg font-black">
+            {isZh ? "宫格数量与配文模式" : "Grid Layout & Caption Mode"}
+          </h2>
+        </div>
 
-          <div className="grid gap-6 md:grid-cols-2">
-            {/* Grid Size */}
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold text-[#1E1B2E]">
-                {isZh ? "高清 1:1 宫格规格" : "HD 1:1 Grid Size"}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleSelectGridSize("3x3")}
-                  className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
-                    gridSize === "3x3" ? "sticker-panel-active" : "bg-[#FFFDF7]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Grid3x3 className="h-5 w-5" />
-                    <div>
-                      <div className="text-sm font-black">3 × 3 (9 {isZh ? "张" : "pcs"})</div>
-                      <div className="text-[11px] font-bold text-[#645E78]">
-                        {cost3x3} {isZh ? "积分" : "credits"}
-                      </div>
+        <div className="grid gap-6 md:grid-cols-2">
+          {/* Grid Size */}
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold text-[#1E1B2E]">
+              {isZh ? "高清 1:1 宫格规格" : "HD 1:1 Grid Size"}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => handleSelectGridSize("3x3")}
+                className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
+                  gridSize === "3x3" ? "sticker-panel-active" : "bg-[#FFFDF7]"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Grid3x3 className="h-5 w-5" />
+                  <div>
+                    <div className="text-sm font-black">3 × 3 (9 {isZh ? "张" : "pcs"})</div>
+                    <div className="text-[11px] font-bold text-[#645E78]">
+                      {cost3x3} {isZh ? "积分" : "credits"}
                     </div>
                   </div>
-                </button>
+                </div>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleSelectGridSize("4x4")}
-                  className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
-                    gridSize === "4x4" ? "sticker-panel-active" : "bg-[#FFFDF7]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <LayoutGrid className="h-5 w-5" />
-                    <div>
-                      <div className="text-sm font-black">4 × 4 (16 {isZh ? "张" : "pcs"})</div>
-                      <div className="text-[11px] font-bold text-[#645E78]">
-                        {cost4x4} {isZh ? "积分" : "credits"}
-                      </div>
+              <button
+                type="button"
+                onClick={() => handleSelectGridSize("4x4")}
+                className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
+                  gridSize === "4x4" ? "sticker-panel-active" : "bg-[#FFFDF7]"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <LayoutGrid className="h-5 w-5" />
+                  <div>
+                    <div className="text-sm font-black">4 × 4 (16 {isZh ? "张" : "pcs"})</div>
+                    <div className="text-[11px] font-bold text-[#645E78]">
+                      {cost4x4} {isZh ? "积分" : "credits"}
                     </div>
                   </div>
-                </button>
-              </div>
-            </div>
-
-            {/* Caption Mode */}
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold text-[#1E1B2E]">
-                {isZh ? "贴纸配文语言" : "Sticker Captions"}
-              </div>
-              <div className="grid grid-cols-3 gap-2.5">
-                {(
-                  [
-                    { id: "none", zh: "纯表情无字", en: "No Text" },
-                    { id: "zh", zh: "中文配文", en: "Chinese" },
-                    { id: "en", zh: "英文配文", en: "English" },
-                  ] as const
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => handleSelectCaptionMode(mode.id)}
-                    className={`sticker-panel py-3.5 text-center text-xs font-black cursor-pointer ${
-                      captionMode === mode.id
-                        ? "!border-[#1E1B2E] !bg-[#0F766E] text-white shadow-[3px_3px_0px_#1E1B2E]"
-                        : "bg-[#FFFDF7] text-[#1E1B2E]"
-                    }`}
-                  >
-                    {isZh ? mode.zh : mode.en}
-                  </button>
-                ))}
-              </div>
+                </div>
+              </button>
             </div>
           </div>
-        </section>
-      )}
 
-      {/* Step 4: Unified 12-Theme Pack & Per-Slot Action / Caption Editor (Shared by BOTH Animated & Static!) */}
+          {/* Caption Mode */}
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold text-[#1E1B2E]">
+              {isZh ? "贴纸配文语言" : "Sticker Captions"}
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              {(
+                [
+                  { id: "none", zh: "纯表情无字", en: "No Text" },
+                  { id: "zh", zh: "中文配文", en: "Chinese" },
+                  { id: "en", zh: "英文配文", en: "English" },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => handleSelectCaptionMode(mode.id)}
+                  className={`sticker-panel py-3.5 text-center text-xs font-black cursor-pointer ${
+                    captionMode === mode.id
+                      ? "!border-[#1E1B2E] !bg-[#0F766E] text-white shadow-[3px_3px_0px_#1E1B2E]"
+                      : "bg-[#FFFDF7] text-[#1E1B2E]"
+                  }`}
+                >
+                  {isZh ? mode.zh : mode.en}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Step 4: Theme Pack & Per-Slot Action / Caption Editor */}
       <section className="sticker-card p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -1866,13 +1479,7 @@ export function StudioWorkspace({
               4
             </span>
             <h2 className="text-lg font-black">
-              {creationMode === "animated"
-                ? isZh
-                  ? `主题套组与逐个动图微调（共 ${animCount} 个动图）`
-                  : `Theme Pack & Animated Stickers (${animCount})`
-                : isZh
-                  ? "主题套组与单格自由微调"
-                  : "Theme Pack & Per-Slot Editor"}
+              {isZh ? "主题套组与单格自由微调" : "Theme Pack & Per-Slot Editor"}
             </h2>
           </div>
 
@@ -2197,11 +1804,9 @@ export function StudioWorkspace({
         {/* Editable Slot Grid */}
         <div
           className={`grid gap-3 ${
-            activeSlotCount === 1
-              ? "max-w-md"
-              : activeSlotCount === 9
-                ? "grid-cols-2 sm:grid-cols-3"
-                : "grid-cols-2 sm:grid-cols-4"
+            activeSlotCount === 9
+              ? "grid-cols-2 sm:grid-cols-3"
+              : "grid-cols-2 sm:grid-cols-4"
           }`}
         >
           {visibleSlots.map((slot) => {
@@ -2347,26 +1952,22 @@ export function StudioWorkspace({
               <Loader2 className="h-6 w-6 shrink-0 animate-spin text-[#E04848]" />
               <div>
                 <h3 className="text-lg font-black">
-                  {batchProgress && batchProgress.totalBatches > 1
+                  {elapsedSec < 8
                     ? isZh
-                      ? `正在批量绘制动图（第 ${Math.min(batchProgress.completedBatches + 1, batchProgress.totalBatches)} / ${batchProgress.totalBatches} 批 · 已完成 ${batchProgress.completedStickers}/${batchProgress.totalStickers} 个）`
-                      : `Generating animated pack (Batch ${Math.min(batchProgress.completedBatches + 1, batchProgress.totalBatches)}/${batchProgress.totalBatches} · ${batchProgress.completedStickers}/${batchProgress.totalStickers} ready)`
-                    : elapsedSec < 8
+                      ? "正在校验参考图并组装高清提示词..."
+                      : "Preparing references and HD prompt..."
+                    : elapsedSec < 35
                       ? isZh
-                        ? "正在校验参考图并组装高清提示词..."
-                        : "Preparing references and HD prompt..."
-                      : elapsedSec < 35
-                        ? isZh
-                          ? "AI 正在绘制表情包宫格大图..."
-                          : "Generating your HD sticker sheet..."
-                        : isZh
-                          ? "正在精修细节并保存高清原图..."
-                          : "Refining details and saving full-resolution sheet..."}
+                        ? "AI 正在绘制表情包宫格大图..."
+                        : "Generating your HD sticker sheet..."
+                      : isZh
+                        ? "正在精修细节并保存高清原图..."
+                        : "Refining details and saving full-resolution sheet..."}
                 </h3>
                 <p className="text-sm text-[#645E78]">
                   {isZh
-                    ? "生成期间请保持此页面打开，全部完成后会自动汇总到动图导出页。"
-                    : "Keep this page open; all stickers will open together in the exporter once finished."}
+                    ? "生成期间请保持此页面打开，完成后会自动跳转到切图导出页。"
+                    : "Keep this page open; the exporter will open automatically once finished."}
                 </p>
               </div>
             </div>
@@ -2374,33 +1975,6 @@ export function StudioWorkspace({
               {isZh ? `已用 ${elapsedSec}s` : `${elapsedSec}s`}
             </span>
           </div>
-
-          {batchProgress && batchProgress.totalBatches > 1 && (
-            <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#1E1B2E]/20 bg-white">
-              <div
-                className="h-full bg-[#0F766E] transition-all duration-300"
-                style={{
-                  width: `${Math.max(8, Math.round((batchProgress.completedBatches / batchProgress.totalBatches) * 100))}%`,
-                }}
-              />
-            </div>
-          )}
-        </section>
-      )}
-      {!submitting && batchProgress && batchProgress.completedPacks.length > 0 && !completedAnimPacks && (
-        <section className="sticker-card flex flex-wrap items-center justify-between gap-3 bg-[#E8FAF8] p-4">
-          <span className="text-xs sm:text-sm font-extrabold text-[#0F766E]">
-            {isZh
-              ? `已完成 ${batchProgress.completedStickers} 个动图（失败批次积分已自动退还），可直接进入导出页使用已完成部分。`
-              : `${batchProgress.completedStickers} animated sticker(s) completed (failed batch auto-refunded). You can export them now.`}
-          </span>
-          <button
-            type="button"
-            onClick={() => setCompletedAnimPacks(batchProgress.completedPacks)}
-            className="sticker-btn bg-[#FFF3C4] px-4 py-1.5 text-xs font-black text-[#1E1B2E] cursor-pointer"
-          >
-            {isZh ? "打开已完成动图" : "Open Completed Stickers"}
-          </button>
         </section>
       )}
       {activeJob && (
@@ -2433,19 +2007,11 @@ export function StudioWorkspace({
       <div className="fixed bottom-4 left-0 right-0 z-30 px-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 rounded-full border-2 border-[#1E1B2E] bg-white px-5 py-3 shadow-[4px_4px_0px_#1E1B2E]">
           <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E]">
-            {creationMode === "animated" ? (
-              <Film className="h-4 w-4 text-[#E04848]" />
-            ) : (
-              <ImageIcon className="h-4 w-4 text-[#E04848]" />
-            )}
+            <ImageIcon className="h-4 w-4 text-[#E04848]" />
             <span>
-              {creationMode === "animated"
-                ? isZh
-                  ? `制作 ${animCount} 个动图（每个 ${animatedBatchPlan.framesPerClip} 帧）· 共 ${currentCost} 积分`
-                  : `${animCount} animated ${animCount === 1 ? "sticker" : "stickers"} (${animatedBatchPlan.framesPerClip}f each) · ${currentCost} credits`
-                : `${isZh ? "高清 1:1" : "HD 1:1"} · ${gridSize} · ${
-                    isZh ? `消耗 ${currentCost} 积分` : `${currentCost} credits`
-                  }`}
+              {`${isZh ? "高清 1:1" : "HD 1:1"} · ${gridSize} · ${
+                isZh ? `消耗 ${currentCost} 积分` : `${currentCost} credits`
+              }`}
             </span>
           </div>
 
@@ -2479,13 +2045,9 @@ export function StudioWorkspace({
                 <>
                   <Sparkles className="h-4 w-4" />
                   <span>
-                    {creationMode === "animated"
-                      ? isZh
-                        ? `一键生成 AI 逐帧动图 · ${animCount}个（${currentCost} 积分）`
-                        : `Generate AI Animated Stickers · ${animCount} (${currentCost} Credits)`
-                      : isZh
-                        ? `一键生成高清表情包（${currentCost} 积分）`
-                        : `Generate HD Pack (${currentCost} Credits)`}
+                    {isZh
+                      ? `一键生成高清表情包（${currentCost} 积分）`
+                      : `Generate HD Pack (${currentCost} Credits)`}
                   </span>
                 </>
               )}
