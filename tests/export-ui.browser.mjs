@@ -8,21 +8,21 @@ assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].inclu
 const id = '11111111-2222-4333-8444-555555555555';
 const user = { id:'quality-fixture', name:'Quality Tester', email:'quality@example.invalid' };
 
-async function browserFixture(suite, animated, submit, { dims = animated ? 4 : 3, cellSize = 100, styleId = 'flat-vector' } = {}) {
+async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector' } = {}) {
   const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
   suite.after(() => browser.close());
   const page = await browser.newPage({ locale:'en-US', serviceWorkers:'block' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   suite.after(() => assert.deepEqual(errors, []));
-  const master = await page.evaluate(({ animated, dims, cellSize, styleId }) => {
+  const master = await page.evaluate(({ dims, cellSize, styleId }) => {
     const sheet = document.createElement('canvas');
     sheet.width = sheet.height = dims*cellSize;
     const paint = sheet.getContext('2d');
     paint.fillStyle='white'; paint.fillRect(0,0,sheet.width,sheet.height);
     for (let index=0; index<dims*dims; index++) {
       const col=index%dims*cellSize, row=Math.floor(index/dims)*cellSize;
-      paint.fillStyle=`rgb(${animated ? index*16 : 0},0,0)`; paint.fillRect(col+31,row+20,39,60);
+      paint.fillStyle='rgb(0,0,0)'; paint.fillRect(col+31,row+20,39,60);
       paint.fillStyle='#7f7f7f'; paint.fillRect(col+30,row+20,1,60);
       if (styleId === '3d-blindbox') {
         paint.fillStyle='rgb(249,230,219)'; paint.fillRect(col+20,row+35,15,20);
@@ -34,10 +34,10 @@ async function browserFixture(suite, animated, submit, { dims = animated ? 4 : 3
       }
     }
     return sheet.toDataURL().split(',')[1];
-  },{ animated, dims, cellSize, styleId });
-  const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId:animated ? 'anim-sprite-16' : 'daily-essentials', styleId, userPrompt:'fixture',
+  },{ dims, cellSize, styleId });
+  const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId:'daily-essentials', styleId, userPrompt:'fixture',
     masterImageUrl:new URL('/media/fixture.png',origin).href, errorMessage:null, createdAt:'2026-11-29T00:00:00Z',
-    slotsConfig:Array.from({length:dims*dims},(_,index) => ({ index,pose:'jump in place',caption:'', ...(animated ? {animActionId:'custom',customPose:'jump in place', animGroup:0,animFrame:index,animLoopMode:'pingpong',animFps:8}: {}) })) };
+    slotsConfig:Array.from({length:dims*dims},(_,index) => ({ index,pose:'jump in place',caption:'' })) };
   await page.route('**/*', route => {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === '/api/auth/get-session') return route.fulfill({ json:{ user,session:{userId:user.id} }, headers:{'Access-Control-Allow-Origin':origin.origin,'Access-Control-Allow-Credentials':'true'} });
@@ -84,7 +84,7 @@ async function inspectFile(page, bytes, type) {
 }
 
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {
-  const page=await browserFixture(suite,false);
+  const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
   const settings=page.getByRole('button',{name:'Cutout settings'});
   await settings.click(); await page.getByLabel(/Soft matte/).check(); await settings.click();
@@ -126,7 +126,7 @@ test('static pack: change matte, inspect real file, save PNG and compare downloa
 });
 
 test('store cards identify the small file and offer native detail without changing cutout or store mode', async suite => {
-  const page=await browserFixture(suite,false,undefined,{dims:4,cellSize:512});
+  const page=await browserFixture(suite,undefined,{dims:4,cellSize:512});
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
   await page.getByText(/Each cell ≈ 512×512 px/).waitFor();
   await page.getByRole('button',{name:'Store Pack',exact:true}).click();
@@ -152,7 +152,7 @@ test('store cards identify the small file and offer native detail without changi
 });
 
 test('clay downloads protect a cream surface adjoining white paper and can restore the old matte', async suite => {
-  const page=await browserFixture(suite,false,undefined,{styleId:'3d-blindbox'});
+  const page=await browserFixture(suite,undefined,{styleId:'3d-blindbox'});
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
   await page.getByRole('button',{name:'Store Pack'}).click();
   const settings=page.getByRole('button',{name:'Cutout settings'});
@@ -178,53 +178,20 @@ test('clay downloads protect a cream surface adjoining white paper and can resto
   await checkCream(0);
 });
 
-test('animated pack: inspect, download and decode the actual GIF/APNG and ZIP manifest', async suite => {
-  const page=await browserFixture(suite,true);
-  await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
-  const stage=page.getByLabel('Motion inspection stage');
-  for (const value of ['source','matte','aligned']) await stage.selectOption(value);
-  for (const [platform,type,card] of [['wechat','image/gif',/WeChat Animated GIF/],['line','image/png',/LINE Animated APNG/]]) {
-    await page.getByRole('button',{name:card}).click();
-    await page.getByRole('button',{name:'Preview encoded file'}).click();
-    const preview=page.getByRole('img',{name:'Encoded file',exact:true});
-    await preview.waitFor();
-    const viewed=await preview.evaluate(async img=>[...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
-    const single=await download(page,page.getByRole('button',{name:/^Download Clip/}));
-    assert.deepEqual(single,Buffer.from(viewed));
-    const decoded=await inspectFile(page,single,type);
-    const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:'Download Complete Bundle (ZIP)'})));
-    const manifest=JSON.parse(await zip.file('manifest.json').async('text'));
-    const [clip]=manifest.clips;
-    assert.equal(manifest.platform,platform); assert.equal(clip.bytes,single.length); assert.equal(clip.withinBudget,true);
-    const entry=Object.values(zip.files).find(file=>file.name.endsWith(clip.name));
-    assert.deepEqual(await entry.async('nodebuffer'),single);
-    assert.equal(decoded.frames.length,platform==='wechat'?30:20);
-    assert.deepEqual(decoded.frames.map(frame=>frame.ms),clip.playback.delaysMs);
-    assert.equal(decoded.plays,clip.playback.numPlays);
-    assert.ok(clip.playback.sequence.includes(15) && clip.playback.sequence.at(-1)<=2);
-    if (platform==='line') assert.deepEqual(decoded.frames.map(frame=>frame.red/16),clip.playback.sequence);
-    else assert.equal(zip.file(/_thumb\.png$/).length,1);
-  }
-});
-
-test('studio: opt-in generation sends one catalog job and immediate export uses the returned snapshot', async suite => {
+test('studio: static generation submits one grid pack and opens exporter immediately', async suite => {
   const requests=[];
-  const page=await browserFixture(suite,false,(route,pack)=>{
+  const page=await browserFixture(suite,(route,pack)=>{
     const body=route.request().postDataJSON(); requests.push(body);
-    return route.fulfill({status:201,json:{pack:{...pack, gridSize:body.gridSize,themeId:body.themeId,slotsConfig:body.slots.map(slot=>({...slot,caption:'Saved'}))},remainingBalance:90}});
+    return route.fulfill({status:201,json:{pack:{...pack, gridSize:body.gridSize,themeId:body.themeId},remainingBalance:90}});
   });
-  await page.goto(new URL('/en/studio?theme=daily-essentials',origin).href);
+  await page.goto(new URL('/en/studio',origin).href);
   await page.getByRole('link',{name:'Credits: 100',exact:true}).waitFor();
-  await page.getByRole('button',{name:/AI Animated Stickers \(Recommended\)/}).click();
-  await page.getByRole('button',{name:/Single hero/}).click();
-  await page.getByLabel(/Try motion storyboards/).check();
   await page.locator('#studio-prompt').fill('A round cat (local E2E)');
-  await page.getByRole('button',{name:/Generate AI Animated Stickers/}).click();
+  await page.getByRole('button',{name:/Generate HD Pack/}).click();
   await page.getByTestId('generation-complete').waitFor();
-  assert.equal(requests.length,1); assert.equal(requests[0].motionStoryboard,true);
-  assert.equal(requests[0].slots.length,9); assert.equal(requests[0].slots[0].sourceVariantIndex,0);
-  assert.equal(requests[0].slots[0].animStoryboard,2);
-  assert.equal(await page.getByPlaceholder('Optional crisp caption...').inputValue(),'Saved');
-  const single=await download(page,page.getByRole('button',{name:/^Download Clip/}));
-  assert.ok((await inspectFile(page,single,'image/gif')).frames.length>=9);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].gridSize,'3x3');
+  assert.equal(requests[0].slots.length,9);
+  const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:/Download native PNG ZIP/})));
+  assert.equal(zip.file(/\.png$/).length,9);
 });

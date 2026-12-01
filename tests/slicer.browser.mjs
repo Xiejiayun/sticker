@@ -1,7 +1,5 @@
 import JSZip from './jszip.js';
 import { encodePngWithinBudget, exportStoreSubmissionZip, renderStoreStickerFile } from './store-assets.js';
-import { motionSamples, renderAnimatedStickerGif } from './animator.js';
-import { exportSpriteClipForPlatform, renderSpriteClipPreview } from './sprite-animator.js';
 import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview } from './sticker-processor.js';
 
 // Real browser Canvas/PNG regression checks; no AI, account or backend needed.
@@ -121,66 +119,6 @@ async function run() {
       assert(otherInk===20*20,'The anchor should remain and even the darker paper stripes must clear');
     }
   });
-  for (const platform of ['line', 'slack']) await test(`${platform}: encoded cycle matches actual reported frames, timing and loops`, async () => {
-    const sheet = canvas(512), paint = sheet.getContext('2d');
-    const noise = paint.createImageData(512, 512);
-    let seed = 17;
-    for (let offset = 0; offset < noise.data.length; offset += 4) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      noise.data.set([seed >>> 24, seed >>> 16 & 255, seed >>> 8 & 255, 255], offset);
-    }
-    paint.putImageData(noise, 0, 0);
-    for (let id = 0; id < 16; id++) {
-      paint.fillStyle = `rgb(${id * 16},0,0)`;
-      paint.fillRect(id % 4 * 128 + 56, Math.floor(id / 4) * 128 + 56, 16, 16);
-    }
-    const output = await exportSpriteClipForPlatform(sheet.toDataURL(), { gridSize: '4x4',
-      cellIndices: Array.from({ length: 16 }, (_, id) => id), removeBackground: false, tolerance: 32,
-      whiteBorderPx: 0, smartSeam: false, alignMode: 'none', fps: 8, loopMode: 'pingpong' }, platform);
-    const decoder = new ImageDecoder({ data: await output.blob.arrayBuffer(), type: output.mimeType });
-    try {
-      await decoder.tracks.ready;
-      const track = decoder.tracks.selectedTrack;
-      assert(track.frameCount === output.frameCount && track.frameCount === output.playback.sequence.length, 'Incorrect encoded frame count');
-      assert(track.repetitionCount === (output.playback.numPlays ? output.playback.numPlays - 1 : Infinity), 'Wrong loop count');
-      const durations = [];
-      for (let pos = 0; pos < track.frameCount; pos++) {
-        const { image } = await decoder.decode({ frameIndex: pos });
-        durations.push(image.duration / 1000);
-        if (platform === 'line') {
-          const sample = canvas(1).getContext('2d');
-          sample.drawImage(image, 135, 135, 1, 1, 0, 0, 1, 1);
-          assert(sample.getImageData(0,0,1,1).data[0] === output.playback.sequence[pos] * 16, 'Missing or out-of-order APNG pose');
-        }
-        image.close();
-      }
-      assert(JSON.stringify(durations) === JSON.stringify(output.playback.delaysMs), 'Incorrect encoded frame delays');
-      assert(Math.abs(durations.reduce((sum, ms) => sum + ms, 0) - 3750) <= 5, 'Cycle duration changed');
-      if (platform === 'slack') assert(output.playback.reasons.includes('cycle-sampled'), 'Budget fallback not exercised');
-    } finally { decoder.close(); }
-  });
-  await test('single-sticker shake uses preview poses and clock even at reduced frame count', async () => {
-    const tile = canvas(96), paint = tile.getContext('2d');
-    paint.fillRect(40,40,16,16);
-    for (const frames of [12, 8]) {
-      const poses = motionSamples('shake', frames);
-      const blob = renderAnimatedStickerGif(tile, 'shake', { size: 96, frames });
-      const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: 'image/gif' });
-      for (let index = 0; index < frames; index++) {
-        const { image } = await decoder.decode({ frameIndex: index });
-        const surface = canvas(96), ctx = surface.getContext('2d');
-        ctx.drawImage(image, 0, 0);
-        const data = pixels(surface);
-        let mass = 0, sumX = 0, sumY = 0;
-        for (let pos = 0; pos < 96*96; pos++) if (data[pos*4+3]) { mass++; sumX += pos % 96; sumY += Math.floor(pos / 96); }
-        assert(Math.abs(sumX / mass - 47.5 - poses[index].tx * 96) < 1 && Math.abs(sumY / mass - 47.5 - poses[index].ty * 96) < 1, 'Preview and encoded pose differ');
-        assert(image.duration / 1000 === poses[index].delayCs * 10, 'Preview and encoded clock differ');
-        image.close();
-      }
-      decoder.close();
-      assert(poses.reduce((sum, pose) => sum + pose.delayCs, 0) === 96, 'Fallback changed cycle duration');
-    }
-  });
   await test('soft matte: recover edge coverage in native/sized PNG and ZIP without eating white eyes', async () => {
     const sheet = canvas(300), paint = sheet.getContext('2d');
     paint.fillStyle = 'white'; paint.fillRect(0,0,300,300);
@@ -208,7 +146,7 @@ async function run() {
     assert(classic.some((value, offset) => offset%4 === 0 && value === 127 && classic[offset+3] === 255), 'Classic comparison changed');
     const chat = await JSZip.loadAsync(await (await exportStickerPackZip(master,opts,'original')).arrayBuffer());
     check(await decode(await chat.file('sticker_01.png').async('blob')));
-    const params = { packId:'fixture', masterImageUrl:master, gridSize:'3x3', sliceOptions:opts, platform:'telegram', motionPreset:'none', coverCellIndex:0, iconCellIndex:0, iconHeadCrop:false, iconZoom:1, iconFocusX:0.5, iconFocusY:0.5 };
+    const params = { packId:'fixture', masterImageUrl:master, gridSize:'3x3', sliceOptions:opts, platform:'telegram', coverCellIndex:0, iconCellIndex:0, iconHeadCrop:false, iconZoom:1, iconFocusX:0.5, iconFocusY:0.5 };
     const store = await renderStoreStickerFile(params,0);
     check(await decode(store.blob));
     const zipped = await JSZip.loadAsync(await (await exportStoreSubmissionZip(params)).blob.arrayBuffer());
@@ -228,19 +166,6 @@ async function run() {
     const budget = await encodePngWithinBudget(noisy, 1);
     const result = pixels(await decode(budget));
     assert(result.every((value,pos) => pos%4 !== 3 || Math.abs(value-data.data[pos]) <= 1), 'PNG budget changed alpha');
-  });
-  await test('jump: retain vertical trajectory and remove horizontal drift even on an opaque background', async () => {
-    const sheet=canvas(384), paint=sheet.getContext('2d');
-    paint.fillStyle='white'; paint.fillRect(0,0,384,384); paint.fillStyle='black';
-    const rise=[0,-4,-8,-12,-16,-12,-8,-4,0], jitter=[0,3,-4,2,-5,2,4,-3,0];
-    rise.forEach((dy,id) => { paint.beginPath(); paint.arc(id%3*128+64+jitter[id], Math.floor(id/3)*128+68+dy,23,0,2*Math.PI); paint.fill(); });
-    for (const cut of [false,true]) {
-      const clip = await renderSpriteClipPreview(sheet.toDataURL(), { gridSize:'3x3', cellIndices:rise.map((_,id)=>id), removeBackground:cut, matteMode:'coverage', tolerance:32, whiteBorderPx:0, smartSeam:false, alignMode:'horizontal', fps:8, loopMode:'loop' },128);
-      clip.frames.forEach((frame,id) => {
-        assert(Math.abs(frame.autoDx+jitter[id])<=2 && frame.autoDy===0, `Incorrect correction in ${id}: ${frame.autoDx},${frame.autoDy}`);
-      });
-      assert(Math.abs(rise[4]+clip.frames[4].autoDy)>=14,'Jump flattened');
-    }
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;

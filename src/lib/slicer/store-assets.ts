@@ -1,7 +1,6 @@
 import JSZip from "jszip";
-import { encodeLosslessPng } from './apng-encoder';
+import { encodeLosslessPng } from "./png-encoder";
 import type { GridSize } from "@/db/schema";
-import { renderAnimatedGifWithinBudget, type MotionPreset } from "./animator";
 import {
   STORE_PLATFORM_SPECS,
   type DiscordMode,
@@ -443,7 +442,6 @@ export interface StoreExportResult {
 function buildReadme(
   platform: StorePlatformId,
   stickerCount: number,
-  animated: boolean,
   discordMode: DiscordMode
 ): string {
   const spec = STORE_PLATFORM_SPECS[platform];
@@ -451,7 +449,7 @@ function buildReadme(
     return [
       "=== 微信表情开放平台 (sticker.weixin.qq.com) 投稿文件对照指南 ===",
       "",
-      `1. 01_表情主图_240x240/ : ${stickerCount} 张 ${animated ? "GIF (永久循环，≤100KB)" : "PNG (透明底，≤100KB)"}，对应微信后台「表情主图」`,
+      `1. 01_表情主图_240x240/ : ${stickerCount} 张 PNG (透明底，≤100KB)，对应微信后台「表情主图」`,
       `2. 02_表情缩略图_120x120/ : ${stickerCount} 张 PNG (120×120 透明底，≤50KB)，与主图 01~${String(stickerCount).padStart(2, "0")} 一一对应`,
       "3. 03_表情封面_240x240.png : 透明底半身/全身封面图 (240×240，≤80KB)",
       "4. 04_聊天页图标_50x50.png : 透明底正面图标 (50×50，≤30KB)",
@@ -485,20 +483,19 @@ function buildReadme(
   return [
     `=== ${spec.nameEn} Export Guide ===`,
     platform === "discord" && discordMode === "sticker"
-      ? `Server Stickers: 320×320 ${animated ? "GIF" : "PNG"} (≤512KB)`
-      : `Custom Emoji: 128×128 ${animated ? "GIF" : "PNG"} (≤${Math.round(spec.stickerMaxBytes / 1024)}KB)`,
+      ? "Server Stickers: 320×320 PNG (≤512KB)"
+      : `Custom Emoji: 128×128 PNG (≤${Math.round(spec.stickerMaxBytes / 1024)}KB)`,
   ].join("\n");
 }
 
-type StickerFileOptions = { masterImageUrl: string; sliceOptions: SliceOptions; platform: StorePlatformId; discordMode?: DiscordMode; motionPreset: MotionPreset };
+type StickerFileOptions = { masterImageUrl: string; sliceOptions: SliceOptions; platform: StorePlatformId; discordMode?: DiscordMode };
 
-export function getStoreStickerTarget(params: Pick<StickerFileOptions, 'platform' | 'discordMode' | 'motionPreset'>) {
+export function getStoreStickerTarget(params: Pick<StickerFileOptions, 'platform' | 'discordMode'>) {
   const spec = STORE_PLATFORM_SPECS[params.platform];
   const discordSticker = params.platform === 'discord' && params.discordMode === 'sticker';
-  const animated = params.motionPreset !== 'none' && spec.animatedFormat === 'gif';
   const width = discordSticker ? 320 : spec.stickerWidth, height = discordSticker ? 320 : spec.stickerHeight;
-  const maxBytes = discordSticker ? 512 * 1024 : (animated ? spec.animatedMaxBytes : null) ?? spec.stickerMaxBytes;
-  const ext = animated ? 'gif' as const : spec.stickerFormat;
+  const maxBytes = discordSticker ? 512 * 1024 : spec.stickerMaxBytes;
+  const ext = spec.stickerFormat;
   return { width, height, ext, maxBytes };
 }
 
@@ -506,8 +503,7 @@ export async function renderStoreStickerFile(params: StickerFileOptions, index: 
   const { width, height, ext, maxBytes } = getStoreStickerTarget(params);
   const tile = await renderSingleStickerCanvas(params.masterImageUrl, index, params.sliceOptions, { width, height });
   try {
-    const blob = ext === 'gif' ? renderAnimatedGifWithinBudget(tile, params.motionPreset, { size: width, maxBytes }) :
-      ext === 'webp' ? await encodeWebpWithinBudget(tile, maxBytes) : await encodePngWithinBudget(tile, maxBytes);
+    const blob = ext === 'webp' ? await encodeWebpWithinBudget(tile, maxBytes) : await encodePngWithinBudget(tile, maxBytes);
     return { blob, ext, maxBytes };
   } finally { tile.width = tile.height = 0; }
 }
@@ -519,7 +515,6 @@ export async function exportStoreSubmissionZip(params: {
   sliceOptions: SliceOptions;
   platform: StorePlatformId;
   discordMode?: DiscordMode;
-  motionPreset: MotionPreset;
   coverCellIndex: number;
   iconCellIndex: number;
   iconHeadCrop: boolean;
@@ -539,7 +534,6 @@ export async function exportStoreSubmissionZip(params: {
   const dims = params.gridSize === "4x4" ? 4 : 3;
   const count = dims * dims;
   const discordMode = params.discordMode ?? "emoji";
-  const animated = params.motionPreset !== "none" && spec.animatedFormat === "gif";
 
   const zip = new JSZip();
   let fileCount = 0;
@@ -640,7 +634,7 @@ export async function exportStoreSubmissionZip(params: {
   }
 
   const readmeName = params.platform === "wechat" ? "投稿指南_README.txt" : "README.txt";
-  zip.file(readmeName, buildReadme(params.platform, count, animated, discordMode));
+  zip.file(readmeName, buildReadme(params.platform, count, discordMode));
 
   const blob = await zip.generateAsync({ type: "blob" });
   const suffix =

@@ -145,19 +145,6 @@ export interface StickerSlotSnapshot {
   sourceSlotIndex?: number;
   sourceVariantIndex?: number;
   customPose?: string;
-  animGroup?: number;
-  animFrame?: number;
-  animStoryboard?: 2;
-  animPeak?: boolean;
-  animMotion?: 'wave' | 'nod' | 'jump';
-  animActionId?: string;
-  animLoopMode?: "loop" | "pingpong";
-  animFps?: number;
-  animBatchId?: string;
-  animBatchIndex?: number;
-  animBatchTotal?: number;
-  animSetCount?: number;
-  animSetThemeId?: string;
 }
 
 export interface ReferenceImageRecord {
