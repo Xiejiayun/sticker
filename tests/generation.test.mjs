@@ -55,16 +55,35 @@ function fixture(generate, options = {}) {
           : resolveSlotsForGeneration(input),
     },
     "@/lib/credits": {
-      holdCredits: async (userId, cost) => {
-        assert.equal(userId, "user-a");
-        if (state.balance < cost) return null;
+      holdCreditsAndCreatePack: async (input) => {
+        assert.equal(input.userId, "user-a");
+        if (options.failInsert) throw new Error("DB insert failed");
+        if (state.balance < input.creditsCost) return null;
         state.holds++;
-        return state.balance -= cost;
+        state.balance -= input.creditsCost;
+        state.pack = {
+          id: input.packId,
+          userId: input.userId,
+          status: "PENDING",
+          gridSize: input.gridSize,
+          styleId: input.styleId,
+          themeId: input.themeId,
+          captionMode: input.captionMode,
+          userPrompt: input.userPrompt,
+          slotsConfig: input.slotsConfig,
+          referenceImages: input.referenceImages,
+          creditsCost: input.creditsCost,
+        };
+        return state.balance;
       },
-      addCredits: async (user, amount, type, id) => {
-        assert.equal(user, "user-a"); assert.equal(type, "REFUND");
-        if (state.pack) { assert.equal(id, state.pack.id); } else { assert.ok(typeof id === "string" && id.length > 0); }
-        state.refunds++; return state.balance += amount;
+      failPackAndRefundCredits: async (params) => {
+        assert.equal(params.userId, "user-a");
+        assert.equal(params.packId, state.pack.id);
+        state.pack.status = "FAILED";
+        state.pack.errorMessage = params.errorMessage.slice(0, 500);
+        state.refunds++;
+        state.balance += params.creditsCost;
+        return { refunded: true, balance: state.balance };
       },
     },
     "@/lib/r2": {
@@ -173,15 +192,14 @@ test("invalid session, request origin, media type, references or balance never s
   }
 });
 
-test("refunds held credits if initial pack insert fails", async () => {
+test("leaves balance untouched if atomic pack creation fails", async () => {
   const { post, state } = fixture(() => assert.fail("AI must not run"), { failInsert: true });
   const response = await post(request());
   assert.equal(response.status, 500);
-  const data = await response.json();
-  assert.equal(data.remainingBalance, 100);
-  assert.equal(state.holds, 1);
-  assert.equal(state.refunds, 1);
+  assert.equal(state.holds, 0);
+  assert.equal(state.refunds, 0);
   assert.equal(state.balance, 100);
+  assert.equal(state.pack, null);
 });
 
 test("passes abort signal to enhancer and loads references concurrently", async () => {
