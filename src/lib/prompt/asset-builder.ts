@@ -1,4 +1,4 @@
-import { getStylePresetById, STYLE_PRESETS } from "@/config/styles";
+import { DEFAULT_STYLE_ID, getStylePresetById } from "@/config/styles";
 import { getThemePackById } from "@/config/themes";
 import type { StoreAssetKind } from "@/lib/ai/types";
 
@@ -59,10 +59,14 @@ export interface BuildStoreAssetPromptInput {
 }
 
 export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string {
-  const style = getStylePresetById(input.styleId) ?? STYLE_PRESETS[0];
+  const style = getStylePresetById(input.styleId) ?? getStylePresetById(DEFAULT_STYLE_ID)!;
   const theme = getThemePackById(input.themeId);
   const moodSpec =
     STORE_ASSET_MOODS.find((m) => m.id === (input.mood ?? "auto")) ?? STORE_ASSET_MOODS[0];
+  const monochrome = style.id === "monochrome-manga";
+  const moodDirection = monochrome
+    ? `Express ${moodSpec.id === "auto" ? "the original pack's mood" : `a ${moodSpec.id} mood`} through lighting, texture and composition, using only black, white and gray`
+    : moodSpec.promptHint;
 
   const lines: string[] = [
     `Reference Image 1 is the finished sticker sheet from this exact character pack.`,
@@ -85,7 +89,7 @@ export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string
       ``,
       `[TASK: STICKER PACK STORE COVER IMAGE (1:1 SQUARE)]`,
       `- Create ONE iconic flagship pose (half-body or full-body) of the exact character from Reference Image 1, smiling or waving welcomingly as the storefront cover.`,
-      `- Mood: ${moodSpec.promptHint}.`,
+      `- Mood: ${moodDirection}.`,
       `- Background MUST be solid pure #FFFFFF white across the entire canvas so it cuts cleanly to transparent.`,
       `- NO square frames, NO borders, NO backing cards, NO stickersheet grid, NO drop shadow cast onto the background.`,
       `- Keep the entire character comfortably centered inside the middle 82% of the square so nothing is cropped at edges.`,
@@ -106,8 +110,8 @@ export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string
       ``,
       `[TASK: STICKER STORE DETAIL PAGE BANNER (16:9 WIDE ILLUSTRATION${input.platform ? ` FOR ${input.platform.toUpperCase()}` : ""})]`,
       `- Create a vibrant, charming, story-driven horizontal 16:9 banner illustration featuring 2 to 3 playful poses or interactive moments of the exact character from Reference Image 1.`,
-      `- Mood & Scene: ${moodSpec.promptHint}.`,
-      `- Use a lively, rich, colorful illustrated background that stands out distinctly against a light-gray (#EDEDED) or white app UI (avoid a plain flat white background).`,
+      `- Mood & Scene: ${moodDirection}.`,
+      `- Use a lively, rich, ${monochrome ? "grayscale" : "colorful"} illustrated background that stands out distinctly against a light-gray (#EDEDED) or white app UI (avoid a plain flat white background).`,
       `- CRITICAL COMPLIANCE RULE: ABSOLUTELY NO TEXT ANYWHERE IN THE IMAGE. Zero Chinese characters, zero English words, zero letters, zero numbers, zero banners/signs with writing, zero logos, zero watermarks.`
     );
   }

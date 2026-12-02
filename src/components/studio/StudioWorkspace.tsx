@@ -24,7 +24,7 @@ import {
   Image as ImageIcon,
   ShieldCheck,
 } from "lucide-react";
-import { STYLE_PRESETS, type StyleCategory } from "@/config/styles";
+import { DEFAULT_STYLE_ID, STYLE_PRESETS, type StyleCategory } from "@/config/styles";
 import {
   CUSTOM_THEME_ID,
   THEME_CATEGORIES,
@@ -266,7 +266,7 @@ export function StudioWorkspace({
   const { data: session, isPending: sessionLoading } = useSession();
 
   const validInitialStyle =
-    STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ?? STYLE_PRESETS[0].id;
+    STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ?? DEFAULT_STYLE_ID;
   const validInitialTheme =
     initialThemeId === CUSTOM_THEME_ID
       ? CUSTOM_THEME_ID

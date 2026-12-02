@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as matte from '../src/lib/slicer/matte.ts';
-import { STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
+import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { imageUrl, ownedPackMaster, validObjectKey } from "../src/lib/storage/media.ts";
@@ -31,7 +31,7 @@ function loadModule(relPath, deps) {
 }
 
 const { buildStoreAssetPrompt } = loadModule("../src/lib/prompt/asset-builder.ts", {
-  "@/config/styles": { STYLE_PRESETS, getStylePresetById },
+  "@/config/styles": { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById },
   "@/config/themes": { THEME_PACKS, getThemePackById },
 });
 
@@ -92,6 +92,29 @@ test("buildStoreAssetPrompt enforces no-text banner rules and includes user dire
   });
   assert.match(iconPrompt, /HEAD-AND-FACE CLOSE-UP/);
   assert.match(iconPrompt, /50x50/);
+});
+
+test("new styles leave banner backgrounds to the asset format", () => {
+  for (const styleId of ["photo-cutout", "paper-collage", "monochrome-manga", "embroidered-patch", "retro-woodcut", "low-poly-3d"]) {
+    const prompt = buildStoreAssetPrompt({ kind: "banner", styleId, themeId: "daily-essentials", packUserPrompt: "a dog" });
+    assert.match(prompt, /avoid a plain flat white background/);
+    assert.doesNotMatch(prompt, /on pure white|Background MUST be solid pure/);
+  }
+});
+
+test("monochrome banners and covers keep every mood in grayscale", () => {
+  for (const kind of ["banner", "cover"]) for (const mood of ["auto", "cheerful", "cozy", "office", "festive", "playful"]) {
+    const prompt = buildStoreAssetPrompt({ kind, styleId: "monochrome-manga", themeId: "daily-essentials", packUserPrompt: "a dog", mood });
+    assert.match(prompt, /only black, white and gray/);
+    if (kind === "banner") assert.match(prompt, /grayscale illustrated background/);
+    else assert.match(prompt, /Background MUST be solid pure #FFFFFF/);
+    assert.doesNotMatch(prompt, /colorful|pastel|color palette/);
+  }
+});
+
+test("store asset fallback stays chibi independently of catalog order", () => {
+  const prompt = buildStoreAssetPrompt({ kind: "cover", styleId: "unknown", themeId: "daily-essentials", packUserPrompt: "a dog" });
+  assert.ok(prompt.includes(getStylePresetById(DEFAULT_STYLE_ID).promptSnippet));
 });
 
 test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slack", () => {
