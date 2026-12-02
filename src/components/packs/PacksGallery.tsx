@@ -377,7 +377,7 @@ export function PacksGallery() {
             href="/auth"
             className="sticker-btn inline-flex items-center gap-2 bg-[#FF6B6B] px-6 py-2.5 text-sm font-extrabold text-white"
           >
-            {isZh ? "立即登录 / 注册" : "Sign In / Sign Up"}
+            {isZh ? "立即登录" : "Sign In"}
           </Link>
         </div>
       </div>

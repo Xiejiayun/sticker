@@ -28,7 +28,7 @@ export default async function TermsPage({
         },
         {
           title: "4. 退款与账号安全",
-          body: `未消耗的完整积分包如因重复扣款或支付故障需申请核退，请发送订单号至 ${BRAND.contactEmail} 联系我们核实处理。请妥善保管账号密码与登录凭据。`,
+          body: `未消耗的完整积分包如因重复扣款或支付故障需申请核退，请发送订单号至 ${BRAND.contactEmail} 联系我们核实处理。请妥善保管您的 Google 账号与登录凭据。`,
         },
       ]
     : [

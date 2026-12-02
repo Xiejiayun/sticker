@@ -28,15 +28,12 @@ function load(relPath, mocks) {
 }
 
 async function createDbFixture(t, { unmigrated = false } = {}) {
-  const prevVerify = process.env.AUTH_REQUIRE_VERIFIED_EMAIL;
   const prevBonus = process.env.CREDITS_SIGNUP_BONUS;
   const prevVip = process.env.CREDITS_VIP_EMAILS;
-  process.env.AUTH_REQUIRE_VERIFIED_EMAIL = "false";
   process.env.CREDITS_SIGNUP_BONUS = "20";
   process.env.CREDITS_VIP_EMAILS = "";
   t.after(() => {
     for (const [k, v] of [
-      ["AUTH_REQUIRE_VERIFIED_EMAIL", prevVerify],
       ["CREDITS_SIGNUP_BONUS", prevBonus],
       ["CREDITS_VIP_EMAILS", prevVip],
     ]) {
@@ -58,7 +55,6 @@ async function createDbFixture(t, { unmigrated = false } = {}) {
     "@/db": db,
     "@/config/pricing": { getSignupBonusCredits },
     "@/lib/access-control": accessControl,
-    "@/lib/verification-email": { requiresVerifiedEmail: () => false },
   });
 
   return { pg, db, credits };

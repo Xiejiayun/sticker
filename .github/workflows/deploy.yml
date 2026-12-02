@@ -41,9 +41,6 @@ jobs:
         id: read
         env:
           SITE_KEY: ${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
-          VERIFIED_EMAIL: ${{ vars.AUTH_REQUIRE_VERIFIED_EMAIL || 'false' }}
-          CONFIRMED_MIGRATION: ${{ vars.AUTH_EMAIL_MIGRATION_CONFIRMED }}
-          GOOGLE: ${{ vars.GOOGLE_AUTH_ENABLED || 'false' }}
           SIGNUP_BONUS: ${{ vars.CREDITS_SIGNUP_BONUS }}
           COST_3X3: ${{ vars.CREDITS_COST_3X3 || '10' }}
           COST_4X4: ${{ vars.CREDITS_COST_4X4 || '15' }}
@@ -57,10 +54,7 @@ jobs:
           if [[ "$MODE" == full && "$CONFIRM_FULL" != "$PRODUCTION_WORKER" ]]; then
             echo "::error::Full deploy requires explicit confirmation: $PRODUCTION_WORKER."; exit 1
           fi
-          if [[ "$VERIFIED_EMAIL" == true && "$CONFIRMED_MIGRATION" != 20261123_verified_signup_bonus ]]; then
-            echo '::error::Verify the production wallet migration before enabling email verification. See docs/ANTI_ABUSE.md.'; exit 1
-          fi
-          echo "settings=$(jq -cn '{site:env.SITE_KEY,email:env.VERIFIED_EMAIL,google:env.GOOGLE,bonus:env.SIGNUP_BONUS,small:env.COST_3X3,large:env.COST_4X4}')" >> "$GITHUB_OUTPUT"
+          echo "settings=$(jq -cn '{site:env.SITE_KEY,bonus:env.SIGNUP_BONUS,small:env.COST_3X3,large:env.COST_4X4}')" >> "$GITHUB_OUTPUT"
   deploy:
     needs: settings
     runs-on: ubuntu-latest
@@ -71,9 +65,7 @@ jobs:
     env:
       NEXT_PUBLIC_APP_URL: https://sticker.jeremyxie.com
       CLOUDFLARE_ACCOUNT_ID: 9198bde6a94accd267e7ead951ed037e
-      GOOGLE_AUTH_ENABLED: ${{ fromJSON(needs.settings.outputs.public).google }}
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ fromJSON(needs.settings.outputs.public).site }}
-      AUTH_REQUIRE_VERIFIED_EMAIL: ${{ fromJSON(needs.settings.outputs.public).email }}
       CREDITS_COST_3X3: ${{ fromJSON(needs.settings.outputs.public).small }}
       CREDITS_COST_4X4: ${{ fromJSON(needs.settings.outputs.public).large }}
       NEXT_TELEMETRY_DISABLED: '1'

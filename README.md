@@ -36,7 +36,7 @@
 
 **贴纸酱（StickerJam）** 是一个基于 Next.js 15 与 Cloudflare 全栈生态构建的 AI 表情包创作工坊。上传 0~4 张参考图或直接用文字描述角色，挑选精选画风与高频聊天套组，即可一次生成 **3×3（9 张）** 或 **4×4（16 张）** 风格统一的高清表情宫格，并在浏览器端零算力消耗完成切图与多平台打包导出。
 
-> 线上体验地址：**[https://sticker.jeremyxie.com](https://sticker.jeremyxie.com)**。新用户奖励由 `CREDITS_SIGNUP_BONUS` 决定；启用邮箱验证时，验证后才发放。参见[防刷配置与上线检查](docs/ANTI_ABUSE.md)。
+> 线上体验地址：**[https://sticker.jeremyxie.com](https://sticker.jeremyxie.com)**。当前仅支持 Google 账号登录；新用户欢迎积分由 `CREDITS_SIGNUP_BONUS` 决定。参见[防刷配置与上线检查](docs/ANTI_ABUSE.md)。
 
 ## 🎨 12 种精选画风
 
@@ -175,7 +175,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **前端与全栈框架** | Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS v4 | 静态预渲染公共页 + 动态 API Routes，贴纸风硬阴影视觉体系 |
 | **边缘部署与存储** | Cloudflare Workers (`@opennextjs/cloudflare`) · Cloudflare R2 | 静态页面由 Workers Assets 直出，私有 R2 零出站流量费 |
-| **数据库与认证** | Neon PostgreSQL · Drizzle ORM · Better Auth | HTTP Serverless Driver 兼容 Workers，支持邮箱密码与 Google OAuth |
+| **数据库与认证** | Neon PostgreSQL · Drizzle ORM · Better Auth | HTTP Serverless Driver 兼容 Workers，仅支持 Google OAuth 登录 |
 | **国际化 (i18n)** | `next-intl` | Cookie 驱动的中 / 英文无前缀切换，自动适配浏览器语言 |
 | **本地图像处理** | HTML5 Canvas · JSZip | 纯客户端切图、Flood-Fill 抠图、EDT 抗锯齿白边与 ZIP 打包 |
 | **AI 与支付** | OpenAI / Gemini 中转适配器 · Stripe SDK | 支持本地 `mock` 零成本全流程调试；一次性积分包永不过期 |

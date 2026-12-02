@@ -12,7 +12,7 @@
 | 2 | **Better Auth 密钥** | 必需 | 本地随机生成，完全免费 | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` |
 | 3 | **Cloudflare 账号（Workers + 私有 R2）** | 上线必需（本地开发自动使用模拟桶） | Workers 10万次/天免费；R2 10GB 存储 + **零出站流量费** | `R2_SIGNING_SECRET`（桶通过 `wrangler.jsonc` 绑定为 `STICKER_IMAGES`，**无需** S3 密钥或公网桶） |
 | 4 | **AI 4K 生图 API（中转/官方）** | 正式生图必需（测试可用 `mock`） | 按次计费（本地调试可先设 `AI_IMAGE_PROVIDER=mock` 免费跑通） | `AI_IMAGE_PROVIDER`, `AI_IMAGE_API_BASE`, `AI_IMAGE_API_KEY`, `AI_IMAGE_MODEL` |
-| 5 | **Google OAuth** | 可选（不配仍支持邮箱注册登录） | 完全免费 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| 5 | **Google OAuth** | 必需（唯一登录方式） | 完全免费 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | 6 | **Stripe** | 收费上线必需 | 无月费，仅成交手续费 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` |
 | 7 | **LLM 润色 API** | 可选（默认关闭） | 按 Token 计费（极低） | `LLM_ENHANCE_ENABLED`, `LLM_ENHANCE_API_BASE`, `LLM_ENHANCE_API_KEY`, `LLM_ENHANCE_MODEL` |
 
@@ -100,7 +100,7 @@ AI_IMAGE_PROVIDER=mock
 
 ---
 
-## 5. Google OAuth 登录（可选）
+## 5. Google OAuth 登录（必需）
 
 1. 访问 [Google Cloud Console](https://console.cloud.google.com/apis/credentials)。
 2. 创建项目 → 配置 **OAuth consent screen** → 创建 **OAuth client ID（Web application）**。
@@ -146,4 +146,4 @@ npm run db:push
 npm run dev
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。注册奖励取自 `CREDITS_SIGNUP_BONUS`；若启用邮箱验证，则在确认邮箱后发放。参见[防刷配置](./ANTI_ABUSE.md)。使用 `AI_IMAGE_PROVIDER=mock` 可在不调用付费生图接口的情况下测试参考图签名上传、生成与导出；运行 `npm run test:storage` 可直接验证签名读取与匿名 `403` 拦截。
+打开 [http://localhost:3000](http://localhost:3000)。新用户通过 Google 登录后自动获得欢迎积分（取自 `CREDITS_SIGNUP_BONUS` / VIP 额度）。参见[防刷配置](./ANTI_ABUSE.md)。使用 `AI_IMAGE_PROVIDER=mock` 可在不调用付费生图接口的情况下测试参考图签名上传、生成与导出；运行 `npm run test:storage` 可直接验证签名读取与匿名 `403` 拦截。
