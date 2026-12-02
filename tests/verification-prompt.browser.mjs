@@ -15,7 +15,7 @@ test("verification prompt stays centered, fits the viewport and can be retried",
       let submissions = 0;
       await page.route("**/*", route => {
         const url = new URL(route.request().url());
-        if (url.pathname === "/api/auth/sign-in/email") { submissions++; return route.abort(); }
+        if (url.pathname === "/api/auth/sign-in/social") { submissions++; return route.abort(); }
         return url.origin === origin.origin ? route.continue() : route.abort();
       });
       await page.addInitScript(() => {
@@ -35,12 +35,12 @@ test("verification prompt stays centered, fits the viewport and can be retried",
         };
       });
       await page.goto(new URL("/auth", origin).href);
-      await page.locator('input[type="email"]').fill("layout@example.invalid");
-      await page.locator('input[type="password"]').fill("local-layout-only");
-      const submit = page.locator('button[type="submit"]');
+      assert.equal(await page.locator('input[type="email"]').count(), 0);
+      assert.equal(await page.locator('input[type="password"]').count(), 0);
+      const googleButton = page.getByRole("button", { name: /Continue with Google|使用 Google 账号继续/ });
       const panel = page.getByRole("dialog");
       const frame = page.locator('iframe[title="Local UI fixture (no token)"]');
-      await submit.click();
+      await googleButton.click();
       await frame.waitFor({ state: "attached" });
       assert.equal(await panel.isVisible(), false);
       const mountedFrame = await frame.elementHandle();
@@ -68,9 +68,8 @@ test("verification prompt stays centered, fits the viewport and can be retried",
       }
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "detached" });
-      await page.waitForFunction(() => document.activeElement?.matches('button[type="submit"]'));
-      assert.equal(await page.locator('input[type="email"]').inputValue(), "layout@example.invalid");
-      await submit.click();
+      await page.waitForFunction(() => /Continue with Google|使用 Google 账号继续/.test(document.activeElement?.textContent || ""));
+      await googleButton.click();
       await frame.waitFor({ state: "attached" });
       await page.evaluate(() => window.requestInteraction());
       await cancel.click();

@@ -31,8 +31,8 @@ export default async function PrivacyPage({
           body: "我们仅使用必要的登录会话 Cookie 与语言偏好 Cookie（NEXT_LOCALE）。所有线上支付均由 Stripe 加密托管完成，贴纸酱不采集或保存您的银行卡号信息。",
         },
         {
-          title: "5. 人机验证与邮箱确认",
-          body: "启用防刷时，受保护的操作会加载 Cloudflare Turnstile。启用邮箱验证时，我们通过 Resend 向注册邮箱发送验证链接，不会向这两项服务发送您的参考照片。",
+          title: "5. Google 登录与人机验证",
+          body: "本服务通过 Google OAuth 进行身份验证；启用防刷时，发起 Google 登录会加载 Cloudflare Turnstile。这两项服务均不会收到您的参考照片。",
         },
       ]
     : [
@@ -53,8 +53,8 @@ export default async function PrivacyPage({
           body: "We only use essential authentication session cookies and your language preference cookie (NEXT_LOCALE). All payments are processed securely via Stripe Checkout; we never store raw card details.",
         },
         {
-          title: "5. Human and Email Verification",
-          body: "When bot protection is enabled, protected actions load Cloudflare Turnstile. When email verification is enabled, we send a verification link to your registration address through Resend. Neither service receives your reference photos.",
+          title: "5. Google Sign-In & Bot Protection",
+          body: "Authentication is provided via Google OAuth. When bot protection is enabled, initiating Google sign-in loads Cloudflare Turnstile. Neither service receives your reference photos.",
         },
       ];
 

@@ -13,7 +13,6 @@ import * as accessControl from "../src/lib/access-control.ts";
 import { checkTurnstile } from "../src/lib/turnstile.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import * as media from "../src/lib/storage/media.ts";
-import * as mail from "../src/lib/verification-email.ts";
 
 const require = createRequire(import.meta.url);
 const origin = "https://sticker.example";
@@ -31,9 +30,10 @@ function load(file, dependencies) {
 
 function configure(t, extra = {}) {
   const settings = { NODE_ENV: "test", NEXT_PUBLIC_TURNSTILE_SITE_KEY: "test-site", TURNSTILE_SECRET: "test-secret",
-    BETTER_AUTH_URL: origin, BETTER_AUTH_SECRET: crypto.randomUUID(), AUTH_REQUIRE_VERIFIED_EMAIL: "true",
+    BETTER_AUTH_URL: origin, BETTER_AUTH_SECRET: crypto.randomUUID(),
+    GOOGLE_CLIENT_ID: "test-google-client-id", GOOGLE_CLIENT_SECRET: "test-google-client-secret",
     AUTH_ACCESS_ALLOWLIST: "*",
-    RESEND_API_KEY: "test-only", AUTH_EMAIL_FROM: "verify@example.invalid", CREDITS_SIGNUP_BONUS: "20", ...extra };
+    CREDITS_SIGNUP_BONUS: "20", ...extra };
   for (const [key, value] of Object.entries(settings)) {
     const old = process.env[key];
     process.env[key] = value;
@@ -54,7 +54,7 @@ test("static pages only advertise an explicitly configured signup amount", t => 
 test("Siteverify is opt-in, rejects partial configuration and requires a valid response bound to the trusted host and action", async t => {
   configure(t);
   const headers = new Headers({ "x-turnstile-token": "fixture", host: "wrong.example" });
-  let reply = Response.json({ success: true, action: "login", hostname: "sticker.example" });
+  let reply = Response.json({ success: true, action: "google", hostname: "sticker.example" });
   const upstream = t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(url, verifyApi);
     assert.equal(init.method, "POST");
@@ -63,35 +63,35 @@ test("Siteverify is opt-in, rejects partial configuration and requires a valid r
     if (!reply) throw new Error("offline");
     return reply;
   });
-  assert.equal((await checkTurnstile(undefined, "login")).status, 403);
-  assert.equal((await checkTurnstile(new Headers({ "x-turnstile-token": "a".repeat(2049) }), "login")).status, 403);
+  assert.equal((await checkTurnstile(undefined, "google")).status, 403);
+  assert.equal((await checkTurnstile(new Headers({ "x-turnstile-token": "a".repeat(2049) }), "google")).status, 403);
   assert.equal(upstream.mock.callCount(), 0);
-  assert.equal(await checkTurnstile(headers, "login"), null);
+  assert.equal(await checkTurnstile(headers, "google"), null);
   for (const [body, status] of [
-    [{ success: true, action: "login", hostname: "wrong.example" }, 403],
-    [{ success: true, action: "signup", hostname: "sticker.example" }, 403],
+    [{ success: true, action: "google", hostname: "wrong.example" }, 403],
+    [{ success: true, action: "other", hostname: "sticker.example" }, 403],
     [{ success: true }, 403], [{ success: false, "error-codes": ["timeout-or-duplicate"] }, 403],
     [{ success: false, "error-codes": ["invalid-input-secret"] }, 503],
   ]) {
     reply = Response.json(body);
-    assert.equal((await checkTurnstile(headers, "login")).status, status);
+    assert.equal((await checkTurnstile(headers, "google")).status, status);
   }
   for (const failure of [new Response("bad JSON"), new Response(null, { status: 502 }), null]) {
     reply = failure;
-    assert.equal((await checkTurnstile(headers, "login")).status, 503);
+    assert.equal((await checkTurnstile(headers, "google")).status, 503);
   }
   const calls = upstream.mock.callCount();
   delete process.env.TURNSTILE_SECRET;
-  assert.equal((await checkTurnstile(headers, "login")).status, 503);
+  assert.equal((await checkTurnstile(headers, "google")).status, 503);
   delete process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
-  assert.equal(await checkTurnstile(undefined, "login"), null);
+  assert.equal(await checkTurnstile(undefined, "google"), null);
   process.env.TURNSTILE_SECRET = "test-secret";
-  assert.equal((await checkTurnstile(headers, "login")).status, 503);
+  assert.equal((await checkTurnstile(headers, "google")).status, 503);
   assert.equal(upstream.mock.callCount(), calls);
 });
 
-test("staged rollout: unmigrated wallets, purchases, holds and refunds keep working with verification off", async t => {
-  configure(t, { AUTH_REQUIRE_VERIFIED_EMAIL: "false" });
+test("wallet compatibility: unmigrated and migrated wallets, purchases, holds and refunds keep working", async t => {
+  configure(t);
   const pg = await PGlite.create();
   t.after(() => pg.close());
   const ddl = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema));
@@ -104,7 +104,6 @@ test("staged rollout: unmigrated wallets, purchases, holds and refunds keep work
     "@/db": db,
     "@/config/pricing": { getSignupBonusCredits },
     "@/lib/access-control": accessControl,
-    "@/lib/verification-email": mail,
   });
   assert.equal(await credits.getCreditBalance("old"), 7);
   assert.deepEqual(await credits.getCreditLedger("old"), []);
@@ -113,19 +112,16 @@ test("staged rollout: unmigrated wallets, purchases, holds and refunds keep work
   assert.equal(await credits.addCredits("new", 8, "REFUND", "local-pack"), 20);
   assert.equal(await credits.addCredits("new", 6, "PURCHASE", "local-order"), 26);
   assert.equal((await credits.getCreditLedger("new")).filter(item => item.type === "SIGNUP_BONUS").length, 1);
-  process.env.AUTH_REQUIRE_VERIFIED_EMAIL = "true";
-  await assert.rejects(credits.getCreditBalance("pending"));
   await pg.exec(read("drizzle/20261123_verified_signup_bonus.sql"));
   await pg.exec(read("drizzle/20261123_verified_signup_bonus.sql"));
+  await pg.exec(`insert into credit_wallets (user_id, balance, signup_bonus_claimed) values ('pending', 8, false);`);
   assert.equal(await credits.getCreditBalance("new"), 26);
-  assert.equal(await credits.getCreditBalance("pending"), 0);
-  assert.equal(await credits.addCredits("pending", 8, "PURCHASE", "pending-order"), 8);
-  process.env.AUTH_REQUIRE_VERIFIED_EMAIL = "false";
   assert.equal(await credits.getCreditBalance("pending"), 28);
   assert.equal(await credits.getCreditBalance("pending"), 28);
+  assert.equal((await credits.getCreditLedger("pending")).filter(item => item.type === "SIGNUP_BONUS").length, 1);
 });
 
-test("actual Better Auth routes and Postgres wallet: no free credits before verification, no duplicate on retry", async t => {
+test("actual Better Auth routes and Postgres wallet: email auth disabled, Turnstile guards Google sign-in, single signup bonus", async t => {
   configure(t);
   const pg = await PGlite.create();
   t.after(() => pg.close());
@@ -140,7 +136,6 @@ test("actual Better Auth routes and Postgres wallet: no free credits before veri
     "@/db": db,
     "@/config/pricing": { getSignupBonusCredits },
     "@/lib/access-control": accessControl,
-    "@/lib/verification-email": mail,
   });
   const auth = load("src/lib/auth.ts", {
     "@/db": db,
@@ -148,67 +143,50 @@ test("actual Better Auth routes and Postgres wallet: no free credits before veri
     "@/lib/access-control": accessControl,
     "@/lib/credits": credits,
     "@/lib/turnstile": { checkTurnstile },
-    "@/lib/verification-email": mail,
   }).getAuth();
   const used = new Set();
-  const inbox = [];
   const token = action => `${action}:${crypto.randomUUID()}`;
-  let rejectMail = false;
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url === verifyApi) {
-      const value = init.body.get("response");
-      const duplicate = used.has(value);
-      used.add(value);
-      return Response.json({ success: !duplicate, action: value.split(":")[0], hostname: "sticker.example" });
-    }
-    assert.equal(url, "https://api.resend.com/emails");
-    assert.equal(init.headers.Authorization, "Bearer test-only");
-    const message = JSON.parse(init.body);
-    assert.deepEqual(message.to, [email]);
-    assert.equal(message.from, process.env.AUTH_EMAIL_FROM);
-    if (rejectMail) return new Response(null, { status: 503 });
-    inbox.push(message.text.match(/https:\/\/\S+/)[0]);
-    return Response.json({ id: "local-test-mail" });
+    assert.equal(url, verifyApi);
+    const value = init.body.get("response");
+    const duplicate = used.has(value);
+    used.add(value);
+    return Response.json({ success: !duplicate, action: value.split(":")[0], hostname: "sticker.example" });
   });
   const post = (path, body, proof) => auth.handler(new Request(`${origin}/api/auth/${path}`, {
     method: "POST", headers: { "content-type": "application/json", origin, ...(proof && { "x-turnstile-token": proof }) }, body: JSON.stringify(body),
   }));
-  const signup = { email, password, name: "Tester", callbackURL: "/auth?verified=1" };
-  for (const [path, data] of [["sign-up/email", signup], ["sign-in/email", { email, password }], ["sign-in/social", { provider: "google" }], ["send-verification-email", { email }]]) {
-    const response = await post(path, data);
-    assert.equal((await response.json()).code, "TURNSTILE_REJECTED", path);
-    assert.equal(response.status, 403);
-  }
-  assert.equal(inbox.length, 0);
-  const proof = token("signup");
-  const registered = await post("sign-up/email", signup, proof);
-  const data = await registered.json();
-  assert.equal(registered.status, 200, JSON.stringify(data));
-  assert.equal(data.token, null);
-  assert.equal(data.user.emailVerified, false);
-  assert.equal(inbox.length, 1);
-  assert.equal((await post("sign-up/email", signup, proof)).status, 403);
-  const id = data.user.id;
-  const balance = () => credits.getCreditBalance(id);
-  const grants = async () => (await credits.getCreditLedger(id)).filter(entry => entry.type === "SIGNUP_BONUS");
-  assert.equal(await balance(), 0);
-  assert.deepEqual(await grants(), []);
-  assert.equal(await credits.holdCredits(id, 10, "unverified"), null);
-  assert.equal(await credits.addCredits(id, 8, "PURCHASE", "order"), 8);
-  const unverified = await post("sign-in/email", { email, password }, token("login"));
-  assert.equal((await unverified.json()).code, "EMAIL_NOT_VERIFIED");
-  const resend = () => post("send-verification-email", { email, callbackURL: "/auth?verified=1" }, token("resend"));
-  assert.equal((await resend()).status, 200);
-  assert.equal(inbox.length, 2);
-  const link = new URL(inbox[1]);
-  assert.equal(link.origin, origin);
-  assert.equal(link.searchParams.get("callbackURL"), "/auth?verified=1");
-  const verified = await auth.handler(new Request(link));
-  assert.equal(new URL(verified.headers.get("location"), origin).pathname, "/auth");
-  await auth.handler(new Request(link));
-  assert.deepEqual(await Promise.all(Array.from({ length: 4 }, balance)), [28, 28, 28, 28]);
-  assert.deepEqual((await grants()).map(entry => entry.delta), [20]);
-  assert.ok((await (await post("sign-in/email", { email, password }, token("login"))).json()).token);
+
+  // Email/password and verification email endpoints are disabled.
+  const disabledSignup = await post("sign-up/email", { email, password, name: "Tester" });
+  assert.equal(disabledSignup.status, 400);
+  assert.equal((await disabledSignup.json()).code, "EMAIL_PASSWORD_SIGN_UP_DISABLED");
+
+  const disabledSignin = await post("sign-in/email", { email, password });
+  assert.equal(disabledSignin.status, 400);
+  assert.equal((await disabledSignin.json()).code, "EMAIL_PASSWORD_DISABLED");
+
+  const disabledResend = await post("send-verification-email", { email });
+  assert.equal(disabledResend.status, 400);
+  assert.equal((await disabledResend.json()).code, "VERIFICATION_EMAIL_NOT_ENABLED");
+
+  // Google social sign-in requires a fresh Turnstile token with action "google".
+  const blockedGoogle = await post("sign-in/social", { provider: "google", callbackURL: "/studio" });
+  assert.equal(blockedGoogle.status, 403);
+  assert.equal((await blockedGoogle.json()).code, "TURNSTILE_REJECTED");
+
+  const proof = token("google");
+  const allowedGoogle = await post("sign-in/social", { provider: "google", callbackURL: "/studio" }, proof);
+  assert.equal(allowedGoogle.status, 200);
+  const googlePayload = await allowedGoogle.json();
+  assert.match(googlePayload.url, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+
+  // Reusing the same Turnstile token is rejected.
+  const replayedGoogle = await post("sign-in/social", { provider: "google", callbackURL: "/studio" }, proof);
+  assert.equal(replayedGoogle.status, 403);
+  assert.equal((await replayedGoogle.json()).code, "TURNSTILE_REJECTED");
+
+  // Wallet bonus concurrency, zero-bonus lock-in, legacy preservation, and transient failure retry.
   assert.equal(await credits.getCreditBalance("legacy"), 7);
   assert.deepEqual(await credits.getCreditLedger("legacy"), []);
 
@@ -225,35 +203,17 @@ test("actual Better Auth routes and Postgres wallet: no free credits before veri
   await pg.exec(`insert into "user" (id,name,email,email_verified) values ('retry','Retry','retry@example.invalid',true);
     alter table credit_ledger add constraint temporary_write_failure check (user_id <> 'retry');`);
   await assert.rejects(credits.getCreditBalance("retry"));
-  assert.deepEqual((await pg.query("select balance, signup_bonus_claimed from credit_wallets where user_id = 'retry'")).rows,
-    [{ balance: 0, signup_bonus_claimed: false }]);
+  assert.deepEqual((await pg.query("select balance from credit_wallets where user_id = 'retry'")).rows, []);
   await pg.exec("alter table credit_ledger drop constraint temporary_write_failure");
   assert.equal(await credits.getCreditBalance("retry"), 20);
   assert.equal((await credits.getCreditLedger("retry")).length, 1);
 
-  rejectMail = true;
-  await assert.rejects(mail.sendVerificationEmail({ user: { email }, url: link.href }), /provider returned HTTP 503/);
-  delete process.env.RESEND_API_KEY;
-  assert.equal((await post("sign-up/email", signup, token("signup"))).status, 503);
-  process.env.AUTH_REQUIRE_VERIFIED_EMAIL = "false";
+  // Turning Turnstile off allows Google sign-in without a token.
   delete process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
   delete process.env.TURNSTILE_SECRET;
-  const originalFlow = load("src/lib/auth.ts", {
-    "@/db": db,
-    "@/db/schema": schema,
-    "@/lib/access-control": accessControl,
-    "@/lib/credits": credits,
-    "@/lib/turnstile": { checkTurnstile },
-    "@/lib/verification-email": mail,
-  }).getAuth();
-  const optout = await originalFlow.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    method: "POST", headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({ ...signup, email: "optout@example.invalid" }),
-  }));
-  const original = await optout.json();
-  assert.ok(original.token);
-  assert.equal(await credits.getCreditBalance(original.user.id), 20);
-  assert.equal(inbox.length, 2);
+  const openSocial = await post("sign-in/social", { provider: "google", callbackURL: "/studio" });
+  assert.equal(openSocial.status, 200);
+  assert.match((await openSocial.json()).url, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
 });
 
 test("upload presign signs each valid image for the session owner without a captcha", async t => {

@@ -31,8 +31,12 @@ for (const locale of ['zh', 'en']) {
       assert.equal(response.headers.get('x-sticker-locale'), locale);
       assert.ok(body.includes(buildId), `${route}: old build is still being served`);
       assert.ok(body.includes('brand-icon.svg'), `${route}: missing brand icon`);
-      if (locale === 'en' && route === '/auth' && process.env.GOOGLE_AUTH_ENABLED === 'true') {
-        assert.ok(body.includes('Continue with Google'), 'Google sign-in button missing');
+      if (route === '/auth') {
+        assert.ok(
+          body.includes(locale === 'en' ? 'Continue with Google' : '使用 Google 账号继续'),
+          'Google sign-in button missing'
+        );
+        assert.equal(body.includes('type="password"'), false, 'Email/password form must not be rendered');
       }
     }, { headers: { Cookie: `NEXT_LOCALE=${locale}` } });
   }
@@ -57,11 +61,15 @@ await check('/api/health', 200, (_, body) => {
   assert.equal(health.config.aiProvider, 'openai');
 });
 await check('/api/auth/get-session', 200, (_, body) => assert.equal(JSON.parse(body), null));
+await check('/api/auth/sign-in/email', 400, (_, body) => {
+  assert.equal(JSON.parse(body).code, 'EMAIL_PASSWORD_DISABLED', 'Expected email/password sign-in to be disabled');
+}, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin },
+  body: JSON.stringify({ email: 'release-check@example.invalid', password: 'Not-A-User-Password' }) });
 if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()) {
-  await check('/api/auth/sign-in/email', 403, (_, body) => {
+  await check('/api/auth/sign-in/social', 403, (_, body) => {
     assert.equal(JSON.parse(body).code, 'TURNSTILE_REJECTED', 'Expected the Turnstile gate, not another 403');
   }, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin },
-    body: JSON.stringify({ email: 'release-check@example.invalid', password: 'Not-A-User-Password' }) });
+    body: JSON.stringify({ provider: 'google' }) });
 }
 for (const route of ['/api/packs', '/api/credits', '/api/packs/deployment-check']) await check(route, 401);
 for (const route of ['/api/uploads/presign', '/api/packs']) {

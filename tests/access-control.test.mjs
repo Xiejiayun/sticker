@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,6 @@ import * as schema from "../src/db/schema.ts";
 import { getSignupBonusCredits } from "../src/config/pricing.ts";
 import * as accessControl from "../src/lib/access-control.ts";
 import { checkTurnstile } from "../src/lib/turnstile.ts";
-import * as mail from "../src/lib/verification-email.ts";
 import {
   applyAdjustment,
   backupWallets,
@@ -109,13 +109,46 @@ test("default allowlist permits furnace09 and furnace2026 Gmail accounts and blo
   assert.equal(accessControl.isEmailAllowed("furnace09@gmail.com"), false);
 });
 
-test("Better Auth enforces allowlist on signup, signin, existing sessions, and grants tiered credits", async (t) => {
+function createGoogleIdTokenSigner(clientId) {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const kid = "test-google-kid";
+  const publicJwk = {
+    ...publicKey.export({ format: "jwk" }),
+    kid,
+    alg: "RS256",
+    use: "sig",
+  };
+  const signIdToken = (claims) => {
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid })).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: "https://accounts.google.com",
+        aud: clientId,
+        iat: now,
+        exp: now + 3600,
+        email_verified: true,
+        ...claims,
+      })
+    ).toString("base64url");
+    const signer = createSign("RSA-SHA256");
+    signer.update(`${header}.${payload}`);
+    signer.end();
+    const signature = signer.sign(privateKey).toString("base64url");
+    return `${header}.${payload}.${signature}`;
+  };
+  return { publicJwk, signIdToken };
+}
+
+test("Better Auth disables email auth, enforces allowlist on Google OAuth & sessions, and grants tiered credits", async (t) => {
+  const googleClientId = "test-google-client-id";
   setEnv(t, {
     NODE_ENV: "test",
     DATABASE_URL: "pglite://test",
     BETTER_AUTH_URL: origin,
     BETTER_AUTH_SECRET: crypto.randomUUID(),
-    AUTH_REQUIRE_VERIFIED_EMAIL: "false",
+    GOOGLE_CLIENT_ID: googleClientId,
+    GOOGLE_CLIENT_SECRET: "test-google-client-secret",
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: undefined,
     TURNSTILE_SECRET: undefined,
     AUTH_ACCESS_ALLOWLIST: undefined,
@@ -134,7 +167,6 @@ test("Better Auth enforces allowlist on signup, signin, existing sessions, and g
     "@/db": db,
     "@/config/pricing": { getSignupBonusCredits },
     "@/lib/access-control": accessControl,
-    "@/lib/verification-email": mail,
   });
   const authMod = load("src/lib/auth.ts", {
     "@/db": db,
@@ -142,9 +174,30 @@ test("Better Auth enforces allowlist on signup, signin, existing sessions, and g
     "@/lib/access-control": accessControl,
     "@/lib/credits": credits,
     "@/lib/turnstile": { checkTurnstile },
-    "@/lib/verification-email": mail,
   });
   const auth = authMod.getAuth();
+
+  const { publicJwk, signIdToken } = createGoogleIdTokenSigner(googleClientId);
+  const codeToProfile = new Map();
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const href = typeof url === "string" ? url : url.toString();
+    if (href === "https://www.googleapis.com/oauth2/v3/certs") {
+      return Response.json({ keys: [publicJwk] });
+    }
+    if (href === "https://oauth2.googleapis.com/token") {
+      const params = new URLSearchParams(typeof init?.body === "string" ? init.body : init?.body?.toString() || "");
+      const code = params.get("code");
+      const profile = codeToProfile.get(code);
+      assert.ok(profile, `Unexpected OAuth code: ${code}`);
+      return Response.json({
+        access_token: `access-${code}`,
+        token_type: "Bearer",
+        expires_in: 3600,
+        id_token: signIdToken(profile),
+      });
+    }
+    throw new Error(`Unexpected fetch URL: ${href}`);
+  });
 
   const post = (path, body) =>
     auth.handler(
@@ -155,51 +208,90 @@ test("Better Auth enforces allowlist on signup, signin, existing sessions, and g
       })
     );
 
-  // 1. Non-allowlisted email is rejected with 403 ACCESS_NOT_ALLOWED
-  const blockedSignup = await post("sign-up/email", {
-    email: "stranger@gmail.com",
-    password: "password-12345",
-    name: "Stranger",
-  });
-  assert.equal(blockedSignup.status, 403);
-  assert.equal((await blockedSignup.json()).code, "ACCESS_NOT_ALLOWED");
-
-  const blockedSignin = await post("sign-in/email", {
-    email: "stranger@gmail.com",
-    password: "password-12345",
-  });
-  assert.equal(blockedSignin.status, 403);
-  assert.equal((await blockedSignin.json()).code, "ACCESS_NOT_ALLOWED");
-
-  // 2. Allowlisted furnace09 & furnace2026 can sign up and each gets 1000 credits
-  for (const vipEmail of ["furnace09@gmail.com", "furnace2026@gmail.com"]) {
-    const res = await post("sign-up/email", {
-      email: vipEmail,
-      password: "password-12345",
-      name: vipEmail.split("@")[0],
+  async function signInWithGoogle(profile) {
+    const start = await post("sign-in/social", {
+      provider: "google",
+      callbackURL: "/studio",
+      errorCallbackURL: "/auth",
     });
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.ok(body.token);
-    assert.equal(await credits.getCreditBalance(body.user.id), 1000);
+    assert.equal(start.status, 200);
+    const { url } = await start.json();
+    const state = new URL(url).searchParams.get("state");
+    assert.ok(state);
+    const code = `code-${crypto.randomUUID()}`;
+    codeToProfile.set(code, profile);
+    return auth.handler(
+      new Request(`${origin}/api/auth/callback/google?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, {
+        method: "GET",
+      })
+    );
   }
 
-  // 3. Open allowlist temporarily to create a regular user (gets default 100 credits)
-  process.env.AUTH_ACCESS_ALLOWLIST = "*";
-  const regularSignup = await post("sign-up/email", {
-    email: "regular@example.invalid",
+  // 0. Email/password signup and signin are disabled
+  const disabledSignup = await post("sign-up/email", {
+    email: "furnace09@gmail.com",
     password: "password-12345",
+    name: "Owner",
+  });
+  assert.equal(disabledSignup.status, 400);
+  assert.equal((await disabledSignup.json()).code, "EMAIL_PASSWORD_SIGN_UP_DISABLED");
+
+  const disabledSignin = await post("sign-in/email", {
+    email: "furnace09@gmail.com",
+    password: "password-12345",
+  });
+  assert.equal(disabledSignin.status, 400);
+  assert.equal((await disabledSignin.json()).code, "EMAIL_PASSWORD_DISABLED");
+
+  // 1. Non-allowlisted Google account is blocked during OAuth callback
+  const blockedCallback = await signInWithGoogle({
+    sub: "google-stranger",
+    email: "stranger@gmail.com",
+    name: "Stranger",
+  });
+  assert.equal(blockedCallback.status, 302);
+  const blockedRedirect = new URL(blockedCallback.headers.get("location"), origin);
+  assert.equal(blockedRedirect.pathname, "/auth");
+  assert.ok(blockedRedirect.searchParams.get("error"));
+  assert.equal((await pg.query(`SELECT count(*)::int AS cnt FROM "user" WHERE email = 'stranger@gmail.com'`)).rows[0].cnt, 0);
+
+  function extractCookieHeader(headers) {
+    const raw = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : [headers.get("set-cookie")].filter(Boolean);
+    return raw.map((c) => c.split(";")[0]).filter((c) => !c.endsWith("=")).join("; ");
+  }
+
+  // 2. Allowlisted furnace09 & furnace2026 can sign in with Google and each gets 1000 credits
+  for (const vipEmail of ["furnace09@gmail.com", "furnace2026@gmail.com"]) {
+    const callback = await signInWithGoogle({
+      sub: `google-${vipEmail}`,
+      email: vipEmail,
+      name: vipEmail.split("@")[0],
+    });
+    assert.equal(callback.status, 302);
+    assert.equal(new URL(callback.headers.get("location"), origin).pathname, "/studio");
+    const cookie = extractCookieHeader(callback.headers);
+    assert.ok(cookie);
+    const session = await authMod.getServerSession(new Headers({ cookie }));
+    assert.equal(session?.user?.email, vipEmail);
+    assert.equal(await credits.getCreditBalance(session.user.id), 1000);
+  }
+
+  // 3. Open allowlist temporarily to let a regular Google user sign in (gets default 100 credits)
+  process.env.AUTH_ACCESS_ALLOWLIST = "*";
+  const regularCallback = await signInWithGoogle({
+    sub: "google-regular",
+    email: "regular@example.invalid",
     name: "Regular",
   });
-  assert.equal(regularSignup.status, 200);
-  const regularCookie = regularSignup.headers.get("set-cookie")?.split(";")[0];
+  assert.equal(regularCallback.status, 302);
+  assert.equal(new URL(regularCallback.headers.get("location"), origin).pathname, "/studio");
+  const regularCookie = extractCookieHeader(regularCallback.headers);
   assert.ok(regularCookie);
-  const regularData = await regularSignup.json();
-  assert.equal(await credits.getCreditBalance(regularData.user.id), 100);
 
   // Regular session works while open
   const openSession = await authMod.getServerSession(new Headers({ cookie: regularCookie }));
   assert.equal(openSession?.user?.email, "regular@example.invalid");
+  assert.equal(await credits.getCreditBalance(openSession.user.id), 100);
 
   // 4. Re-enable default allowlist: existing regular session is immediately invalidated
   delete process.env.AUTH_ACCESS_ALLOWLIST;
@@ -215,12 +307,22 @@ test("Better Auth enforces allowlist on signup, signin, existing sessions, and g
   assert.equal(getSessionResponse.status, 200);
   assert.equal(await getSessionResponse.json(), null);
 
-  // 5. Turnstile gate still runs BEFORE allowlist (required by verify:deployment)
+  // 5. Existing non-allowlisted Google user cannot create a new session either
+  const reloginBlocked = await signInWithGoogle({
+    sub: "google-regular",
+    email: "regular@example.invalid",
+    name: "Regular",
+  });
+  assert.equal(reloginBlocked.status, 302);
+  const reloginRedirect = new URL(reloginBlocked.headers.get("location"), origin);
+  assert.equal(reloginRedirect.pathname, "/auth");
+  assert.ok(reloginRedirect.searchParams.get("error"));
+
+  // 6. Turnstile gate runs on Google sign-in initiation (required by verify:deployment)
   process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY = "test-site";
   process.env.TURNSTILE_SECRET = "test-secret";
-  const turnstileFirst = await post("sign-in/email", {
-    email: "release-check@example.invalid",
-    password: "Not-A-User-Password",
+  const turnstileFirst = await post("sign-in/social", {
+    provider: "google",
   });
   assert.equal(turnstileFirst.status, 403);
   assert.equal((await turnstileFirst.json()).code, "TURNSTILE_REJECTED");
