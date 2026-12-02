@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import {
@@ -59,11 +60,22 @@ import {
   writeStudioDraft,
   type SavedDraftReference,
 } from "@/lib/studio-draft";
-import { PackExporter } from "../exporter/PackExporter";
 import {
   SlotActionPickerModal,
   type ActionPickerSelection,
 } from "./SlotActionPickerModal";
+
+const PackExporter = dynamic(
+  () => import("../exporter/PackExporter").then((m) => m.PackExporter),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="mx-auto flex min-h-[45vh] max-w-5xl items-center justify-center px-4">
+        <Loader2 className="h-6 w-6 animate-spin text-[#E04848]" />
+      </div>
+    ),
+  }
+);
 
 interface UploadedReference {
   id: string;

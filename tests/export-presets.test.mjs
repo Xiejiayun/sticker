@@ -24,7 +24,7 @@ compileFunction(compiled, ["require", "module", "exports"])(
   mod.exports
 );
 
-const { getExportPresetDimensions } = mod.exports;
+const { computeDirtyPreviewCells, getExportPresetDimensions } = mod.exports;
 
 test("export preset dimensions and extensions match IM platform specs", () => {
   assert.deepEqual(getExportPresetDimensions("original"), { width: null, height: null, ext: "png" });
@@ -33,4 +33,57 @@ test("export preset dimensions and extensions match IM platform specs", () => {
   assert.deepEqual(getExportPresetDimensions("whatsapp"), { width: 512, height: 512, ext: "webp" });
   assert.deepEqual(getExportPresetDimensions("line"), { width: 370, height: 320, ext: "png" });
   assert.deepEqual(getExportPresetDimensions("discord"), { width: 128, height: 128, ext: "png" });
+});
+
+test("computeDirtyPreviewCells isolates single-cell edits and triggers full re-slice on global changes", () => {
+  const base = {
+    gridSize: "4x4",
+    matteMode: "classic",
+    protectPaleColors: false,
+    pixelEdges: false,
+    removeBackground: true,
+    tolerance: 32,
+    whiteBorderPx: 4,
+    smartSeam: false,
+    autoCenter: false,
+    cellAdjustments: {},
+    captionOverlay: {
+      enabled: true,
+      style: "bold-pop",
+      position: "bottom",
+      captions: Array.from({ length: 16 }, (_, i) => `c${i}`),
+    },
+  };
+
+  assert.equal(computeDirtyPreviewCells(null, base), "all");
+  assert.deepEqual(computeDirtyPreviewCells(base, { ...base }), []);
+
+  // Editing one cell's adjustment re-renders ONLY that cell.
+  const cell5Edited = {
+    ...base,
+    cellAdjustments: { 5: { tolerance: 48, whiteBorderPx: 8 } },
+  };
+  assert.deepEqual(computeDirtyPreviewCells(base, cell5Edited), [5]);
+
+  // Editing one cell's overlay caption re-renders ONLY that cell.
+  const nextCaptions = [...base.captionOverlay.captions];
+  nextCaptions[11] = "updated";
+  const captionEdited = {
+    ...base,
+    captionOverlay: { ...base.captionOverlay, captions: nextCaptions },
+  };
+  assert.deepEqual(computeDirtyPreviewCells(base, captionEdited), [11]);
+
+  // Global setting changes re-render all cells.
+  assert.equal(computeDirtyPreviewCells(base, { ...base, tolerance: 40 }), "all");
+  assert.equal(computeDirtyPreviewCells(base, { ...base, whiteBorderPx: 10 }), "all");
+  assert.equal(computeDirtyPreviewCells(base, { ...base, removeBackground: false }), "all");
+  assert.equal(computeDirtyPreviewCells(base, { ...base, matteMode: "coverage" }), "all");
+  assert.equal(
+    computeDirtyPreviewCells(base, {
+      ...base,
+      captionOverlay: { ...base.captionOverlay, position: "top" },
+    }),
+    "all"
+  );
 });

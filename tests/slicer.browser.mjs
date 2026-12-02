@@ -1,6 +1,6 @@
 import JSZip from './jszip.js';
 import { encodePngWithinBudget, exportStoreSubmissionZip, renderStoreStickerFile } from './store-assets.js';
-import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview } from './sticker-processor.js';
+import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview, sliceStickerPreviewCells } from './sticker-processor.js';
 
 // Real browser Canvas/PNG regression checks; no AI, account or backend needed.
 const output = document.querySelector('pre');
@@ -218,6 +218,34 @@ async function run() {
     assert(overRes.oversizedFiles.length > 0, 'Oversized files must be enumerated');
     assert(overRes.oversizedFiles.some(f => f.path.startsWith('01_表情主图_240x240/01.png') && f.bytes > f.maxBytes), 'Expected sticker 01 to be reported as oversized');
     assert(overRes.filename.includes('_store_draft_'), 'Oversized bundle must be labeled as draft');
+  });
+  await test('4x4 2048px incremental single-cell slice matches full slice bit-for-bit', async () => {
+    const sheet = canvas(2048), ctx = sheet.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 2048, 2048);
+    for (let i = 0; i < 16; i++) {
+      const col = i % 4, row = Math.floor(i / 4);
+      ctx.fillStyle = `rgb(${40 + i * 12}, ${80 + (i % 4) * 40}, ${200 - i * 8})`;
+      ctx.fillRect(col * 512 + 80, row * 512 + 80, 352, 352);
+    }
+    const url = sheet.toDataURL('image/png');
+    const opts = {
+      gridSize: '4x4',
+      removeBackground: true,
+      tolerance: 32,
+      whiteBorderPx: 6,
+      cellAdjustments: { 3: { tolerance: 48, whiteBorderPx: 10, zoom: 1.1 } },
+    };
+    const fullStart = performance.now();
+    const full = await sliceStickerPreview(url, opts);
+    const fullMs = performance.now() - fullStart;
+
+    const incStart = performance.now();
+    const single = await sliceStickerPreviewCells(url, opts, [3]);
+    const incMs = performance.now() - incStart;
+
+    assert(single.length === 1 && single[0].index === 3, 'Expected exactly cell 3');
+    assert(single[0].dataUrl === full[3].dataUrl, 'Single-cell preview dataUrl must match full slice bit-for-bit');
+    assert(incMs < fullMs, `Incremental 1-cell slice (${incMs.toFixed(1)}ms) should beat full 16-cell slice (${fullMs.toFixed(1)}ms)`);
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;

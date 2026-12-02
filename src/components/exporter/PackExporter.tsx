@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import {
@@ -34,10 +35,12 @@ import {
   type StorePlatformId,
 } from "@/lib/slicer/platform-specs";
 import {
+  computeDirtyPreviewCells,
   exportSingleStickerFile,
   exportSingleStickerPng,
   exportStickerPackZip,
   sliceStickerPreview,
+  sliceStickerPreviewCells,
   type CaptionOverlayOptions,
   type CellAdjustment,
   type ExportPreset,
@@ -52,7 +55,18 @@ import {
   type StoreExportResult,
 } from "@/lib/slicer/store-assets";
 import { StickerPolishModal, type PreviewBg } from "./StickerPolishModal";
-import { StoreAssetWorkshop } from "./StoreAssetWorkshop";
+
+const StoreAssetWorkshop = dynamic(
+  () => import("./StoreAssetWorkshop").then((m) => m.StoreAssetWorkshop),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex items-center justify-center py-8">
+        <Loader2 className="h-5 w-5 animate-spin text-[#E04848]" />
+      </div>
+    ),
+  }
+);
 
 interface PackDetail {
   id: string;
@@ -298,17 +312,50 @@ export function PackExporter({
     aiAssets,
   ]);
 
-  // Re-slice previews whenever master image or settings change
+  const prevPreviewRef = useRef<{
+    masterImageUrl: string;
+    options: SliceOptions;
+    stickers: ProcessedSticker[];
+  } | null>(null);
+
+  // Re-slice previews whenever master image or settings change (incrementally for single-cell edits)
   useEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) return;
+    const prev = prevPreviewRef.current;
+    const dirty =
+      prev && prev.masterImageUrl === masterImageUrl
+        ? computeDirtyPreviewCells(prev.options, sliceOptions)
+        : "all";
+
+    if (Array.isArray(dirty) && dirty.length === 0) {
+      return;
+    }
+
     setSlicing(true);
     setError(null);
     let cancelled = false;
 
     const timeout = setTimeout(async () => {
       try {
-        const items = await sliceStickerPreview(masterImageUrl, sliceOptions);
-        if (!cancelled) setStickers(items);
+        let nextStickers: ProcessedSticker[];
+        if (dirty === "all" || !prev || prev.masterImageUrl !== masterImageUrl) {
+          nextStickers = await sliceStickerPreview(masterImageUrl, sliceOptions);
+        } else {
+          const updatedCells = await sliceStickerPreviewCells(masterImageUrl, sliceOptions, dirty);
+          const merged = [...prev.stickers];
+          for (const item of updatedCells) {
+            merged[item.index] = item;
+          }
+          nextStickers = merged;
+        }
+        if (!cancelled) {
+          prevPreviewRef.current = {
+            masterImageUrl,
+            options: sliceOptions,
+            stickers: nextStickers,
+          };
+          setStickers(nextStickers);
+        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Slicing failed");
       } finally {
