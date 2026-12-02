@@ -41,6 +41,23 @@ private caching, `nosniff`, and a sandbox CSP, including for mock-generated SVGs
 R2 incurs its normal storage/request charges beyond applicable free allowances;
 this integration does not upgrade the Workers plan.
 
+## Deletion and reference retention rules
+
+- **Storage-first, retryable deletion**: `DELETE /api/packs/[id]` refuses to delete
+  `PENDING`/`PROCESSING` packs (`409`) and deletes the pack's R2 master image,
+  `packs/{userId}/{packId}/assets/*` store assets, and any exclusive reference images
+  *before* removing the `sticker_packs` row. If any R2 deletion fails, the database
+  row is preserved and the endpoint returns `502` (`retryable: true`) so the user can
+  retry cleanly (R2 deletes are idempotent).
+- **Shared reference protection**: Before deleting any `refs/{userId}/...` object
+  referenced by the deleted pack, the handler checks all remaining packs owned by the
+  same user. Reference URLs still cited by another pack (e.g., via Remix) are preserved
+  until no pack references them.
+- **Uncommitted uploads**: Reference photos uploaded via `/api/uploads/presign` that
+  are never submitted in a pack remain private under `refs/{userId}/` with unsigned
+  reads blocked (`403`). Operators should periodically expire orphaned uncommitted
+  uploads or honor user purge requests via the contact email documented in `/privacy`.
+
 ## Local development and validation
 
 Use `npm run dev` with a local `R2_SIGNING_SECRET`; the OpenNext development

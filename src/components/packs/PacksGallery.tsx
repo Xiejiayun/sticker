@@ -294,6 +294,23 @@ export function PacksGallery() {
     try {
       const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, { method: "DELETE" });
       if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { retryable?: boolean } | null;
+        if (res.status === 409) {
+          setDeleteError(
+            isZh
+              ? "该表情包仍在生成中，请等待生成完成后再删除。"
+              : "This pack is still generating. Wait for it to finish before deleting."
+          );
+          return;
+        }
+        if (body?.retryable) {
+          setDeleteError(
+            isZh
+              ? "云端图片清理失败，已保留作品记录，请点击删除重试。"
+              : "Cloud storage cleanup failed. The pack was kept so you can retry deletion."
+          );
+          return;
+        }
         throw new Error(`HTTP ${res.status}`);
       }
       setPacks((prev) => prev.filter((p) => p.id !== pack.id));
