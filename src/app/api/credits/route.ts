@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { getGridCreditCost } from "@/config/pricing";
+import { creditLedger, getDb, paymentOrders } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { getCreditBalance, getCreditLedger } from "@/lib/credits";
+import { UUID_RE } from "@/lib/pack-request-id";
 
 export async function GET(request: Request) {
   const session = await getServerSession(request.headers);
@@ -8,10 +12,62 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [balance, ledger] = await Promise.all([
+  const orderId = new URL(request.url).searchParams.get("orderId")?.trim() ?? "";
+
+  const [balance, ledger, order] = await Promise.all([
     getCreditBalance(session.user.id),
     getCreditLedger(session.user.id, 30),
+    orderId && UUID_RE.test(orderId)
+      ? (async () => {
+          const db = getDb();
+          const [orderRows, ledgerRows] = await Promise.all([
+            db
+              .select({
+                id: paymentOrders.id,
+                status: paymentOrders.status,
+                creditsGranted: paymentOrders.creditsGranted,
+                paidAt: paymentOrders.paidAt,
+              })
+              .from(paymentOrders)
+              .where(
+                and(
+                  eq(paymentOrders.id, orderId),
+                  eq(paymentOrders.userId, session.user.id)
+                )
+              )
+              .limit(1),
+            db
+              .select({ id: creditLedger.id })
+              .from(creditLedger)
+              .where(
+                and(
+                  eq(creditLedger.userId, session.user.id),
+                  eq(creditLedger.type, "PURCHASE"),
+                  eq(creditLedger.refId, orderId)
+                )
+              )
+              .limit(1),
+          ]);
+          const found = orderRows[0];
+          if (!found) return null;
+          return {
+            id: found.id,
+            status: found.status,
+            creditsGranted: found.creditsGranted,
+            paidAt: found.paidAt,
+            credited: found.status === "PAID" && ledgerRows.length > 0,
+          };
+        })()
+      : Promise.resolve(null),
   ]);
 
-  return NextResponse.json({ balance, ledger });
+  return NextResponse.json({
+    balance,
+    ledger,
+    gridCosts: {
+      "3x3": getGridCreditCost("3x3"),
+      "4x4": getGridCreditCost("4x4"),
+    },
+    ...(order ? { order } : {}),
+  });
 }

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useLocale } from "next-intl";
 import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
 import { BRAND } from "@/config/brand";
-import { DEFAULT_CREDIT_PACKAGES } from "@/config/pricing";
+import { DEFAULT_CREDIT_PACKAGES, formatCreditPackageSummary } from "@/config/pricing";
 import { useSession } from "@/lib/auth-client";
 
 interface LedgerEntry {
@@ -15,6 +15,23 @@ interface LedgerEntry {
   note: string | null;
   createdAt: string;
 }
+
+interface OrderStatusPayload {
+  id: string;
+  status: "PENDING" | "PAID" | "FAILED";
+  creditsGranted: number;
+  paidAt: string | null;
+  credited: boolean;
+}
+
+interface CreditsResponse {
+  balance?: number;
+  ledger?: LedgerEntry[];
+  gridCosts?: { "3x3"?: number; "4x4"?: number };
+  order?: OrderStatusPayload;
+}
+
+type CheckoutConfirmState = "idle" | "confirming" | "confirmed" | "delayed" | "failed" | "unverified";
 
 const LEDGER_LABELS: Record<
   LedgerEntry["type"],
@@ -47,26 +64,110 @@ const LEDGER_LABELS: Record<
   },
 };
 
-export function PricingClient({ checkoutStatus }: { checkoutStatus?: string }) {
+export function PricingClient({
+  checkoutStatus,
+  checkoutOrderId,
+  cost3x3 = 10,
+  cost4x4 = 15,
+}: {
+  checkoutStatus?: string;
+  checkoutOrderId?: string;
+  cost3x3?: number;
+  cost4x4?: number;
+}) {
   const locale = useLocale();
   const isZh = locale === "zh";
   const { data: session } = useSession();
 
   const [balance, setBalance] = useState<number | null>(null);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [activeCost3x3, setActiveCost3x3] = useState(cost3x3);
+  const [activeCost4x4, setActiveCost4x4] = useState(cost4x4);
+  const [confirmState, setConfirmState] = useState<CheckoutConfirmState>(
+    checkoutStatus === "success" ? (checkoutOrderId ? "confirming" : "unverified") : "idle"
+  );
+  const [confirmedCredits, setConfirmedCredits] = useState<number | null>(null);
+  const [confirmAttempt, setConfirmAttempt] = useState(0);
   const [buyingId, setBuyingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!session?.user) return;
-    fetch("/api/credits")
-      .then((res) => (res.ok ? res.json() as Promise<{ balance?: number; ledger?: LedgerEntry[] }> : null))
-      .then((data: { balance?: number; ledger?: LedgerEntry[] } | null) => {
-        if (typeof data?.balance === "number") setBalance(data.balance);
-        if (Array.isArray(data?.ledger)) setLedger(data.ledger);
-      })
-      .catch(() => {});
-  }, [session?.user, checkoutStatus]);
+    setActiveCost3x3(cost3x3);
+    setActiveCost4x4(cost4x4);
+  }, [cost3x3, cost4x4]);
+
+  useEffect(() => {
+    if (!session?.user) {
+      if (checkoutStatus === "success") {
+        setConfirmState("unverified");
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const verifyingOrder = checkoutStatus === "success" && Boolean(checkoutOrderId);
+    if (verifyingOrder) {
+      setConfirmState("confirming");
+    } else if (checkoutStatus === "success") {
+      setConfirmState("unverified");
+    } else {
+      setConfirmState("idle");
+    }
+
+    const endpoint = verifyingOrder
+      ? `/api/credits?orderId=${encodeURIComponent(checkoutOrderId!)}`
+      : "/api/credits";
+
+    let polls = 0;
+    const MAX_POLLS = 15;
+
+    async function loadCredits() {
+      try {
+        const res = await fetch(endpoint);
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as CreditsResponse;
+        if (cancelled) return;
+
+        if (typeof data.balance === "number") setBalance(data.balance);
+        if (Array.isArray(data.ledger)) setLedger(data.ledger);
+        if (typeof data.gridCosts?.["3x3"] === "number" && data.gridCosts["3x3"] > 0) {
+          setActiveCost3x3(data.gridCosts["3x3"]);
+        }
+        if (typeof data.gridCosts?.["4x4"] === "number" && data.gridCosts["4x4"] > 0) {
+          setActiveCost4x4(data.gridCosts["4x4"]);
+        }
+
+        if (verifyingOrder) {
+          if (data.order?.credited) {
+            setConfirmedCredits(data.order.creditsGranted);
+            setConfirmState("confirmed");
+            return;
+          }
+          if (data.order?.status === "FAILED") {
+            setConfirmState("failed");
+            return;
+          }
+          polls++;
+          if (polls < MAX_POLLS) {
+            pollTimer = setTimeout(loadCredits, 2000);
+          } else {
+            setConfirmState("delayed");
+          }
+        }
+      } catch {
+        if (!cancelled && verifyingOrder) {
+          setConfirmState("delayed");
+        }
+      }
+    }
+
+    loadCredits();
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+    };
+  }, [session?.user, checkoutStatus, checkoutOrderId, confirmAttempt]);
 
   async function handleBuy(packageId: string) {
     setError(null);
@@ -103,14 +204,82 @@ export function PricingClient({ checkoutStatus }: { checkoutStatus?: string }) {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 space-y-10">
-      {/* Checkout feedback banners */}
-      {checkoutStatus === "success" && (
-        <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2EC4B6] bg-[#E8FAF8] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]">
-          <CheckCircle2 className="h-5 w-5 text-[#2EC4B6]" />
+      {/* Checkout feedback banners (verified against owner's settled order & ledger) */}
+      {checkoutStatus === "success" && confirmState === "confirming" && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+        >
+          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#FB5607]" />
           <span>
             {isZh
-              ? "支付成功！积分将在几秒内自动到账，可刷新页面查看最新余额。"
-              : "Payment succeeded! Your credits will arrive within seconds."}
+              ? "正在确认支付结果并核对积分入账，请稍候..."
+              : "Confirming your payment and verifying credit settlement..."}
+          </span>
+        </div>
+      )}
+
+      {checkoutStatus === "success" && confirmState === "confirmed" && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2EC4B6] bg-[#E8FAF8] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+        >
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0F766E]" />
+          <span>
+            {isZh
+              ? `支付已确认！${confirmedCredits ? `+${confirmedCredits} 积分` : "积分"}已安全到账。`
+              : `Payment confirmed! ${confirmedCredits ? `+${confirmedCredits} credits` : "Your credits"} have been added to your wallet.`}
+          </span>
+        </div>
+      )}
+
+      {checkoutStatus === "success" && confirmState === "delayed" && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#FB5607] bg-[#FFF4EE] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+        >
+          <span className="flex items-center gap-2.5">
+            <AlertCircle className="h-5 w-5 shrink-0 text-[#FB5607]" />
+            <span>
+              {isZh
+                ? "支付回调仍在确认中，暂未检测到积分入账。请稍后点击重新核对或查看下方明细。"
+                : "Payment settlement is still processing and credits have not posted yet. Recheck in a moment or check the ledger below."}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setConfirmAttempt((n) => n + 1)}
+            className="sticker-btn bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer"
+          >
+            {isZh ? "重新核对" : "Recheck"}
+          </button>
+        </div>
+      )}
+
+      {checkoutStatus === "success" && confirmState === "failed" && (
+        <div
+          role="alert"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-5 py-3.5 text-sm font-extrabold text-[#EE5253]"
+        >
+          <AlertCircle className="h-5 w-5 shrink-0" />
+          <span>
+            {isZh
+              ? "该订单未完成入账，如有疑问请联系支持邮箱核对。"
+              : "This order did not settle. Contact support if you were charged."}
+          </span>
+        </div>
+      )}
+
+      {checkoutStatus === "success" && confirmState === "unverified" && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E]/30 bg-[#FFFDF7] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+        >
+          <ShieldCheck className="h-5 w-5 shrink-0 text-[#0F766E]" />
+          <span>
+            {isZh
+              ? "如已完成支付，积分到账后会自动显示在您的余额与下方积分明细中。"
+              : "If you completed checkout, your credits will appear in your balance and ledger once confirmed."}
           </span>
         </div>
       )}
@@ -128,8 +297,8 @@ export function PricingClient({ checkoutStatus }: { checkoutStatus?: string }) {
         </h1>
         <p className="text-sm sm:text-base font-medium text-[#645E78]">
           {isZh
-            ? "3×3 表情包消耗 10 积分，4×4 表情包消耗 15 积分，生成失败自动全额退还。"
-            : "3×3 packs cost 10 credits, 4×4 packs cost 15 credits. Auto-refund on failure."}
+            ? `3×3 表情包消耗 ${activeCost3x3} 积分，4×4 表情包消耗 ${activeCost4x4} 积分，生成失败自动全额退还。`
+            : `3×3 packs cost ${activeCost3x3} credits, 4×4 packs cost ${activeCost4x4} credits. Auto-refund on failure.`}
         </p>
 
         {session?.user && balance !== null && (
@@ -154,20 +323,15 @@ export function PricingClient({ checkoutStatus }: { checkoutStatus?: string }) {
       {/* Package Cards */}
       <div className="grid gap-6 md:grid-cols-3">
         {DEFAULT_CREDIT_PACKAGES.map((pkg) => {
-          const packs3x3 = Math.floor(pkg.credits / 10);
-          const perPackUsd = (pkg.priceCents / 100 / packs3x3).toFixed(2);
+          const summary = formatCreditPackageSummary(pkg, activeCost3x3, activeCost4x4);
           const discountBadge =
-            pkg.id === "pack-creator"
+            summary.savingsPercent > 0
               ? isZh
-                ? `约 $${perPackUsd} / 套 · 立省 13%`
-                : `~$${perPackUsd} / pack · Save 13%`
-              : pkg.id === "pack-studio"
-                ? isZh
-                  ? `低至 $${perPackUsd} / 套 · 立省 25%`
-                  : `~$${perPackUsd} / pack · Save 25%`
-                : isZh
-                  ? `约 $${perPackUsd} / 套 (3×3)`
-                  : `~$${perPackUsd} / 3×3 pack`;
+                ? `${pkg.id === "pack-studio" ? "低至" : "约"} $${summary.perPack3x3Usd} / 套 · 立省 ${summary.savingsPercent}%`
+                : `~$${summary.perPack3x3Usd} / pack · Save ${summary.savingsPercent}%`
+              : isZh
+                ? `约 $${summary.perPack3x3Usd} / 套 (3×3)`
+                : `~$${summary.perPack3x3Usd} / 3×3 pack`;
 
           return (
           <div
@@ -188,7 +352,7 @@ export function PricingClient({ checkoutStatus }: { checkoutStatus?: string }) {
                 )}
               </div>
               <p className="text-xs font-medium text-[#645E78]">
-                {isZh ? pkg.descriptionZh : pkg.descriptionEn}
+                {isZh ? summary.descriptionZh : summary.descriptionEn}
               </p>
               <span className="inline-block rounded-full bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
                 {discountBadge}

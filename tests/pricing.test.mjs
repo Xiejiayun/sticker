@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { compileFunction } from "node:vm";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import ts from "typescript";
+import * as schema from "../src/db/schema.ts";
+import * as pricing from "../src/config/pricing.ts";
+import * as accessControl from "../src/lib/access-control.ts";
+import * as packRequestId from "../src/lib/pack-request-id.ts";
+
+const require = createRequire(import.meta.url);
+const { generateDrizzleJson, generateMigration } = require("drizzle-kit/api");
+
+function load(relPath, mocks) {
+  const source = fs.readFileSync(new URL(`../${relPath}`, import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const mod = { exports: {} };
+  compileFunction(outputText, ["require", "module", "exports"])((id) => {
+    if (id in mocks) return mocks[id];
+    if (id.startsWith("@/")) throw new Error(`Unmocked import ${id} in ${relPath}`);
+    return require(id);
+  }, mod, mod.exports);
+  return mod.exports;
+}
+
+test("formatCreditPackageSummary reflects configured 3x3 and 4x4 grid costs in zh and en", () => {
+  const starter = pricing.DEFAULT_CREDIT_PACKAGES.find((p) => p.id === "pack-starter");
+  const creator = pricing.DEFAULT_CREDIT_PACKAGES.find((p) => p.id === "pack-creator");
+  assert.ok(starter && creator);
+
+  const defaultStarter = pricing.formatCreditPackageSummary(starter, 10, 15);
+  assert.equal(defaultStarter.packs3x3, 5);
+  assert.equal(defaultStarter.packs4x4, 3);
+  assert.match(defaultStarter.descriptionZh, /5 套 3×3 或 3 套 4×4/);
+  assert.match(defaultStarter.descriptionEn, /5× \(3×3\) or 3× \(4×4\)/);
+
+  // Alternate pricing: 12 credits for 3x3, 20 credits for 4x4 -> 50 credits = 4x (3x3) or 2x (4x4).
+  const altStarter = pricing.formatCreditPackageSummary(starter, 12, 20);
+  assert.equal(altStarter.packs3x3, 4);
+  assert.equal(altStarter.packs4x4, 2);
+  assert.match(altStarter.descriptionZh, /4 套 3×3 或 2 套 4×4/);
+  assert.match(altStarter.descriptionEn, /4× \(3×3\) or 2× \(4×4\)/);
+
+  const altCreator = pricing.formatCreditPackageSummary(creator, 12, 20);
+  assert.equal(altCreator.packs3x3, 12);
+  assert.equal(altCreator.packs4x4, 7);
+  assert.equal(altCreator.savingsPercent, 13);
+});
+
+test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/credits verifies owner settlement", async (t) => {
+  const prev3 = process.env.CREDITS_COST_3X3;
+  const prev4 = process.env.CREDITS_COST_4X4;
+  const prevVerify = process.env.AUTH_REQUIRE_VERIFIED_EMAIL;
+  const prevBonus = process.env.CREDITS_SIGNUP_BONUS;
+  const prevVip = process.env.CREDITS_VIP_EMAILS;
+  process.env.CREDITS_COST_3X3 = "12";
+  process.env.CREDITS_COST_4X4 = "20";
+  process.env.AUTH_REQUIRE_VERIFIED_EMAIL = "false";
+  process.env.CREDITS_SIGNUP_BONUS = "20";
+  process.env.CREDITS_VIP_EMAILS = "";
+  t.after(() => {
+    for (const [k, v] of [
+      ["CREDITS_COST_3X3", prev3],
+      ["CREDITS_COST_4X4", prev4],
+      ["AUTH_REQUIRE_VERIFIED_EMAIL", prevVerify],
+      ["CREDITS_SIGNUP_BONUS", prevBonus],
+      ["CREDITS_VIP_EMAILS", prevVip],
+    ]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const ddl = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema));
+  await pg.exec(ddl.join(";\n"));
+  await pg.exec(`
+    insert into "user" (id, name, email) values
+      ('buyer-a', 'Buyer A', 'buyera@example.invalid'),
+      ('buyer-b', 'Buyer B', 'buyerb@example.invalid');
+  `);
+
+  const db = { ...schema, getDb: () => drizzle(pg, { schema }) };
+  const credits = load("src/lib/credits.ts", {
+    "@/db": db,
+    "@/config/pricing": pricing,
+    "@/lib/access-control": accessControl,
+    "@/lib/verification-email": { requiresVerifiedEmail: () => false },
+  });
+
+  let activeUser = { id: "buyer-a", email: "buyera@example.invalid" };
+  let capturedCheckoutInput = null;
+
+  const checkoutRoute = load("src/app/api/billing/checkout/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/lib/auth": { getServerSession: async () => (activeUser ? { user: activeUser } : null) },
+    "@/config/pricing": pricing,
+    "@/db": db,
+    "@/lib/payment/factory": {
+      getPaymentProvider: () => ({
+        name: "stripe",
+        createCheckout: async (input) => {
+          capturedCheckoutInput = input;
+          return { checkoutUrl: "https://checkout.stripe.test/session", externalId: "cs_live_1" };
+        },
+      }),
+    },
+  });
+
+  const creditsRoute = load("src/app/api/credits/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/config/pricing": pricing,
+    "@/db": db,
+    "@/lib/auth": { getServerSession: async () => (activeUser ? { user: activeUser } : null) },
+    "@/lib/credits": credits,
+    "@/lib/pack-request-id": packRequestId,
+  });
+
+  const checkoutRes = await checkoutRoute.POST(
+    new Request("https://sticker.example/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ packageId: "pack-starter", locale: "zh" }),
+    })
+  );
+  assert.equal(checkoutRes.status, 200);
+  const { orderId } = await checkoutRes.json();
+  assert.ok(capturedCheckoutInput.successUrl.includes(`checkout=success&orderId=${orderId}`));
+
+  // Before webhook settles: order is PENDING and credited is false (UI must NOT claim success).
+  const pendingRes = await creditsRoute.GET(
+    new Request(`https://sticker.example/api/credits?orderId=${orderId}`)
+  );
+  assert.equal(pendingRes.status, 200);
+  const pendingBody = await pendingRes.json();
+  assert.deepEqual(pendingBody.gridCosts, { "3x3": 12, "4x4": 20 });
+  assert.equal(pendingBody.order.status, "PENDING");
+  assert.equal(pendingBody.order.credited, false);
+
+  // Another user querying buyer-a's orderId receives no order details.
+  activeUser = { id: "buyer-b", email: "buyerb@example.invalid" };
+  const otherRes = await creditsRoute.GET(
+    new Request(`https://sticker.example/api/credits?orderId=${orderId}`)
+  );
+  const otherBody = await otherRes.json();
+  assert.equal(otherBody.order, undefined);
+
+  // Settle order atomically and verify buyer-a now gets confirmed status + credited: true.
+  await credits.settlePaidOrderAndGrantCredits(orderId, "cs_live_1");
+  activeUser = { id: "buyer-a", email: "buyera@example.invalid" };
+  const settledRes = await creditsRoute.GET(
+    new Request(`https://sticker.example/api/credits?orderId=${orderId}`)
+  );
+  const settledBody = await settledRes.json();
+  assert.equal(settledBody.balance, 70);
+  assert.equal(settledBody.order.status, "PAID");
+  assert.equal(settledBody.order.credited, true);
+  assert.equal(settledBody.order.creditsGranted, 50);
+});
