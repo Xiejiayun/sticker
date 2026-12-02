@@ -52,6 +52,13 @@ import type { ThemePlanTone } from "@/lib/prompt/theme-planner";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 import { useSession } from "@/lib/auth-client";
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
+import {
+  filterDraftReferencesForUser,
+  isDraftOwnedByDifferentUser,
+  readStudioDraft,
+  writeStudioDraft,
+  type SavedDraftReference,
+} from "@/lib/studio-draft";
 import { PackExporter } from "../exporter/PackExporter";
 import {
   SlotActionPickerModal,
@@ -75,26 +82,6 @@ interface ActivePackJob {
   gridSize: GridSize;
 }
 
-interface SavedDraftReference {
-  url: string;
-  previewUrl: string;
-  mimeType: string;
-  role: "character" | "pet" | "outfit" | "prop";
-}
-
-interface StudioDraft {
-  userPrompt: string;
-  styleId: string;
-  themeId: string;
-  gridSize: GridSize;
-  captionMode: CaptionMode;
-  poseVariant?: number;
-  slots: StickerSlotSnapshot[];
-  editedIndices?: number[];
-  references?: SavedDraftReference[];
-}
-
-const DRAFT_STORAGE_KEY = "stickerjam_studio_draft_v1";
 const PENDING_GENERATION_STORAGE_KEY = "stickerjam_pending_generation_v1";
 const PENDING_GENERATION_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -264,7 +251,7 @@ export function StudioWorkspace({
 }) {
   const locale = useLocale();
   const isZh = locale === "zh";
-  const { data: session } = useSession();
+  const { data: session, isPending: sessionLoading } = useSession();
 
   const validInitialStyle =
     STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ?? STYLE_PRESETS[0].id;
@@ -294,6 +281,7 @@ export function StudioWorkspace({
   );
   const [editedIndices, setEditedIndices] = useState<number[]>([]);
   const [draftHydrated, setDraftHydrated] = useState(false);
+  const [refsRestoring, setRefsRestoring] = useState(false);
   const [showRemixBanner, setShowRemixBanner] = useState(isRemix);
 
   const [references, setReferences] = useState<UploadedReference[]>([]);
@@ -324,112 +312,154 @@ export function StudioWorkspace({
     };
   }, []);
 
-  // Restore saved draft from sessionStorage on mount (respecting explicit URL query presets)
+  // Restore saved draft from sessionStorage once session state resolves
+  // (isolates drafts across accounts and re-signs owned R2 references on reload / locale switch)
   useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StudioDraft>;
-        if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
-        if (!initialStyleId && parsed.styleId && STYLE_PRESETS.some((s) => s.id === parsed.styleId)) {
-          setStyleId(parsed.styleId);
-        }
-        const nextGrid: GridSize = parsed.gridSize === "4x4" ? "4x4" : "3x3";
-        if (parsed.gridSize === "3x3" || parsed.gridSize === "4x4") {
-          setGridSize(nextGrid);
-        }
-        const nextMode: CaptionMode =
-          parsed.captionMode === "none" || parsed.captionMode === "zh" || parsed.captionMode === "en"
-            ? parsed.captionMode
-            : isZh
-              ? "zh"
-              : "en";
-        setCaptionMode(nextMode);
+    if (sessionLoading) return;
+    let cancelled = false;
+    const currentUserId = session?.user?.id ?? null;
 
-        const nextVariant =
-          typeof parsed.poseVariant === "number"
-            ? normalizePoseVariant(parsed.poseVariant)
-            : 0;
-        const canReuseDraftTheme =
-          !initialThemeId || isRemix || parsed.themeId === validInitialTheme;
-
-        if (
-          canReuseDraftTheme &&
-          parsed.themeId &&
-          (parsed.themeId === CUSTOM_THEME_ID || THEME_PACKS.some((t) => t.id === parsed.themeId))
-        ) {
-          const effectiveThemeId = initialThemeId ? validInitialTheme : parsed.themeId;
-          setThemeId(effectiveThemeId);
-          setPoseVariant(nextVariant);
-          const fullDefaults = buildDefaultSlots(effectiveThemeId, "4x4", nextMode, nextVariant);
-          if (Array.isArray(parsed.slots) && parsed.slots.length > 0) {
-            setSlots(fullDefaults.map((def, idx) => parsed.slots?.[idx] ?? def));
-          } else {
-            setSlots(fullDefaults);
-          }
-          if (Array.isArray(parsed.editedIndices)) {
-            setEditedIndices(parsed.editedIndices);
-          }
-        } else if (initialThemeId) {
-          setPoseVariant(isRemix ? nextVariant : 0);
-          setSlots(buildDefaultSlots(validInitialTheme, "4x4", nextMode, isRemix ? nextVariant : 0));
-        }
-
-        if (isRemix && Array.isArray(parsed.references) && parsed.references.length > 0) {
-          const restoredRefs: UploadedReference[] = parsed.references
-            .filter(
-              (ref): ref is SavedDraftReference =>
-                Boolean(ref && typeof ref.url === "string" && typeof ref.previewUrl === "string")
-            )
-            .slice(0, 4)
-            .map((ref) => ({
-              id: crypto.randomUUID(),
-              url: ref.url,
-              previewUrl: ref.previewUrl,
-              mimeType: ref.mimeType || "image/jpeg",
-              role: ref.role,
-              uploading: false,
-            }));
-          if (restoredRefs.length > 0) {
-            setReferences(restoredRefs);
-          }
-        }
+    const parsed = readStudioDraft();
+    if (parsed && !isDraftOwnedByDifferentUser(parsed, currentUserId)) {
+      if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
+      if (!initialStyleId && parsed.styleId && STYLE_PRESETS.some((s) => s.id === parsed.styleId)) {
+        setStyleId(parsed.styleId);
       }
-    } catch {
-      // Ignore storage access or malformed JSON errors
-    } finally {
+      const nextGrid: GridSize = parsed.gridSize === "4x4" ? "4x4" : "3x3";
+      if (parsed.gridSize === "3x3" || parsed.gridSize === "4x4") {
+        setGridSize(nextGrid);
+      }
+      const nextMode: CaptionMode =
+        parsed.captionMode === "none" || parsed.captionMode === "zh" || parsed.captionMode === "en"
+          ? parsed.captionMode
+          : isZh
+            ? "zh"
+            : "en";
+      setCaptionMode(nextMode);
+
+      const nextVariant =
+        typeof parsed.poseVariant === "number"
+          ? normalizePoseVariant(parsed.poseVariant)
+          : 0;
+      const canReuseDraftTheme =
+        !initialThemeId || isRemix || parsed.themeId === validInitialTheme;
+
+      if (
+        canReuseDraftTheme &&
+        parsed.themeId &&
+        (parsed.themeId === CUSTOM_THEME_ID || THEME_PACKS.some((t) => t.id === parsed.themeId))
+      ) {
+        const effectiveThemeId = initialThemeId ? validInitialTheme : parsed.themeId;
+        setThemeId(effectiveThemeId);
+        setPoseVariant(nextVariant);
+        const fullDefaults = buildDefaultSlots(effectiveThemeId, "4x4", nextMode, nextVariant);
+        if (Array.isArray(parsed.slots) && parsed.slots.length > 0) {
+          setSlots(fullDefaults.map((def, idx) => parsed.slots?.[idx] ?? def));
+        } else {
+          setSlots(fullDefaults);
+        }
+        if (Array.isArray(parsed.editedIndices)) {
+          setEditedIndices(parsed.editedIndices);
+        }
+      } else if (initialThemeId) {
+        setPoseVariant(isRemix ? nextVariant : 0);
+        setSlots(buildDefaultSlots(validInitialTheme, "4x4", nextMode, isRemix ? nextVariant : 0));
+      }
+
+      const ownedRefs = filterDraftReferencesForUser(parsed, currentUserId);
+      if (ownedRefs.length > 0) {
+        setRefsRestoring(true);
+        fetch("/api/uploads/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ urls: ownedRefs.map((r) => r.url) }),
+        })
+          .then((res) =>
+            res.ok
+              ? (res.json() as Promise<{ items?: Array<{ url: string; previewUrl: string }> }>)
+              : null
+          )
+          .then((data) => {
+            if (cancelled) return;
+            const previewMap = new Map(
+              (data?.items ?? []).map((item) => [item.url, item.previewUrl])
+            );
+            const restored: UploadedReference[] = ownedRefs
+              .filter((ref) => previewMap.has(ref.url))
+              .map((ref) => ({
+                id: crypto.randomUUID(),
+                url: ref.url,
+                previewUrl: previewMap.get(ref.url)!,
+                mimeType: ref.mimeType,
+                role: ref.role,
+                uploading: false,
+              }));
+            setReferences(restored);
+          })
+          .catch(() => {
+            if (!cancelled) setReferences([]);
+          })
+          .finally(() => {
+            if (!cancelled) {
+              setRefsRestoring(false);
+              setDraftHydrated(true);
+            }
+          });
+      } else {
+        setReferences([]);
+        setRefsRestoring(false);
+        setDraftHydrated(true);
+      }
+    } else {
+      if (isDraftOwnedByDifferentUser(parsed, currentUserId)) {
+        setReferences([]);
+      }
+      setRefsRestoring(false);
       setDraftHydrated(true);
     }
-  }, [initialStyleId, initialThemeId, validInitialTheme, isRemix, isZh]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, isZh]);
 
   // Persist draft in sessionStorage so language switching or auth redirects never lose work
   useEffect(() => {
-    if (!draftHydrated) return;
-    try {
-      const persistableReferences: SavedDraftReference[] = references
-        .filter((ref) => !ref.uploading && Boolean(ref.url) && !ref.previewUrl.startsWith("blob:"))
-        .map((ref) => ({
-          url: ref.url,
-          previewUrl: ref.previewUrl,
-          mimeType: ref.mimeType,
-          role: ref.role,
-        }));
-      const payload: StudioDraft = {
-        userPrompt,
-        styleId,
-        themeId,
-        gridSize,
-        captionMode,
-        poseVariant,
-        slots,
-        editedIndices,
-        references: persistableReferences.length > 0 ? persistableReferences : undefined,
-      };
-      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota / private browsing errors
-    }
-  }, [draftHydrated, userPrompt, styleId, themeId, gridSize, captionMode, poseVariant, slots, editedIndices, references]);
+    if (!draftHydrated || sessionLoading || refsRestoring) return;
+    const persistableReferences: SavedDraftReference[] = references
+      .filter((ref) => !ref.uploading && Boolean(ref.url))
+      .map((ref) => ({
+        url: ref.url,
+        mimeType: ref.mimeType,
+        role: ref.role,
+      }));
+    writeStudioDraft({
+      ownerUserId: session?.user?.id ?? null,
+      userPrompt,
+      styleId,
+      themeId,
+      gridSize,
+      captionMode,
+      poseVariant,
+      slots,
+      editedIndices,
+      references: persistableReferences.length > 0 ? persistableReferences : undefined,
+    });
+  }, [
+    draftHydrated,
+    sessionLoading,
+    refsRestoring,
+    session?.user?.id,
+    userPrompt,
+    styleId,
+    themeId,
+    gridSize,
+    captionMode,
+    poseVariant,
+    slots,
+    editedIndices,
+    references,
+  ]);
 
   const activeSlotCount = gridSize === "4x4" ? 16 : 9;
 
