@@ -1,8 +1,9 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
+import { supportedLocales as locales } from "../src/i18n/locales.ts";
 
 const root = process.cwd();
-const { locales, pages } = JSON.parse(await readFile(resolve(root, "cloudflare/public-routes.json"), "utf8"));
+const { pages } = JSON.parse(await readFile(resolve(root, "cloudflare/public-routes.json"), "utf8"));
 const manifest = JSON.parse(await readFile(resolve(root, ".next/prerender-manifest.json"), "utf8"));
 const routes = {};
 

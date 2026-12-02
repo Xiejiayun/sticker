@@ -24,6 +24,9 @@ export class StripePaymentProvider implements PaymentProvider {
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
+      // Stripe Checkout does not currently offer Arabic or Hindi UI. Let Stripe
+      // negotiate its supported fallback while keeping our product text localized.
+      locale: input.locale === "ar" || input.locale === "hi" ? "auto" : input.locale ?? "auto",
       customer_email: input.userEmail,
       line_items: [
         {
@@ -32,8 +35,8 @@ export class StripePaymentProvider implements PaymentProvider {
             currency: input.currency,
             unit_amount: input.amountCents,
             product_data: {
-              name: `${input.packageName} (${input.credits} Credits)`,
-              description: `One-time sticker generation credits — never expire`,
+              name: input.packageName,
+              description: input.description ?? "One-time sticker generation credits — never expire",
             },
           },
         },

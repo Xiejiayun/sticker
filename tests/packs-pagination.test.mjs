@@ -1,3 +1,4 @@
+import * as captions from "../src/config/captions.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -12,6 +13,8 @@ import * as themes from "../src/config/themes.ts";
 import * as pricing from "../src/config/pricing.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import { createCopy } from "../src/i18n/copy.ts";
+import { loadMessages } from "../src/i18n/catalog.mjs";
 
 const require = createRequire(import.meta.url);
 const { generateDrizzleJson, generateMigration } = require("drizzle-kit/api");
@@ -90,6 +93,9 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
   });
 
   const packsRoute = load("src/app/api/packs/route.ts", {
+    "@/i18n/copy": { createCopy },
+    "@/i18n/catalog.mjs": { loadMessages },
+    "@/config/captions.mjs": captions,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/lib/studio-request": { checkStudioMutation },
@@ -149,6 +155,29 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
     assert.equal(body.totalCount, 60);
     assert.equal(body.filteredCount, 1);
     assert.deepEqual(body.packs.map((p) => p.id), [oldestId]);
+  }
+
+  // Localized labels find the oldest row too, while the other user's matching row stays private.
+  for (const locale of ["ja", "es", "ar", "zh-TW"]) {
+    const copy = createCopy(await loadMessages(locale));
+    for (const name of [styles.getStylePresetById("guochao-ink").nameEn, themes.getThemePackById("cute-pet").nameEn]) {
+      const localizedName = copy(name);
+      assert.notEqual(localizedName, name, `${locale}: fixture must exercise a translated label`);
+      const query = new URLSearchParams({ q: localizedName, locale });
+      const response = await packsRoute.GET(new Request(`https://sticker.example/api/packs?${query}`));
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.totalCount, 60);
+      assert.equal(body.filteredCount, 1);
+      assert.deepEqual(body.packs.map(pack => pack.id), [oldestId]);
+    }
+    assert.ok(packsList.findMatchingPresetIds(copy("Custom"), copy).themeIds.includes(themes.CUSTOM_THEME_ID));
+  }
+  for (const locale of ["../../package", "__proto__", "unsupported"]) {
+    const query = new URLSearchParams({ q: "Cute Pet", locale });
+    const response = await packsRoute.GET(new Request(`https://sticker.example/api/packs?${query}`));
+    assert.equal(response.status, 200, "unknown locales safely use English without importing arbitrary paths");
+    assert.deepEqual((await response.json()).packs.map(pack => pack.id), [oldestId]);
   }
 
   // 3. Status filtering returns accurate counts across all 60 packs (6 FAILED packs: #10,#20,#30,#40,#50,#60).

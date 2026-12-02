@@ -1,4 +1,7 @@
 "use client";
+import { isCaptionMode, getDefaultCaptionMode, truncateCaption } from "@/config/captions.mjs";
+import { useCopy } from "@/i18n/useCopy";
+
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -27,6 +30,7 @@ import {
   getSlotPoseVariant,
   getSlotSourcePreset,
   getThemeDisplayName,
+  isCustomThemeId,
   isDefaultSlotCaption,
   normalizePoseVariant,
 } from "@/config/themes";
@@ -60,9 +64,9 @@ interface PackRemixDetail {
 }
 
 export function PacksGallery() {
+  const copy = useCopy();
   const locale = useLocale();
   const router = useRouter();
-  const isZh = locale === "zh";
   const { data: session, isPending: sessionLoading } = useSession();
 
   const [packs, setPacks] = useState<PackSummary[]>([]);
@@ -86,7 +90,7 @@ export function PacksGallery() {
     setRemixingId(pack.id);
 
     let nextVariant = 1;
-    let captionMode: CaptionMode = isZh ? "zh" : "en";
+    let captionMode: CaptionMode = getDefaultCaptionMode(locale);
     let nextSlots: StickerSlotSnapshot[] | undefined;
     let editedIndices: number[] = [];
     let references: SavedDraftReference[] = [];
@@ -100,9 +104,7 @@ export function PacksGallery() {
         const detail = data.pack;
         if (detail) {
           if (
-            detail.captionMode === "none" ||
-            detail.captionMode === "zh" ||
-            detail.captionMode === "en"
+            isCaptionMode(detail.captionMode)
           ) {
             captionMode = detail.captionMode;
           }
@@ -123,7 +125,7 @@ export function PacksGallery() {
               const caption =
                 captionMode === "none"
                   ? ""
-                  : (prevSlot?.caption ?? def.caption).trim().slice(0, 12);
+                  : truncateCaption((prevSlot?.caption ?? def.caption).trim());
 
               if (prevSlot?.customPose?.trim()) {
                 const customAction = buildCustomActionPose(prevSlot.customPose, nextVariant);
@@ -227,16 +229,19 @@ export function PacksGallery() {
     const params = new URLSearchParams();
     params.set("limit", "24");
     if (statusFilter !== "ALL") params.set("status", statusFilter);
-    if (debouncedQuery) params.set("q", debouncedQuery);
+    if (debouncedQuery) {
+      params.set("q", debouncedQuery);
+      params.set("locale", locale);
+    }
     if (cursor) params.set("cursor", cursor);
     return `/api/packs?${params.toString()}`;
   }
 
   function formatStatus(status: StickerPackStatus) {
-    if (status === "PENDING") return isZh ? "排队中" : "Queued";
-    if (status === "PROCESSING") return isZh ? "生成中" : "Generating";
-    if (status === "FAILED") return isZh ? "生成失败" : "Failed";
-    return isZh ? "已完成" : "Completed";
+    if (status === "PENDING") return copy("Queued");
+    if (status === "PROCESSING") return copy("Generating");
+    if (status === "FAILED") return copy("Failed");
+    return copy("Completed");
   }
 
   useEffect(() => {
@@ -275,9 +280,7 @@ export function PacksGallery() {
       .catch(() => {
         if (active)
           setLoadError(
-            isZh
-              ? "作品库加载失败。服务可能暂时达到资源限制，请稍后重试。"
-              : "Could not load your packs. The service may have reached its resource limit. Please retry later."
+            copy("Could not load your packs. The service may have reached its resource limit. Please retry later.")
           );
       })
       .finally(() => {
@@ -286,7 +289,7 @@ export function PacksGallery() {
     return () => {
       active = false;
     };
-  }, [session?.user, sessionLoading, loadAttempt, statusFilter, debouncedQuery, isZh]);
+  }, [session?.user, sessionLoading, loadAttempt, statusFilter, debouncedQuery, locale, copy]);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return;
@@ -312,9 +315,7 @@ export function PacksGallery() {
       if (typeof data.filteredCount === "number") setFilteredCount(data.filteredCount);
     } catch {
       setLoadError(
-        isZh
-          ? "加载更多作品失败，请稍后重试。"
-          : "Failed to load more packs. Please retry."
+        copy("Failed to load more packs. Please retry.")
       );
     } finally {
       setLoadingMore(false);
@@ -330,17 +331,13 @@ export function PacksGallery() {
         const body = (await res.json().catch(() => null)) as { retryable?: boolean } | null;
         if (res.status === 409) {
           setDeleteError(
-            isZh
-              ? "该表情包仍在生成中，请等待生成完成后再删除。"
-              : "This pack is still generating. Wait for it to finish before deleting."
+            copy("This pack is still generating. Wait for it to finish before deleting.")
           );
           return;
         }
         if (body?.retryable) {
           setDeleteError(
-            isZh
-              ? "云端图片清理失败，已保留作品记录，请点击删除重试。"
-              : "Cloud storage cleanup failed. The pack was kept so you can retry deletion."
+            copy("Cloud storage cleanup failed. The pack was kept so you can retry deletion.")
           );
           return;
         }
@@ -351,7 +348,7 @@ export function PacksGallery() {
       setFilteredCount((prev) => Math.max(0, prev - 1));
       setConfirmDeleteId((prev) => (prev === pack.id ? null : prev));
     } catch {
-      setDeleteError(isZh ? "删除失败，请稍后重试。" : "Failed to delete pack. Please try again.");
+      setDeleteError(copy("Failed to delete pack. Please try again."));
     } finally {
       setDeletingId(null);
     }
@@ -371,13 +368,13 @@ export function PacksGallery() {
         <div className="sticker-card p-10 text-center space-y-4">
           <Sparkles className="mx-auto h-10 w-10 text-[#FF6B6B]" />
           <h1 className="text-2xl font-black">
-            {isZh ? "登录后查看你的表情包作品库" : "Sign in to view your Sticker Packs"}
+            {copy("Sign in to view your Sticker Packs")}
           </h1>
           <Link
             href="/auth"
             className="sticker-btn inline-flex items-center gap-2 bg-[#FF6B6B] px-6 py-2.5 text-sm font-extrabold text-white"
           >
-            {isZh ? "立即登录" : "Sign In"}
+            {copy("Sign In")}
           </Link>
         </div>
       </div>
@@ -388,11 +385,9 @@ export function PacksGallery() {
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-black">{isZh ? "我的表情包作品库" : "My Sticker Packs"}</h1>
+          <h1 className="text-3xl font-black">{copy("My Sticker Packs")}</h1>
           <p className="text-sm font-medium text-[#645E78]">
-            {isZh
-              ? "你的专属表情都在这里。打开成图，切成单张 PNG，或下载整套 ZIP。"
-              : "All your expressions, in one place. Open a finished sheet to save individual PNGs or download the full ZIP."}
+            {copy("All your expressions, in one place. Open a finished sheet to save individual PNGs or download the full ZIP.")}
           </p>
         </div>
 
@@ -401,7 +396,7 @@ export function PacksGallery() {
           className="sticker-btn inline-flex items-center gap-2 bg-[#FF6B6B] px-5 py-2.5 text-sm font-extrabold text-white"
         >
           <Plus className="h-4 w-4" />
-          <span>{isZh ? "新建一套表情包" : "New Sticker Pack"}</span>
+          <span>{copy("New Sticker Pack")}</span>
         </Link>
       </div>
 
@@ -419,7 +414,7 @@ export function PacksGallery() {
             onClick={() => setDeleteError(null)}
             className="cursor-pointer text-xs underline"
           >
-            {isZh ? "关闭" : "Dismiss"}
+            {copy("Dismiss")}
           </button>
         </div>
       )}
@@ -432,20 +427,20 @@ export function PacksGallery() {
             className="sticker-btn bg-white px-5 py-2"
             onClick={() => setLoadAttempt((attempt) => attempt + 1)}
           >
-            {isZh ? "重试" : "Retry"}
+            {copy("Retry")}
           </button>
         </div>
       ) : totalCount === 0 && !debouncedQuery && statusFilter === "ALL" ? (
         <div className="sticker-card p-12 text-center space-y-4">
           <p className="text-base font-bold text-[#645E78]">
-            {isZh ? "还没有生成过表情包，去创作你的第一套吧！" : "No sticker packs yet. Create your first one!"}
+            {copy("No sticker packs yet. Create your first one!")}
           </p>
           <Link
             href="/studio"
             className="sticker-btn inline-flex items-center gap-2 bg-[#FFF3C4] px-6 py-2.5 text-sm font-extrabold text-[#1E1B2E]"
           >
             <Sparkles className="h-4 w-4" />
-            <span>{isZh ? "前往创作工作台" : "Open Studio"}</span>
+            <span>{copy("Open Studio")}</span>
           </Link>
         </div>
       ) : (
@@ -458,7 +453,7 @@ export function PacksGallery() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={isZh ? "搜索角色描述、画风或主题..." : "Search prompt, style, or theme..."}
+                placeholder={copy("Search prompt, style, or theme...")}
                 className="w-full bg-transparent text-xs font-bold text-[#1E1B2E] outline-none"
               />
             </div>
@@ -481,7 +476,7 @@ export function PacksGallery() {
                       : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
                   }`}
                 >
-                  {isZh ? tab.zh : tab.en}
+                  {copy(tab.en)}
                 </button>
               ))}
             </div>
@@ -489,14 +484,14 @@ export function PacksGallery() {
 
           {packs.length === 0 ? (
             <div className="sticker-panel p-10 text-center text-sm font-bold text-[#645E78]">
-              {isZh ? "没有找到符合筛选条件的表情包。" : "No matching sticker packs found."}
+              {copy("No matching sticker packs found.")}
             </div>
           ) : (
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {packs.map((pack) => {
                 const style = getStylePresetById(pack.styleId);
-                const styleTitle = style ? (isZh ? style.nameZh : style.nameEn) : pack.styleId;
-                const themeTitle = getThemeDisplayName(pack.themeId, isZh);
+                const styleTitle = style ? (copy(style.nameEn)) : pack.styleId;
+                const themeTitle = isCustomThemeId(pack.themeId) ? copy("Custom") : copy(getThemeDisplayName(pack.themeId, false));
 
                 return (
                   <div key={pack.id} className="sticker-card overflow-hidden flex flex-col">
@@ -507,7 +502,7 @@ export function PacksGallery() {
                       {pack.masterImageUrl ? (
                         <img
                           src={pack.masterImageUrl}
-                          alt="Sticker Sheet"
+                          alt={copy("Your finished sticker sheet")}
                           loading="lazy"
                           decoding="async"
                           className="h-full w-full object-cover hover:scale-[1.02] transition-transform"
@@ -543,7 +538,7 @@ export function PacksGallery() {
                           {styleTitle} · {themeTitle}
                         </div>
                         <p className="line-clamp-2 text-xs font-medium text-[#645E78]">
-                          {pack.userPrompt || (isZh ? "参考图生成" : "Reference photo pack")}
+                          {pack.userPrompt || (copy("Reference photo pack"))}
                         </p>
                       </div>
 
@@ -554,21 +549,21 @@ export function PacksGallery() {
                             className="inline-flex items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-3 py-1 text-xs font-extrabold hover:bg-[#FFE680]"
                           >
                             <Scissors className="h-3.5 w-3.5" />
-                            <span>{isZh ? "切图" : "Slice"}</span>
+                            <span>{copy("Slice")}</span>
                           </Link>
                           <button
                             type="button"
                             onClick={() => handleRemix(pack)}
                             disabled={remixingId === pack.id}
                             className="inline-flex items-center gap-1 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-3 py-1 text-xs font-extrabold text-[#0F766E] hover:bg-[#D1F5EF] cursor-pointer disabled:opacity-60"
-                            title={isZh ? "保留角色与文案，换一套动作再画" : "Keep character & captions, generate with fresh poses"}
+                            title={copy("Keep character & captions, generate with fresh poses")}
                           >
                             {remixingId === pack.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
                               <Repeat2 className="h-3.5 w-3.5" />
                             )}
-                            <span>{isZh ? "再画一套" : "Remix"}</span>
+                            <span>{copy("Remix")}</span>
                           </button>
                         </div>
 
@@ -581,7 +576,7 @@ export function PacksGallery() {
                               className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#EE5253] px-2.5 py-1 text-[11px] font-extrabold text-white disabled:opacity-60"
                             >
                               {deletingId === pack.id && <Loader2 className="h-3 w-3 animate-spin" />}
-                              <span>{isZh ? "确认删除" : "Confirm"}</span>
+                              <span>{copy("Confirm")}</span>
                             </button>
                             <button
                               type="button"
@@ -589,7 +584,7 @@ export function PacksGallery() {
                               disabled={deletingId === pack.id}
                               className="cursor-pointer rounded-full border-2 border-[#1E1B2E]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#645E78] hover:border-[#1E1B2E] hover:text-[#1E1B2E]"
                             >
-                              {isZh ? "取消" : "Cancel"}
+                              {copy("Cancel")}
                             </button>
                           </div>
                         ) : (
@@ -597,9 +592,9 @@ export function PacksGallery() {
                             type="button"
                             onClick={() => setConfirmDeleteId(pack.id)}
                             disabled={deletingId !== null}
-                            aria-label={isZh ? "删除作品" : "Delete pack"}
+                            aria-label={copy("Delete pack")}
                             className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#1E1B2E]/30 text-[#645E78] hover:border-[#EE5253] hover:text-[#EE5253] cursor-pointer disabled:opacity-50"
-                            title={isZh ? "删除" : "Delete"}
+                            title={copy("Delete")}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -623,12 +618,8 @@ export function PacksGallery() {
                 {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>
                   {loadingMore
-                    ? isZh
-                      ? "加载中..."
-                      : "Loading..."
-                    : isZh
-                      ? `加载更多（已显示 ${packs.length} / ${filteredCount}）`
-                      : `Load more (${packs.length} of ${filteredCount})`}
+                    ? copy("Loading...")
+                    : copy("Load more ({value0} of {value1})", { value0: packs.length, value1: filteredCount })}
                 </span>
               </button>
             </div>

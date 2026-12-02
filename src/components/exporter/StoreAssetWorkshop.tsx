@@ -1,4 +1,7 @@
 "use client";
+import { useCopy } from "@/i18n/useCopy";
+import { errorCopy } from "@/i18n/errors";
+
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -90,6 +93,7 @@ interface StoreAssetWorkshopProps {
 }
 
 export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
+  const copy = useCopy();
   const {
     packId,
     masterImageUrl,
@@ -257,7 +261,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   async function handleGenerateAiAsset(kind: StoreAssetKind) {
     if (!isSignedIn) {
       setAssetError({
-        msg: isZh ? "请先登录后再使用 AI 精绘配套物料" : "Please sign in to generate AI store assets",
+        msg: copy("Please sign in to generate AI store assets"),
       });
       return;
     }
@@ -285,19 +289,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       if (!res.ok || !data.imageUrl) {
         if (data.code === "INSUFFICIENT_CREDITS") {
           setAssetError({
-            msg: isZh
-              ? `积分不足（生成需 ${assetCreditCost} 积分），请先前往充值`
-              : `Insufficient credits (needs ${assetCreditCost}).`,
+            msg: copy("Insufficient credits (needs {value0}).", { value0: assetCreditCost }),
             needsTopup: true,
           });
           return;
         }
-        throw new Error(data.error || (isZh ? "生成失败，积分已自动退还" : "Generation failed"));
+        throw new Error(data.error || "Generation failed");
       }
       onAiAssetGenerated(kind, data.imageUrl);
     } catch (err) {
       setAssetError({
-        msg: err instanceof Error ? err.message : isZh ? "生成失败，请重试" : "Failed to generate",
+        msg: errorCopy(copy, err, "Failed to generate"),
       });
     } finally {
       setGeneratingKind(null);
@@ -313,14 +315,14 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     hasAiBanner: Boolean(useAiBanner && aiAssets.banner),
     discordMode,
     sizeCheckResult: props.sizeCheckResult,
-  });
+  }, copy);
 
   return (
     <div className="space-y-4">
       {/* Platform Selector */}
       <div className="space-y-2">
         <div className="text-xs font-black text-[#1E1B2E]">
-          {isZh ? "1. 选择目标投稿平台" : "1. Target Platform"}
+          {copy("1. Target Platform")}
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           {PLATFORM_ORDER.map((pid) => {
@@ -331,22 +333,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 key={pid}
                 type="button"
                 onClick={() => onChangePlatform(pid)}
-                className={`flex flex-col items-start rounded-xl border-2 px-2.5 py-2 text-left transition-all cursor-pointer ${
+                className={`flex flex-col items-start rounded-xl border-2 px-2.5 py-2 text-start transition-all cursor-pointer ${
                   active
                     ? "border-[#1E1B2E] bg-[#B8F2E6] shadow-[2px_2px_0px_#1E1B2E]"
                     : "border-[#1E1B2E]/20 bg-[#FFFDF7] hover:border-[#1E1B2E]"
                 }`}
               >
                 <span className="text-xs font-black leading-tight text-[#1E1B2E]">
-                  {isZh
-                    ? pSpec.nameZh
-                        .replace("开放平台", "")
-                        .replace("自定义表情", "")
-                        .replace("贴纸包", "")
-                    : pSpec.nameEn}
+                  {copy(pSpec.nameEn)}
                 </span>
                 <span className="mt-0.5 text-[10px] font-bold text-[#645E78]">
-                  {isZh ? pSpec.badgeZh : pSpec.badgeEn}
+                  {copy(pSpec.badgeEn)}
                 </span>
               </button>
             );
@@ -354,7 +351,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         </div>
 
         <p className="rounded-xl bg-[#F4EFE6] px-3 py-2 text-[11px] font-bold leading-relaxed text-[#645E78]">
-          {isZh ? spec.summaryZh : spec.summaryEn}
+          {copy(spec.summaryEn)}
         </p>
 
         {platform === "discord" && (
@@ -373,7 +370,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   discordMode === m.id ? "bg-[#FFF3C4]" : "bg-white"
                 }`}
               >
-                {isZh ? m.zh : m.en}
+                {copy(m.en)}
               </button>
             ))}
           </div>
@@ -388,7 +385,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           <div>{assetError.msg}</div>
           {assetError.needsTopup && (
             <Link href="/pricing" className="inline-block underline font-black">
-              {isZh ? "前往积分充值 →" : "Top up credits →"}
+              {copy("Top up credits →")}
             </Link>
           )}
         </div>
@@ -399,11 +396,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black text-[#1E1B2E]">
-              {isZh ? "2. 配套资源定制（支持 AI 专属绘制）" : "2. Companion Store Assets"}
+              {copy("2. Companion Store Assets")}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF3C4] px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
               <Coins className="h-3 w-3 text-[#FB5607]" />
-              {isZh ? `AI 精绘 ${assetCreditCost} 积分/张` : `${assetCreditCost} credits / AI`}
+              {copy("{value0} credits / AI", { value0: assetCreditCost })}
             </span>
           </div>
 
@@ -412,7 +409,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <div className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black">
-                  {isZh ? spec.cover.labelZh : spec.cover.labelEn}
+                  {copy(spec.cover.labelEn)}
                 </span>
                 <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
@@ -422,7 +419,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       !useAiCover ? "bg-[#FFF3C4]" : "text-[#645E78]"
                     }`}
                   >
-                    {isZh ? "挑贴纸" : "Sticker"}
+                    {copy("Sticker")}
                   </button>
                   <button
                     type="button"
@@ -444,7 +441,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   {coverPreviewUrl && (
                     <img
                       src={coverPreviewUrl}
-                      alt="Store cover preview"
+                      alt={copy("Store cover preview")}
                       className="h-full w-full object-contain p-0.5"
                     />
                   )}
@@ -471,11 +468,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 ) : (
                   <div className="flex-1 space-y-1.5">
                     <input
-                      type="text"
+                      type="text" dir="auto"
                       maxLength={200}
                       value={coverPrompt}
                       onChange={(e) => setCoverPrompt(e.target.value)}
-                      placeholder={isZh ? "补充要求(可选)：如挥手比耶半身像" : "Optional note (e.g. waving half-body)"}
+                      placeholder={copy("Optional note (e.g. waving half-body)")}
                       className="w-full rounded-lg border border-[#1E1B2E]/25 bg-white px-2.5 py-1 text-[11px] font-semibold outline-none focus:border-[#1E1B2E]"
                     />
                     <button
@@ -493,16 +490,10 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       )}
                       <span>
                         {generatingKind === "cover"
-                          ? isZh
-                            ? "AI 绘制中..."
-                            : "Generating..."
+                          ? copy("Generating...")
                           : aiAssets.cover
-                            ? isZh
-                              ? `重新 AI 生成 (${assetCreditCost} 积分)`
-                              : `Regenerate (${assetCreditCost} cr)`
-                            : isZh
-                              ? `AI 精绘透明封面 (${assetCreditCost} 积分)`
-                              : `Generate AI Cover (${assetCreditCost} cr)`}
+                            ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
+                            : copy("Generate AI Cover ({value0} cr)", { value0: assetCreditCost })}
                       </span>
                     </button>
                   </div>
@@ -516,7 +507,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <div className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black">
-                  {isZh ? spec.icon.labelZh : spec.icon.labelEn}
+                  {copy(spec.icon.labelEn)}
                 </span>
                 <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
@@ -526,7 +517,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       !useAiIcon ? "bg-[#FFF3C4]" : "text-[#645E78]"
                     }`}
                   >
-                    {isZh ? "贴纸裁切" : "Crop"}
+                    {copy("Crop")}
                   </button>
                   <button
                     type="button"
@@ -550,7 +541,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     {iconPreviewUrl && (
                       <img
                         src={iconPreviewUrl}
-                        alt="Icon preview"
+                        alt={copy("Icon preview")}
                         className="h-full w-full object-contain"
                       />
                     )}
@@ -560,7 +551,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     {iconPreviewUrl && (
                       <img
                         src={iconPreviewUrl}
-                        alt="1:1 icon"
+                        alt={copy("1:1 icon")}
                         style={{
                           width: Math.min(34, Math.round(spec.icon.width * 0.55)),
                           height: Math.min(34, Math.round(spec.icon.height * 0.55)),
@@ -583,7 +574,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             : "border-[#1E1B2E]/20 bg-white text-[#645E78]"
                         }`}
                       >
-                        {isZh ? "头部特写" : "Head Focus"}
+                        {copy("Head Focus")}
                       </button>
                       <button
                         type="button"
@@ -601,7 +592,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             : "border-[#1E1B2E]/20 bg-white text-[#645E78]"
                         }`}
                       >
-                        {isZh ? "整图居中" : "Full Center"}
+                        {copy("Full Center")}
                       </button>
                     </div>
 
@@ -624,9 +615,10 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                     <div className="grid grid-cols-2 gap-2">
                       <label className="space-y-0.5 text-[10px] font-bold text-[#645E78]">
-                        <span>{isZh ? "缩放" : "Zoom"}</span>
+                        <span>{copy("Zoom")}</span>
                         <input
                           type="range"
+                          dir="ltr"
                           min={0.85}
                           max={2}
                           step={0.05}
@@ -638,9 +630,10 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         />
                       </label>
                       <label className="space-y-0.5 text-[10px] font-bold text-[#645E78]">
-                        <span>{isZh ? "上下位置" : "Vertical"}</span>
+                        <span>{copy("Vertical")}</span>
                         <input
                           type="range"
+                          dir="ltr"
                           min={-0.25}
                           max={0.25}
                           step={0.02}
@@ -656,11 +649,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 ) : (
                   <div className="flex-1 space-y-1.5">
                     <input
-                      type="text"
+                      type="text" dir="auto"
                       maxLength={200}
                       value={iconPrompt}
                       onChange={(e) => setIconPrompt(e.target.value)}
-                      placeholder={isZh ? "补充要求(可选)：如正面大头特写" : "Optional note (e.g. front face close-up)"}
+                      placeholder={copy("Optional note (e.g. front face close-up)")}
                       className="w-full rounded-lg border border-[#1E1B2E]/25 bg-white px-2.5 py-1 text-[11px] font-semibold outline-none focus:border-[#1E1B2E]"
                     />
                     <button
@@ -678,16 +671,10 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       )}
                       <span>
                         {generatingKind === "icon"
-                          ? isZh
-                            ? "AI 绘制中..."
-                            : "Generating..."
+                          ? copy("Generating...")
                           : aiAssets.icon
-                            ? isZh
-                              ? `重新 AI 生成 (${assetCreditCost} 积分)`
-                              : `Regenerate (${assetCreditCost} cr)`
-                            : isZh
-                              ? `AI 精绘大头图标 (${assetCreditCost} 积分)`
-                              : `Generate AI Icon (${assetCreditCost} cr)`}
+                            ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
+                            : copy("Generate AI Icon ({value0} cr)", { value0: assetCreditCost })}
                       </span>
                     </button>
                   </div>
@@ -701,7 +688,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <div className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black">
-                  {isZh ? spec.banner.labelZh : spec.banner.labelEn}
+                  {copy(spec.banner.labelEn)}
                 </span>
                 <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
@@ -711,7 +698,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       !useAiBanner ? "bg-[#FFF3C4]" : "text-[#645E78]"
                     }`}
                   >
-                    {isZh ? "免费拼图" : "Template"}
+                    {copy("Template")}
                   </button>
                   <button
                     type="button"
@@ -720,7 +707,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       useAiBanner ? "bg-[#B8F2E6]" : "text-[#645E78]"
                     }`}
                   >
-                    ✨ AI 精绘
+                    ✨ AI
                   </button>
                 </div>
               </div>
@@ -730,12 +717,12 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 {bannerPreviewUrl ? (
                   <img
                     src={bannerPreviewUrl}
-                    alt="Store banner preview"
+                    alt={copy("Store banner preview")}
                     className="h-full w-full object-cover"
                   />
                 ) : (
                   <div className="flex h-full items-center justify-center text-xs font-bold text-[#645E78]">
-                    {isZh ? "生成预览中..." : "Rendering preview..."}
+                    {copy("Rendering preview...")}
                   </div>
                 )}
               </div>
@@ -749,7 +736,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           key={tpl.id}
                           type="button"
                           onClick={() => onChangeBannerConfig({ bannerTemplateId: tpl.id })}
-                          title={isZh ? tpl.zh : tpl.en}
+                          title={copy(tpl.en)}
                           className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
                             bannerTemplateId === tpl.id
                               ? "border-[#1E1B2E] scale-110 shadow-[1px_1px_0px_#1E1B2E]"
@@ -760,7 +747,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-1 text-[10px] font-extrabold">
+                    <div dir="ltr" className="flex items-center gap-1 text-[10px] font-extrabold">
                       {([0, 1, 2] as const).map((slotPos) => (
                         <button
                           key={slotPos}
@@ -774,9 +761,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
                           }`}
                         >
-                          {isZh
-                            ? `${slotPos === 0 ? "左" : slotPos === 1 ? "中" : "右"}#${bannerCells[slotPos] + 1}`
-                            : `#${bannerCells[slotPos] + 1}`}
+                          {copy("#{value0}", { value0: bannerCells[slotPos] + 1 })}
                         </button>
                       ))}
                     </div>
@@ -824,20 +809,18 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             : "border-[#1E1B2E]/20 bg-white text-[#645E78]"
                         }`}
                       >
-                        {isZh ? m.zh : m.en}
+                        {copy(m.en)}
                       </button>
                     ))}
                   </div>
 
-                  <textarea
+                  <textarea dir="auto"
                     rows={2}
                     maxLength={400}
                     value={bannerPrompt}
                     onChange={(e) => setBannerPrompt(e.target.value)}
                     placeholder={
-                      isZh
-                        ? "输入横幅场景想法（可选）：例如在阳光草坪上喝奶茶欢呼；系统会自动保证画面不含文字"
-                        : "Optional scene direction (e.g. picnic in a sunny park; no text will be drawn)"
+                      copy("Optional scene direction (e.g. picnic in a sunny park; no text will be drawn)")
                     }
                     className="w-full resize-none rounded-xl border border-[#1E1B2E]/25 bg-white px-2.5 py-1.5 text-[11px] font-semibold outline-none focus:border-[#1E1B2E]"
                   />
@@ -857,16 +840,10 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     )}
                     <span>
                       {generatingKind === "banner"
-                        ? isZh
-                          ? "AI 正在绘制故事横幅..."
-                          : "Generating banner..."
+                        ? copy("Generating banner...")
                         : aiAssets.banner
-                          ? isZh
-                            ? `重新 AI 精绘横幅 (${assetCreditCost} 积分)`
-                            : `Regenerate AI Banner (${assetCreditCost} cr)`
-                          : isZh
-                            ? `AI 结合本套生成横幅 (${assetCreditCost} 积分)`
-                            : `Generate AI Banner (${assetCreditCost} cr)`}
+                          ? copy("Regenerate AI Banner ({value0} cr)", { value0: assetCreditCost })
+                          : copy("Generate AI Banner ({value0} cr)", { value0: assetCreditCost })}
                     </span>
                   </button>
                 </div>
@@ -879,7 +856,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       {/* Compliance Checklist */}
       <div className="rounded-2xl border border-[#1E1B2E]/15 bg-[#FFFDF7] p-3 space-y-1.5">
         <div className="text-[11px] font-black text-[#1E1B2E]">
-          {isZh ? "投稿过审体检单" : "Submission Checklist"}
+          {copy("Submission Checklist")}
         </div>
         {checklist.map((item) => (
           <div key={item.id} className="flex items-start gap-1.5 text-[11px] font-bold leading-snug">
@@ -899,7 +876,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     : "text-[#645E78]"
               }
             >
-              {isZh ? item.labelZh : item.labelEn}
+              {copy(item.labelEn)}
             </span>
           </div>
         ))}

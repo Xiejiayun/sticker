@@ -1,3 +1,6 @@
+import { getMessages } from "next-intl/server";
+import { createCopy } from "@/i18n/copy";
+import { CAPTION_LANGUAGES } from "@/config/captions.mjs";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -8,7 +11,7 @@ import { getPaymentProvider } from "@/lib/payment/factory";
 
 const CheckoutSchema = z.object({
   packageId: z.string().min(1),
-  locale: z.enum(["zh", "en"]).default("zh"),
+  locale: z.enum(CAPTION_LANGUAGES).default("en"),
 });
 
 export async function POST(request: Request) {
@@ -50,12 +53,15 @@ export async function POST(request: Request) {
   const locale = parsed.data.locale;
 
   try {
+    const copy = createCopy(await getMessages({ locale }));
     const checkout = await provider.createCheckout({
       orderId,
       userId: session.user.id,
       userEmail: session.user.email,
       packageId: pkg.id,
-      packageName: locale === "zh" ? pkg.nameZh : pkg.nameEn,
+      packageName: `${copy(pkg.nameEn)} (${new Intl.NumberFormat(locale).format(pkg.credits)} ${copy("credits")})`,
+      description: copy("Credits Never Expire"),
+      locale,
       credits: pkg.credits,
       amountCents: pkg.priceCents,
       currency: pkg.currency,

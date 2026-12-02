@@ -1,4 +1,7 @@
 "use client";
+import { useCopy } from "@/i18n/useCopy";
+import { DisplayError, errorCopy } from "@/i18n/errors";
+
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -25,7 +28,7 @@ import {
 } from "lucide-react";
 import { BRAND } from "@/config/brand";
 import { getStylePresetById } from "@/config/styles";
-import { getThemeDisplayName } from "@/config/themes";
+import { getThemeDisplayName, isCustomThemeId } from "@/config/themes";
 import type { GridSize, StickerPackStatus, StickerSlotSnapshot } from "@/db/schema";
 import type { StoreAssetKind } from "@/lib/ai/types";
 import { useSession } from "@/lib/auth-client";
@@ -104,6 +107,7 @@ export function PackExporter({
   justCompleted?: boolean;
   onStartNew?: () => void;
 }) {
+  const copy = useCopy();
   const locale = useLocale();
   const isZh = locale === "zh";
   const { data: session } = useSession();
@@ -183,7 +187,7 @@ export function PackExporter({
       try {
         const res = await fetch(`/api/packs/${packId}`);
         if (!res.ok) {
-          throw new Error(isZh ? "未找到该表情包或无权访问" : "Sticker pack not found");
+          throw new Error(res.status === 401 ? "Unauthorized" : res.status === 404 ? "Sticker pack not found" : "Failed to load pack");
         }
         const data = (await res.json()) as { pack: PackDetail };
         if (!active) return;
@@ -201,7 +205,7 @@ export function PackExporter({
         }
       } catch (err) {
         if (!active) return;
-        setLoadError(err instanceof Error ? err.message : "Failed to load pack");
+        setLoadError(errorCopy(copy, err, "Failed to load pack. Please reload and try again."));
         setLoading(false);
         if (timer) clearInterval(timer);
       }
@@ -214,7 +218,7 @@ export function PackExporter({
       active = false;
       if (timer) clearInterval(timer);
     };
-  }, [packId, isZh]);
+  }, [packId, copy]);
 
   const packThemeId = pack?.themeId ?? null;
 
@@ -357,7 +361,7 @@ export function PackExporter({
           setStickers(nextStickers);
         }
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Slicing failed");
+        if (!cancelled) setError(errorCopy(copy, err, "Slicing failed. Please reload the sheet and try again."));
       } finally {
         if (!cancelled) setSlicing(false);
       }
@@ -451,7 +455,7 @@ export function PackExporter({
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ZIP export failed");
+      setError(errorCopy(copy, err, "ZIP export failed. Please try again."));
     } finally {
       setExportingZip(false);
     }
@@ -461,7 +465,7 @@ export function PackExporter({
     if (!masterImageUrl) throw new Error('Missing master image');
     if (exportMode === 'store') {
       const file = await renderStoreStickerFile({ masterImageUrl, sliceOptions, platform: storePlatform, discordMode }, index);
-      if (file.blob.size > file.maxBytes) throw new Error(`超出平台体积限制 / Over platform budget: ${file.blob.size} > ${file.maxBytes} bytes`);
+      if (file.blob.size > file.maxBytes) throw new DisplayError("This sticker exceeds the platform file limit ({value0} / {value1} bytes). Reduce the border or save a native PNG instead.", { value0: file.blob.size, value1: file.maxBytes });
       return file;
     }
     return exportSingleStickerFile(masterImageUrl, index, sliceOptions, 'original');
@@ -487,7 +491,7 @@ export function PackExporter({
         setDownloadedKey((prev) => (prev === key ? null : prev));
       }, 1500);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Single sticker export failed");
+      setError(errorCopy(copy, err, "Could not save this sticker. Please try again."));
     } finally {
       setDownloadingKey((prev) => (prev === key ? null : prev));
     }
@@ -498,11 +502,7 @@ export function PackExporter({
     setError(null);
     try {
       if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
-        throw new Error(
-          isZh
-            ? "当前浏览器不支持直接复制图片，请点击下载或长按保存"
-            : "Clipboard image copy is not supported in this browser; please download instead."
-        );
+        throw new DisplayError("Clipboard image copy is not supported in this browser; please download instead.");
       }
       const pngBlob = await exportSingleStickerPng(
         pack.masterImageUrl,
@@ -517,7 +517,7 @@ export function PackExporter({
       }, 1500);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : isZh ? "复制图片失败，请尝试直接下载" : "Failed to copy image"
+        errorCopy(copy, err, "Failed to copy image")
       );
     }
   }
@@ -544,11 +544,11 @@ export function PackExporter({
       }
       await navigator.share({
         files: [file],
-        title: isZh ? "贴纸酱表情包" : "StickerJam Sticker",
+        title: copy("StickerJam Sticker"),
       });
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
-      setError(err instanceof Error ? err.message : isZh ? "分享失败" : "Share failed");
+      setError(errorCopy(copy, err, "Share failed"));
     }
   }
 
@@ -557,7 +557,7 @@ export function PackExporter({
       <div className="mx-auto flex min-h-[60vh] max-w-5xl items-center justify-center px-4">
         <div className="flex items-center gap-2 text-sm font-extrabold text-[#645E78]">
           <Loader2 className="h-5 w-5 animate-spin text-[#FF6B6B]" />
-          <span>{isZh ? "加载表情包中..." : "Loading sticker pack..."}</span>
+          <span>{copy("Loading sticker pack...")}</span>
         </div>
       </div>
     );
@@ -568,13 +568,13 @@ export function PackExporter({
       <div className="mx-auto max-w-3xl px-4 py-12">
         <div className="sticker-card p-8 text-center space-y-4">
           <AlertCircle className="mx-auto h-10 w-10 text-[#EE5253]" />
-          <p className="font-black text-lg">{loadError || (isZh ? "未找到表情包" : "Pack not found")}</p>
+          <p className="font-black text-lg">{loadError || (copy("Pack not found"))}</p>
           <Link
             href="/packs"
             className="sticker-btn inline-flex items-center gap-2 bg-white px-5 py-2 text-sm font-extrabold"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>{isZh ? "返回作品库" : "Back to My Packs"}</span>
+            <span>{copy("Back to My Packs")}</span>
           </Link>
         </div>
       </div>
@@ -582,19 +582,19 @@ export function PackExporter({
   }
 
   const style = getStylePresetById(pack.styleId);
-  const themeDisplayName = getThemeDisplayName(pack.themeId, isZh);
+  const themeDisplayName = isCustomThemeId(pack.themeId) ? copy("Custom") : copy(getThemeDisplayName(pack.themeId, false));
   const totalCount = pack.gridSize === "4x4" ? 16 : 9;
   const gridSide = pack.gridSize === '4x4' ? 4 : 3;
   const storeTarget = getStoreStickerTarget({ platform: storePlatform, discordMode });
   const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
-    : isZh ? '原像素 PNG' : 'Native PNG';
+    : copy("Native PNG");
 
   function nativeAlternative(index: number) {
     if (exportMode !== 'store') return null;
     const key = singleKey(index, true);
     return <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKey === key}
       className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-xs font-bold text-[#0F605C] hover:underline disabled:opacity-60">
-      {downloadedKey === key ? (isZh ? '已保存原像素 PNG' : 'Saved native PNG') : (isZh ? '另存原像素 PNG' : 'Save native PNG instead')}
+      {downloadedKey === key ? (copy("Saved native PNG")) : (copy("Save native PNG instead"))}
     </button>;
   }
   const activeStoreSpec = STORE_PLATFORM_SPECS[storePlatform];
@@ -623,9 +623,7 @@ export function PackExporter({
         >
           <span className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            {isZh
-              ? "成图已自动切分就绪！直接复制单张发聊，点图片精修，或切到右侧「平台投稿包」一键配齐物料。"
-              : "Sheet sliced & ready! Copy any sticker, click to polish, or switch to Store Submission Pack."}
+            {copy("Sheet sliced & ready! Copy any sticker, click to polish, or switch to Store Submission Pack.")}
           </span>
           {onStartNew && (
             <button
@@ -634,7 +632,7 @@ export function PackExporter({
               className="inline-flex items-center gap-1 rounded-full border border-[#0F766E] bg-white px-3 py-1 text-xs font-black text-[#0F766E] hover:bg-[#D4FAF4] cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{isZh ? "创作新的一套" : "Create Another"}</span>
+              <span>{copy("Create Another")}</span>
             </button>
           )}
         </div>
@@ -648,20 +646,20 @@ export function PackExporter({
             className="inline-flex items-center gap-1 text-xs font-extrabold text-[#645E78] hover:text-[#1E1B2E]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{isZh ? "返回我的作品库" : "Back to My Packs"}</span>
+            <span>{copy("Back to My Packs")}</span>
           </Link>
           <h1 className="text-2xl sm:text-3xl font-black flex items-center gap-2">
             <Scissors className="h-6 w-6 text-[#FF6B6B]" />
-            <span>{isZh ? "切好每一张，下载就开聊" : "Slice, polish, and share anywhere."}</span>
+            <span>{copy("Slice, polish, and share anywhere.")}</span>
           </h1>
           <p className="text-xs font-bold text-[#645E78]">
-            {pack.gridSize} ({totalCount}{isZh ? "张" : ""}) · {style ? (isZh ? style.nameZh : style.nameEn) : pack.styleId} ·{" "}
+            {pack.gridSize} ({copy("{value0} stickers", { value0: totalCount })}) · {style ? (copy(style.nameEn)) : pack.styleId} ·{" "}
             {themeDisplayName}
             {masterDims && (
               <span>
                 {" "}
-                · {isZh ? "原图" : "Sheet"} {masterDims.w}×{masterDims.h}
-                {' · '}{isZh ? '每格约' : 'Each cell ≈'} {Math.round(masterDims.w / gridSide)}×{Math.round(masterDims.h / gridSide)} px
+                · {copy("Sheet")} {masterDims.w}×{masterDims.h}
+                {' · '}{copy("Each cell ≈")} {Math.round(masterDims.w / gridSide)}×{Math.round(masterDims.h / gridSide)} px
               </span>
             )}
           </p>
@@ -677,7 +675,7 @@ export function PackExporter({
               className="sticker-btn inline-flex items-center gap-2 bg-white px-4 py-2 text-xs font-extrabold"
             >
               <ImageIcon className="h-4 w-4" />
-              <span>{isZh ? "保存整张原图" : "Save Sheet"}</span>
+              <span>{copy("Save Sheet")}</span>
             </a>
           )}
         </div>
@@ -688,10 +686,10 @@ export function PackExporter({
         <div className="sticker-card p-10 text-center space-y-3">
           <Loader2 className="mx-auto h-10 w-10 animate-spin text-[#FF6B6B]" />
           <h2 className="text-xl font-black">
-            {isZh ? "AI 正在绘制高清 1:1 宫格大图，请稍候..." : "Generating your HD 1:1 sticker sheet..."}
+            {copy("Generating your HD 1:1 sticker sheet...")}
           </h2>
           <p className="text-xs font-medium text-[#645E78]">
-            {isZh ? "请保持页面打开，生成完成后会自动呈现。" : "Keep this page open; results appear automatically."}
+            {copy("Keep this page open; results appear automatically.")}
           </p>
         </div>
       )}
@@ -700,10 +698,10 @@ export function PackExporter({
         <div className="sticker-card border-[#EE5253] bg-[#FFF0F0] p-8 text-center space-y-2">
           <AlertCircle className="mx-auto h-9 w-9 text-[#EE5253]" />
           <h2 className="text-lg font-black text-[#EE5253]">
-            {isZh ? "生成失败（积分已自动退还）" : "Generation Failed (Credits Auto-Refunded)"}
+            {copy("Generation Failed (Credits Auto-Refunded)")}
           </h2>
           {pack.errorMessage && (
-            <p className="text-xs font-bold text-[#EE5253]/80">{pack.errorMessage}</p>
+            <p className="text-xs font-bold text-[#EE5253]/80">{errorCopy(copy, pack.errorMessage, "Generation failed. Please try again; your credits have been refunded.")}</p>
           )}
         </div>
       )}
@@ -733,7 +731,7 @@ export function PackExporter({
                       }`}
                     >
                       <Layers className="h-3.5 w-3.5" />
-                      <span>{isZh ? "透明底" : "Cutout"}</span>
+                      <span>{copy("Cutout")}</span>
                       <span className="text-[10px] font-black text-[#0F766E]">
                         {removeBackground ? "ON" : "OFF"}
                       </span>
@@ -742,17 +740,17 @@ export function PackExporter({
                       type="button"
                       onClick={() => setOpenPopover((p) => (p === "cutout" ? null : "cutout"))}
                       className="border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
-                      aria-label={isZh ? "切图与抠图参数" : "Cutout settings"}
+                      aria-label={copy("Cutout settings")}
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
                   {openPopover === "cutout" && (
-                    <div className="sticker-card absolute left-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
-                      <label className="flex justify-between font-bold text-xs">{isZh ? '新版柔边抠图（关闭对比经典）' : 'Soft matte (off: classic)'}<input type="checkbox" checked={softMatte} onChange={event => { setSoftMatte(event.target.checked); if (event.target.checked) toggleTransparentBackground(true); }} /></label>
+                    <div className="sticker-card absolute start-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
+                      <label className="flex justify-between font-bold text-xs">{copy("Soft matte (off: classic)")}<input type="checkbox" checked={softMatte} onChange={event => { setSoftMatte(event.target.checked); if (event.target.checked) toggleTransparentBackground(true); }} /></label>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
-                        <span>{isZh ? "智能寻缝（防切边）" : "Smart Seam Slicing"}</span>
+                        <span>{copy("Smart Seam Slicing")}</span>
                         <input
                           type="checkbox"
                           checked={smartSeam}
@@ -761,7 +759,7 @@ export function PackExporter({
                         />
                       </label>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
-                        <span>{isZh ? "自动重心居中" : "Auto Center Subject"}</span>
+                        <span>{copy("Auto Center Subject")}</span>
                         <input
                           type="checkbox"
                           checked={autoCenter}
@@ -770,7 +768,7 @@ export function PackExporter({
                         />
                       </label>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer border-t border-[#1E1B2E]/10 pt-2">
-                        <span>{isZh ? "移除纯色背景" : "Transparent Cutout"}</span>
+                        <span>{copy("Transparent Cutout")}</span>
                         <input
                           type="checkbox"
                           checked={removeBackground}
@@ -781,16 +779,17 @@ export function PackExporter({
                       {removeBackground && (
                         <>
                           {clayPack && !softMatte && <label className="flex items-center justify-between gap-2 text-xs font-bold">
-                            {isZh ? '保护浅色材质（白底；关闭还原经典）' : 'Protect pale materials on white (off: classic)'}
+                            {copy("Protect pale materials on white (off: classic)")}
                             <input type="checkbox" checked={protectMaterials} onChange={event => setProtectMaterials(event.target.checked)} />
                           </label>}
                           <div className="space-y-1">
                             <div className="flex justify-between text-[11px] font-bold">
-                              <span>{isZh ? "背景容差" : "Tolerance"}</span>
+                              <span>{copy("Tolerance")}</span>
                               <span className="tabular-nums text-[#645E78]">{tolerance}</span>
                             </div>
                             <input
                               type="range"
+                              dir="ltr"
                               min={0}
                               max={80}
                               value={tolerance}
@@ -800,11 +799,12 @@ export function PackExporter({
                           </div>
                           <div className="space-y-1">
                             <div className="flex justify-between text-[11px] font-bold">
-                              <span>{isZh ? "贴纸白边 (px)" : "White Border"}</span>
+                              <span>{copy("White Border")}</span>
                               <span className="tabular-nums text-[#645E78]">{whiteBorderPx}px</span>
                             </div>
                             <input
                               type="range"
+                              dir="ltr"
                               min={0}
                               max={24}
                               value={whiteBorderPx}
@@ -829,22 +829,22 @@ export function PackExporter({
                       }`}
                     >
                       <Type className="h-3.5 w-3.5 text-[#E04848]" />
-                      <span>{isZh ? "艺术字" : "Text"}</span>
+                      <span>{copy("Text")}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setOpenPopover((p) => (p === "caption" ? null : "caption"))}
                       className="border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
-                      aria-label={isZh ? "艺术字样式" : "Caption style"}
+                      aria-label={copy("Caption style")}
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
                   {openPopover === "caption" && (
-                    <div className="sticker-card absolute left-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
+                    <div className="sticker-card absolute start-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
-                        <span>{isZh ? "启用叠加艺术字" : "Enable Caption Overlay"}</span>
+                        <span>{copy("Enable Caption Overlay")}</span>
                         <input
                           type="checkbox"
                           checked={overlayEnabled}
@@ -853,7 +853,7 @@ export function PackExporter({
                         />
                       </label>
                       <div className="space-y-1">
-                        <div className="text-[11px] font-extrabold">{isZh ? "字体样式" : "Style"}</div>
+                        <div className="text-[11px] font-extrabold">{copy("Style")}</div>
                         <div className="grid grid-cols-3 gap-1">
                           {(
                             [
@@ -873,13 +873,13 @@ export function PackExporter({
                                 overlayStyle === st.id ? "bg-[#FFF3C4]" : "bg-white"
                               }`}
                             >
-                              {isZh ? st.zh : st.en}
+                              {copy(st.en)}
                             </button>
                           ))}
                         </div>
                       </div>
                       <div className="space-y-1">
-                        <div className="text-[11px] font-extrabold">{isZh ? "显示位置" : "Position"}</div>
+                        <div className="text-[11px] font-extrabold">{copy("Position")}</div>
                         <div className="grid grid-cols-2 gap-1">
                           {(
                             [
@@ -898,13 +898,13 @@ export function PackExporter({
                                 overlayPosition === pos.id ? "bg-[#B8F2E6]" : "bg-white"
                               }`}
                             >
-                              {isZh ? pos.zh : pos.en}
+                              {copy(pos.en)}
                             </button>
                           ))}
                         </div>
                       </div>
                       <p className="text-[11px] text-[#645E78]">
-                        {isZh ? "点击任意贴纸即可修改单张文案。" : "Click any sticker below to edit its text."}
+                        {copy("Click any sticker below to edit its text.")}
                       </p>
                     </div>
                   )}
@@ -931,7 +931,7 @@ export function PackExporter({
                         : "border-[#1E1B2E]/20 bg-white text-[#645E78] hover:border-[#1E1B2E]"
                     }`}
                   >
-                    {isZh ? bg.zh : bg.en}
+                    {copy(bg.en)}
                   </button>
                 ))}
               </div>
@@ -948,9 +948,7 @@ export function PackExporter({
                   <span className="flex items-center gap-1.5">
                     <MessageCircle className="h-4 w-4 text-[#0F766E]" />
                     <span>
-                      {isZh
-                        ? `聊天气泡实战预览 · #${selectedChatIndex + 1}`
-                        : `Chat Preview · Sticker #${selectedChatIndex + 1}`}
+                      {copy("Chat Preview · Sticker #{value0}", { value0: selectedChatIndex + 1 })}
                     </span>
                   </span>
                   <button
@@ -962,7 +960,7 @@ export function PackExporter({
                         : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
                     }`}
                   >
-                    {chatDark ? (isZh ? "切浅色微信" : "Light Mode") : (isZh ? "切深色 TG" : "Dark Mode")}
+                    {chatDark ? (copy("Light Mode")) : (copy("Dark Mode"))}
                   </button>
                 </div>
 
@@ -973,14 +971,14 @@ export function PackExporter({
                         chatDark ? "bg-[#262B3D] text-white/90" : "bg-white text-[#1E1B2E]"
                       }`}
                     >
-                      {isZh ? "快把你那套新表情包发来看看！" : "Send over one of your new stickers!"}
+                      {copy("Send over one of your new stickers!")}
                     </div>
                   </div>
                   <div className="flex justify-end">
                     <div className="h-28 w-28 overflow-hidden rounded-xl p-1">
                       <img
                         src={stickers[selectedChatIndex]?.dataUrl ?? stickers[0]?.dataUrl}
-                        alt="Chat sticker preview"
+                        alt={copy("Chat sticker preview")}
                         className="h-full w-full object-contain"
                       />
                     </div>
@@ -993,18 +991,15 @@ export function PackExporter({
             <div className="flex items-center justify-between text-xs font-bold text-[#645E78]">
               <span>
                 {slicing
-                  ? isZh
-                    ? "正在智能切分贴纸..."
-                    : "Slicing stickers..."
-                  : isZh
-                    ? `共 ${stickers.length} 张 · 点击任意图片可精修裁切 / 改字`
-                    : `${stickers.length} stickers · Click any image to polish crop or text`}
+                  ? copy("Slicing stickers...")
+                  : copy("{value0} stickers · Click any image to polish crop or text", { value0: stickers.length })}
               </span>
               {slicing && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF6B6B]" />}
             </div>
 
             {/* Sliced Stickers Grid */}
             <div
+              dir="ltr"
               className={`grid gap-3.5 ${
                 pack.gridSize === "4x4" ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3"
               }`}
@@ -1027,6 +1022,7 @@ export function PackExporter({
                     return (
                       <div
                         key={sticker.index}
+                        dir={locale === "ar" ? "rtl" : "ltr"}
                         className={`group flex flex-col overflow-hidden rounded-2xl border-2 bg-white transition-transform hover:-translate-y-0.5 ${
                           isChatSelected
                             ? "border-[#E04848] shadow-[3px_3px_0px_#E04848]"
@@ -1045,26 +1041,26 @@ export function PackExporter({
                               ? { backgroundColor: chatDark ? "#171923" : "#EDEDED" }
                               : previewBgStyle
                           }
-                          title={isZh ? "点击打开单张精修" : "Click to polish"}
+                          title={copy("Click to polish")}
                         >
                           <img
                             src={sticker.dataUrl}
-                            alt={`Sticker ${sticker.index + 1}`}
+                            alt={copy("Sticker {value0}", { value0: sticker.index + 1 })}
                             className="h-full w-full object-contain"
                           />
-                          <span className="absolute left-2 top-2 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
+                          <span className="absolute start-2 top-2 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
                             #{sticker.index + 1}
                           </span>
                           {isAdjusted && (
                             <span
-                              className="absolute right-2 top-2 rounded-full bg-[#FFF3C4] border border-[#1E1B2E] px-1.5 py-0.5 text-[9px] font-black"
-                              title={isZh ? "已单张精修" : "Polished"}
+                              className="absolute end-2 top-2 rounded-full bg-[#FFF3C4] border border-[#1E1B2E] px-1.5 py-0.5 text-[9px] font-black"
+                              title={copy("Polished")}
                             >
                               <SlidersHorizontal className="h-2.5 w-2.5" />
                             </span>
                           )}
-                          <span className="pointer-events-none absolute bottom-2 right-2 rounded-full bg-[#1E1B2E]/80 px-2 py-0.5 text-[10px] font-extrabold text-white opacity-0 transition-opacity group-hover:opacity-100">
-                            {isZh ? "精修" : "Polish"}
+                          <span className="pointer-events-none absolute bottom-2 end-2 rounded-full bg-[#1E1B2E]/80 px-2 py-0.5 text-[10px] font-extrabold text-white opacity-0 transition-opacity group-hover:opacity-100">
+                            {copy("Polish")}
                           </span>
                         </button>
 
@@ -1078,14 +1074,14 @@ export function PackExporter({
                                 ? "bg-[#0F766E] text-white"
                                 : "bg-white text-[#1E1B2E] hover:bg-[#FFF3C4]"
                             }`}
-                            title={isZh ? "复制 PNG 到剪贴板" : "Copy PNG"}
+                            title={copy("Copy PNG")}
                           >
                             {isCopied ? (
                               <Check className="h-3 w-3 shrink-0" />
                             ) : (
                               <Copy className="h-3 w-3 shrink-0" />
                             )}
-                            <span>{isCopied ? (isZh ? "已复制" : "Copied") : (isZh ? "复制" : "Copy")}</span>
+                            <span>{isCopied ? (copy("Copied")) : (copy("Copy"))}</span>
                           </button>
 
                           <button
@@ -1097,7 +1093,7 @@ export function PackExporter({
                                 ? "bg-[#0F766E] text-white"
                                 : "bg-white text-[#1E1B2E] hover:bg-[#B8F2E6]"
                             }`}
-                            title={`${isZh ? '下载单张' : 'Save sticker'} · ${downloadLabel}`}
+                            title={`${copy("Save sticker")} · ${downloadLabel}`}
                           >
                             {isDownloading ? (
                               <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
@@ -1106,7 +1102,7 @@ export function PackExporter({
                             ) : (
                               <Download className="h-3 w-3 shrink-0" />
                             )}
-                            <span className="whitespace-normal leading-tight">{isDownloaded ? (isZh ? "已存" : "Saved") : downloadLabel}</span>
+                            <span className="whitespace-normal leading-tight">{isDownloaded ? (copy("Saved")) : downloadLabel}</span>
                           </button>
 
                           {canShare && (
@@ -1115,8 +1111,8 @@ export function PackExporter({
                               onClick={() => handleShareSticker(sticker.index)}
                               disabled={slicing || exportingZip}
                               className="flex shrink-0 items-center justify-center rounded-lg bg-white px-1.5 py-1.5 text-[11px] font-extrabold text-[#645E78] hover:bg-[#F4EFE6] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-60"
-                              title={isZh ? "系统分享 / 存相册" : "Share / Save"}
-                              aria-label={isZh ? "分享" : "Share"}
+                              title={copy("Share / Save")}
+                              aria-label={copy("Share")}
                             >
                               <Share2 className="h-3 w-3 shrink-0" />
                             </button>
@@ -1143,7 +1139,7 @@ export function PackExporter({
                 }`}
               >
                 <MessageCircle className="h-3.5 w-3.5 text-[#0F766E]" />
-                <span>{isZh ? "日常发聊" : "Quick Chat"}</span>
+                <span>{copy("Quick Chat")}</span>
               </button>
               <button
                 type="button"
@@ -1155,31 +1151,25 @@ export function PackExporter({
                 }`}
               >
                 <Store className="h-3.5 w-3.5 text-[#E04848]" />
-                <span>{isZh ? "平台投稿包" : "Store Pack"}</span>
+                <span>{copy("Store Pack")}</span>
               </button>
             </div>
 
             {exportMode === "chat" ? (
               <div className="space-y-4">
                 <p className="text-xs font-bold leading-relaxed text-[#645E78]">
-                  {isZh
-                    ? "聊天或收藏选原像素 PNG。投稿版按平台尺寸输出；放大查看不会增加细节。"
-                    : "Choose native PNG for chat or archiving. Store files use fixed platform sizes; enlarging them adds no detail."}
+                  {copy("Choose native PNG for chat or archiving. Store files use fixed platform sizes; enlarging them adds no detail.")}
                 </p>
 
-                <div className="flex w-full items-center justify-between rounded-2xl border-2 border-[#1E1B2E] bg-[#B8F2E6] p-3 text-left">
+                <div className="flex w-full items-center justify-between rounded-2xl border-2 border-[#1E1B2E] bg-[#B8F2E6] p-3 text-start">
                   <div>
                     <div className="text-xs font-black">
-                      {isZh ? "原像素 PNG（推荐）" : "Native PNG (Recommended)"}
+                      {copy("Native PNG (Recommended)")}
                     </div>
                     <div className="text-[11px] font-bold text-[#645E78]">
                       {removeBackground
-                        ? isZh
-                          ? "从母图切出，保留透明底，不按投稿尺寸缩小"
-                          : "Cut from the sheet with transparency, without store downsizing"
-                        : isZh
-                          ? "保留原图细节与纯色背景"
-                          : "Preserves original artwork details"}
+                        ? copy("Cut from the sheet with transparency, without store downsizing")
+                        : copy("Preserves original artwork details")}
                     </div>
                   </div>
                   <Check className="h-4 w-4 shrink-0" />
@@ -1194,24 +1184,20 @@ export function PackExporter({
                   {exportingZip ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{isZh ? "正在打包 ZIP..." : "Packaging ZIP..."}</span>
+                      <span>{copy("Packaging ZIP...")}</span>
                     </>
                   ) : (
                     <>
                       <Download className="h-4 w-4" />
                       <span>
-                        {isZh
-                          ? `下载整套原像素 PNG (${totalCount}张)`
-                          : `Download native PNG ZIP (${totalCount})`}
+                        {copy("Download native PNG ZIP ({value0})", { value0: totalCount })}
                       </span>
                     </>
                   )}
                 </button>
 
                 <p className="text-center text-[11px] font-bold text-[#645E78]">
-                  {isZh
-                    ? "小技巧：电脑微信聊天下直接点卡片「复制」就能 Ctrl+V 发送"
-                    : "Tip: Click Copy on any card to paste straight into chat."}
+                  {copy("Tip: Click Copy on any card to paste straight into chat.")}
                 </p>
               </div>
             ) : (
@@ -1291,15 +1277,13 @@ export function PackExporter({
                   {exportingZip ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{isZh ? "正在按平台规范打包压缩..." : "Compressing & Packaging..."}</span>
+                      <span>{copy("Compressing & Packaging...")}</span>
                     </>
                   ) : (
                     <>
                       <Download className="h-4 w-4" />
                       <span>
-                        {isZh
-                          ? `导出${activeStoreSpec.nameZh.replace("开放平台", "")}规范包`
-                          : `Export ${activeStoreSpec.nameEn} Bundle`}
+                        {copy("Export {value0} Bundle", { value0: copy(activeStoreSpec.nameEn) })}
                       </span>
                     </>
                   )}
@@ -1310,9 +1294,7 @@ export function PackExporter({
                     role="status"
                     className="rounded-xl border border-[#0F766E]/35 bg-[#E8FAF8] px-3 py-2 text-[11px] font-bold text-[#0F766E]"
                   >
-                    {isZh
-                      ? `已导出 ${lastStoreResult.fileCount} 个文件 · 单文件最大 ${Math.round(lastStoreResult.maxFileBytes / 1024)}KB · 全部符合体积上限 ✅`
-                      : `Exported ${lastStoreResult.fileCount} files · Max ${Math.round(lastStoreResult.maxFileBytes / 1024)}KB · All within platform byte limits ✅`}
+                    {copy("Exported {value0} files · Max {value1}KB · All within platform byte limits ✅", { value0: lastStoreResult.fileCount, value1: Math.round(lastStoreResult.maxFileBytes / 1024) })}
                   </div>
                 )}
 
@@ -1322,9 +1304,7 @@ export function PackExporter({
                     className="rounded-xl border-2 border-[#D97706] bg-[#FFFBEB] p-3 space-y-2 text-[11px] text-[#92400E]"
                   >
                     <div className="font-black">
-                      {isZh
-                        ? `未通过体积上限校验（${lastStoreResult.oversizedFiles.length} 个文件超限，暂不可直接投稿）`
-                        : `Byte-limit check failed (${lastStoreResult.oversizedFiles.length} oversized file(s) — not submission-ready)`}
+                      {copy("Byte-limit check failed ({value0} oversized file(s) — not submission-ready)", { value0: lastStoreResult.oversizedFiles.length })}
                     </div>
                     <ul className="max-h-36 space-y-1 overflow-y-auto font-mono text-[10px]">
                       {lastStoreResult.oversizedFiles.map((file) => (
@@ -1337,9 +1317,7 @@ export function PackExporter({
                       ))}
                     </ul>
                     <p className="font-semibold text-[#92400E]/90">
-                      {isZh
-                        ? "建议减小贴纸白边、关闭多余叠字或单格调整抠图容差后重新打包；也可以先保存为草稿 ZIP 自行二次压缩。"
-                        : "Try reducing the white border, simplifying overlays, or adjusting single-cell cutout settings, or download the draft ZIP below."}
+                      {copy("Try reducing the white border, simplifying overlays, or adjusting single-cell cutout settings, or download the draft ZIP below.")}
                     </p>
                     <button
                       type="button"
@@ -1347,7 +1325,7 @@ export function PackExporter({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#92400E]/40 bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>{isZh ? "仍保存为草稿 ZIP" : "Download Draft ZIP Anyway"}</span>
+                      <span>{copy("Download Draft ZIP Anyway")}</span>
                     </button>
                   </div>
                 )}

@@ -1,4 +1,7 @@
 "use client";
+import { useCopy } from "@/i18n/useCopy";
+import { errorCopy } from "@/i18n/errors";
+
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -6,6 +9,7 @@ import { useLocale } from "next-intl";
 import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
 import { BRAND } from "@/config/brand";
 import { DEFAULT_CREDIT_PACKAGES, formatCreditPackageSummary } from "@/config/pricing";
+import { getStylePresetById } from "@/config/styles";
 import { useSession } from "@/lib/auth-client";
 
 interface LedgerEntry {
@@ -75,8 +79,34 @@ export function PricingClient({
   cost3x3?: number;
   cost4x4?: number;
 }) {
+  const copy = useCopy();
   const locale = useLocale();
-  const isZh = locale === "zh";
+  const numbers = new Intl.NumberFormat(locale);
+  const currency = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", currencyDisplay: "code" });
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+
+  function ledgerNote(item: LedgerEntry): string | null {
+    const note = item.note;
+    if (!note || item.type === "ADJUSTMENT") return note;
+    if (note === "Welcome signup bonus credits") return copy("Signup Bonus");
+    if (note === "Sticker pack generation hold") return copy("Pack Generation");
+    const purchase = note.match(/^Stripe credit pack purchase \(([^)]+)\)$/);
+    if (purchase) {
+      const pack = DEFAULT_CREDIT_PACKAGES.find(value => value.id === purchase[1]);
+      return `${copy("Purchase")} · ${pack ? copy(pack.nameEn) : purchase[1]}`;
+    }
+    const generation = note.match(/^Generate (3x3|4x4) sticker pack \(([^)]+)\)$/);
+    if (generation) {
+      const style = getStylePresetById(generation[2]);
+      return `${copy("Pack Generation")} · ${generation[1]} · ${style ? copy(style.nameEn) : generation[2]}`;
+    }
+    const refund = note.match(/^Auto refund for failed pack ([\w-]+)$/);
+    if (refund) return `${copy("Auto Refund")} · ${refund[1]}`;
+    if (/^Generate store (cover|icon|banner) \([\w-]+\) for pack [\w-]+$/.test(note)) return copy("Store assets");
+    if (/^Auto refund for failed store (cover|icon|banner) generation$/.test(note)) return `${copy("Auto Refund")} · ${copy("Store assets")}`;
+    // Historical or manually authored notes retain their original wording.
+    return note;
+  }
   const { data: session } = useSession();
 
   const [balance, setBalance] = useState<number | null>(null);
@@ -172,7 +202,7 @@ export function PricingClient({
   async function handleBuy(packageId: string) {
     setError(null);
     if (!session?.user) {
-      setError(isZh ? "请先登录后再购买积分包" : "Please sign in before purchasing credits");
+      setError(copy("Please sign in before purchasing credits"));
       return;
     }
 
@@ -190,13 +220,13 @@ export function PricingClient({
       };
 
       if (!res.ok || !data.checkoutUrl) {
-        setError(data.error || (isZh ? "创建支付链接失败（请检查 Stripe 配置）" : "Failed to start checkout"));
+        setError(errorCopy(copy, data.error, "Failed to start checkout"));
         return;
       }
 
       window.location.href = data.checkoutUrl;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Checkout failed");
+      setError(copy("Could not connect to checkout. Please try again."));
     } finally {
       setBuyingId(null);
     }
@@ -212,9 +242,7 @@ export function PricingClient({
         >
           <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#FB5607]" />
           <span>
-            {isZh
-              ? "正在确认支付结果并核对积分入账，请稍候..."
-              : "Confirming your payment and verifying credit settlement..."}
+            {copy("Confirming your payment and verifying credit settlement...")}
           </span>
         </div>
       )}
@@ -226,9 +254,9 @@ export function PricingClient({
         >
           <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <span>
-            {isZh
-              ? `支付已确认！${confirmedCredits ? `+${confirmedCredits} 积分` : "积分"}已安全到账。`
-              : `Payment confirmed! ${confirmedCredits ? `+${confirmedCredits} credits` : "Your credits"} have been added to your wallet.`}
+            {confirmedCredits !== null
+              ? copy("Payment confirmed! {value0} credits have been added to your wallet.", { value0: numbers.format(confirmedCredits) })
+              : copy("Payment confirmed! Your credits have been added to your wallet.")}
           </span>
         </div>
       )}
@@ -241,9 +269,7 @@ export function PricingClient({
           <span className="flex items-center gap-2.5">
             <AlertCircle className="h-5 w-5 shrink-0 text-[#FB5607]" />
             <span>
-              {isZh
-                ? "支付回调仍在确认中，暂未检测到积分入账。请稍后点击重新核对或查看下方明细。"
-                : "Payment settlement is still processing and credits have not posted yet. Recheck in a moment or check the ledger below."}
+              {copy("Payment settlement is still processing and credits have not posted yet. Recheck in a moment or check the ledger below.")}
             </span>
           </span>
           <button
@@ -251,7 +277,7 @@ export function PricingClient({
             onClick={() => setConfirmAttempt((n) => n + 1)}
             className="sticker-btn bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer"
           >
-            {isZh ? "重新核对" : "Recheck"}
+            {copy("Recheck")}
           </button>
         </div>
       )}
@@ -263,9 +289,7 @@ export function PricingClient({
         >
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>
-            {isZh
-              ? "该订单未完成入账，如有疑问请联系支持邮箱核对。"
-              : "This order did not settle. Contact support if you were charged."}
+            {copy("This order did not settle. Contact support if you were charged.")}
           </span>
         </div>
       )}
@@ -277,9 +301,7 @@ export function PricingClient({
         >
           <ShieldCheck className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <span>
-            {isZh
-              ? "如已完成支付，积分到账后会自动显示在您的余额与下方积分明细中。"
-              : "If you completed checkout, your credits will appear in your balance and ledger once confirmed."}
+            {copy("If you completed checkout, your credits will appear in your balance and ledger once confirmed.")}
           </span>
         </div>
       )}
@@ -287,18 +309,16 @@ export function PricingClient({
       {checkoutStatus === "canceled" && (
         <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#FB5607] bg-[#FFF4EE] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]">
           <AlertCircle className="h-5 w-5 text-[#FB5607]" />
-          <span>{isZh ? "已取消本次支付。" : "Checkout was canceled."}</span>
+          <span>{copy("Checkout was canceled.")}</span>
         </div>
       )}
 
       <div className="text-center space-y-2">
         <h1 className="text-3xl sm:text-4xl font-black">
-          {isZh ? "按需购买积分包 · 永不过期" : "One-Time Credit Packs · Never Expire"}
+          {copy("One-Time Credit Packs · Never Expire")}
         </h1>
         <p className="text-sm sm:text-base font-medium text-[#645E78]">
-          {isZh
-            ? `3×3 表情包消耗 ${activeCost3x3} 积分，4×4 表情包消耗 ${activeCost4x4} 积分，生成失败自动全额退还。`
-            : `3×3 packs cost ${activeCost3x3} credits, 4×4 packs cost ${activeCost4x4} credits. Auto-refund on failure.`}
+          {copy("3×3 packs cost {value0} credits, 4×4 packs cost {value1} credits. Auto-refund on failure.", { value0: numbers.format(activeCost3x3), value1: numbers.format(activeCost4x4) })}
         </p>
 
         {session?.user && balance !== null && (
@@ -306,7 +326,7 @@ export function PricingClient({
             <span className="inline-flex items-center gap-2 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-5 py-1.5 text-sm font-black">
               <Coins className="h-4 w-4 text-[#FB5607]" />
               <span>
-                {isZh ? `当前可用余额：${balance} 积分` : `Current Balance: ${balance} Credits`}
+                {copy("Current Balance: {value0} Credits", { value0: numbers.format(balance) })}
               </span>
             </span>
           </div>
@@ -326,12 +346,8 @@ export function PricingClient({
           const summary = formatCreditPackageSummary(pkg, activeCost3x3, activeCost4x4);
           const discountBadge =
             summary.savingsPercent > 0
-              ? isZh
-                ? `${pkg.id === "pack-studio" ? "低至" : "约"} $${summary.perPack3x3Usd} / 套 · 立省 ${summary.savingsPercent}%`
-                : `~$${summary.perPack3x3Usd} / pack · Save ${summary.savingsPercent}%`
-              : isZh
-                ? `约 $${summary.perPack3x3Usd} / 套 (3×3)`
-                : `~$${summary.perPack3x3Usd} / 3×3 pack`;
+              ? copy("~{value0} / pack · Save {value1}", { value0: currency.format(Number(summary.perPack3x3Usd)), value1: percent.format(summary.savingsPercent / 100) })
+              : copy("~{value0} / 3×3 pack", { value0: currency.format(Number(summary.perPack3x3Usd)) });
 
           return (
           <div
@@ -343,16 +359,16 @@ export function PricingClient({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xl font-black">
-                  {isZh ? pkg.nameZh : pkg.nameEn}
+                  {copy(pkg.nameEn)}
                 </h2>
                 {pkg.popular && (
                   <span className="rounded-full border-2 border-[#1E1B2E] bg-[#E04848] px-2.5 py-0.5 text-xs font-extrabold text-white">
-                    {isZh ? "推荐" : "Popular"}
+                    {copy("Popular")}
                   </span>
                 )}
               </div>
               <p className="text-xs font-medium text-[#645E78]">
-                {isZh ? summary.descriptionZh : summary.descriptionEn}
+                {copy("{value0}× (3×3) or {value1}× (4×4) HD sticker packs. Never expires.", { value0: numbers.format(summary.packs3x3), value1: numbers.format(summary.packs4x4) })}
               </p>
               <span className="inline-block rounded-full bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
                 {discountBadge}
@@ -362,10 +378,10 @@ export function PricingClient({
             <div className="space-y-4">
               <div className="flex items-baseline gap-1">
                 <span className="text-4xl font-black tabular-nums">
-                  ${(pkg.priceCents / 100).toFixed(2)}
+                  <bdi>{currency.format(pkg.priceCents / 100)}</bdi>
                 </span>
                 <span className="text-xs font-bold text-[#645E78]">
-                  / {pkg.credits} {isZh ? "积分" : "credits"}
+                  / {numbers.format(pkg.credits)} {copy("credits")}
                 </span>
               </div>
 
@@ -379,12 +395,12 @@ export function PricingClient({
                   {buyingId === pkg.id ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{isZh ? "跳转 Stripe 支付..." : "Redirecting to Stripe..."}</span>
+                      <span>{copy("Redirecting to Stripe...")}</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="h-4 w-4" />
-                      <span>{isZh ? "立即购买" : "Buy Now"}</span>
+                      <span>{copy("Buy Now")}</span>
                     </>
                   )}
                 </button>
@@ -393,7 +409,7 @@ export function PricingClient({
                   href="/auth"
                   className="sticker-btn flex w-full items-center justify-center bg-[#E04848] py-2.5 text-sm font-extrabold text-white"
                 >
-                  {isZh ? "登录后购买" : "Sign In to Buy"}
+                  {copy("Sign In to Buy")}
                 </Link>
               )}
             </div>
@@ -407,22 +423,22 @@ export function PricingClient({
         <div className="sticker-panel flex items-center gap-3 p-4">
           <InfinityIcon className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <div className="text-xs">
-            <div className="font-black text-[#1E1B2E]">{isZh ? "积分永久有效" : "Credits Never Expire"}</div>
-            <div className="text-[#645E78]">{isZh ? "随时按需创作，无月费捆绑" : "Create anytime with zero subscriptions"}</div>
+            <div className="font-black text-[#1E1B2E]">{copy("Credits Never Expire")}</div>
+            <div className="text-[#645E78]">{copy("Create anytime with zero subscriptions")}</div>
           </div>
         </div>
         <div className="sticker-panel flex items-center gap-3 p-4">
           <RefreshCw className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <div className="text-xs">
-            <div className="font-black text-[#1E1B2E]">{isZh ? "失败自动全额退还" : "Auto-Refund on Failure"}</div>
-            <div className="text-[#645E78]">{isZh ? "超时或生成异常秒退原账户" : "Instant wallet refund if generation fails"}</div>
+            <div className="font-black text-[#1E1B2E]">{copy("Auto-Refund on Failure")}</div>
+            <div className="text-[#645E78]">{copy("Instant wallet refund if generation fails")}</div>
           </div>
         </div>
         <div className="sticker-panel flex items-center gap-3 p-4">
           <ShieldCheck className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <div className="text-xs">
-            <div className="font-black text-[#1E1B2E]">{isZh ? "Stripe 安全加密结账" : "Encrypted Stripe Checkout"}</div>
-            <div className="text-[#645E78]">{isZh ? "支持国际信用卡与隐私保护" : "Trusted checkout · Photo privacy protected"}</div>
+            <div className="font-black text-[#1E1B2E]">{copy("Encrypted Stripe Checkout")}</div>
+            <div className="text-[#645E78]">{copy("Trusted checkout · Photo privacy protected")}</div>
           </div>
         </div>
       </div>
@@ -430,7 +446,7 @@ export function PricingClient({
       <p className="flex flex-wrap items-center justify-center gap-1.5 text-center text-xs font-semibold text-[#645E78]">
         <Mail className="h-3.5 w-3.5 shrink-0 text-[#1E1B2E]" />
         <span>
-          {isZh ? "遇到支付、积分或账号问题？请联系我们：" : "Questions about billing, credits, or your account? Contact "}
+          {copy("Questions about billing, credits, or your account? Contact ")}
         </span>
         <a
           href={`mailto:${BRAND.contactEmail}`}
@@ -443,7 +459,7 @@ export function PricingClient({
       {/* Credit Ledger History */}
       {session?.user && ledger.length > 0 && (
         <section className="sticker-card p-6 space-y-4">
-          <h2 className="text-lg font-black">{isZh ? "近期积分明细" : "Recent Credit History"}</h2>
+          <h2 className="text-lg font-black">{copy("Recent Credit History")}</h2>
           <div className="divide-y divide-[#1E1B2E]/10">
             {ledger.map((item) => {
               const meta = LEDGER_LABELS[item.type];
@@ -455,20 +471,20 @@ export function PricingClient({
                         meta ? meta.badgeClass : "bg-neutral-100 text-[#1E1B2E]"
                       }`}
                     >
-                      {meta ? (isZh ? meta.zh : meta.en) : item.type}
+                      {meta ? (copy(meta.en)) : item.type}
                     </span>
-                    {item.note && <div className="text-[#645E78]">{item.note}</div>}
+                    {item.note && <div className="text-[#645E78]" dir="auto">{ledgerNote(item)}</div>}
                   </div>
-                  <div className="text-right">
+                  <div className="text-end">
                     <div
                       className={`font-black text-sm tabular-nums ${
                         item.delta >= 0 ? "text-[#0F766E]" : "text-[#C93636]"
                       }`}
                     >
-                      {item.delta >= 0 ? `+${item.delta}` : item.delta}
+                      <bdi>{new Intl.NumberFormat(locale, { signDisplay: "exceptZero" }).format(item.delta)}</bdi>
                     </div>
                     <div className="text-[11px] text-[#645E78]">
-                      {new Date(item.createdAt).toLocaleString()}
+                      {new Date(item.createdAt).toLocaleString(locale)}
                     </div>
                   </div>
                 </div>

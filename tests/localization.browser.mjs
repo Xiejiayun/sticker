@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { getLocaleDirection, supportedLocales } from "../src/i18n/locales.ts";
+import { createCopy } from "../src/i18n/copy.ts";
+
+const origin = new URL(process.env.LOCALIZATION_UI_ORIGIN || process.env.HOME_UI_ORIGIN || "http://127.0.0.1:4387");
+assert.ok(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname), "Use a loopback preview");
+
+async function blockServices(page) {
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/auth/get-session") return route.fulfill({ json: null });
+    if (url.origin !== origin.origin || route.request().method() !== "GET" || url.pathname.startsWith("/api/")) return route.abort();
+    return route.continue();
+  });
+}
+
+test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await blockServices(page);
+  const errors = [];
+  page.on("console", message => { if (/MISSING_MESSAGE|INVALID_MESSAGE|FORMATTING_ERROR/.test(message.text())) errors.push(message.text()); });
+  const target = new URL("/?style=pixel-retro&theme=office-worker#examples", origin);
+
+  for (const locale of supportedLocales) {
+    await suite.test(locale, async () => {
+      const messages = JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8"));
+      await page.goto(target.href);
+      const select = page.locator("header select");
+      assert.equal(await select.locator("option").count(), supportedLocales.length);
+      if (await select.inputValue() !== locale) {
+        await Promise.all([page.waitForNavigation({ waitUntil: "domcontentloaded" }), select.selectOption(locale)]);
+      }
+      await page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true }).waitFor();
+      assert.equal(await page.locator("html").getAttribute("lang"), locale);
+      assert.equal(await page.locator("html").getAttribute("dir"), getLocaleDirection(locale));
+      assert.equal(new URL(page.url()).search, target.search);
+      assert.equal(new URL(page.url()).hash, target.hash);
+      assert.equal(await select.inputValue(), locale);
+      if (locale !== "en") assert.equal((await context.cookies()).find(cookie => cookie.name === "NEXT_LOCALE")?.value, locale);
+
+      const layout = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        content: document.documentElement.scrollWidth,
+        direction: getComputedStyle(document.body).direction,
+      }));
+      assert.equal(layout.content, layout.viewport, `${locale}: mobile homepage overflows`);
+      assert.equal(layout.direction, getLocaleDirection(locale));
+
+      await page.reload();
+      await page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true }).waitFor();
+      assert.equal(await page.locator("html").getAttribute("lang"), locale);
+      await page.locator('footer a[href="/privacy"]').click();
+      await page.waitForURL(new URL("/privacy", origin).href);
+      assert.equal(await page.locator("html").getAttribute("lang"), locale);
+      assert.equal(await page.locator("header select").inputValue(), locale);
+    });
+  }
+  assert.deepEqual(errors, [], "the browser must not report missing or invalid translations");
+});
+
+test("browser regions choose the right script and Arabic critical pages use RTL", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  for (const [browserLocale, locale] of [["zh-HK", "zh-TW"], ["pt-BR", "pt"], ["ar-EG", "ar"], ["sv-SE", "en"]]) {
+    await suite.test(browserLocale, async scenario => {
+      const page = await browser.newPage({ locale: browserLocale, serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+      scenario.after(() => page.close());
+      await blockServices(page);
+      for (const path of locale === "ar" ? ["/auth", "/pricing", "/studio", "/packs"] : ["/auth"]) {
+        await page.goto(new URL(path, origin).href);
+        await page.locator("main h1").first().waitFor();
+        assert.equal(await page.locator("html").getAttribute("lang"), locale);
+        assert.equal(await page.locator("html").getAttribute("dir"), getLocaleDirection(locale));
+        const layout = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }));
+        assert.equal(layout.content, layout.viewport, `${locale}${path}: mobile content overflows`);
+      }
+    });
+  }
+});
+
+test("Japanese drafts keep their caption language, edited text, curated poses and uploaded references when UI language changes", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const page = await browser.newPage({ locale: "ja-JP", serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
+  const japanese = createCopy(JSON.parse(await readFile(new URL("../src/messages/ja.json", import.meta.url), "utf8")));
+  const user = { id: "localization-fixture", name: "Language Tester", email: "language@example.invalid" };
+  const reference = new URL(`/media/refs/${user.id}/11111111-2222-4333-8444-555555555555.jpg`, origin).href;
+  const storageKey = "stickerjam_studio_draft_v1";
+  const unexpected = [], errors = [];
+  let previewRequests = 0;
+  let imageBytes;
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.pathname === "/api/auth/get-session") return route.fulfill({ json: { user, session: { userId: user.id } }, headers: {
+      "Access-Control-Allow-Origin": origin.origin, "Access-Control-Allow-Credentials": "true",
+    } });
+    if (url.origin !== origin.origin) return route.abort();
+    if (url.pathname === "/api/credits") return route.fulfill({ json: { balance: 100 } });
+    if (url.pathname === "/api/uploads/presign" && request.method() === "POST") return route.fulfill({ json: {
+      mode: "r2", uploadUrl: new URL("/media/fixture-upload", origin).href, url: reference,
+    } });
+    if (url.pathname === "/media/fixture-upload" && request.method() === "PUT") return route.fulfill({ status: 200, body: "" });
+    if (url.pathname === "/api/uploads/preview" && request.method() === "POST") {
+      previewRequests++;
+      assert.deepEqual(request.postDataJSON().urls, [reference]);
+      return route.fulfill({ json: { items: [{ url: reference, previewUrl: `${reference}?signature=local-fixture` }] } });
+    }
+    if (url.pathname === new URL(reference).pathname) return route.fulfill({ contentType: "image/png", body: imageBytes });
+    if (request.method() !== "GET" || url.pathname.startsWith("/api/")) {
+      unexpected.push(`${request.method()} ${url.pathname}`);
+      return route.abort();
+    }
+    return route.continue();
+  });
+
+  await page.goto(new URL("/studio?style=pixel-retro&theme=daily-essentials", origin).href);
+  const captions = page.getByLabel(japanese("Sticker Captions"), { exact: true });
+  await captions.waitFor();
+  assert.equal(await captions.inputValue(), "ja");
+  const firstCaption = page.getByLabel(japanese("Caption for #{value0}", { value0: 1 }), { exact: true });
+  await firstCaption.waitFor();
+  assert.equal(await firstCaption.inputValue(), "おはよう");
+  await page.waitForFunction(key => Boolean(JSON.parse(sessionStorage.getItem(key) || "null")?.slots?.length), storageKey);
+  const original = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).slots[0], storageKey);
+
+  // Merely reading/focusing a translated preset description must not make it a custom AI action.
+  await page.getByLabel(japanese("Slot {value0} action pose", { value0: 1 }), { exact: true }).focus();
+  await captions.focus();
+  const afterBlur = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).slots[0], storageKey);
+  assert.equal(afterBlur.pose, original.pose);
+  assert.equal(afterBlur.customPose, undefined);
+
+  await captions.selectOption("ar");
+  await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key) || "null")?.captionMode === "ar", storageKey);
+  assert.equal(await firstCaption.inputValue(), "صباح الخير");
+  assert.equal(await page.locator("html").getAttribute("lang"), "ja", "Caption language is independent of UI language");
+  const customCaption = "मेरी बिल्ली 👩🏽‍🚀";
+  await page.getByLabel(japanese("Caption for #{value0}", { value0: 2 }), { exact: true }).fill(customCaption);
+  await page.locator("main textarea").first().fill("サンプル猫 — custom character");
+  imageBytes = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 32;
+    const context = canvas.getContext("2d"); context.fillStyle = "#ff8fab"; context.fillRect(0, 0, 32, 32);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }), "base64");
+  await page.locator('input[type="file"]').setInputFiles({ name: "local-language-fixture.png", mimeType: "image/png", buffer: imageBytes });
+  await page.waitForFunction(({ key, reference, caption }) => {
+    const draft = JSON.parse(sessionStorage.getItem(key) || "null");
+    return draft?.references?.[0]?.url === reference && draft?.slots?.[1]?.caption === caption;
+  }, { key: storageKey, reference, caption: customCaption });
+  const before = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), storageKey);
+  assert.equal(before.slots[0].pose, original.pose);
+  assert.equal(before.slots[0].customPose, undefined);
+
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: "domcontentloaded" }),
+    page.locator("header select").selectOption("en"),
+  ]);
+  await page.getByLabel("Sticker Captions", { exact: true }).waitFor();
+  await page.waitForFunction(key => document.querySelector('img[src*="signature=local-fixture"]') &&
+    JSON.parse(sessionStorage.getItem(key) || "null")?.references?.length === 1, storageKey);
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  assert.equal(await page.getByLabel("Sticker Captions", { exact: true }).inputValue(), "ar");
+  assert.equal(await page.getByLabel("Caption for #1", { exact: true }).inputValue(), "صباح الخير");
+  assert.equal(await page.getByLabel("Caption for #2", { exact: true }).inputValue(), customCaption);
+  assert.equal(await page.locator("main textarea").first().inputValue(), before.userPrompt);
+  const after = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), storageKey);
+  assert.deepEqual(after, before, "Only the interface language changes; the complete draft survives");
+  assert.ok(previewRequests >= 1, "Owned upload previews are re-signed after switching language");
+  assert.deepEqual(unexpected, [], "The scenario must never call AI, payments, or other live APIs");
+  assert.deepEqual(errors, []);
+});

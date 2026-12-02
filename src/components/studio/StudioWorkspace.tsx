@@ -1,4 +1,9 @@
 "use client";
+import { CAPTION_MODES, isCaptionMode, getDefaultCaptionMode, truncateCaption } from "@/config/captions.mjs";
+import { getLocaleLabel } from "@/i18n/locales";
+import { errorCopy, DisplayError } from "@/i18n/errors";
+import { useCopy } from "@/i18n/useCopy";
+
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -261,6 +266,7 @@ export function StudioWorkspace({
   cost3x3: number;
   cost4x4: number;
 }) {
+  const copy = useCopy();
   const locale = useLocale();
   const isZh = locale === "zh";
   const { data: session, isPending: sessionLoading } = useSession();
@@ -284,12 +290,12 @@ export function StudioWorkspace({
   const [showBulkPaste, setShowBulkPaste] = useState(false);
   const [bulkPasteText, setBulkPasteText] = useState("");
   const [gridSize, setGridSize] = useState<GridSize>("3x3");
-  const [captionMode, setCaptionMode] = useState<CaptionMode>(isZh ? "zh" : "en");
+  const [captionMode, setCaptionMode] = useState<CaptionMode>(getDefaultCaptionMode(locale));
   const [poseVariant, setPoseVariant] = useState(0);
   const [userPrompt, setUserPrompt] = useState("");
   // Keep 16 distinct slots in the working pool so switching 3x3/4x4 never duplicates or wipes edits
   const [slots, setSlots] = useState<StickerSlotSnapshot[]>(() =>
-    buildDefaultSlots(validInitialTheme, "4x4", isZh ? "zh" : "en")
+    buildDefaultSlots(validInitialTheme, "4x4", getDefaultCaptionMode(locale))
   );
   const [editedIndices, setEditedIndices] = useState<number[]>([]);
   const [draftHydrated, setDraftHydrated] = useState(false);
@@ -342,11 +348,7 @@ export function StudioWorkspace({
         setGridSize(nextGrid);
       }
       const nextMode: CaptionMode =
-        parsed.captionMode === "none" || parsed.captionMode === "zh" || parsed.captionMode === "en"
-          ? parsed.captionMode
-          : isZh
-            ? "zh"
-            : "en";
+        isCaptionMode(parsed.captionMode) ? parsed.captionMode : getDefaultCaptionMode(locale);
       setCaptionMode(nextMode);
 
       const nextVariant =
@@ -433,7 +435,7 @@ export function StudioWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, isZh]);
+  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale]);
 
   // Persist draft in sessionStorage so language switching or auth redirects never lose work
   useEffect(() => {
@@ -593,13 +595,17 @@ export function StudioWorkspace({
 
   function handleSelectCaptionMode(nextMode: CaptionMode) {
     setCaptionMode(nextMode);
-    setEditedIndices([]);
     const nextDefaults = buildDefaultSlots(themeId, "4x4", nextMode, poseVariant);
     setSlots((prev) =>
       nextDefaults.map((def, idx) => {
         const existing = prev[idx];
         if (!existing) return def;
-        if (existing.customPose?.trim()) {
+        const source = getSlotSourcePreset(themeId, existing);
+        const wasCustomCaption = existing.caption.trim() && (
+          !source || existing.caption.trim() !== getDefaultSlotCaption(source.slotPreset, captionMode)
+        );
+        // Changing the caption language translates presets, but preserves text the user wrote.
+        if (existing.customPose?.trim() || wasCustomCaption) {
           return {
             ...existing,
             caption: nextMode === "none" ? "" : existing.caption,
@@ -781,9 +787,7 @@ export function StudioWorkspace({
     setShowBulkPaste(false);
     setPlanNotice({
       type: "info",
-      text: isZh
-        ? "已按行导入自定义动作，未填满的格子可继续手填或点击「用动作库补齐空格」。"
-        : "Imported custom lines into slots. Fill remaining blanks or click Auto-Fill Blanks.",
+      text: copy("Imported custom lines into slots. Fill remaining blanks or click Auto-Fill Blanks."),
     });
   }
 
@@ -792,16 +796,14 @@ export function StudioWorkspace({
     if (!session?.user) {
       setPlanNotice({
         type: "info",
-        text: isZh
-          ? "请先登录后使用 AI 一句话生成；未登录时也可直接手填、批量粘贴或用动作库补齐。"
-          : "Sign in to use AI theme planning, or use bulk paste / manual editing below.",
+        text: copy("Sign in to use AI theme planning, or use bulk paste / manual editing below."),
       });
       return;
     }
     if (customIdea.trim().length < 2) {
       setPlanNotice({
         type: "error",
-        text: isZh ? "请先输入至少 2 个字的主题想法" : "Please enter a theme idea (at least 2 characters).",
+        text: copy("Please enter a theme idea (at least 2 characters)."),
       });
       return;
     }
@@ -816,7 +818,7 @@ export function StudioWorkspace({
           gridSize: "4x4",
           captionMode,
           tone: customTone,
-          locale: isZh ? "zh" : "en",
+          locale,
           styleId,
           subjectDescription: userPrompt.trim().slice(0, 300),
         }),
@@ -831,14 +833,12 @@ export function StudioWorkspace({
         if (data.code === "LLM_NOT_CONFIGURED") {
           setPlanNotice({
             type: "info",
-            text: isZh
-              ? "AI 一句话规划接口已预留就绪，但当前环境尚未配置文本模型 Key（LLM_ENHANCE_API_KEY / LLM_THEME_PLAN_API_KEY）。你现在可以先用下方「批量粘贴」「动作库补齐空格」或逐格自由填写。"
-              : "AI theme planning endpoint is wired up, but no text LLM key (LLM_ENHANCE_API_KEY / LLM_THEME_PLAN_API_KEY) is configured yet. Use Bulk Paste, Auto-Fill Blanks, or edit slots directly below.",
+            text: copy("AI theme planning endpoint is wired up, but no text LLM key (LLM_ENHANCE_API_KEY / LLM_THEME_PLAN_API_KEY) is configured yet. Use Bulk Paste, Auto-Fill Blanks, or edit slots directly below."),
           });
         } else {
           setPlanNotice({
             type: "error",
-            text: data.error || (isZh ? "AI 生成主题方案失败，请稍后重试" : "Failed to generate theme plan."),
+            text: errorCopy(copy, data.error, "Failed to generate theme plan."),
           });
         }
         return;
@@ -849,15 +849,13 @@ export function StudioWorkspace({
         setEditedIndices([]);
         setPlanNotice({
           type: "info",
-          text: isZh
-            ? `✨ 已按你的想法规划 ${data.slots.length} 格动作，满意前可继续逐格微调！`
-            : `✨ Planned ${data.slots.length} custom poses! Tweak any slot before generating.`,
+          text: copy("✨ Planned {value0} custom poses! Tweak any slot before generating.", { value0: data.slots.length }),
         });
       }
     } catch (err) {
       setPlanNotice({
         type: "error",
-        text: err instanceof Error ? err.message : isZh ? "网络异常，请重试" : "Network error",
+        text: errorCopy(copy, err, "Network error"),
       });
     } finally {
       setPlanningTheme(false);
@@ -895,6 +893,7 @@ export function StudioWorkspace({
   }
 
   function updateSlotCaption(index: number, caption: string) {
+    caption = truncateCaption(caption);
     const trimmed = caption.trim();
     const isCustom =
       captionMode !== "none" &&
@@ -975,12 +974,12 @@ export function StudioWorkspace({
 
         if (presignRes.status === 401) {
           setGuestUploadNotice(true);
-          throw new Error(isZh ? "请先登录后再上传参考图" : "Please sign in before uploading photos");
+          throw new DisplayError("Please sign in before uploading photos");
         }
 
         if (!presignRes.ok) {
           const failure = await presignRes.json().catch(() => null) as { error?: string } | null;
-          throw new Error(failure?.error || (isZh ? "获取上传地址失败" : "Failed to initialize upload"));
+          throw new Error(failure?.error ?? "Failed to initialize upload");
         }
 
         const presign = (await presignRes.json()) as {
@@ -996,10 +995,10 @@ export function StudioWorkspace({
             body: blob,
           });
           if (!putRes.ok) {
-            throw new Error(isZh ? "上传参考图到 R2 失败" : "Failed to upload reference image");
+            throw new DisplayError("Failed to upload reference image");
           }
         } else {
-          throw new Error(isZh ? "图片存储未正确配置" : "Image storage is not configured");
+          throw new DisplayError("Image storage is not configured");
         }
 
         setReferences((prev) =>
@@ -1009,7 +1008,7 @@ export function StudioWorkspace({
         );
       } catch (err) {
         revokePreviewUrl(previewUrl);
-        setError(err instanceof Error ? err.message : "Upload failed");
+        setError(errorCopy(copy, err, "Failed to upload reference image"));
         setReferences((prev) => prev.filter((item) => item.id !== tempId));
       }
     }
@@ -1062,30 +1061,26 @@ export function StudioWorkspace({
     setError(null);
 
     if (!session?.user) {
-      setError(isZh ? "请先登录后再生成表情包（当前配置已为您自动暂存）" : "Please sign in to generate (your draft is saved)");
+      setError(copy("Please sign in to generate (your draft is saved)"));
       return;
     }
 
     if (!userPrompt.trim() && references.length === 0) {
       setError(
-        isZh
-          ? "请填写角色/内容描述，或至少上传 1 张参考照片"
-          : "Please enter a character description or upload at least 1 reference photo"
+        copy("Please enter a character description or upload at least 1 reference photo")
       );
       return;
     }
 
     if (isCustomTheme && emptySlotCount > 0) {
       setError(
-        isZh
-          ? `自定义主题还有 ${emptySlotCount} 格未填写动作，请补全、使用 AI 生成，或点击「用动作库补齐空格」`
-          : `Your custom theme still has ${emptySlotCount} empty slot(s). Fill them in, use AI Plan, or click Auto-Fill Blanks.`
+        copy("Your custom theme still has {value0} empty slot(s). Fill them in, use AI Plan, or click Auto-Fill Blanks.", { value0: emptySlotCount })
       );
       return;
     }
 
     if (anyUploading) {
-      setError(isZh ? "参考图正在上传，请稍候..." : "Reference photos are still uploading...");
+      setError(copy("Reference photos are still uploading..."));
       return;
     }
 
@@ -1171,12 +1166,10 @@ export function StudioWorkspace({
         }
         if (data.code === "INSUFFICIENT_CREDITS") {
           setError(
-            isZh
-              ? `积分不足（需要 ${currentCost} 积分），请先前往积分页面充值`
-              : `Not enough credits (needs ${currentCost}). Please top up on Pricing.`
+            copy("Not enough credits (needs {value0}). Please top up on Pricing.", { value0: currentCost })
           );
         } else {
-          if (!data.pack) setError(data.error || (isZh ? "创建生成任务失败" : "Failed to start generation"));
+          if (!data.pack) setError(errorCopy(copy, data.error, "Failed to start generation"));
         }
         return;
       }
@@ -1220,9 +1213,7 @@ export function StudioWorkspace({
       }
       if (!recovered) {
         setError(
-          isZh
-            ? "网络连接中断，未能确认生成结果。重新点击生成或刷新页面会优先找回原任务，不会重复扣费。"
-            : `Connection lost (${err instanceof Error ? err.message : "Network error"}). Retrying or reloading will check your original request first without charging twice.`
+          copy("Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.", { value0: errorCopy(copy, err, "Network error") })
         );
       }
     } finally {
@@ -1251,12 +1242,10 @@ export function StudioWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-bold tracking-tight">
-            {isZh ? "表情包创作工作台" : "Sticker Pack Studio"}
+            {copy("Sticker Pack Studio")}
           </h1>
           <p className="text-sm font-medium text-[#645E78]">
-            {isZh
-              ? "上传参考图或描述角色 → 选定锁定画风与主题套组 → 一键生成高清 1:1 整套贴纸"
-              : "Upload reference photos or describe your character → Pick a curated style & theme → Generate an HD 1:1 sticker sheet"}
+            {copy("Upload reference photos or describe your character → Pick a curated style & theme → Generate an HD 1:1 sticker sheet")}
           </p>
         </div>
 
@@ -1267,7 +1256,7 @@ export function StudioWorkspace({
           >
             <Coins className="h-4 w-4 text-[#FB5607]" />
             <span>
-              {isZh ? "当前余额：" : "Credits: "}
+              {copy("Credits: ")}
               {balance === null ? "..." : balance}
             </span>
           </Link>
@@ -1276,7 +1265,7 @@ export function StudioWorkspace({
             href="/auth"
             className="sticker-btn bg-[#E04848] px-5 py-2 text-sm font-extrabold text-white"
           >
-            {isZh ? "登录开始创作" : "Sign In to Create"}
+            {copy("Sign In to Create")}
           </Link>
         )}
       </div>
@@ -1285,15 +1274,13 @@ export function StudioWorkspace({
       {showRemixBanner && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0F766E]/40 bg-[#E8FAF8] px-4 py-3 text-xs sm:text-sm font-bold text-[#0F766E]">
           <span>
-            {isZh
-              ? `✨ 已保留原作品的角色、文案与格子顺序，并自动切换为第 ${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT} 套动作演法！`
-              : `✨ Kept your character, captions & slot order, and switched to pose take ${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT}!`}
+            {copy("✨ Kept your character, captions & slot order, and switched to pose take {value0}/{value1}!", { value0: poseVariant + 1, value1: THEME_POSE_VARIANT_COUNT })}
           </span>
           <button
             type="button"
             onClick={() => setShowRemixBanner(false)}
             className="shrink-0 rounded-full p-1 hover:bg-[#0F766E]/10 cursor-pointer"
-            aria-label={isZh ? "关闭提示" : "Dismiss"}
+            aria-label={copy("Dismiss")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -1307,7 +1294,7 @@ export function StudioWorkspace({
             1
           </span>
           <h2 className="text-lg font-black">
-            {isZh ? "主体描述与参考照片（0~4 张）" : "Subject & Reference Photos (0–4)"}
+            {copy("Subject & Reference Photos (0–4)")}
           </h2>
         </div>
 
@@ -1338,7 +1325,7 @@ export function StudioWorkspace({
           >
             <div className="flex items-center justify-between">
               <label className="text-xs font-extrabold text-[#1E1B2E]">
-                {isZh ? "参考照片（可选，支持点击或拖拽上传）" : "Reference Photos (Click or drag & drop)"}
+                {copy("Reference Photos (Click or drag & drop)")}
               </label>
               <span className="text-xs font-bold text-[#645E78]">{references.length} / 4</span>
             </div>
@@ -1346,15 +1333,13 @@ export function StudioWorkspace({
             {guestUploadNotice && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0F766E]/30 bg-[#E8FAF8] px-3.5 py-2.5 text-xs font-bold text-[#0F766E]">
                 <span>
-                  {isZh
-                    ? "已保存你的创作草稿，请先登录后上传参考照片并生成"
-                    : "Draft saved. Please sign in to upload reference photos and generate."}
+                  {copy("Draft saved. Please sign in to upload reference photos and generate.")}
                 </span>
                 <Link
                   href="/auth"
                   className="rounded-full bg-[#E04848] px-3 py-1 text-[11px] font-black text-white"
                 >
-                  {isZh ? "立即登录" : "Sign In"}
+                  {copy("Sign In")}
                 </Link>
               </div>
             )}
@@ -1368,7 +1353,7 @@ export function StudioWorkspace({
                   <div className="relative aspect-square overflow-hidden rounded-lg bg-neutral-100">
                     <img
                       src={ref.previewUrl}
-                      alt="Reference"
+                      alt={copy("Reference photo")}
                       className="h-full w-full object-cover"
                     />
                     {ref.uploading && (
@@ -1393,7 +1378,7 @@ export function StudioWorkspace({
                   >
                     {ROLE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {isZh ? opt.zh : opt.en}
+                        {copy(opt.en)}
                       </option>
                     ))}
                   </select>
@@ -1408,7 +1393,7 @@ export function StudioWorkspace({
                 >
                   <Upload className="h-5 w-5" />
                   <span className="text-[11px] font-bold">
-                    {isZh ? "上传照片" : "Add Photo"}
+                    {copy("Add Photo")}
                   </span>
                 </button>
               )}
@@ -1417,9 +1402,7 @@ export function StudioWorkspace({
             <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0F766E]">
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
               <span>
-                {isZh
-                  ? "🔒 上传照片仅用于本次生成，绝不公开展示或用于模型训练"
-                  : "🔒 Photos are private and only used for your generation"}
+                {copy("🔒 Photos are private and only used for your generation")}
               </span>
             </p>
 
@@ -1437,9 +1420,7 @@ export function StudioWorkspace({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="studio-prompt" className="text-xs font-extrabold text-[#1E1B2E]">
-                {isZh
-                  ? "角色 / 宠物描述（可写发型、穿搭、配饰、毛色等）"
-                  : "Character / Pet Description (hair, outfit, accessories, colors)"}
+                {copy("Character / Pet Description (hair, outfit, accessories, colors)")}
               </label>
               <span
                 className={`text-[11px] font-bold ${
@@ -1450,37 +1431,34 @@ export function StudioWorkspace({
               </span>
             </div>
             <textarea
+                  dir="auto"
               id="studio-prompt"
               rows={4}
               maxLength={600}
               value={userPrompt}
               onChange={(e) => setUserPrompt(e.target.value)}
               placeholder={
-                isZh
-                  ? "例如：一只圆滚滚的橘白胖猫，戴着红色针织小围巾和圆框眼镜，呆萌可爱..."
-                  : "e.g., A chubby orange-and-white tabby cat wearing a cozy red knit scarf and round glasses..."
+                copy("e.g., A chubby orange-and-white tabby cat wearing a cozy red knit scarf and round glasses...")
               }
               className="w-full rounded-xl border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] p-3 text-sm font-medium outline-none focus:border-[#1E1B2E] focus:bg-white transition-colors"
             />
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-extrabold text-[#645E78]">
-                {isZh ? "一键试写示例：" : "Try an example:"}
+                {copy("Try an example:")}
               </span>
               {INSPIRATION_PROMPTS.map((item) => (
                 <button
                   key={item.labelEn}
                   type="button"
-                  onClick={() => setUserPrompt(isZh ? item.promptZh : item.promptEn)}
+                  onClick={() => setUserPrompt(copy(item.promptEn))}
                   className="rounded-full bg-[#F4EFE6] px-2.5 py-1 text-[11px] font-bold text-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
                 >
-                  {isZh ? item.labelZh : item.labelEn}
+                  {copy(item.labelEn)}
                 </button>
               ))}
             </div>
             <p className="text-[11px] font-medium text-[#645E78]">
-              {isZh
-                ? "提示：画风与纯白背景排版由下方预设自动锁定，这里只需专注描述主角长相和特征即可。"
-                : "Tip: Art style and pure-white grid layout are locked by presets below—just describe your subject here."}
+              {copy("Tip: Art style and pure-white grid layout are locked by presets below—just describe your subject here.")}
             </p>
           </div>
         </div>
@@ -1494,17 +1472,15 @@ export function StudioWorkspace({
               2
             </span>
             <h2 className="text-lg font-black">
-              {isZh ? "选择精选锁定画风" : "Choose Curated Art Style"}
+              {copy("Choose Curated Art Style")}
             </h2>
             <span className="text-xs font-medium text-[#645E78]">
-              {isZh
-                ? "预览仅展示画风质感，主角以你的照片或描述为准"
-                : "Previews show art style only—your subject comes from Step 1"}
+              {copy("Previews show art style only—your subject comes from Step 1")}
             </span>
           </div>
 
           {/* Style Category Filter Pills */}
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label={isZh ? "画风分类筛选" : "Style category filter"}>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={copy("Style category filter")}>
             {STYLE_CATEGORY_FILTERS.map((cat) => {
               const active = styleCategory === cat.id;
               return (
@@ -1518,7 +1494,7 @@ export function StudioWorkspace({
                       : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
                   }`}
                 >
-                  {isZh ? cat.zh : cat.en}
+                  {cat.id === "all" ? copy("All ({value0})", { value0: STYLE_PRESETS.length }) : copy(cat.en)}
                 </button>
               );
             })}
@@ -1542,7 +1518,7 @@ export function StudioWorkspace({
                 <div className="relative aspect-square w-full overflow-hidden border-b border-[#1E1B2E]/15 bg-[#FFFDF7]">
                   <img
                     src={style.previewImage}
-                    alt={isZh ? `${style.nameZh}画风示例` : `${style.nameEn} style preview`}
+                    alt={copy("{value0} style preview", { value0: style.nameEn })}
                     width={480}
                     height={480}
                     loading="lazy"
@@ -1551,16 +1527,16 @@ export function StudioWorkspace({
                   />
                   {active && (
                     <span className="absolute right-2.5 top-2.5 rounded-full border-2 border-[#1E1B2E] bg-[#E04848] px-2.5 py-0.5 text-[10px] font-black text-white shadow-[2px_2px_0px_#1E1B2E]">
-                      {isZh ? "已选" : "Selected"}
+                      {copy("Selected")}
                     </span>
                   )}
                 </div>
                 <div className="p-3.5">
                   <div className="font-black text-sm text-[#1E1B2E]">
-                    {isZh ? style.nameZh : style.nameEn}
+                    {copy(style.nameEn)}
                   </div>
                   <div className="mt-0.5 text-[11px] font-medium text-[#645E78] line-clamp-2">
-                    {isZh ? style.taglineZh : style.taglineEn}
+                    {copy(style.taglineEn)}
                   </div>
                 </div>
               </button>
@@ -1576,7 +1552,7 @@ export function StudioWorkspace({
             3
           </span>
           <h2 className="text-lg font-black">
-            {isZh ? "宫格数量与配文模式" : "Grid Layout & Caption Mode"}
+            {copy("Grid Layout & Caption Mode")}
           </h2>
         </div>
 
@@ -1584,7 +1560,7 @@ export function StudioWorkspace({
           {/* Grid Size */}
           <div className="space-y-2">
             <div className="text-xs font-extrabold text-[#1E1B2E]">
-              {isZh ? "高清 1:1 宫格规格" : "HD 1:1 Grid Size"}
+              {copy("HD 1:1 Grid Size")}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -1597,9 +1573,9 @@ export function StudioWorkspace({
                 <div className="flex items-center gap-2.5">
                   <Grid3x3 className="h-5 w-5" />
                   <div>
-                    <div className="text-sm font-black">3 × 3 (9 {isZh ? "张" : "pcs"})</div>
+                    <div className="text-sm font-black">3 × 3 (9 {copy("pcs")})</div>
                     <div className="text-[11px] font-bold text-[#645E78]">
-                      {cost3x3} {isZh ? "积分" : "credits"}
+                      {cost3x3} {copy("credits")}
                     </div>
                   </div>
                 </div>
@@ -1615,9 +1591,9 @@ export function StudioWorkspace({
                 <div className="flex items-center gap-2.5">
                   <LayoutGrid className="h-5 w-5" />
                   <div>
-                    <div className="text-sm font-black">4 × 4 (16 {isZh ? "张" : "pcs"})</div>
+                    <div className="text-sm font-black">4 × 4 (16 {copy("pcs")})</div>
                     <div className="text-[11px] font-bold text-[#645E78]">
-                      {cost4x4} {isZh ? "积分" : "credits"}
+                      {cost4x4} {copy("credits")}
                     </div>
                   </div>
                 </div>
@@ -1628,30 +1604,22 @@ export function StudioWorkspace({
           {/* Caption Mode */}
           <div className="space-y-2">
             <div className="text-xs font-extrabold text-[#1E1B2E]">
-              {isZh ? "贴纸配文语言" : "Sticker Captions"}
+              {copy("Sticker Captions")}
             </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              {(
-                [
-                  { id: "none", zh: "纯表情无字", en: "No Text" },
-                  { id: "zh", zh: "中文配文", en: "Chinese" },
-                  { id: "en", zh: "英文配文", en: "English" },
-                ] as const
-              ).map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => handleSelectCaptionMode(mode.id)}
-                  className={`sticker-panel py-3.5 text-center text-xs font-black cursor-pointer ${
-                    captionMode === mode.id
-                      ? "!border-[#1E1B2E] !bg-[#0F766E] text-white shadow-[3px_3px_0px_#1E1B2E]"
-                      : "bg-[#FFFDF7] text-[#1E1B2E]"
-                  }`}
-                >
-                  {isZh ? mode.zh : mode.en}
-                </button>
+            <select
+              aria-label={copy("Sticker Captions")}
+              value={captionMode}
+              onChange={(event) => {
+                if (isCaptionMode(event.target.value)) handleSelectCaptionMode(event.target.value);
+              }}
+              className="sticker-panel w-full min-w-0 bg-white px-3 py-3.5 text-sm font-bold"
+            >
+              {CAPTION_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {mode === "none" ? copy("No Text") : getLocaleLabel(mode)}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
         </div>
       </section>
@@ -1664,7 +1632,7 @@ export function StudioWorkspace({
               4
             </span>
             <h2 className="text-lg font-black">
-              {isZh ? "主题套组与单格自由微调" : "Theme Pack & Per-Slot Editor"}
+              {copy("Theme Pack & Per-Slot Editor")}
             </h2>
           </div>
 
@@ -1675,7 +1643,7 @@ export function StudioWorkspace({
               className="flex items-center gap-1.5 rounded-full border-2 border-[#FB5607]/40 bg-[#FFF3C4] px-3 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#FB5607] hover:bg-[#FFE891] cursor-pointer"
             >
               <Dices className="h-3.5 w-3.5 text-[#FB5607]" />
-              <span>{isZh ? "跨主题混搭" : "Mix & Match"}</span>
+              <span>{copy("Mix & Match")}</span>
             </button>
 
             <button
@@ -1685,9 +1653,7 @@ export function StudioWorkspace({
             >
               <Shuffle className="h-3.5 w-3.5" />
               <span>
-                {isZh
-                  ? `换一批动作 (${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT})`
-                  : `Shuffle Poses (${poseVariant + 1}/${THEME_POSE_VARIANT_COUNT})`}
+                {copy("Shuffle Poses ({value0}/{value1})", { value0: poseVariant + 1, value1: THEME_POSE_VARIANT_COUNT })}
               </span>
             </button>
 
@@ -1697,7 +1663,7 @@ export function StudioWorkspace({
               className="flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-1 text-xs font-bold hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>{isZh ? "恢复默认" : "Reset Defaults"}</span>
+              <span>{copy("Reset Defaults")}</span>
             </button>
           </div>
         </div>
@@ -1707,7 +1673,7 @@ export function StudioWorkspace({
           <div
             className="flex flex-wrap gap-1.5"
             role="group"
-            aria-label={isZh ? "主题分类筛选" : "Theme category filter"}
+            aria-label={copy("Theme category filter")}
           >
             {THEME_CATEGORY_FILTERS.map((cat) => {
               const active = themeCategory === cat.id;
@@ -1722,7 +1688,7 @@ export function StudioWorkspace({
                       : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
                   }`}
                 >
-                  {isZh ? cat.zh : cat.en}
+                  {cat.id === "all" ? copy("All ({value0})", { value0: THEME_PACKS.length }) : copy(cat.en)}
                 </button>
               );
             })}
@@ -1738,7 +1704,7 @@ export function StudioWorkspace({
               className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-3 py-1 text-[11px] font-extrabold text-[#0F766E] hover:bg-[#D1F5EF] cursor-pointer"
             >
               <span>🐾</span>
-              <span>{isZh ? "检测到萌宠参考图 · 切换「萌宠日常」" : "Pet photo detected · Try Cute Pet"}</span>
+              <span>{copy("Pet photo detected · Try Cute Pet")}</span>
             </button>
           )}
         </div>
@@ -1759,7 +1725,7 @@ export function StudioWorkspace({
                 }`}
               >
                 <span>{theme.emoji}</span>
-                <span>{isZh ? theme.nameZh : theme.nameEn}</span>
+                <span>{copy(theme.nameEn)}</span>
               </button>
             );
           })}
@@ -1774,7 +1740,7 @@ export function StudioWorkspace({
             }`}
           >
             <span>✨</span>
-            <span>{isZh ? "自定义" : "Custom"}</span>
+            <span>{copy("Custom")}</span>
           </button>
         </div>
 
@@ -1787,9 +1753,7 @@ export function StudioWorkspace({
                 <label htmlFor="custom-theme-idea" className="text-xs font-black text-[#1E1B2E] flex items-center gap-1.5">
                   <Wand2 className="h-3.5 w-3.5 text-[#0F766E]" />
                   <span>
-                    {isZh
-                      ? `AI 一句话规划整套 ${activeSlotCount} 格主题`
-                      : `AI One-Liner Planner (${activeSlotCount} slots)`}
+                    {copy("AI One-Liner Planner ({value0} slots)", { value0: activeSlotCount })}
                   </span>
                 </label>
 
@@ -1805,7 +1769,7 @@ export function StudioWorkspace({
                           : "bg-white border border-[#1E1B2E]/15 text-[#645E78] hover:border-[#0F766E]"
                       }`}
                     >
-                      {isZh ? t.zh : t.en}
+                      {copy(t.en)}
                     </button>
                   ))}
                 </div>
@@ -1825,9 +1789,7 @@ export function StudioWorkspace({
                     }
                   }}
                   placeholder={
-                    isZh
-                      ? "输入任意主题，如：程序员改 Bug 上线日常、我家布偶猫拆家实录、咖啡店客服贴纸..."
-                      : "Describe any theme, e.g., software engineer debugging day, chaotic house cat, cafe shop mascot..."
+                    copy("Describe any theme, e.g., software engineer debugging day, chaotic house cat, cafe shop mascot...")
                   }
                   className="flex-1 rounded-xl border-2 border-[#1E1B2E]/20 bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B2E] outline-none focus:border-[#0F766E]"
                 />
@@ -1840,15 +1802,13 @@ export function StudioWorkspace({
                   {planningTheme ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>{isZh ? "规划中..." : "Planning..."}</span>
+                      <span>{copy("Planning...")}</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>
-                        {isZh
-                          ? `AI 生成 ${activeSlotCount} 格`
-                          : `AI Plan ${activeSlotCount} Slots`}
+                        {copy("AI Plan {value0} Slots", { value0: activeSlotCount })}
                       </span>
                     </>
                   )}
@@ -1857,16 +1817,16 @@ export function StudioWorkspace({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-bold text-[#645E78]">
-                  {isZh ? "灵感示例：" : "Try:"}
+                  {copy("Try:")}
                 </span>
                 {CUSTOM_IDEA_CHIPS.map((chip) => (
                   <button
                     key={chip.en}
                     type="button"
-                    onClick={() => setCustomIdea(isZh ? chip.zh.replace(/^[^\s]+\s/, "") : chip.en.replace(/^[^\s]+\s/, ""))}
+                    onClick={() => setCustomIdea(copy(chip.en).replace(/^[^\s]+\s/, ""))}
                     className="rounded-full bg-white border border-[#1E1B2E]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
                   >
-                    {isZh ? chip.zh : chip.en}
+                    {copy(chip.en)}
                   </button>
                 ))}
               </div>
@@ -1893,7 +1853,7 @@ export function StudioWorkspace({
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
                 >
                   <ClipboardList className="h-3.5 w-3.5" />
-                  <span>{isZh ? "批量粘贴多行" : "Bulk Paste Lines"}</span>
+                  <span>{copy("Bulk Paste Lines")}</span>
                 </button>
 
                 <button
@@ -1904,9 +1864,7 @@ export function StudioWorkspace({
                 >
                   <Dices className="h-3.5 w-3.5" />
                   <span>
-                    {isZh
-                      ? `用动作库补齐空格${emptySlotCount > 0 ? ` (${emptySlotCount})` : ""}`
-                      : `Auto-Fill Blanks${emptySlotCount > 0 ? ` (${emptySlotCount})` : ""}`}
+                    {copy("Auto-Fill Blanks{value0}", { value0: emptySlotCount > 0 ? ` (${emptySlotCount})` : "" })}
                   </span>
                 </button>
 
@@ -1916,14 +1874,12 @@ export function StudioWorkspace({
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/20 bg-white px-3 py-1 text-xs font-bold text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>{isZh ? "清空全部" : "Clear All"}</span>
+                  <span>{copy("Clear All")}</span>
                 </button>
               </div>
 
               <span className="text-[11px] font-semibold text-[#645E78]">
-                {isZh
-                  ? "也可直接在下方单格输入，或点每格右上角从动作库挑选"
-                  : "Or type directly in any slot below, or pick from the library"}
+                {copy("Or type directly in any slot below, or pick from the library")}
               </span>
             </div>
 
@@ -1931,25 +1887,18 @@ export function StudioWorkspace({
               <div className="space-y-2 rounded-xl border border-[#1E1B2E]/20 bg-white p-3">
                 <p className="text-[11px] font-bold text-[#645E78]">
                   {captionMode === "none"
-                    ? isZh
-                      ? "每行输入 1 个动作描述（自动按顺序填入前 9 / 16 格）："
-                      : "Enter 1 pose description per line (fills slots 1..9 or 1..16):"
-                    : isZh
-                      ? "每行 1 格，支持「动作描述 | 短文案」格式（例如：双手抱奶茶开心干杯 | 续命）："
-                      : "One slot per line. Use \"Pose description | Short caption\" to set both:"}
+                    ? copy("Enter 1 pose description per line (fills slots 1..9 or 1..16):")
+                    : copy("One slot per line. Use \"Pose description | Short caption\" to set both:")}
                 </p>
                 <textarea
+                  dir="auto"
                   rows={5}
                   value={bulkPasteText}
                   onChange={(e) => setBulkPasteText(e.target.value)}
                   placeholder={
                     captionMode === "none"
-                      ? isZh
-                        ? "双手举咖啡打哈欠\n戴墨镜自信比耶\n抱头看屏幕崩溃..."
-                        : "Yawning with a coffee mug\nWearing sunglasses giving peace sign\nStaring at screen in shock..."
-                      : isZh
-                        ? "双手举咖啡打哈欠 | 续命\n戴墨镜自信比耶 | 搞定\n抱头看屏幕崩溃 | 救命"
-                        : "Yawning with a coffee mug | Need coffee\nWearing sunglasses peace sign | Done!\nStaring at screen in shock | SOS"
+                      ? copy("Yawning with a coffee mug\nWearing sunglasses giving peace sign\nStaring at screen in shock...")
+                      : copy("Yawning with a coffee mug | Need coffee\nWearing sunglasses peace sign | Done!\nStaring at screen in shock | SOS")
                   }
                   className="w-full rounded-lg border border-[#1E1B2E]/25 bg-[#FFFDF7] p-2.5 text-xs font-medium text-[#1E1B2E] outline-none focus:border-[#1E1B2E] focus:bg-white"
                 />
@@ -1959,7 +1908,7 @@ export function StudioWorkspace({
                     onClick={() => setShowBulkPaste(false)}
                     className="rounded-lg border border-[#1E1B2E]/20 px-3 py-1 text-xs font-bold text-[#645E78] hover:bg-[#F4EFE6] cursor-pointer"
                   >
-                    {isZh ? "取消" : "Cancel"}
+                    {copy("Cancel")}
                   </button>
                   <button
                     type="button"
@@ -1967,7 +1916,7 @@ export function StudioWorkspace({
                     disabled={!bulkPasteText.trim()}
                     className="rounded-lg border-2 border-[#1E1B2E] bg-[#FFF3C4] px-3.5 py-1 text-xs font-black text-[#1E1B2E] hover:bg-[#FFE891] cursor-pointer disabled:opacity-50"
                   >
-                    {isZh ? "导入到格子" : "Apply to Slots"}
+                    {copy("Apply to Slots")}
                   </button>
                 </div>
               </div>
@@ -1976,18 +1925,17 @@ export function StudioWorkspace({
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/10 bg-[#FAF8F3] px-3.5 py-2 text-[11px] font-semibold text-[#645E78]">
             <span>
-              {activeTheme.emoji} {isZh ? activeTheme.descriptionZh : activeTheme.descriptionEn}
+              {activeTheme.emoji} {copy(activeTheme.descriptionEn)}
             </span>
             <span className="text-[#0F766E]">
-              {isZh
-                ? "每格可直接手改动作描述、单格换动作，或从全库跨主题替换"
-                : "Edit any pose directly, cycle single slots, or swap from the full library"}
+              {copy("Edit any pose directly, cycle single slots, or swap from the full library")}
             </span>
           </div>
         )}
 
-        {/* Editable Slot Grid */}
+        {/* Keep editor indices aligned with the generated sheet in every writing direction. */}
         <div
+          dir="ltr"
           className={`grid gap-3 ${
             activeSlotCount === 9
               ? "grid-cols-2 sm:grid-cols-3"
@@ -2009,13 +1957,16 @@ export function StudioWorkspace({
             const actionValue =
               slot.customPose !== undefined
                 ? slot.customPose
-                : isZh
-                  ? slot.poseZh || slot.pose
-                  : slot.pose;
+                : Array.from({ length: THEME_POSE_VARIANT_COUNT }, (_, variant) =>
+                    buildCustomCaptionPose(slot.caption, variant).pose
+                  ).includes(slot.pose)
+                  ? copy("Act out the caption “{value0}”", { value0: slot.caption })
+                  : copy(slot.pose);
 
             return (
               <div
                 key={slot.index}
+                dir={locale === "ar" ? "rtl" : "ltr"}
                 className="sticker-panel bg-[#FFFDF7] p-3 space-y-2"
               >
                 <div className="flex items-center justify-between gap-1 text-[11px] font-black text-[#645E78]">
@@ -2023,18 +1974,18 @@ export function StudioWorkspace({
                     <span>#{slot.index + 1}</span>
                     {hasCustomPose ? (
                       <span className="truncate rounded bg-[#FFF3C4] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
-                        {isZh ? "自定义" : "Custom"}
+                        {copy("Custom")}
                       </span>
                     ) : isCrossSwapped && sourceTheme ? (
                       <span
                         className="truncate rounded bg-[#E8FAF8] px-1.5 py-0.5 text-[10px] font-extrabold text-[#0F766E]"
-                        title={isZh ? sourceTheme.nameZh : sourceTheme.nameEn}
+                        title={copy(sourceTheme.nameEn)}
                       >
-                        {sourceTheme.emoji} {isZh ? sourceTheme.nameZh : sourceTheme.nameEn}
+                        {sourceTheme.emoji} {copy(sourceTheme.nameEn)}
                       </span>
                     ) : captionMode === "none" ? (
                       <span className="rounded bg-neutral-200 px-1.5 py-0.5 text-[10px]">
-                        {isZh ? "无文字" : "No text"}
+                        {copy("No text")}
                       </span>
                     ) : null}
                   </div>
@@ -2043,8 +1994,8 @@ export function StudioWorkspace({
                     <button
                       type="button"
                       onClick={() => handleShuffleSingleSlot(slot.index)}
-                      title={isZh ? "单格换一个动作" : "Try another pose"}
-                      aria-label={isZh ? `换第 ${slot.index + 1} 格动作` : `Cycle pose for slot ${slot.index + 1}`}
+                      title={copy("Try another pose")}
+                      aria-label={copy("Cycle pose for slot {value0}", { value0: slot.index + 1 })}
                       className="flex h-6 w-6 items-center justify-center rounded-md border border-[#1E1B2E]/15 bg-white text-[#645E78] hover:border-[#0F766E] hover:text-[#0F766E] cursor-pointer"
                     >
                       <RefreshCw className="h-3 w-3" />
@@ -2052,8 +2003,8 @@ export function StudioWorkspace({
                     <button
                       type="button"
                       onClick={() => setPickerSlotIndex(slot.index)}
-                      title={isZh ? "从全库动作替换" : "Replace from library"}
-                      aria-label={isZh ? `从动作库替换第 ${slot.index + 1} 格` : `Pick library action for slot ${slot.index + 1}`}
+                      title={copy("Replace from library")}
+                      aria-label={copy("Pick library action for slot {value0}", { value0: slot.index + 1 })}
                       className="flex h-6 w-6 items-center justify-center rounded-md border border-[#1E1B2E]/15 bg-white text-[#645E78] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer"
                     >
                       <ArrowLeftRight className="h-3 w-3" />
@@ -2062,8 +2013,8 @@ export function StudioWorkspace({
                       <button
                         type="button"
                         onClick={() => handleResetSingleSlot(slot.index)}
-                        title={isZh ? "恢复该格默认" : "Reset this slot"}
-                        aria-label={isZh ? `恢复第 ${slot.index + 1} 格默认` : `Reset slot ${slot.index + 1}`}
+                        title={copy("Reset this slot")}
+                        aria-label={copy("Reset slot {value0}", { value0: slot.index + 1 })}
                         className="flex h-6 w-6 items-center justify-center rounded-md border border-[#1E1B2E]/15 bg-white text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer"
                       >
                         <RotateCcw className="h-3 w-3" />
@@ -2073,20 +2024,17 @@ export function StudioWorkspace({
                 </div>
 
                 <textarea
+                  dir="auto"
                   rows={2}
                   maxLength={60}
                   value={actionValue}
                   onChange={(e) => handleSlotActionChange(slot.index, e.target.value)}
                   onBlur={() => handleSlotActionBlur(slot.index)}
-                  aria-label={isZh ? `第 ${slot.index + 1} 格动作描述` : `Slot ${slot.index + 1} action pose`}
+                  aria-label={copy("Slot {value0} action pose", { value0: slot.index + 1 })}
                   placeholder={
                     isCustomTheme
-                      ? isZh
-                        ? `输入第 #${slot.index + 1} 格动作，或点右上角挑动作...`
-                        : `Type pose for #${slot.index + 1} or pick from library...`
-                      : isZh
-                        ? "输入自定义动作或表情..."
-                        : "Describe custom pose or reaction..."
+                      ? copy("Type pose for #{value0} or pick from library...", { value0: slot.index + 1 })
+                      : copy("Describe custom pose or reaction...")
                   }
                   className={`w-full resize-none rounded-lg border px-1.5 py-1 -mx-1.5 text-[11px] font-medium leading-snug text-[#1E1B2E]/85 outline-none hover:border-[#1E1B2E]/25 focus:border-[#1E1B2E] focus:bg-white transition-colors ${
                     slotBlank
@@ -2098,10 +2046,11 @@ export function StudioWorkspace({
                 {captionMode !== "none" && (
                   <input
                     type="text"
-                    maxLength={12}
+                    dir="auto"
+                    aria-label={copy("Caption for #{value0}", { value0: slot.index + 1 })}
                     value={slot.caption}
                     onChange={(e) => updateSlotCaption(slot.index, e.target.value)}
-                    placeholder={isZh ? "输入短文案" : "Short text"}
+                    placeholder={copy("Short text")}
                     className="w-full rounded-lg border border-[#1E1B2E]/30 bg-white px-2.5 py-1 text-xs font-extrabold text-[#1E1B2E] outline-none focus:border-[#1E1B2E] focus:bg-[#FFF3C4]/40"
                   />
                 )}
@@ -2138,26 +2087,18 @@ export function StudioWorkspace({
               <div>
                 <h3 className="text-lg font-black">
                   {elapsedSec < 8
-                    ? isZh
-                      ? "正在校验参考图并组装高清提示词..."
-                      : "Preparing references and HD prompt..."
+                    ? copy("Preparing references and HD prompt...")
                     : elapsedSec < 35
-                      ? isZh
-                        ? "AI 正在绘制表情包宫格大图..."
-                        : "Generating your HD sticker sheet..."
-                      : isZh
-                        ? "正在精修细节并保存高清原图..."
-                        : "Refining details and saving full-resolution sheet..."}
+                      ? copy("Generating your HD sticker sheet...")
+                      : copy("Refining details and saving full-resolution sheet...")}
                 </h3>
                 <p className="text-sm text-[#645E78]">
-                  {isZh
-                    ? "生成期间请保持此页面打开，完成后会自动跳转到切图导出页。"
-                    : "Keep this page open; the exporter will open automatically once finished."}
+                  {copy("Keep this page open; the exporter will open automatically once finished.")}
                 </p>
               </div>
             </div>
             <span className="shrink-0 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-3 py-1 text-xs font-black text-[#1E1B2E] tabular-nums">
-              {isZh ? `已用 ${elapsedSec}s` : `${elapsedSec}s`}
+              {copy("{value0}s", { value0: elapsedSec })}
             </span>
           </div>
         </section>
@@ -2173,25 +2114,23 @@ export function StudioWorkspace({
               )}
               <h3 className="text-lg font-black">
                 {activeJob.status === "PENDING" &&
-                  (isZh ? "任务排队中，正在组装提示词..." : "Queued, preparing prompt...")}
+                  (copy("Queued, preparing prompt..."))}
                 {activeJob.status === "PROCESSING" &&
-                  (isZh ? "AI 正在绘制高清 1:1 表情包宫格大图..." : "Generating your HD 1:1 sticker sheet...")}
+                  (copy("Generating your HD 1:1 sticker sheet..."))}
                 {activeJob.status === "FAILED" &&
-                  (isZh ? "生成失败（积分已自动全额退还）" : "Generation Failed (Credits Auto-Refunded)")}
+                  (copy("Generation Failed (Credits Auto-Refunded)"))}
               </h3>
             </div>
           </div>
 
           {recoveredNotice && (
             <p className="text-xs font-bold text-[#0F766E]">
-              {isZh
-                ? "已自动找回你刚才提交的原任务，未重复扣费。"
-                : "Recovered your original submission without charging twice."}
+              {copy("Recovered your original submission without charging twice.")}
             </p>
           )}
 
           {activeJob.status === "FAILED" && activeJob.errorMessage && (
-            <p className="text-xs font-bold text-[#C93636]">{activeJob.errorMessage}</p>
+            <p className="text-xs font-bold text-[#C93636]">{errorCopy(copy, activeJob.errorMessage, "Generation Failed (Credits Auto-Refunded)")}</p>
           )}
         </section>
       )}
@@ -2202,8 +2141,8 @@ export function StudioWorkspace({
           <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E]">
             <ImageIcon className="h-4 w-4 text-[#E04848]" />
             <span>
-              {`${isZh ? "高清 1:1" : "HD 1:1"} · ${gridSize} · ${
-                isZh ? `消耗 ${currentCost} 积分` : `${currentCost} credits`
+              {`${copy("HD 1:1")} · ${gridSize} · ${
+                copy("{value0} credits", { value0: currentCost })
               }`}
             </span>
           </div>
@@ -2215,9 +2154,7 @@ export function StudioWorkspace({
             >
               <Coins className="h-4 w-4 text-[#FB5607]" />
               <span>
-                {isZh
-                  ? `积分不足（余额 ${balance} / 需 ${currentCost}）· 去充值`
-                  : `Low Credits (${balance}/${currentCost}) · Top Up`}
+                {copy("Low Credits ({value0}/{value1}) · Top Up", { value0: balance, value1: currentCost })}
               </span>
             </Link>
           ) : (
@@ -2231,16 +2168,14 @@ export function StudioWorkspace({
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>
-                    {isZh ? `生成中 (${elapsedSec}s)...` : `Generating (${elapsedSec}s)...`}
+                    {copy("Generating ({value0}s)...", { value0: elapsedSec })}
                   </span>
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
                   <span>
-                    {isZh
-                      ? `一键生成高清表情包（${currentCost} 积分）`
-                      : `Generate HD Pack (${currentCost} Credits)`}
+                    {copy("Generate HD Pack ({value0} Credits)", { value0: currentCost })}
                   </span>
                 </>
               )}

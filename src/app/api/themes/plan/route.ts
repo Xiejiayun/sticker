@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGES, CAPTION_MODES } from "@/config/captions.mjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
@@ -10,9 +11,9 @@ import {
 const PlanThemeSchema = z.object({
   idea: z.string().trim().min(2).max(160),
   gridSize: z.enum(["3x3", "4x4"]),
-  captionMode: z.enum(["none", "zh", "en"]),
+  captionMode: z.enum(CAPTION_MODES),
   tone: z.enum(["auto", "cute", "funny", "sarcastic", "polite"]).optional().default("auto"),
-  locale: z.enum(["zh", "en"]).optional().default("zh"),
+  locale: z.enum(CAPTION_LANGUAGES).optional().default("en"),
   styleId: z.string().max(64).optional(),
   subjectDescription: z.string().max(300).optional(),
 });

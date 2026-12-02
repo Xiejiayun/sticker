@@ -1,3 +1,4 @@
+import * as captions from "../src/config/captions.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -25,6 +26,7 @@ const source = fs.readFileSync(new URL("../src/lib/prompt/builder.ts", import.me
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const mod = { exports: {} };
 compileFunction(compiled, ["require", "module", "exports"])(id => {
+  if (id === "@/config/captions.mjs") return captions;
   assert.equal(id, "@/config/styles"); return { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById };
 }, mod, mod.exports);
 const { buildStickerGridPrompt } = mod.exports;

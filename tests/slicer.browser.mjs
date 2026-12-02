@@ -247,6 +247,21 @@ async function run() {
     assert(single[0].dataUrl === full[3].dataUrl, 'Single-cell preview dataUrl must match full slice bit-for-bit');
     assert(incMs < fullMs, `Incremental 1-cell slice (${incMs.toFixed(1)}ms) should beat full 16-cell slice (${fullMs.toFixed(1)}ms)`);
   });
+  await test('ZIP names preserve global scripts and combining characters without allowing paths', async () => {
+    const sheet = canvas(90), context = sheet.getContext('2d');
+    context.fillStyle = '#ff8fab'; context.fillRect(0, 0, 90, 90);
+    const captions = ['こんにちは', 'مرحبا', 'नमस्ते', 'mañana', '안녕하세요', '../../escape', '', 'कि'.repeat(11), '👨‍👩‍👧‍👦'];
+    const blob = await exportStickerPackZip(sheet.toDataURL(), {
+      gridSize: '3x3', removeBackground: false, tolerance: 0, whiteBorderPx: 0,
+    }, 'original', captions);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const expected = ['こんにちは', 'مرحبا', 'नमस्ते', 'mañana', '안녕하세요', 'escape', '', 'कि'.repeat(10), ''];
+    expected.forEach((caption, index) => {
+      const name = `sticker_${String(index + 1).padStart(2, '0')}${caption ? `_${caption}` : ''}.png`;
+      assert(zip.file(name), `Missing correctly encoded filename: ${name}`);
+    });
+    assert(Object.keys(zip.files).length === 9, 'No directories or unexpected entries may be created');
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }

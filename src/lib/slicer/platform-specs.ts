@@ -224,7 +224,9 @@ export function evaluatePlatformChecklist(input: {
   hasAiBanner?: boolean;
   discordMode?: DiscordMode;
   sizeCheckResult?: StoreSizeCheckResult | null;
-}): ComplianceCheckItem[] {
+}, copy: (message: string, values?: Record<string, string | number>) => string = (message, values = {}) =>
+  message.replace(/\{(\w+)\}/g, (token, key: string) => Object.hasOwn(values, key) ? String(values[key]) : token)
+): ComplianceCheckItem[] {
   const spec = STORE_PLATFORM_SPECS[input.platform];
   const items: ComplianceCheckItem[] = [];
 
@@ -237,9 +239,7 @@ export function evaluatePlatformChecklist(input: {
       labelZh: valid
         ? `表情数量 ${input.stickerCount} 张（符合微信专辑 16/24 张要求）`
         : `当前为 ${input.stickerCount} 张（微信专辑需 16 或 24 张；9 张可用于单品投稿）`,
-      labelEn: valid
-        ? `${input.stickerCount} stickers (matches WeChat 16/24-pack rule)`
-        : `${input.stickerCount} stickers (WeChat albums require 16 or 24; 9 works for individual singles)`,
+      labelEn: valid ? copy("{value0} stickers (matches WeChat 16/24-pack rule)", { value0: input.stickerCount }) : copy("{value0} stickers (WeChat albums require 16 or 24; 9 works for individual singles)", { value0: input.stickerCount }),
     });
   } else if (input.platform === "line") {
     const counts = spec.validCounts as number[];
@@ -250,9 +250,7 @@ export function evaluatePlatformChecklist(input: {
       labelZh: exact
         ? `表情数量 ${input.stickerCount} 张（符合 LINE 8/16/24/32/40 张档位）`
         : `当前 ${input.stickerCount} 张（LINE 上架需选 8 张，导出包内可任选 8 张上传）`,
-      labelEn: exact
-        ? `${input.stickerCount} stickers (matches LINE tier)`
-        : `${input.stickerCount} stickers (select 8 of them when submitting an 8-pack on LINE)`,
+      labelEn: exact ? copy("{value0} stickers (matches LINE tier)", { value0: input.stickerCount }) : copy("{value0} stickers (select 8 of them when submitting an 8-pack on LINE)", { value0: input.stickerCount }),
     });
   } else if (Array.isArray(spec.validCounts)) {
     const valid = spec.validCounts.includes(input.stickerCount);
@@ -260,7 +258,7 @@ export function evaluatePlatformChecklist(input: {
       id: "count",
       status: valid ? "pass" : "warn",
       labelZh: `${input.stickerCount} 张贴纸`,
-      labelEn: `${input.stickerCount} stickers`,
+      labelEn: copy("{value0} stickers", { value0: input.stickerCount }),
     });
   } else if (spec.validCounts) {
     const valid =
@@ -271,9 +269,7 @@ export function evaluatePlatformChecklist(input: {
       labelZh: valid
         ? `数量 ${input.stickerCount} 张（符合 ${spec.validCounts.min}~${spec.validCounts.max} 张要求）`
         : `需 ${spec.validCounts.min}~${spec.validCounts.max} 张`,
-      labelEn: valid
-        ? `${input.stickerCount} stickers (within ${spec.validCounts.min}–${spec.validCounts.max})`
-        : `Requires ${spec.validCounts.min}–${spec.validCounts.max} stickers`,
+      labelEn: valid ? copy("{value0} stickers (within {value1}–{value2})", { value0: input.stickerCount, value1: spec.validCounts.min, value2: spec.validCounts.max }) : copy("Requires {value0}–{value1} stickers", { value0: spec.validCounts.min, value1: spec.validCounts.max }),
     });
   }
 
@@ -285,9 +281,7 @@ export function evaluatePlatformChecklist(input: {
       labelZh: input.removeBackground
         ? "已启用透明背景（无白底硬边框）"
         : "建议开启透明背景，避免审稿因白底/直角边框被退回",
-      labelEn: input.removeBackground
-        ? "Transparent background enabled (no hard white box)"
-        : "Transparent background recommended to avoid rectangular box rejection",
+      labelEn: input.removeBackground ? copy("Transparent background enabled (no hard white box)") : copy("Transparent background recommended to avoid rectangular box rejection"),
     });
   }
 
@@ -309,16 +303,14 @@ export function evaluatePlatformChecklist(input: {
       labelZh: input.sizeCheckResult.allWithinLimits
         ? `已实测合规：全部文件符合 ${activeDims.w}×${activeDims.h} ${fmt} 及平台体积上限`
         : `体积超限：有 ${input.sizeCheckResult.oversizedCount} 个文件超出上限，暂不可直接投稿（见下方超限清单）`,
-      labelEn: input.sizeCheckResult.allWithinLimits
-        ? `Verified compliant: all files meet ${activeDims.w}×${activeDims.h} ${fmt} and byte limits`
-        : `Over byte limit: ${input.sizeCheckResult.oversizedCount} file(s) exceed budget — not ready for submission (see list below)`,
+      labelEn: input.sizeCheckResult.allWithinLimits ? copy("Verified compliant: all files meet {value0}×{value1} {value2} and byte limits", { value0: activeDims.w, value1: activeDims.h, value2: fmt }) : copy("Over byte limit: {value0} file(s) exceed budget — not ready for submission (see list below)", { value0: input.sizeCheckResult.oversizedCount }),
     });
   } else {
     items.push({
       id: "size",
       status: "info",
       labelZh: `目标规格：${activeDims.w}×${activeDims.h} ${fmt}，上限 ≤${activeDims.maxKb}KB（打包编码后实测合规性）`,
-      labelEn: `Target spec: ${activeDims.w}×${activeDims.h} ${fmt}, limit ≤${activeDims.maxKb}KB (verified after encoding)`,
+      labelEn: copy("Target spec: {value0}×{value1} {value2}, limit ≤{value3}KB (verified after encoding)", { value0: activeDims.w, value1: activeDims.h, value2: fmt, value3: activeDims.maxKb }),
     });
   }
 
@@ -328,24 +320,24 @@ export function evaluatePlatformChecklist(input: {
       id: "companions",
       status: "pass",
       labelZh: `配套齐备：120×120 缩略图 · 封面(${input.hasAiCover ? "AI精绘" : "贴纸"}) · 图标(${input.hasAiIcon ? "AI精绘" : "裁切"}) · 无字横幅(${input.hasAiBanner ? "AI精绘" : "模板"})`,
-      labelEn: `All WeChat companion assets included (${input.hasAiBanner ? "AI Banner" : "No-text template"})`,
+      labelEn: copy("All WeChat companion assets included ({value0})", { value0: input.hasAiBanner ? copy("AI Banner") : copy("No-text template") }),
     });
   } else if (spec.cover || spec.icon) {
     const partsZh: string[] = [];
     const partsEn: string[] = [];
     if (spec.cover) {
       partsZh.push(spec.cover.labelZh);
-      partsEn.push(spec.cover.labelEn);
+      partsEn.push(copy(spec.cover.labelEn));
     }
     if (spec.icon) {
       partsZh.push(spec.icon.labelZh);
-      partsEn.push(spec.icon.labelEn);
+      partsEn.push(copy(spec.icon.labelEn));
     }
     items.push({
       id: "companions",
       status: "pass",
       labelZh: `已包含配套图标：${partsZh.join(" + ")}`,
-      labelEn: `Companion assets included: ${partsEn.join(" + ")}`,
+      labelEn: copy("Companion assets included: {value0}", { value0: partsEn.join(" + ") }),
     });
   }
 

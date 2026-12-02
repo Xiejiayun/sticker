@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
-import { Globe, Coins, Menu, X } from "lucide-react";
+import { Coins, Menu, X } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth-client";
-import { LocaleSwitchButton } from "./LocaleSwitchLink";
+import { LocaleSelector } from "./LocaleSwitchLink";
+import { extractLocalePrefix } from "@/i18n/locales";
 
 export function Navbar() {
   const t = useTranslations();
@@ -35,8 +36,7 @@ export function Navbar() {
     };
   }, [session?.user, pathname]);
 
-  const otherLocale = locale === "zh" ? "en" : "zh";
-  const normalizedPath = pathname.replace(/^\/(zh|en)(?=\/|$)/, "") || "/";
+  const normalizedPath = extractLocalePrefix(pathname)?.pathname ?? pathname;
 
   const navLinks = [
     { href: "/studio", label: t("nav.studio") },
@@ -57,10 +57,10 @@ export function Navbar() {
           className="flex shrink-0 items-center gap-2 font-extrabold tracking-tight"
         >
           <img src="/brand-icon.svg" alt="" width={40} height={40} className="h-9 w-9 shrink-0 sm:h-10 sm:w-10" />
-          <span className="whitespace-nowrap text-lg font-black text-[#1E1B2E] sm:text-xl">{t("brand.name")}</span>
+          <span className="whitespace-nowrap text-lg font-black text-[#1E1B2E] max-[360px]:sr-only sm:text-xl">{t("brand.name")}</span>
         </Link>
 
-        <nav className="hidden items-center gap-2 text-sm font-bold text-[#1E1B2E] md:flex" aria-label="Main">
+        <nav className="hidden items-center gap-2 text-sm font-bold text-[#1E1B2E] lg:flex" aria-label={t("nav.mainNavigation")}>
           {navLinks.map((item) => {
             const active = isActive(item.href);
             return (
@@ -81,13 +81,7 @@ export function Navbar() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-3">
-          <LocaleSwitchButton
-            targetLocale={otherLocale}
-            className="flex cursor-pointer items-center gap-1.5 rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold text-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors"
-          >
-            <Globe className="h-3.5 w-3.5" />
-            {otherLocale === "zh" ? "中文" : "EN"}
-          </LocaleSwitchButton>
+          <LocaleSelector />
 
           {session?.user ? (
             <div className="flex items-center gap-2">
@@ -98,14 +92,14 @@ export function Navbar() {
               >
                 <Coins className="h-3.5 w-3.5 text-[#FB5607]" />
                 <span className="tabular-nums">
-                  {balance === null ? "..." : balance}
+                  {balance === null ? "..." : new Intl.NumberFormat(locale).format(balance)}
                   <span className="hidden sm:inline"> {t("nav.credits")}</span>
                 </span>
               </Link>
               <button
                 type="button"
                 onClick={() => signOut()}
-                className="rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-100 cursor-pointer"
+                className="hidden rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-100 cursor-pointer sm:block"
               >
                 {t("nav.signOut")}
               </button>
@@ -123,8 +117,8 @@ export function Navbar() {
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
-            aria-label={menuOpen ? (locale === "zh" ? "关闭菜单" : "Close menu") : (locale === "zh" ? "打开菜单" : "Open menu")}
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] hover:bg-[#FFF3C4] md:hidden"
+            aria-label={menuOpen ? t("nav.closeMenu") : t("nav.openMenu")}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] hover:bg-[#FFF3C4] lg:hidden"
           >
             {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -133,8 +127,8 @@ export function Navbar() {
 
       {menuOpen && (
         <nav
-          aria-label="Mobile"
-          className="border-t-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 md:hidden"
+          aria-label={t("nav.mobileNavigation")}
+          className="border-t-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 lg:hidden"
         >
           <div className="flex flex-col gap-2">
             {navLinks.map((item) => {
@@ -155,6 +149,11 @@ export function Navbar() {
                 </Link>
               );
             })}
+            {session?.user && (
+              <button type="button" onClick={() => signOut()} className="rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold sm:hidden">
+                {t("nav.signOut")}
+              </button>
+            )}
           </div>
         </nav>
       )}

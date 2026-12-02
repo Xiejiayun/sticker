@@ -14,6 +14,7 @@
     "test:product": "node --test tests/grid.test.mjs tests/prompt.test.mjs",
     "test:slicer": "node scripts/test-slicer.mjs",
     "test:home-ui": "node --test tests/home-entry.browser.mjs",
+    "test:localization-ui": "node --test tests/localization.browser.mjs",
     "test:export-ui": "node --test tests/export-ui.browser.mjs",
     "test:verification-ui": "node --test tests/verification-prompt.browser.mjs",
     "verify:deployment": "node scripts/verify-deployment.mjs",

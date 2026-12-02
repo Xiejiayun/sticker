@@ -60,7 +60,7 @@ export function escapeLikePattern(query: string): string {
   return query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-export function findMatchingPresetIds(query: string): {
+export function findMatchingPresetIds(query: string, localize: (message: string) => string = (message) => message): {
   styleIds: string[];
   themeIds: string[];
 } {
@@ -71,17 +71,19 @@ export function findMatchingPresetIds(query: string): {
     (s) =>
       s.id.toLowerCase().includes(q) ||
       s.nameZh.toLowerCase().includes(q) ||
-      s.nameEn.toLowerCase().includes(q)
+      s.nameEn.toLowerCase().includes(q) ||
+      localize(s.nameEn).toLowerCase().includes(q)
   ).map((s) => s.id);
 
   const themeIds = THEME_PACKS.filter(
     (t) =>
       t.id.toLowerCase().includes(q) ||
       t.nameZh.toLowerCase().includes(q) ||
-      t.nameEn.toLowerCase().includes(q)
+      t.nameEn.toLowerCase().includes(q) ||
+      localize(t.nameEn).toLowerCase().includes(q)
   ).map((t) => t.id);
 
-  if ("自定义主题".includes(q) || "custom theme".includes(q) || CUSTOM_THEME_ID.includes(q)) {
+  if ("自定义主题".includes(q) || "custom theme".includes(q) || CUSTOM_THEME_ID.includes(q) || localize("Custom").toLowerCase().includes(q)) {
     themeIds.push(CUSTOM_THEME_ID);
   }
 

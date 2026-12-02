@@ -1,4 +1,6 @@
 "use client";
+import { useCopy } from "@/i18n/useCopy";
+
 
 import { useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
@@ -50,6 +52,7 @@ export function SlotActionPickerModal({
   onClose: () => void;
   onSelect: (pick: ActionPickerSelection) => void;
 }) {
+  const copy = useCopy();
   const [searchQuery, setSearchQuery] = useState("");
   const [themeFilter, setThemeFilter] = useState<string>("all");
   const [applyCaption, setApplyCaption] = useState(true);
@@ -74,6 +77,10 @@ export function SlotActionPickerModal({
       }
       if (!q) return true;
       const haystack = [
+        copy(entry.slot.captionEn),
+        copy(entry.slot.pose),
+        copy(entry.theme.nameEn),
+        getDefaultSlotCaption(entry.slot, captionMode),
         entry.slot.captionZh,
         entry.slot.captionEn,
         entry.slot.poseZh,
@@ -85,7 +92,7 @@ export function SlotActionPickerModal({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [searchQuery, themeFilter]);
+  }, [searchQuery, themeFilter, copy, captionMode]);
 
   if (!open || targetSlotIndex === null) return null;
 
@@ -104,20 +111,16 @@ export function SlotActionPickerModal({
         <div className="flex items-center justify-between gap-3 border-b-2 border-[#1E1B2E] bg-[#FFF3C4] px-5 py-3.5">
           <div>
             <h3 id="action-picker-title" className="text-base sm:text-lg font-black text-[#1E1B2E]">
-              {isZh
-                ? `从全库动作替换第 #${targetSlotIndex + 1} 格`
-                : `Replace Slot #${targetSlotIndex + 1} from Action Library`}
+              {copy("Replace Slot #{value0} from Action Library", { value0: targetSlotIndex + 1 })}
             </h3>
             <p className="text-[11px] font-bold text-[#645E78]">
-              {isZh
-                ? `覆盖全部 ${THEME_PACKS.length} 大主题共 ${ALL_ACTION_ENTRIES.length} 个精选动作，支持跨主题混搭`
-                : `Browse ${ALL_ACTION_ENTRIES.length} curated poses across all ${THEME_PACKS.length} themes`}
+              {copy("Browse {value0} curated poses across all {value1} themes", { value0: ALL_ACTION_ENTRIES.length, value1: THEME_PACKS.length })}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label={isZh ? "关闭动作库" : "Close action library"}
+            aria-label={copy("Close action library")}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] hover:bg-[#E04848] hover:text-white cursor-pointer transition-colors"
           >
             <X className="h-4 w-4" />
@@ -134,9 +137,7 @@ export function SlotActionPickerModal({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={
-                  isZh
-                    ? "搜索动作描述、表情关键词或主题（如：摸鱼、比心、奶茶...）"
-                    : "Search poses, captions, or themes (e.g., coffee, hug, meme...)"
+                  copy("Search poses, captions, or themes (e.g., coffee, hug, meme...)")
                 }
                 className="w-full bg-transparent text-xs font-bold text-[#1E1B2E] outline-none"
                 autoFocus
@@ -152,7 +153,7 @@ export function SlotActionPickerModal({
                   className="h-3.5 w-3.5 accent-[#0F766E] cursor-pointer"
                 />
                 <span>
-                  {isZh ? "同时替换为该动作配文" : "Also update caption"}
+                  {copy("Also update caption")}
                 </span>
               </label>
             )}
@@ -168,7 +169,7 @@ export function SlotActionPickerModal({
                   : "border border-[#1E1B2E]/20 bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
               }`}
             >
-              {isZh ? `全部 (${ALL_ACTION_ENTRIES.length})` : `All (${ALL_ACTION_ENTRIES.length})`}
+              {copy("All ({value0})", { value0: ALL_ACTION_ENTRIES.length })}
             </button>
             {THEME_PACKS.map((theme) => {
               const active = themeFilter === theme.id;
@@ -184,9 +185,9 @@ export function SlotActionPickerModal({
                   }`}
                 >
                   <span>{theme.emoji}</span>
-                  <span>{isZh ? theme.nameZh : theme.nameEn}</span>
+                  <span>{copy(theme.nameEn)}</span>
                   {theme.id === currentThemeId && (
-                    <span className="opacity-70">{isZh ? "·当前" : "·Current"}</span>
+                    <span className="opacity-70">{copy("·Current")}</span>
                   )}
                 </button>
               );
@@ -198,15 +199,15 @@ export function SlotActionPickerModal({
         <div className="flex-1 overflow-y-auto p-5">
           {filteredEntries.length === 0 ? (
             <div className="py-12 text-center text-sm font-bold text-[#645E78]">
-              {isZh
-                ? "没有找到匹配的动作，换个关键词试试吧。"
-                : "No matching poses found. Try another keyword."}
+              {copy("No matching poses found. Try another keyword.")}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {filteredEntries.map((entry) => {
-                const displayCaption = isZh ? entry.slot.captionZh : entry.slot.captionEn;
-                const displayPose = isZh ? entry.slot.poseZh : entry.slot.pose;
+                const displayCaption = captionMode === "none"
+                  ? copy(entry.slot.captionEn)
+                  : getDefaultSlotCaption(entry.slot, captionMode);
+                const displayPose = copy(entry.slot.pose);
                 return (
                   <button
                     key={`${entry.theme.id}-${entry.slotIndex}`}
@@ -227,7 +228,7 @@ export function SlotActionPickerModal({
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#F4EFE6] px-2 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
                         <span>{entry.theme.emoji}</span>
-                        <span>{isZh ? entry.theme.nameZh : entry.theme.nameEn}</span>
+                        <span>{copy(entry.theme.nameEn)}</span>
                       </span>
                       <span className="rounded-md bg-[#FFF3C4] px-2 py-0.5 text-[11px] font-black text-[#1E1B2E]">
                         {displayCaption}

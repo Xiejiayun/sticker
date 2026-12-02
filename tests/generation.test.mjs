@@ -1,9 +1,12 @@
+import * as captions from "../src/config/captions.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
+import { createCopy } from "../src/i18n/copy.ts";
+import { loadMessages } from "../src/i18n/catalog.mjs";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { derivePackIdFromRequest, UUID_RE } from "../src/lib/pack-request-id.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
@@ -11,6 +14,7 @@ import { STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import {
   CUSTOM_THEME_ID,
   THEME_PACKS,
+  buildCustomCaptionPose,
   getThemePackById,
   isCustomThemeId,
   resolveSlotsForGeneration,
@@ -81,6 +85,9 @@ function fixture(generate, options = {}) {
   };
   const activeUserId = options.userId ?? "user-a";
   const modules = {
+    "@/i18n/copy": { createCopy },
+    "@/i18n/catalog.mjs": { loadMessages },
+    "@/config/captions.mjs": captions,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "drizzle-orm": {
       and: (...args) => ({ op: "and", args }),
@@ -187,6 +194,30 @@ function request(signal, { url = referenceUrl, headers = {} } = {}) {
     body: JSON.stringify({ gridSize: "3x3", styleId: "test", themeId: "test", captionMode: "none", userPrompt: "fixture", references: [{ url, role: "character", mimeType: "image/jpeg" }] }),
   });
 }
+
+test("POST /api/packs accepts every caption locale and rejects unsupported languages or overlong captions before charging", async () => {
+  const { post, state } = fixture(async () => ({ imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" }), { balance: 1000 });
+  const makeRequest = (captionMode, caption = "नमस्ते 👩🏽‍🚀") => new Request("https://sticker.example/api/packs", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      gridSize: "3x3", styleId: "test", themeId: "custom", captionMode, userPrompt: "cat", references: [],
+      slots: Array.from({ length: 9 }, (_, index) => ({ index, ...buildCustomCaptionPose(caption), caption })),
+    }),
+  });
+  for (const locale of captions.CAPTION_LANGUAGES) {
+    const response = await post(makeRequest(locale));
+    assert.equal(response.status, 201, locale);
+    assert.equal(state.pack.captionMode, locale);
+    assert.equal(state.pack.slotsConfig[0].caption, "नमस्ते 👩🏽‍🚀");
+  }
+  const compoundEmoji = "👨‍👩‍👧‍👦".repeat(captions.MAX_CAPTION_LENGTH);
+  assert.equal((await post(makeRequest("en", compoundEmoji))).status, 201);
+  assert.equal(state.pack.slotsConfig[0].caption, compoundEmoji);
+  const charged = state.holds;
+  assert.equal((await post(makeRequest("unsupported"))).status, 400);
+  assert.equal((await post(makeRequest("en", "a".repeat(captions.MAX_CAPTION_LENGTH + 1)))).status, 400);
+  assert.equal(state.holds, charged);
+});
 
 test("a signed-in POST without a captcha waits for AI and returns the charged, completed R2 result", async () => {
   let release, started;
@@ -437,6 +468,7 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
   const stylesMod = await import("../src/config/styles.ts");
   const themesMod = await import("../src/config/themes.ts");
   compileFunction(plannerCompiled, ["require", "module", "exports"])(id => {
+    if (id === "@/config/captions.mjs") return captions;
     if (id === "@/config/styles") return stylesMod;
     if (id === "@/config/themes") return themesMod;
     throw new Error(`Unexpected planner dependency: ${id}`);
@@ -452,6 +484,7 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
       if (id === "zod") return require("zod");
       if (id === "@/lib/auth") return { getServerSession: async () => (anonymous ? null : { user: { id: "user-a" } }) };
       if (id === "@/lib/studio-request") return { checkStudioMutation };
+      if (id === "@/config/captions.mjs") return captions;
       if (id === "@/lib/prompt/theme-planner") return plannerMod.exports;
       throw new Error(`Unexpected plan route dependency: ${id}`);
     }, mod, mod.exports);

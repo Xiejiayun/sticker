@@ -1,19 +1,7 @@
 import routes from "../.open-next/static-routes.json";
-import { locales, pages } from "./public-routes.json";
+import { pages } from "./public-routes.json";
+import { extractLocalePrefix, preferredLocale } from "../src/i18n/locales.ts";
 import { serveMedia } from "./media.js";
-
-function preferredLocale(request) {
-  const cookie = request.headers.get("cookie")?.match(/(?:^|;\s*)NEXT_LOCALE=(zh|en)(?:;|$)/)?.[1];
-  if (cookie) return cookie;
-  const languages = (request.headers.get("accept-language") ?? "").split(",")
-    .map((part) => {
-      const [language, ...parameters] = part.trim().toLowerCase().split(";");
-      const quality = parameters.find((value) => value.trim().startsWith("q="));
-      return { locale: language.split("-")[0], quality: quality ? Number(quality.trim().slice(2)) : 1 };
-    }).filter(({ quality }) => quality > 0 && quality <= 1)
-    .sort((a, b) => b.quality - a.quality);
-  return languages.find(({ locale }) => locales.includes(locale))?.locale ?? "zh";
-}
 
 function redirect(url, status = 307, extraHeaders = {}) {
   return new Response(null, {
@@ -36,11 +24,11 @@ export default {
     }
     const path = url.pathname.replace(/\/$/, "");
 
-    // Redirect legacy /zh/* and /en/* URLs to clean prefix-free paths while saving locale preference.
-    const prefixed = path.match(/^\/(zh|en)(\/.*)?$/);
+    // Locale links retain the clean URLs while saving the selected language.
+    const prefixed = extractLocalePrefix(path);
     if (prefixed) {
-      const locale = prefixed[1];
-      const rest = prefixed[2] || "";
+      const locale = prefixed.locale;
+      const rest = prefixed.pathname;
       const legacyPack = rest.match(/^\/packs\/([^/]+)$/);
       if (legacyPack && legacyPack[1] !== "view") {
         url.pathname = "/packs/view";
@@ -89,6 +77,7 @@ export default {
       headers.set("Vary", "Cookie, Accept-Language, RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Accept-Encoding");
       headers.set("X-Sticker-Rendering", "static");
       headers.set("X-Sticker-Locale", locale);
+      headers.set("Content-Language", locale);
       return new Response(asset.body, { status: asset.status, headers });
     }
     // Unknown pages must not load the SSR bundle or masquerade as the home page.

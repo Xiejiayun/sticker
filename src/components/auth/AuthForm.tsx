@@ -1,25 +1,22 @@
 "use client";
+import { useCopy } from "@/i18n/useCopy";
+
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useLocale } from "next-intl";
+import { useTranslations } from "next-intl";
 import { signIn } from "@/lib/auth-client";
-import { useTurnstile } from "./useTurnstile";
-import { BRAND } from "@/config/brand";
+import { useTurnstile, VerificationError } from "./useTurnstile";
 
 export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
-  const locale = useLocale();
-  const isZh = locale === "zh";
-  const { headersFor, widget } = useTurnstile(isZh);
+  const copy = useCopy();
+  const brand = useTranslations("brand");
+  const { headersFor, widget } = useTurnstile();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const allowlistBlockedMessage = isZh
-    ? "当前为白名单内测阶段，仅限受邀账号访问。"
-    : "Access is currently restricted to allowlisted accounts.";
-  const accountNotLinkedMessage = isZh
-    ? "该邮箱此前通过其他方式创建，尚未关联 Google 账号，请联系管理员处理。"
-    : "This email already exists without a linked Google account. Please contact support.";
+  const allowlistBlockedMessage = copy("Access is currently restricted to allowlisted accounts.");
+  const accountNotLinkedMessage = copy("This email already exists without a linked Google account. Please contact support.");
 
   function formatAuthError(
     authError: { code?: string | null; message?: string | null },
@@ -28,7 +25,10 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
     if (authError.code === "ACCESS_NOT_ALLOWED") {
       return allowlistBlockedMessage;
     }
-    return authError.message || fallback;
+    if (authError.code === "ACCOUNT_NOT_LINKED") {
+      return accountNotLinkedMessage;
+    }
+    return fallback;
   }
 
   useEffect(() => {
@@ -46,9 +46,9 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
     } else if (normalized === "account_not_linked") {
       setError(accountNotLinkedMessage);
     } else {
-      setError(isZh ? "Google 登录失败，请重试。" : "Google sign in failed. Please try again.");
+      setError(copy("Google sign in failed. Please try again."));
     }
-  }, [accountNotLinkedMessage, allowlistBlockedMessage, isZh]);
+  }, [accountNotLinkedMessage, allowlistBlockedMessage, copy]);
 
   async function handleGoogleSignIn() {
     setError(null);
@@ -64,11 +64,11 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
         { headers }
       );
       if (res?.error) {
-        setError(formatAuthError(res.error, isZh ? "Google 登录失败" : "Google sign in failed"));
+        setError(formatAuthError(res.error, copy("Google sign in failed")));
         setLoading(false);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : isZh ? "Google 登录失败" : "Google sign in failed");
+      setError(err instanceof VerificationError ? err.message : copy("Google sign in failed. Please try again."));
       setLoading(false);
     }
   }
@@ -78,20 +78,16 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
       {widget}
       <div className="sticker-card w-full p-7 space-y-6">
         <div className="text-center space-y-2">
-          <img src="/brand-icon.svg" alt={isZh ? BRAND.nameZh : BRAND.name} width={56} height={56} className="mx-auto" />
+          <img src="/brand-icon.svg" alt={brand("name")} width={56} height={56} className="mx-auto" />
           <h1 className="text-2xl font-black">
-            {isZh ? "登录贴纸酱" : "Sign in to StickerJam"}
+            {copy("Sign in to StickerJam")}
           </h1>
           <p className="text-xs font-medium text-[#645E78]">
-            {isZh
-              ? "使用 Google 账号一键登录，首次登录将自动创建账号。"
-              : "Continue with your Google account. New accounts are created automatically."}
+            {copy("Continue with your Google account. New accounts are created automatically.")}
           </p>
           {signupBonus !== null && signupBonus > 0 && (
             <p className="inline-block rounded-full border border-[#0F766E]/25 bg-[#E8FAF8] px-3 py-1 text-xs font-extrabold text-[#0F766E]">
-              {isZh
-                ? `新用户首次登录可领 ${signupBonus} 免费积分`
-                : `${signupBonus} welcome credits for new accounts`}
+              {copy("{value0} welcome credits for new accounts", { value0: signupBonus })}
             </p>
           )}
         </div>
@@ -116,41 +112,21 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
           </svg>
           <span>
             {loading
-              ? isZh
-                ? "正在跳转 Google..."
-                : "Redirecting to Google..."
-              : isZh
-                ? "使用 Google 账号继续"
-                : "Continue with Google"}
+              ? copy("Redirecting to Google...")
+              : copy("Continue with Google")}
           </span>
         </button>
 
         <p className="text-center text-[11px] font-medium text-[#645E78]">
-          {isZh ? (
-            <>
-              继续即表示同意{" "}
-              <Link href="/terms" className="font-bold text-[#1E1B2E] underline">
-                服务条款
-              </Link>{" "}
-              与{" "}
-              <Link href="/privacy" className="font-bold text-[#1E1B2E] underline">
-                隐私政策
-              </Link>
-              。
-            </>
-          ) : (
-            <>
-              By continuing, you agree to our{" "}
-              <Link href="/terms" className="font-bold text-[#1E1B2E] underline">
-                Terms of Service
-              </Link>{" "}
-              and{" "}
-              <Link href="/privacy" className="font-bold text-[#1E1B2E] underline">
-                Privacy Policy
-              </Link>
-              .
-            </>
-          )}
+          {copy("By continuing, you agree to our")}{" "}
+          <Link href="/terms" className="font-bold text-[#1E1B2E] underline">
+            {copy("Terms of Service")}
+          </Link>{" "}
+          {copy("and")}{" "}
+          <Link href="/privacy" className="font-bold text-[#1E1B2E] underline">
+            {copy("Privacy Policy")}
+          </Link>
+          {copy(".")}
         </p>
       </div>
     </div>

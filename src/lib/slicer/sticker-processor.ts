@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { textDirection } from "./text-direction";
 import type { GridSize } from "@/db/schema";
 import { getGridCellRect } from "./grid";
 import { recoverCoverage, sampleBorder, sampleNeutralPaper, type MatteMode } from './matte';
@@ -592,6 +593,7 @@ function drawCaptionOverlay(
   let fontSize = Math.max(14, Math.round(Math.min(w, h) * 0.145));
 
   ctx.save();
+  ctx.direction = textDirection(text);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const fontFamily = '"Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
@@ -1052,9 +1054,12 @@ export async function exportStickerPackZip(
       canvas.height = 0;
 
       const num = String(i + 1).padStart(2, "0");
-      const safeCaption = captions?.[i]
-        ? `_${captions[i].replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "").slice(0, 10)}`
-        : "";
+      // Retain letters from every script, but exclude path separators, controls,
+      // punctuation and emoji from filenames. Never cut a combining character.
+      const filenameText = (captions?.[i] ?? "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
+      const filenameCaption = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(filenameText))
+        .slice(0, 10).map(({ segment }) => segment).join("");
+      const safeCaption = filenameCaption ? `_${filenameCaption}` : "";
       return { name: `sticker_${num}${safeCaption}.${ext}`, blob };
     })
   );

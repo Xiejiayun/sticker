@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { getLocaleDirection, supportedLocales } from '../src/i18n/locales.ts';
+import publicRoutes from '../cloudflare/public-routes.json' with { type: 'json' };
 
 const base = process.env.NEXT_PUBLIC_APP_URL || 'https://sticker.jeremyxie.com';
 const buildId = (await readFile('.next/BUILD_ID', 'utf8')).trim();
@@ -24,16 +26,19 @@ async function check(route, expected = 200, validate = () => {}, options = {}) {
   }
 }
 
-for (const locale of ['zh', 'en']) {
-  for (const route of ['/', '/studio', '/packs', '/packs/view', '/pricing', '/auth']) {
+for (const locale of supportedLocales) {
+  for (const route of publicRoutes.pages.map(page => page || '/')) {
     await check(route, 200, (response, body) => {
       assert.equal(response.headers.get('x-sticker-rendering'), 'static');
       assert.equal(response.headers.get('x-sticker-locale'), locale);
+      assert.equal(response.headers.get('content-language'), locale);
+      assert.ok(body.includes(`lang="${locale}"`), `${route}: wrong document language`);
+      assert.ok(body.includes(`dir="${getLocaleDirection(locale)}"`), `${route}: wrong document direction`);
       assert.ok(body.includes(buildId), `${route}: old build is still being served`);
       assert.ok(body.includes('brand-icon.svg'), `${route}: missing brand icon`);
       if (route === '/auth') {
         assert.ok(
-          body.includes(locale === 'en' ? 'Continue with Google' : '使用 Google 账号继续'),
+          body.includes(locale === 'en' ? 'Continue with Google' : locale === 'zh' ? '使用 Google 账号继续' : 'Google'),
           'Google sign-in button missing'
         );
         assert.equal(body.includes('type="password"'), false, 'Email/password form must not be rendered');
@@ -41,10 +46,14 @@ for (const locale of ['zh', 'en']) {
     }, { headers: { Cookie: `NEXT_LOCALE=${locale}` } });
   }
 }
-await check('/zh/studio', 307, (response) => {
-  assert.equal(new URL(response.headers.get('location'), base).pathname, '/studio');
-  assert.match(response.headers.get('set-cookie') || '', /NEXT_LOCALE=zh/);
-});
+for (const locale of supportedLocales) {
+  await check(`/${locale}/studio?style=pixel-retro`, 307, (response) => {
+    const location = new URL(response.headers.get('location'), base);
+    assert.equal(location.pathname, '/studio');
+    assert.equal(location.searchParams.get('style'), 'pixel-retro');
+    assert.ok((response.headers.get('set-cookie') || '').includes(`NEXT_LOCALE=${locale};`));
+  });
+}
 for (const file of ['brand-icon.svg', 'favicon.ico', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'site.webmanifest']) {
   const expected = await readFile(`public/${file}`);
   await check(`/${file}`, 200, (_, __, bytes) => assert.ok(bytes.equals(expected), `${file}: deployed asset differs`));

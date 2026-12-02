@@ -1,4 +1,3 @@
 {
-  "locales": ["zh", "en"],
   "pages": ["", "/studio", "/pricing", "/auth", "/packs", "/packs/view", "/privacy", "/terms"]
 }

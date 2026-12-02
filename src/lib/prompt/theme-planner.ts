@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGE_NAMES, MAX_CAPTION_LENGTH, truncateCaption, type CaptionLanguage } from "@/config/captions.mjs";
 import { getStylePresetById } from "@/config/styles";
 import { buildCustomActionPose, sanitizeCustomAction } from "@/config/themes";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
@@ -9,7 +10,7 @@ export interface PlanCustomThemeInput {
   gridSize: GridSize;
   captionMode: CaptionMode;
   tone?: ThemePlanTone;
-  locale?: "zh" | "en";
+  locale?: CaptionLanguage;
   styleId?: string;
   subjectDescription?: string;
 }
@@ -77,11 +78,10 @@ function extractJsonText(raw: string): string {
 
 function sanitizeCaptionText(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  return raw
-    .replace(/["'`\r\n\t]/g, " ")
+  return truncateCaption(raw
+    .replace(/["`\r\n\t]/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 12);
+    .trim());
 }
 
 export function parseThemePlanResponse(
@@ -89,7 +89,7 @@ export function parseThemePlanResponse(
   options: {
     gridSize: GridSize;
     captionMode: CaptionMode;
-    locale?: "zh" | "en";
+    locale?: CaptionLanguage;
   }
 ): StickerSlotSnapshot[] {
   const expectedCount = options.gridSize === "4x4" ? 16 : 9;
@@ -111,7 +111,7 @@ export function parseThemePlanResponse(
     throw new Error(`AI returned too few slots (expected ${expectedCount})`);
   }
 
-  const preferZh = options.captionMode === "zh" || (options.captionMode === "none" && options.locale !== "en");
+  const preferZh = options.locale === "zh" || (!options.locale && options.captionMode === "zh");
   const result: StickerSlotSnapshot[] = [];
 
   for (let i = 0; i < expectedCount; i++) {
@@ -122,7 +122,8 @@ export function parseThemePlanResponse(
     const rec = item as Record<string, unknown>;
     const rawPoseZh = typeof rec.poseZh === "string" ? sanitizeCustomAction(rec.poseZh) : "";
     const rawPoseEn = typeof rec.pose === "string" ? sanitizeCustomAction(rec.pose) : "";
-    const chosenAction = preferZh ? (rawPoseZh || rawPoseEn) : (rawPoseEn || rawPoseZh);
+    const localizedAction = typeof rec.action === "string" ? sanitizeCustomAction(rec.action) : "";
+    const chosenAction = localizedAction || (preferZh ? (rawPoseZh || rawPoseEn) : (rawPoseEn || rawPoseZh));
 
     if (!chosenAction) {
       throw new Error(`Empty action description at index ${i}`);
@@ -134,9 +135,12 @@ export function parseThemePlanResponse(
     const caption =
       options.captionMode === "none"
         ? ""
-        : options.captionMode === "zh"
+        : sanitizeCaptionText(rec.caption) || (options.captionMode === "zh"
           ? captionZh || captionEn
-          : captionEn || captionZh;
+          : options.captionMode === "en" ? captionEn || captionZh : "");
+    if (options.captionMode !== "none" && !caption) {
+      throw new Error(`Missing ${options.captionMode} caption at index ${i}`);
+    }
 
     result.push({
       index: i,
@@ -168,7 +172,11 @@ export async function planCustomThemeSlots(
 
   const systemPrompt = [
     `You are a chat sticker pack director. Plan exactly ${count} distinct, visually expressive sticker poses for a ${input.gridSize} sticker sheet.`,
-    `Return ONLY valid JSON with shape: {"slots":[{"pose":"short English visual action (<=55 chars)","poseZh":"简洁中文动作画面描述(10~20字)","captionZh":"2~5字中文短文案","captionEn":"1~2 word English caption (<=12 chars)"}]}`,
+    `Return ONLY valid JSON with shape: {"slots":[{"pose":"short English visual action (<=55 chars)","action":"short visual action in the interface language (<=60 chars)","caption":"caption in the requested language"}]}`,
+    `- Write each action in ${CAPTION_LANGUAGE_NAMES[input.locale ?? "en"]} for the editor. The interface language and caption language may be different.`,
+    input.captionMode === "none"
+      ? `- Set every caption to an empty string. No written captions are wanted.`
+      : `- Write each caption naturally in ${CAPTION_LANGUAGE_NAMES[input.captionMode]}, using its native script. Keep it short (1–3 words, at most ${MAX_CAPTION_LENGTH} visible characters). Do not use English captions unless English is selected.`,
     `Rules:`,
     `- Exactly ${count} items in "slots", all visibly distinct in gesture, expression, and small props.`,
     `- Describe concrete visual actions/expressions (hands, face, props) suitable for small chat stickers.`,
