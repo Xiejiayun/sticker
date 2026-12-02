@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import JSZip from 'jszip';
+import { derivePackIdFromRequest, UUID_RE } from '../src/lib/pack-request-id.ts';
 
 const origin = new URL(process.env.EXPORT_UI_ORIGIN ?? 'http://127.0.0.1:4387');
 assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname));
@@ -190,8 +191,39 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   await page.getByRole('button',{name:/Generate HD Pack/}).click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(requests.length,1);
+  assert.match(requests[0].clientRequestId, UUID_RE);
   assert.equal(requests[0].gridSize,'3x3');
   assert.equal(requests[0].slots.length,9);
   const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:/Download native PNG ZIP/})));
   assert.equal(zip.file(/\.png$/).length,9);
+});
+
+test('studio: dropped POST response recovers completed pack by derived ID without a second POST', async suite => {
+  const requests = [];
+  let recoveredPack = null;
+  const page = await browserFixture(suite, async (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    const derivedId = await derivePackIdFromRequest(user.id, body.clientRequestId);
+    recoveredPack = { ...pack, id: derivedId, gridSize: body.gridSize, themeId: body.themeId };
+    // Simulate server completing the pack while the HTTP response is lost in transit.
+    return route.abort('connectionreset');
+  });
+  await page.route('**/api/packs/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (recoveredPack && url.pathname === `/api/packs/${recoveredPack.id}`) {
+      return route.fulfill({ json: { pack: recoveredPack } });
+    }
+    if (recoveredPack && url.pathname === `/api/packs/${recoveredPack.id}/assets`) {
+      return route.fulfill({ json: { assets: {} } });
+    }
+    return route.fallback();
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByRole('link', { name: 'Credits: 100', exact: true }).waitFor();
+  await page.locator('#studio-prompt').fill('Dropped response cat');
+  await page.getByRole('button', { name: /Generate HD Pack/ }).click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].clientRequestId, UUID_RE);
 });

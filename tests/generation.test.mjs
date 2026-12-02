@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import { derivePackIdFromRequest, UUID_RE } from "../src/lib/pack-request-id.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
 import {
   getThemePackById,
@@ -18,14 +19,34 @@ const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.Modu
 const referenceUrl = "https://sticker.example/media/refs/user-a/1234.jpg";
 
 function fixture(generate, options = {}) {
-  const state = { balance: options.balance ?? 100, holds: 0, refunds: 0, pack: null };
+  const packsById = new Map();
+  const state = { balance: options.balance ?? 100, holds: 0, refunds: 0, pack: null, packs: packsById };
+  const extractPackId = (whereCond) => {
+    const stack = Array.isArray(whereCond) ? [...whereCond] : [whereCond];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node || typeof node !== "object") continue;
+      if (node.field === "id") return node.value;
+      if (Array.isArray(node.args)) stack.push(...node.args);
+    }
+    return null;
+  };
   const db = {
     select: () => ({
       from: () => ({
-        where: () => ({
+        where: (whereCond) => ({
           orderBy: () => ({
             limit: async () => options.rows ?? [],
           }),
+          limit: async () => {
+            if (options.skipPrecheck && !options.allowConflictLookup) return [];
+            const lookupId = extractPackId(whereCond);
+            if (lookupId && packsById.has(lookupId)) {
+              const row = packsById.get(lookupId);
+              if (row.userId === (options.userId ?? "user-a")) return [row];
+            }
+            return [];
+          },
         }),
       }),
     }),
@@ -33,17 +54,32 @@ function fixture(generate, options = {}) {
       values: async values => {
         if (options.failInsert) throw new Error("DB insert failed");
         state.pack = { ...values };
+        packsById.set(values.id, state.pack);
       },
     }),
-    update: () => ({ set: values => ({ where: async () => { Object.assign(state.pack, values); } }) }),
+    update: () => ({
+      set: values => ({
+        where: async (whereCond) => {
+          const id = extractPackId(whereCond);
+          const target = (id && packsById.get(id)) || state.pack;
+          if (target) Object.assign(target, values);
+        },
+      }),
+    }),
   };
+  const activeUserId = options.userId ?? "user-a";
   const modules = {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
-    "drizzle-orm": { desc: value => value, eq: () => true },
+    "drizzle-orm": {
+      and: (...args) => ({ op: "and", args }),
+      desc: value => value,
+      eq: (field, value) => ({ op: "eq", field, value }),
+    },
     zod: require("zod"),
-    "@/lib/auth": { getServerSession: async () => options.anonymous ? null : { user: { id: "user-a" } } },
+    "@/lib/auth": { getServerSession: async () => options.anonymous ? null : { user: { id: activeUserId } } },
     "@/lib/studio-request": { checkStudioMutation },
-    "@/db": { getDb: () => db, stickerPacks: {} },
+    "@/lib/pack-request-id": { derivePackIdFromRequest, UUID_RE },
+    "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "userId", status: "status", gridSize: "gridSize", styleId: "styleId", themeId: "themeId", userPrompt: "userPrompt", creditsCost: "creditsCost", createdAt: "createdAt", masterImageUrl: "masterImageUrl", errorMessage: "errorMessage" } },
     "@/config/pricing": { getGridCreditCost: () => 15 },
     "@/config/styles": { getStylePresetById: () => ({}) },
     "@/config/themes": {
@@ -55,8 +91,25 @@ function fixture(generate, options = {}) {
           : resolveSlotsForGeneration(input),
     },
     "@/lib/credits": {
+      getCreditBalance: async (userId) => {
+        assert.equal(userId, activeUserId);
+        return state.balance;
+      },
       holdCreditsAndCreatePack: async (input) => {
-        assert.equal(input.userId, "user-a");
+        assert.equal(input.userId, activeUserId);
+        if (options.simulateConcurrentInsert) {
+          options.allowConflictLookup = true;
+          packsById.set(input.packId, {
+            id: input.packId,
+            userId: activeUserId,
+            status: "PROCESSING",
+            gridSize: input.gridSize,
+            masterImageUrl: null,
+            errorMessage: null,
+            creditsCost: input.creditsCost,
+          });
+          throw new Error("duplicate key value violates unique constraint sticker_packs_pkey");
+        }
         if (options.failInsert) throw new Error("DB insert failed");
         if (state.balance < input.creditsCost) return null;
         state.holds++;
@@ -72,15 +125,19 @@ function fixture(generate, options = {}) {
           userPrompt: input.userPrompt,
           slotsConfig: input.slotsConfig,
           referenceImages: input.referenceImages,
+          masterImageUrl: null,
+          errorMessage: null,
           creditsCost: input.creditsCost,
         };
+        packsById.set(input.packId, state.pack);
         return state.balance;
       },
       failPackAndRefundCredits: async (params) => {
-        assert.equal(params.userId, "user-a");
-        assert.equal(params.packId, state.pack.id);
-        state.pack.status = "FAILED";
-        state.pack.errorMessage = params.errorMessage.slice(0, 500);
+        assert.equal(params.userId, activeUserId);
+        const target = packsById.get(params.packId) ?? state.pack;
+        assert.equal(params.packId, target.id);
+        target.status = "FAILED";
+        target.errorMessage = params.errorMessage.slice(0, 500);
         state.refunds++;
         state.balance += params.creditsCost;
         return { refunded: true, balance: state.balance };
@@ -448,4 +505,92 @@ test("POST /api/packs rejects legacy animated themeIds without charging credits"
     assert.equal(res.status, 400);
   }
   assert.equal(state.holds, 0);
+});
+
+test("POST /api/packs deduplicates retries by user-scoped clientRequestId without double charging", async () => {
+  const clientRequestId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const idUserA = await derivePackIdFromRequest("user-a", clientRequestId);
+  const idUserB = await derivePackIdFromRequest("user-b", clientRequestId);
+  assert.match(idUserA, UUID_RE);
+  assert.notEqual(idUserA, idUserB);
+  assert.equal(idUserA, await derivePackIdFromRequest("user-a", clientRequestId.toUpperCase()));
+
+  let aiCalls = 0;
+  const { post, state } = fixture(async () => {
+    aiCalls++;
+    return { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" };
+  });
+
+  const makeReq = (reqId) =>
+    new Request("https://sticker.example/api/packs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        clientRequestId: reqId,
+        gridSize: "3x3",
+        styleId: "test",
+        themeId: "test",
+        captionMode: "none",
+        userPrompt: "fixture",
+        references: [],
+      }),
+    });
+
+  // First submission succeeds and charges once.
+  const first = await post(makeReq(clientRequestId));
+  assert.equal(first.status, 201);
+  const firstBody = await first.json();
+  assert.equal(firstBody.packId, idUserA);
+  assert.equal(state.holds, 1);
+  assert.equal(state.balance, 85);
+  assert.equal(aiCalls, 1);
+
+  // Lost-response retry with the same clientRequestId returns the existing completed pack with no extra charge or AI call.
+  const retry = await post(makeReq(clientRequestId));
+  assert.equal(retry.status, 200);
+  const retryBody = await retry.json();
+  assert.equal(retryBody.deduplicated, true);
+  assert.equal(retryBody.packId, idUserA);
+  assert.equal(retryBody.pack.status, "COMPLETED");
+  assert.match(retryBody.pack.masterImageUrl, /signature=test-only/);
+  assert.equal(state.holds, 1);
+  assert.equal(state.balance, 85);
+  assert.equal(aiCalls, 1);
+
+  // Explicit new generation (fresh clientRequestId) creates a second pack and charges normally.
+  const second = await post(makeReq("11111111-2222-4333-8444-555555555555"));
+  assert.equal(second.status, 201);
+  assert.equal(state.holds, 2);
+  assert.equal(state.balance, 70);
+  assert.equal(aiCalls, 2);
+});
+
+test("POST /api/packs returns 202 when clientRequestId matches an in-flight pack or races on insert", async () => {
+  const clientRequestId = "99999999-8888-4777-8666-555555555555";
+  const { post, state } = fixture(
+    () => assert.fail("AI must not run for concurrent duplicate"),
+    { skipPrecheck: true, simulateConcurrentInsert: true }
+  );
+
+  const res = await post(
+    new Request("https://sticker.example/api/packs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        clientRequestId,
+        gridSize: "3x3",
+        styleId: "test",
+        themeId: "test",
+        captionMode: "none",
+        userPrompt: "fixture",
+        references: [],
+      }),
+    })
+  );
+  assert.equal(res.status, 202);
+  const body = await res.json();
+  assert.equal(body.deduplicated, true);
+  assert.equal(body.pack.status, "PROCESSING");
+  assert.equal(state.holds, 0);
+  assert.equal(state.balance, 100);
 });

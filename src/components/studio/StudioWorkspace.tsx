@@ -51,6 +51,7 @@ import {
 import type { ThemePlanTone } from "@/lib/prompt/theme-planner";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 import { useSession } from "@/lib/auth-client";
+import { derivePackIdFromRequest } from "@/lib/pack-request-id";
 import { PackExporter } from "../exporter/PackExporter";
 import {
   SlotActionPickerModal,
@@ -94,6 +95,56 @@ interface StudioDraft {
 }
 
 const DRAFT_STORAGE_KEY = "stickerjam_studio_draft_v1";
+const PENDING_GENERATION_STORAGE_KEY = "stickerjam_pending_generation_v1";
+const PENDING_GENERATION_TTL_MS = 2 * 60 * 60 * 1000;
+
+interface PendingGenerationRecord {
+  userId: string;
+  clientRequestId: string;
+  packId: string;
+  gridSize: GridSize;
+  createdAt: number;
+}
+
+function readPendingGeneration(userId: string): PendingGenerationRecord | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_GENERATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingGenerationRecord>;
+    if (
+      parsed.userId !== userId ||
+      typeof parsed.clientRequestId !== "string" ||
+      typeof parsed.packId !== "string" ||
+      (parsed.gridSize !== "3x3" && parsed.gridSize !== "4x4") ||
+      typeof parsed.createdAt !== "number"
+    ) {
+      return null;
+    }
+    if (Date.now() - parsed.createdAt > PENDING_GENERATION_TTL_MS) {
+      sessionStorage.removeItem(PENDING_GENERATION_STORAGE_KEY);
+      return null;
+    }
+    return parsed as PendingGenerationRecord;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingGeneration(record: PendingGenerationRecord) {
+  try {
+    sessionStorage.setItem(PENDING_GENERATION_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearPendingGeneration() {
+  try {
+    sessionStorage.removeItem(PENDING_GENERATION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const ROLE_OPTIONS: Array<{
   value: "character" | "pet" | "outfit" | "prop";
@@ -253,6 +304,7 @@ export function StudioWorkspace({
   const [guestUploadNotice, setGuestUploadNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<ActivePackJob | null>(null);
+  const [recoveredNotice, setRecoveredNotice] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
@@ -415,21 +467,45 @@ export function StudioWorkspace({
     return () => clearInterval(timer);
   }, [isGenerating]);
 
-  // Fetch credit balance when logged in
+  // Fetch credit balance and recover any unfinished/lost-response generation request
   useEffect(() => {
     if (!session?.user) {
       setBalance(null);
       return;
     }
+    let cancelled = false;
     setGuestUploadNotice(false);
-    fetch("/api/credits")
-      .then((res) => (res.ok ? (res.json() as Promise<{ balance?: number }>) : null))
-      .then((data: { balance?: number } | null) => {
-        if (typeof data?.balance === "number") {
-          setBalance(data.balance);
-        }
-      })
-      .catch(() => {});
+    const refreshBalance = () => {
+      fetch("/api/credits")
+        .then((res) => (res.ok ? (res.json() as Promise<{ balance?: number }>) : null))
+        .then((data: { balance?: number } | null) => {
+          if (!cancelled && typeof data?.balance === "number") {
+            setBalance(data.balance);
+          }
+        })
+        .catch(() => {});
+    };
+    refreshBalance();
+
+    const pending = readPendingGeneration(session.user.id);
+    if (pending) {
+      fetch(`/api/packs/${encodeURIComponent(pending.packId)}`)
+        .then((res) => (res.ok ? (res.json() as Promise<{ pack?: ActivePackJob }>) : null))
+        .then((data) => {
+          if (cancelled || !data?.pack) return;
+          setActiveJob(data.pack);
+          setRecoveredNotice(true);
+          if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+            clearPendingGeneration();
+            refreshBalance();
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [session?.user]);
 
   // Poll active generation job
@@ -444,7 +520,8 @@ export function StudioWorkspace({
         if (!res.ok) return;
         const data = (await res.json()) as { pack: ActivePackJob };
         setActiveJob(data.pack);
-        if (data.pack.status === "FAILED") {
+        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+          clearPendingGeneration();
           fetch("/api/credits")
             .then((r) => (r.ok ? (r.json() as Promise<{ balance?: number }>) : null))
             .then((c: { balance?: number } | null) => {
@@ -972,7 +1049,27 @@ export function StudioWorkspace({
 
     setSubmitting(true);
     setActiveJob(null);
+    setRecoveredNotice(false);
+
+    let clientRequestId = "";
+    let expectedPackId = "";
     try {
+      const existingPending = readPendingGeneration(session.user.id);
+      if (existingPending) {
+        clientRequestId = existingPending.clientRequestId;
+        expectedPackId = existingPending.packId;
+      } else {
+        clientRequestId = crypto.randomUUID();
+        expectedPackId = await derivePackIdFromRequest(session.user.id, clientRequestId);
+        savePendingGeneration({
+          userId: session.user.id,
+          clientRequestId,
+          packId: expectedPackId,
+          gridSize,
+          createdAt: Date.now(),
+        });
+      }
+
       const refPayload = references.map((r) => ({
         url: r.url,
         role: r.role,
@@ -996,6 +1093,7 @@ export function StudioWorkspace({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          clientRequestId,
           gridSize,
           styleId,
           themeId,
@@ -1010,15 +1108,25 @@ export function StudioWorkspace({
       const data = (await res.json().catch(() => ({}))) as {
         pack?: ActivePackJob;
         packId?: string;
+        deduplicated?: boolean;
         remainingBalance?: number;
         error?: string;
         code?: string;
       };
 
       if (typeof data.remainingBalance === "number") setBalance(data.remainingBalance);
-      if (data.pack) setActiveJob(data.pack);
+      if (data.deduplicated) setRecoveredNotice(true);
+      if (data.pack) {
+        setActiveJob(data.pack);
+        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+          clearPendingGeneration();
+        }
+      }
 
       if (!res.ok) {
+        if (!data.pack && res.status >= 400 && res.status < 500) {
+          clearPendingGeneration();
+        }
         if (data.code === "INSUFFICIENT_CREDITS") {
           setError(
             isZh
@@ -1041,7 +1149,40 @@ export function StudioWorkspace({
         });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error");
+      // Connection dropped before receiving the response: immediately probe the server
+      // for the derived packId so a completed or in-flight pack is recovered instead of re-charged.
+      let recovered = false;
+      if (expectedPackId) {
+        try {
+          const probe = await fetch(`/api/packs/${encodeURIComponent(expectedPackId)}`);
+          if (probe.ok) {
+            const probed = (await probe.json()) as { pack?: ActivePackJob };
+            if (probed.pack) {
+              recovered = true;
+              setActiveJob(probed.pack);
+              setRecoveredNotice(true);
+              if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
+                clearPendingGeneration();
+              }
+              fetch("/api/credits")
+                .then((r) => (r.ok ? (r.json() as Promise<{ balance?: number }>) : null))
+                .then((c) => {
+                  if (typeof c?.balance === "number") setBalance(c.balance);
+                })
+                .catch(() => {});
+            }
+          }
+        } catch {
+          // Still offline; keep pendingGeneration so next click or reload recovers it.
+        }
+      }
+      if (!recovered) {
+        setError(
+          isZh
+            ? "网络连接中断，未能确认生成结果。重新点击生成或刷新页面会优先找回原任务，不会重复扣费。"
+            : `Connection lost (${err instanceof Error ? err.message : "Network error"}). Retrying or reloading will check your original request first without charging twice.`
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1053,7 +1194,9 @@ export function StudioWorkspace({
         packId={activeJob.id}
         justCompleted
         onStartNew={() => {
+          clearPendingGeneration();
           setActiveJob(null);
+          setRecoveredNotice(false);
           handleShufflePoses();
         }}
       />
@@ -1996,6 +2139,14 @@ export function StudioWorkspace({
               </h3>
             </div>
           </div>
+
+          {recoveredNotice && (
+            <p className="text-xs font-bold text-[#0F766E]">
+              {isZh
+                ? "已自动找回你刚才提交的原任务，未重复扣费。"
+                : "Recovered your original submission without charging twice."}
+            </p>
+          )}
 
           {activeJob.status === "FAILED" && activeJob.errorMessage && (
             <p className="text-xs font-bold text-[#C93636]">{activeJob.errorMessage}</p>
