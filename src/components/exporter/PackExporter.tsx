@@ -277,6 +277,27 @@ export function PackExporter({
   }), [gridSize, softMatte, protectPaleColors, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
     autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, overlayCaptions]);
 
+  // Clear stale store-compliance results whenever slice or companion settings change
+  useEffect(() => {
+    setLastStoreResult(null);
+  }, [
+    sliceOptions,
+    storePlatform,
+    discordMode,
+    coverCellIndex,
+    iconCellIndex,
+    iconHeadCrop,
+    iconFocusX,
+    iconFocusY,
+    iconZoom,
+    bannerCells,
+    bannerTemplateId,
+    useAiCover,
+    useAiIcon,
+    useAiBanner,
+    aiAssets,
+  ]);
+
   // Re-slice previews whenever master image or settings change
   useEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) return;
@@ -367,7 +388,9 @@ export function PackExporter({
           aiBannerUrl: aiAssets.banner,
         });
         setLastStoreResult(result);
-        triggerDownload(result.blob, result.filename);
+        if (result.allWithinLimits) {
+          triggerDownload(result.blob, result.filename);
+        }
       } else {
         const zipBlob = await exportStickerPackZip(
           pack.masterImageUrl,
@@ -1169,6 +1192,14 @@ export function PackExporter({
                   useAiIcon={useAiIcon}
                   useAiBanner={useAiBanner}
                   aiAssets={aiAssets}
+                  sizeCheckResult={
+                    lastStoreResult
+                      ? {
+                          allWithinLimits: lastStoreResult.allWithinLimits,
+                          oversizedCount: lastStoreResult.oversizedFiles.length,
+                        }
+                      : null
+                  }
                   onChangePlatform={handleChangeStorePlatform}
                   onChangeDiscordMode={setDiscordMode}
                   onChangeCoverCell={(idx) => {
@@ -1227,11 +1258,50 @@ export function PackExporter({
                   )}
                 </button>
 
-                {lastStoreResult && (
-                  <div className="rounded-xl border border-[#0F766E]/35 bg-[#E8FAF8] px-3 py-2 text-[11px] font-bold text-[#0F766E]">
+                {lastStoreResult && lastStoreResult.allWithinLimits && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-[#0F766E]/35 bg-[#E8FAF8] px-3 py-2 text-[11px] font-bold text-[#0F766E]"
+                  >
                     {isZh
-                      ? `已导出 ${lastStoreResult.fileCount} 个文件 · 单文件最大 ${Math.round(lastStoreResult.maxFileBytes / 1024)}KB${lastStoreResult.allWithinLimits ? " · 全部符合体积上限 ✅" : ""}`
-                      : `Exported ${lastStoreResult.fileCount} files · Max ${Math.round(lastStoreResult.maxFileBytes / 1024)}KB`}
+                      ? `已导出 ${lastStoreResult.fileCount} 个文件 · 单文件最大 ${Math.round(lastStoreResult.maxFileBytes / 1024)}KB · 全部符合体积上限 ✅`
+                      : `Exported ${lastStoreResult.fileCount} files · Max ${Math.round(lastStoreResult.maxFileBytes / 1024)}KB · All within platform byte limits ✅`}
+                  </div>
+                )}
+
+                {lastStoreResult && !lastStoreResult.allWithinLimits && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border-2 border-[#D97706] bg-[#FFFBEB] p-3 space-y-2 text-[11px] text-[#92400E]"
+                  >
+                    <div className="font-black">
+                      {isZh
+                        ? `未通过体积上限校验（${lastStoreResult.oversizedFiles.length} 个文件超限，暂不可直接投稿）`
+                        : `Byte-limit check failed (${lastStoreResult.oversizedFiles.length} oversized file(s) — not submission-ready)`}
+                    </div>
+                    <ul className="max-h-36 space-y-1 overflow-y-auto font-mono text-[10px]">
+                      {lastStoreResult.oversizedFiles.map((file) => (
+                        <li key={file.path} className="flex items-center justify-between gap-2">
+                          <span className="truncate">{file.path}</span>
+                          <span className="shrink-0 font-bold text-[#B45309]">
+                            {(file.bytes / 1024).toFixed(1)}KB &gt; {Math.round(file.maxBytes / 1024)}KB
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="font-semibold text-[#92400E]/90">
+                      {isZh
+                        ? "建议减小贴纸白边、关闭多余叠字或单格调整抠图容差后重新打包；也可以先保存为草稿 ZIP 自行二次压缩。"
+                        : "Try reducing the white border, simplifying overlays, or adjusting single-cell cutout settings, or download the draft ZIP below."}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => triggerDownload(lastStoreResult.blob, lastStoreResult.filename)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#92400E]/40 bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{isZh ? "仍保存为草稿 ZIP" : "Download Draft ZIP Anyway"}</span>
+                    </button>
                   </div>
                 )}
               </div>

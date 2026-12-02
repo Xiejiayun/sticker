@@ -167,6 +167,58 @@ async function run() {
     const result = pixels(await decode(budget));
     assert(result.every((value,pos) => pos%4 !== 3 || Math.abs(value-data.data[pos]) <= 1), 'PNG budget changed alpha');
   });
+  await test('store submission ZIP distinguishes compliant vs oversized bundles and lists oversized paths', async () => {
+    // 1. Clean low-entropy sheet stays within WeChat limits -> compliant bundle filename, 0 oversized files.
+    const clean = canvas(720), cCtx = clean.getContext('2d');
+    cCtx.fillStyle = '#ffffff'; cCtx.fillRect(0, 0, 720, 720);
+    cCtx.fillStyle = '#ff6b6b';
+    for (let i = 0; i < 9; i++) {
+      cCtx.fillRect((i % 3) * 240 + 60, Math.floor(i / 3) * 240 + 60, 120, 120);
+    }
+    const cleanRes = await exportStoreSubmissionZip({
+      packId: '11111111-2222-4333-8444-555555555555',
+      masterImageUrl: clean.toDataURL('image/png'),
+      gridSize: '3x3',
+      sliceOptions: { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0 },
+      platform: 'wechat',
+      coverCellIndex: 0, iconCellIndex: 0, iconHeadCrop: false, iconFocusX: 0, iconFocusY: 0, iconZoom: 1,
+      bannerCells: [0, 1, 2], bannerTemplateId: 'sunny-pop',
+      useAiCover: false, useAiIcon: false, useAiBanner: false,
+    });
+    assert(cleanRes.allWithinLimits === true, 'Clean sheet should pass all WeChat byte limits');
+    assert(cleanRes.oversizedFiles.length === 0, 'Clean sheet should have 0 oversized files');
+    assert(cleanRes.filename.includes('_wechat_store_'), 'Compliant bundle uses store filename');
+
+    // 2. High-entropy RGBA noise cell exceeds WeChat 100KB sticker & 80KB cover limits -> draft bundle + explicit list.
+    const noisySheet = canvas(720), nCtx = noisySheet.getContext('2d');
+    const img = nCtx.createImageData(720, 720);
+    let seed = 0x12345678;
+    const nextByte = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 24; };
+    for (let y = 0; y < 240; y++) {
+      for (let x = 0; x < 240; x++) {
+        const off = (y * 720 + x) * 4;
+        img.data[off] = nextByte();
+        img.data[off + 1] = nextByte();
+        img.data[off + 2] = nextByte();
+        img.data[off + 3] = 1 + (nextByte() % 254); // varying non-zero alpha resists palette collapse
+      }
+    }
+    nCtx.putImageData(img, 0, 0);
+    const overRes = await exportStoreSubmissionZip({
+      packId: '11111111-2222-4333-8444-555555555555',
+      masterImageUrl: noisySheet.toDataURL('image/png'),
+      gridSize: '3x3',
+      sliceOptions: { gridSize: '3x3', removeBackground: false, tolerance: 0, whiteBorderPx: 0 },
+      platform: 'wechat',
+      coverCellIndex: 0, iconCellIndex: 0, iconHeadCrop: false, iconFocusX: 0, iconFocusY: 0, iconZoom: 1,
+      bannerCells: [0, 1, 2], bannerTemplateId: 'sunny-pop',
+      useAiCover: false, useAiIcon: false, useAiBanner: false,
+    });
+    assert(overRes.allWithinLimits === false, 'High-entropy RGBA noise must exceed WeChat byte limits');
+    assert(overRes.oversizedFiles.length > 0, 'Oversized files must be enumerated');
+    assert(overRes.oversizedFiles.some(f => f.path.startsWith('01_表情主图_240x240/01.png') && f.bytes > f.maxBytes), 'Expected sticker 01 to be reported as oversized');
+    assert(overRes.filename.includes('_store_draft_'), 'Oversized bundle must be labeled as draft');
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }

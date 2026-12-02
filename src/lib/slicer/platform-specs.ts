@@ -210,6 +210,11 @@ export interface ComplianceCheckItem {
   labelEn: string;
 }
 
+export interface StoreSizeCheckResult {
+  allWithinLimits: boolean;
+  oversizedCount: number;
+}
+
 export function evaluatePlatformChecklist(input: {
   platform: StorePlatformId;
   stickerCount: number;
@@ -218,6 +223,7 @@ export function evaluatePlatformChecklist(input: {
   hasAiIcon?: boolean;
   hasAiBanner?: boolean;
   discordMode?: DiscordMode;
+  sizeCheckResult?: StoreSizeCheckResult | null;
 }): ComplianceCheckItem[] {
   const spec = STORE_PLATFORM_SPECS[input.platform];
   const items: ComplianceCheckItem[] = [];
@@ -285,7 +291,7 @@ export function evaluatePlatformChecklist(input: {
     });
   }
 
-  // 3. Format & byte budget check
+  // 3. Format & byte budget check (distinguish pre-export target spec from verified post-encoding compliance)
   const activeDims =
     input.platform === "discord" && input.discordMode === "sticker"
       ? { w: 320, h: 320, maxKb: 512 }
@@ -296,12 +302,25 @@ export function evaluatePlatformChecklist(input: {
         };
 
   const fmt = spec.stickerFormat.toUpperCase();
-  items.push({
-    id: "size",
-    status: "pass",
-    labelZh: `主图自动对齐 ${activeDims.w}×${activeDims.h} ${fmt} 且自动压至 ≤${activeDims.maxKb}KB`,
-    labelEn: `Stickers sized to ${activeDims.w}×${activeDims.h} ${fmt} and compressed ≤${activeDims.maxKb}KB`,
-  });
+  if (input.sizeCheckResult) {
+    items.push({
+      id: "size",
+      status: input.sizeCheckResult.allWithinLimits ? "pass" : "warn",
+      labelZh: input.sizeCheckResult.allWithinLimits
+        ? `已实测合规：全部文件符合 ${activeDims.w}×${activeDims.h} ${fmt} 及平台体积上限`
+        : `体积超限：有 ${input.sizeCheckResult.oversizedCount} 个文件超出上限，暂不可直接投稿（见下方超限清单）`,
+      labelEn: input.sizeCheckResult.allWithinLimits
+        ? `Verified compliant: all files meet ${activeDims.w}×${activeDims.h} ${fmt} and byte limits`
+        : `Over byte limit: ${input.sizeCheckResult.oversizedCount} file(s) exceed budget — not ready for submission (see list below)`,
+    });
+  } else {
+    items.push({
+      id: "size",
+      status: "info",
+      labelZh: `目标规格：${activeDims.w}×${activeDims.h} ${fmt}，上限 ≤${activeDims.maxKb}KB（打包编码后实测合规性）`,
+      labelEn: `Target spec: ${activeDims.w}×${activeDims.h} ${fmt}, limit ≤${activeDims.maxKb}KB (verified after encoding)`,
+    });
+  }
 
   // 4. Companion assets check
   if (input.platform === "wechat") {
