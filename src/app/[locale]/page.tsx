@@ -18,13 +18,13 @@ export default async function HomePage({ params }: {
   const heroPreviewCells = [
     { img: "/styles/chibi-handdrawn.webp", caption: isZh ? "早安" : "GM!" },
     { img: "/styles/3d-blindbox.webp", caption: isZh ? "OK" : "OK!" },
-    { img: "/styles/plush-felt.webp", caption: isZh ? "比心" : "Love u" },
-    { img: "/styles/anime-cel.webp", caption: isZh ? "哈哈哈" : "LOL" },
-    { img: "/styles/watercolor-cute.webp", caption: isZh ? "摸鱼中" : "Slacking" },
-    { img: "/styles/crayon-storybook.webp", caption: isZh ? "干饭啦" : "Food!" },
+    { img: "/styles/plush-felt.webp", caption: isZh ? "无语" : "Seriously?" },
+    { img: "/styles/anime-cel.webp", caption: isZh ? "真的假的" : "Really?!" },
+    { img: "/styles/watercolor-cute.webp", caption: isZh ? "你好呀" : "Hey!" },
+    { img: "/styles/crayon-storybook.webp", caption: isZh ? "嗨" : "Hi!" },
     { img: "/styles/guochao-ink.webp", caption: isZh ? "冲呀" : "Let's go" },
-    { img: "/styles/y2k-glossy.webp", caption: isZh ? "贴贴" : "Cuddle" },
-    { img: "/styles/flat-vector.webp", caption: isZh ? "晚安" : "Night" },
+    { img: "/styles/y2k-glossy.webp", caption: isZh ? "哇塞" : "Wow!" },
+    { img: "/styles/flat-vector.webp", caption: isZh ? "啊？" : "Huh?!" },
   ];
 
   const faqs = isZh
@@ -68,8 +68,8 @@ export default async function HomePage({ params }: {
   return (
     <HomeEntry>
       {/* Split Hero Section */}
-      <section className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.95fr]">
-        <div className="space-y-6 text-center lg:text-left">
+      <section className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.95fr)]">
+        <div className="min-w-0 space-y-6 text-center lg:text-left">
           <div className="inline-flex items-center gap-2 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-4 py-1.5 text-xs sm:text-sm font-extrabold text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]">
             <Sparkles className="h-4 w-4 text-[#FB5607]" />
             <span>{t("hero.badge")}</span>
@@ -115,14 +115,14 @@ export default async function HomePage({ params }: {
         </div>
 
         {/* Visual Proof Showcase Card */}
-        <div className="sticker-card bg-white p-5 sm:p-6 space-y-4">
+        <div className="sticker-card min-w-0 bg-white p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
             <span className="rounded-full bg-[#F4EFE6] px-3 py-1 text-[#1E1B2E]">
-              {isZh ? "📷 1 张照片或一句话" : "📷 1 Photo or Idea"}
+              {isZh ? "🎨 精选画风示例" : "🎨 Art Style Samples"}
             </span>
             <span className="text-[#645E78]">→</span>
             <span className="rounded-full bg-[#E8FAF8] px-3 py-1 text-[#0F766E]">
-              {isZh ? "✨ 9 / 16 格角色统一贴纸" : "✨ 9 or 16 Consistent Stickers"}
+              {isZh ? "✨ 用你的主角创作" : "✨ Create with Your Character"}
             </span>
           </div>
 
@@ -146,14 +146,14 @@ export default async function HomePage({ params }: {
             ))}
           </div>
 
-          {/* Simulated Chat Preview */}
+          {/* Creation invitation */}
           <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#1E1B2E] px-4 py-3 text-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <MessageCircleHeart className="h-5 w-5 shrink-0 text-[#4CC9F0]" />
               <p className="truncate text-xs font-bold text-white/90">
                 {isZh
-                  ? "“天呐！这套表情包的毛色和动作跟你家猫一模一样！”"
-                  : "\"OMG, this whole sticker pack looks just like your cat!\""}
+                  ? "把照片或灵感，做成你的专属表情包"
+                  : "Turn a photo or idea into your own sticker pack"}
               </p>
             </div>
             <Link
