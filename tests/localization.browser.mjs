@@ -17,6 +17,27 @@ async function blockServices(page) {
   });
 }
 
+async function viewportLayout(page) {
+  return page.evaluate(() => {
+    const viewport = document.documentElement.clientWidth;
+    const content = document.documentElement.scrollWidth;
+    const overflowing = content > viewport
+      ? [...document.body.querySelectorAll("*")].flatMap(element => {
+        const bounds = element.getBoundingClientRect();
+        if (!bounds.width || !bounds.height || (bounds.left >= 0 && bounds.right <= viewport)) return [];
+        return [{
+          tag: element.tagName,
+          class: element.getAttribute("class"),
+          left: bounds.left,
+          right: bounds.right,
+          width: bounds.width,
+        }];
+      }).slice(0, 8)
+      : [];
+    return { viewport, content, direction: getComputedStyle(document.body).direction, overflowing };
+  });
+}
+
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());
@@ -44,12 +65,8 @@ test("all languages can be selected and persist across refresh and navigation wi
       assert.equal(await select.inputValue(), locale);
       if (locale !== "en") assert.equal((await context.cookies()).find(cookie => cookie.name === "NEXT_LOCALE")?.value, locale);
 
-      const layout = await page.evaluate(() => ({
-        viewport: document.documentElement.clientWidth,
-        content: document.documentElement.scrollWidth,
-        direction: getComputedStyle(document.body).direction,
-      }));
-      assert.equal(layout.content, layout.viewport, `${locale}: mobile homepage overflows`);
+      const layout = await viewportLayout(page);
+      assert.equal(layout.content, layout.viewport, `${locale}: mobile homepage overflows: ${JSON.stringify(layout.overflowing)}`);
       assert.equal(layout.direction, getLocaleDirection(locale));
 
       await page.reload();
@@ -77,11 +94,44 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
         await page.locator("main h1").first().waitFor();
         assert.equal(await page.locator("html").getAttribute("lang"), locale);
         assert.equal(await page.locator("html").getAttribute("dir"), getLocaleDirection(locale));
-        const layout = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }));
-        assert.equal(layout.content, layout.viewport, `${locale}${path}: mobile content overflows`);
+        const layout = await viewportLayout(page);
+        assert.equal(layout.content, layout.viewport, `${locale}${path}: mobile content overflows: ${JSON.stringify(layout.overflowing)}`);
       }
     });
   }
+});
+
+test("French signed-in navigation fits 640px with a large balance and keeps sign-out in the menu", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const page = await browser.newPage({ locale: "fr-FR", serviceWorkers: "block", viewport: { width: 640, height: 900 } });
+  const messages = JSON.parse(await readFile(new URL("../src/messages/fr.json", import.meta.url), "utf8"));
+  const user = { id: "responsive-fixture", name: "Layout Tester", email: "layout@example.invalid" };
+  const unexpected = [];
+  await page.route("**/*", route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin.origin) return route.abort();
+    if (url.pathname === "/api/auth/get-session") return route.fulfill({ json: { user, session: { userId: user.id } } });
+    if (url.pathname === "/api/credits") return route.fulfill({ json: { balance: 123456 } });
+    if (request.method() !== "GET" || url.pathname.startsWith("/api/")) {
+      unexpected.push(`${request.method()} ${url.pathname}`);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.goto(new URL("/studio", origin).href);
+  await page.locator('header a[aria-label*="123456"]').waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "fr");
+  assert.equal(await page.getByRole("button", { name: messages.nav.signOut, exact: true }).isVisible(), false);
+  async function assertFits() {
+    const layout = await viewportLayout(page);
+    assert.equal(layout.content, layout.viewport, `French navigation must fit a 640px viewport even with a large credit balance: ${JSON.stringify(layout.overflowing)}`);
+  }
+  await assertFits();
+  await page.getByRole("button", { name: messages.nav.openMenu, exact: true }).click();
+  await page.getByRole("navigation", { name: messages.nav.mobileNavigation, exact: true }).getByRole("button", { name: messages.nav.signOut, exact: true }).waitFor();
+  await assertFits();
+  assert.deepEqual(unexpected, [], "The layout check must never call live AI, billing, or sign-out services");
 });
 
 test("Japanese drafts keep their caption language, edited text, curated poses and uploaded references when UI language changes", async suite => {

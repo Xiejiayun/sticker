@@ -57,7 +57,7 @@ export function Navbar() {
           className="flex shrink-0 items-center gap-2 font-extrabold tracking-tight"
         >
           <img src="/brand-icon.svg" alt="" width={40} height={40} className="h-9 w-9 shrink-0 sm:h-10 sm:w-10" />
-          <span className="whitespace-nowrap text-lg font-black text-[#1E1B2E] max-[360px]:sr-only sm:text-xl">{t("brand.name")}</span>
+          <span className="whitespace-nowrap text-lg font-black text-[#1E1B2E] max-[480px]:sr-only sm:text-xl">{t("brand.name")}</span>
         </Link>
 
         <nav className="hidden items-center gap-2 text-sm font-bold text-[#1E1B2E] lg:flex" aria-label={t("nav.mainNavigation")}>
@@ -99,7 +99,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={() => signOut()}
-                className="hidden rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-100 cursor-pointer sm:block"
+                className="hidden rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-100 cursor-pointer md:block"
               >
                 {t("nav.signOut")}
               </button>
@@ -150,7 +150,7 @@ export function Navbar() {
               );
             })}
             {session?.user && (
-              <button type="button" onClick={() => signOut()} className="rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold sm:hidden">
+              <button type="button" onClick={() => signOut()} className="rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold md:hidden">
                 {t("nav.signOut")}
               </button>
             )}
