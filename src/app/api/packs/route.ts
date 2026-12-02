@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
 import { checkStudioMutation } from "@/lib/studio-request";
@@ -11,7 +11,12 @@ import {
   isCustomThemeId,
   resolveSlotsForGeneration,
 } from "@/config/themes";
-import { failPackAndRefundCredits, holdCreditsAndCreatePack } from "@/lib/credits";
+import {
+  failPackAndRefundCredits,
+  getCreditBalance,
+  holdCreditsAndCreatePack,
+} from "@/lib/credits";
+import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import { getObjectReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
 import { enhanceSubjectDescription } from "@/lib/prompt/enhancer";
 import { buildStickerGridPrompt } from "@/lib/prompt/builder";
@@ -19,6 +24,7 @@ import { getImageProvider } from "@/lib/ai/factory";
 import type { ReferenceImageInput } from "@/lib/ai/types";
 
 const CreatePackSchema = z.object({
+  clientRequestId: z.string().regex(UUID_RE).optional(),
   gridSize: z.enum(["3x3", "4x4"]),
   styleId: z.string().min(1),
   themeId: z.string().min(1),
@@ -150,8 +156,65 @@ export async function POST(request: Request) {
   });
 
   const creditsCost = getGridCreditCost(data.gridSize);
-  const packId = crypto.randomUUID();
   const userId = session.user.id;
+  const packId = data.clientRequestId
+    ? await derivePackIdFromRequest(userId, data.clientRequestId)
+    : crypto.randomUUID();
+  const db = getDb();
+
+  async function findExistingOwnedPack() {
+    const rows = await db
+      .select({
+        id: stickerPacks.id,
+        status: stickerPacks.status,
+        gridSize: stickerPacks.gridSize,
+        masterImageUrl: stickerPacks.masterImageUrl,
+        errorMessage: stickerPacks.errorMessage,
+        creditsCost: stickerPacks.creditsCost,
+      })
+      .from(stickerPacks)
+      .where(and(eq(stickerPacks.id, packId), eq(stickerPacks.userId, userId)))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async function buildDeduplicatedResponse(
+    existing: NonNullable<Awaited<ReturnType<typeof findExistingOwnedPack>>>
+  ) {
+    const [remainingBalance, readUrl] = await Promise.all([
+      getCreditBalance(userId),
+      existing.masterImageUrl ? getObjectReadUrl(existing.masterImageUrl) : Promise.resolve(null),
+    ]);
+    const httpStatus =
+      existing.status === "PENDING" || existing.status === "PROCESSING" ? 202 : 200;
+    return NextResponse.json(
+      {
+        packId: existing.id,
+        status: existing.status,
+        deduplicated: true,
+        creditsCost: existing.creditsCost,
+        remainingBalance,
+        ...(existing.status === "FAILED" && existing.errorMessage
+          ? { error: existing.errorMessage }
+          : {}),
+        pack: {
+          id: existing.id,
+          status: existing.status,
+          masterImageUrl: readUrl,
+          errorMessage: existing.errorMessage,
+          gridSize: existing.gridSize,
+        },
+      },
+      { status: httpStatus }
+    );
+  }
+
+  if (data.clientRequestId) {
+    const existing = await findExistingOwnedPack();
+    if (existing) {
+      return buildDeduplicatedResponse(existing);
+    }
+  }
 
   // 1. Atomically hold credits, insert PENDING pack, and record HOLD ledger entry.
   let remainingBalance: number | null;
@@ -170,6 +233,13 @@ export async function POST(request: Request) {
       holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
     });
   } catch (err) {
+    // Handle concurrent duplicate POST with the same clientRequestId cleanly without double-charging.
+    if (data.clientRequestId) {
+      const existing = await findExistingOwnedPack().catch(() => null);
+      if (existing) {
+        return buildDeduplicatedResponse(existing);
+      }
+    }
     console.error(`[pack:${packId}] Failed to create sticker pack record:`, err);
     return NextResponse.json(
       { error: "Failed to create sticker pack" },
@@ -183,8 +253,6 @@ export async function POST(request: Request) {
       { status: 402 }
     );
   }
-
-  const db = getDb();
 
   // Keep the HTTP request open. after()/waitUntil() is cancelled 30 seconds
   // after a response on Workers, even while the image provider is still working.
