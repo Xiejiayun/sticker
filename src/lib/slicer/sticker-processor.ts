@@ -878,6 +878,98 @@ function processSingleCell(
   return finalizeCellCanvas(res, options, cellIndex);
 }
 
+function sameCellAdjustment(a?: CellAdjustment, b?: CellAdjustment): boolean {
+  return (
+    (a?.offsetX ?? 0) === (b?.offsetX ?? 0) &&
+    (a?.offsetY ?? 0) === (b?.offsetY ?? 0) &&
+    (a?.zoom ?? 1) === (b?.zoom ?? 1) &&
+    a?.removeBackground === b?.removeBackground &&
+    a?.tolerance === b?.tolerance &&
+    a?.whiteBorderPx === b?.whiteBorderPx
+  );
+}
+
+/**
+ * Determines which preview cell indices must be re-rendered after a SliceOptions
+ * change. Returns "all" when any global option changed, or the minimal array of
+ * modified cell indices when only per-cell adjustments or per-cell captions changed.
+ */
+export function computeDirtyPreviewCells(
+  prev: SliceOptions | null,
+  next: SliceOptions
+): number[] | "all" {
+  if (!prev) return "all";
+  const prevOverlayOn = Boolean(prev.captionOverlay?.enabled);
+  const nextOverlayOn = Boolean(next.captionOverlay?.enabled);
+
+  if (
+    prev.gridSize !== next.gridSize ||
+    (prev.matteMode ?? "classic") !== (next.matteMode ?? "classic") ||
+    Boolean(prev.protectPaleColors) !== Boolean(next.protectPaleColors) ||
+    Boolean(prev.pixelEdges) !== Boolean(next.pixelEdges) ||
+    prev.removeBackground !== next.removeBackground ||
+    prev.tolerance !== next.tolerance ||
+    prev.whiteBorderPx !== next.whiteBorderPx ||
+    Boolean(prev.smartSeam) !== Boolean(next.smartSeam) ||
+    Boolean(prev.autoCenter) !== Boolean(next.autoCenter) ||
+    prevOverlayOn !== nextOverlayOn
+  ) {
+    return "all";
+  }
+
+  if (
+    nextOverlayOn &&
+    (prev.captionOverlay?.style !== next.captionOverlay?.style ||
+      prev.captionOverlay?.position !== next.captionOverlay?.position)
+  ) {
+    return "all";
+  }
+
+  const count = next.gridSize === "4x4" ? 16 : 9;
+  const dirty: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const adjChanged = !sameCellAdjustment(
+      prev.cellAdjustments?.[i],
+      next.cellAdjustments?.[i]
+    );
+    const captionChanged =
+      nextOverlayOn &&
+      (prev.captionOverlay?.captions?.[i] ?? "") !== (next.captionOverlay?.captions?.[i] ?? "");
+    if (adjChanged || captionChanged) {
+      dirty.push(i);
+    }
+  }
+  return dirty;
+}
+
+function renderPreviewCell(
+  img: HTMLImageElement,
+  options: SliceOptions,
+  index: number
+): ProcessedSticker {
+  const cell = resolveCellRect(img, options, index);
+  const canvas = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, 384, options, index);
+  const width = canvas.width;
+  const height = canvas.height;
+  const dataUrl = canvas.toDataURL("image/png");
+  canvas.width = 0;
+  canvas.height = 0;
+  return { index, dataUrl, width, height };
+}
+
+/**
+ * Generates preview thumbnails only for the specified cell indices.
+ */
+export async function sliceStickerPreviewCells(
+  masterImageUrl: string,
+  options: SliceOptions,
+  cellIndices: number[]
+): Promise<ProcessedSticker[]> {
+  if (cellIndices.length === 0) return [];
+  const img = await loadStickerImage(masterImageUrl);
+  return cellIndices.map((index) => renderPreviewCell(img, options, index));
+}
+
 /**
  * Generates preview thumbnails for all cells in the grid for fast interactive UI.
  */
@@ -885,22 +977,9 @@ export async function sliceStickerPreview(
   masterImageUrl: string,
   options: SliceOptions
 ): Promise<ProcessedSticker[]> {
-  const img = await loadStickerImage(masterImageUrl);
   const dims = options.gridSize === "4x4" ? 4 : 3;
-  const results: ProcessedSticker[] = [];
-
-  for (let i = 0; i < dims * dims; i++) {
-    const cell = resolveCellRect(img, options, i);
-    const canvas = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, 384, options, i);
-    results.push({
-      index: i,
-      dataUrl: canvas.toDataURL("image/png"),
-      width: canvas.width,
-      height: canvas.height,
-    });
-  }
-
-  return results;
+  const indices = Array.from({ length: dims * dims }, (_, i) => i);
+  return sliceStickerPreviewCells(masterImageUrl, options, indices);
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: "image/png" | "image/webp", quality?: number): Promise<Blob> {
