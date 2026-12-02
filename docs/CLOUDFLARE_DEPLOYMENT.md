@@ -37,7 +37,7 @@ Worker 更名后，先在 Cloudflare 确认 `sticker.jeremyxie.com` 绑定到 `s
 1. 两种模式均用 Node 24 执行 `npm ci`、回归测试、干净构建、类型检查和 Wrangler dry-run。不要把 `.env.local` 复制进构建目录。
 2. 读取真实线上流量，确认只有一个版本承载 100%，把现有版本 UUID 记入本次 Actions Summary。日常模式从该版本的 `github-main-<完整 SHA>` 找到对应 Git 提交；与本次构建比较整个根 Wrangler 配置（连注释变化也拦截）。不是只比较最近一次 push：曾失败或跳过的基础设施改动也不能混入下次发布。缺少基线、提交不是祖先或流量有分流时，停止并人工核对。
 3. 日常模式调用 OpenNext `upload`（`wrangler versions upload`）。从**本次命令的结构化回执**取 UUID；核对 Worker、提交、已有绑定的名称/类型、R2、静态资产和 Turnstile 两把钥匙的配置状态。再读一次流量，仍是原版本才对该 UUID 执行 `versions deploy <UUID>@100% --yes`。不选择“最新版本”，不调用 `triggers deploy`。完整模式则可能立即改流量和触发器，审批前必须审查具体基础设施差异及恢复步骤。
-4. 两种模式都会再次确认线上 UUID 是本次版本且承载 100%。最后的 **Verify deployed pages and APIs** 比较本次构建 ID，检查中英文页面、资源、禁用邮箱登录（`/api/auth/sign-in/email` 返回 `400 EMAIL_PASSWORD_DISABLED`）和匿名 API；启用 Turnstile 时，缺少令牌的 Google 登录发起（`POST /api/auth/sign-in/social`）必须返回 `403 TURNSTILE_REJECTED`。`503`、其他 403 或旧构建都不算通过。
+4. 两种模式都会再次确认线上 UUID 是本次版本且承载 100%。最后的 **Verify deployed pages and APIs** 比较本次构建 ID，检查全部已注册语言页面、资源、禁用邮箱登录（`/api/auth/sign-in/email` 返回 `400 EMAIL_PASSWORD_DISABLED`）和匿名 API；启用 Turnstile 时，缺少令牌的 Google 登录发起（`POST /api/auth/sign-in/social`）必须返回 `403 TURNSTILE_REJECTED`。`503`、其他 403 或旧构建都不算通过。
 5. 首次启用 Turnstile：先保持自动发布关闭，手动运行 `gh workflow run deploy.yml --ref main -f mode=version`。用真实浏览器打开 `/auth`，点击「使用 Google 账号继续」：应顺利通过验证并跳转至 Google OAuth 授权页，而不是返回「人机验证失败」。如弹出勾选框，由人完成；不记录令牌，无需创建账号或消耗积分。通过后，将仓库变量 `WORKER_AUTO_RELEASE` 设为 `true`，在下一次实际 `push main` 确认相同的版本与站点检查成功。
 
 **失败与恢复**
@@ -55,8 +55,8 @@ Worker 更名后，先在 Cloudflare 确认 `sticker.jeremyxie.com` 绑定到 `s
    These include public app URL, grid credit costs, and Google provider credentials
    (only provider availability is rendered). Never print those values or generated
    environment modules. Changing these settings requires rebuilding static pages.
-3. Run `npm run cf:build`. This builds Next/OpenNext and then copies the twelve
-   public prerendered pages, in Chinese and English, to Workers Assets. The copy
+3. Run `npm run cf:build`. This builds Next/OpenNext and then copies all public
+   prerendered pages in the twelve registered languages to Workers Assets. The copy
    step fails if an expected public route is no longer fully static.
 4. Run `npm run typecheck` and `npx wrangler deploy --dry-run` in that directory.
    Review the Worker, account, domain, and bindings before release.
@@ -64,7 +64,7 @@ Worker 更名后，先在 Cloudflare 确认 `sticker.jeremyxie.com` 绑定到 `s
    keeping the file outside the source/build directory. For the existing OpenNext
    deployment workflow use `npm run cf:deploy -- -- --secrets-file <absolute-path>
    --keep-vars`. This command deploys the existing build; it does not rebuild it.
-6. Verify both locales, navigation, studio presets, checkout feedback, the export
+6. Verify all registered locales, navigation, studio presets, checkout feedback, the export
    shell, static JS/CSS, `/api/health`, anonymous session handling, and anonymous
    `/api/packs` returning 401. Check Workers logs for CPU errors as well as HTTP
    status. Record the deployed version ID.
@@ -90,7 +90,8 @@ Query presets and checkout feedback are read in the browser. Pack links use
 The regular Next development server also supports the original detail URLs.
 
 Add new public routes to `cloudflare/public-routes.json` only if they are safe to
-publish identically to every visitor. Update its locales when changing i18n routing.
+publish identically to every visitor. Languages are registered centrally in
+`src/i18n/locales.json`; see [localization](./LOCALIZATION.md).
 Server Actions are not supported by this static page entry; mutations must use
 the existing API routes. Unknown pages return 404 without invoking SSR.
 

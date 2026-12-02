@@ -213,10 +213,11 @@ test("uploaded studio references and roles survive locale reload without re-uplo
   });
 
   // Switch locale (which triggers window.location.reload())
-  const localeBtn = page.locator("header").getByRole("button", { name: /^(EN|中文)$/ }).first();
+  const localeSelect = page.locator("header select");
+  const nextLocale = (await localeSelect.inputValue()) === "zh" ? "en" : "zh";
   await Promise.all([
     page.waitForResponse(r => r.url().includes("/api/uploads/preview")),
-    localeBtn.click(),
+    localeSelect.selectOption(nextLocale),
   ]);
 
   // Both photos and their exact roles survive without any new presign upload!

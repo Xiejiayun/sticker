@@ -1,3 +1,4 @@
+import { getPresetCaption, truncateCaption } from "./captions.mjs";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
 export interface PoseVariant {
@@ -2132,8 +2133,7 @@ export function getDefaultSlotCaption(
   slot: ThemeSlotPreset,
   captionMode: CaptionMode
 ): string {
-  if (captionMode === "none") return "";
-  return captionMode === "zh" ? slot.captionZh : slot.captionEn;
+  return getPresetCaption(slot, captionMode);
 }
 
 export function isDefaultSlotCaption(
@@ -2231,11 +2231,10 @@ export function detectPoseVariantIndex(
 }
 
 function sanitizeCustomCaption(caption: string): string {
-  return caption
+  return truncateCaption(caption
     .replace(/["'`\r\n\t]/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 12);
+    .trim());
 }
 
 export function sanitizeCustomAction(action: string): string {
@@ -2518,7 +2517,7 @@ export function parseBulkSlotLines(
 
     const parts = line.split(/[|｜]/);
     const rawAction = (parts[0] ?? "").trim();
-    const rawCaption = parts.length > 1 ? parts.slice(1).join(" ").trim().slice(0, 12) : "";
+    const rawCaption = parts.length > 1 ? truncateCaption(parts.slice(1).join(" ").trim()) : "";
     const cleanAction = sanitizeCustomAction(rawAction);
     const caption = captionMode === "none" ? "" : rawCaption;
 
@@ -2607,7 +2606,7 @@ export function resolveSlotsForGeneration(input: {
   }
 
   return input.slots.map((s, idx) => {
-    const caption = input.captionMode === "none" ? "" : s.caption.trim().slice(0, 12);
+    const caption = input.captionMode === "none" ? "" : truncateCaption(s.caption.trim());
     const preset = isCustom ? undefined : theme.slots[idx];
     const fallback = fallbackThemeSlots[idx];
 

@@ -1,3 +1,6 @@
+import * as captions from "../src/config/captions.mjs";
+import { createCopy } from "../src/i18n/copy.ts";
+import zhMessages from "../src/messages/zh.json" with { type: "json" };
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -98,6 +101,9 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   let capturedCheckoutInput = null;
 
   const checkoutRoute = load("src/app/api/billing/checkout/route.ts", {
+    "@/config/captions.mjs": captions,
+    "next-intl/server": { getMessages: async () => zhMessages },
+    "@/i18n/copy": { createCopy },
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth": { getServerSession: async () => (activeUser ? { user: activeUser } : null) },
     "@/config/pricing": pricing,

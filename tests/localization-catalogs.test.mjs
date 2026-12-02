@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createTranslator } from "next-intl";
+import ts from "typescript";
+import { copyKey, createCopy } from "../src/i18n/copy.ts";
+import { supportedLocales } from "../src/i18n/locales.ts";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const readCatalog = locale => JSON.parse(readFileSync(join(root, `src/messages/${locale}.json`), "utf8"));
+const english = readCatalog("en");
+function flatten(value, prefix = "") {
+  return Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
+    const path = prefix ? `${prefix}.${key}` : key;
+    return typeof child === "string" ? [[path, child]] : Object.entries(flatten(child, path));
+  }));
+}
+const sourceMessages = flatten(english);
+const placeholders = value => [...new Set([...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]))].sort();
+
+for (const locale of supportedLocales) {
+  test(`${locale}: catalog covers every message, preserves placeholders, and parses normal next-intl messages`, () => {
+    const catalog = readCatalog(locale);
+    const messages = flatten(catalog);
+    assert.deepEqual(Object.keys(messages).sort(), Object.keys(sourceMessages).sort(), `${locale}: message keys differ`);
+    const translate = createTranslator({ locale, messages: catalog, onError(error) { throw error; } });
+    for (const [key, value] of Object.entries(messages)) {
+      if (sourceMessages[key].trim()) assert.ok(value.trim(), `${locale}.${key}: empty translation`);
+      else assert.equal(value, sourceMessages[key], `${locale}.${key}: intentionally empty copy must stay empty`);
+      assert.equal(value.includes("\uFFFD"), false, `${locale}.${key}: damaged Unicode`);
+      const expected = placeholders(sourceMessages[key]);
+      // Chinese retains the original bilingual brand title.
+      if ((locale === "zh" || locale === "zh-TW") && key === "metadata.title") expected.push("brandZh");
+      assert.deepEqual(placeholders(value), expected.sort(), `${locale}.${key}: interpolation differs`);
+      if (!key.startsWith("copy.")) {
+        translate(key, Object.fromEntries(placeholders(value).map(name => [name, name === "credits" ? 25 : "Fixture"])));
+      }
+    }
+  });
+}
+
+function sourceFiles(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name);
+    return entry.isDirectory() ? sourceFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
+test("literal UI copy and curated bilingual data have catalog entries without key collisions", () => {
+  const known = new Map();
+  function check(message, location) {
+    const key = copyKey(message);
+    assert.equal(english.copy[key], message, `${location}: unregistered copy ${JSON.stringify(message)}`);
+    assert.ok(!known.has(key) || known.get(key) === message, `${location}: translation key collision`);
+    known.set(key, message);
+  }
+  for (const [key, message] of Object.entries(english.copy)) {
+    assert.equal(copyKey(message), key, `English catalog key does not identify its source text: ${key}`);
+    check(message, `copy.${key}`);
+  }
+  const files = [
+    ...sourceFiles(join(root, "src/components")),
+    ...sourceFiles(join(root, "src/app/[locale]")),
+    ...sourceFiles(join(root, "src/config")),
+    join(root, "src/lib/slicer/platform-specs.ts"),
+    join(root, "src/lib/slicer/store-assets.ts"),
+  ];
+  let literalCalls = 0;
+  let curatedMessages = 0;
+  for (const path of files) {
+    const file = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true, path.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    function visit(node) {
+      const position = file.getLineAndCharacterOfPosition(node.getStart(file));
+      const location = `${relative(root, path)}:${position.line + 1}`;
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "copy" && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
+        const message = node.arguments[0].text;
+        literalCalls++;
+        check(message, location);
+        const values = node.arguments[1];
+        if (!values || ts.isObjectLiteralExpression(values)) {
+          const supplied = values ? values.properties.filter(ts.isPropertyAssignment).map(property => property.name.getText(file).replace(/^['"]|['"]$/g, "")) : [];
+          for (const name of placeholders(message)) assert.ok(supplied.includes(name), `${location}: missing interpolation value ${name}`);
+        }
+      }
+      if (ts.isPropertyAssignment(node) && ts.isStringLiteralLike(node.initializer) && ts.isObjectLiteralExpression(node.parent)) {
+        const name = node.name.getText(file).replace(/^['"]|['"]$/g, "");
+        const counterpart = name === "en" ? "zh" : name === "pose" ? "poseZh" : name.endsWith("En") ? `${name.slice(0, -2)}Zh` : undefined;
+        if (counterpart && node.parent.properties.some(property => ts.isPropertyAssignment(property) && property.name.getText(file).replace(/^['"]|['"]$/g, "") === counterpart)) {
+          curatedMessages++;
+          check(node.initializer.text, location);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(file);
+  }
+  assert.ok(literalCalls > 300, "expected the full UI copy surface to be inspected");
+  assert.ok(curatedMessages > 500, "expected presets, poses, captions, and platform labels to be inspected");
+});
+
+test("copy interpolation preserves user text and substitutes values without treating them as templates", () => {
+  const message = "Download {count} stickers for {name}";
+  const copy = createCopy({ copy: { [copyKey(message)]: "{name}: {count} ステッカーを保存" } });
+  assert.equal(copy(message, { count: 16, name: "My {count} character" }), "My {count} character: 16 ステッカーを保存");
+  assert.equal(copy("My own caption {with braces} 🌍"), "My own caption {with braces} 🌍");
+  assert.equal(createCopy({})("Uncatalogued text"), "Uncatalogued text");
+});

@@ -1,7 +1,10 @@
 "use client";
+import { useCopy } from "@/i18n/useCopy";
+
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
+import { useLocale } from "next-intl";
 import type { TurnstileAction } from "@/lib/turnstile";
 
 const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
@@ -42,7 +45,17 @@ function loadWidget() {
 
 interface Challenge { id: number; action: TurnstileAction; trigger: Element | null; finish(token?: string): void }
 
-function VerificationPrompt({ challenge, isZh }: { challenge: Challenge; isZh: boolean }) {
+export class VerificationError extends Error {}
+
+// Turnstile supports these UI languages; Hindi uses its browser-language fallback.
+const WIDGET_LANGUAGES: Record<string, string> = {
+  en: "en", zh: "zh-cn", "zh-TW": "zh-tw", ja: "ja", ko: "ko",
+  es: "es", fr: "fr", de: "de", pt: "pt", ar: "ar", id: "id",
+};
+
+function VerificationPrompt({ challenge }: { challenge: Challenge }) {
+  const copy = useCopy();
+  const locale = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -78,7 +91,7 @@ function VerificationPrompt({ challenge, isZh }: { challenge: Challenge; isZh: b
       const size = container.current.clientWidth >= 300 ? "flexible" : "compact";
       container.current.dataset.widgetSize = size;
       widgetId = api.render(container.current, {
-        sitekey: siteKey!, action: challenge.action, language: isZh ? "zh-cn" : "en", retry: "never", appearance: "interaction-only",
+        sitekey: siteKey!, action: challenge.action, language: WIDGET_LANGUAGES[locale] ?? "auto", retry: "never", appearance: "interaction-only",
         size,
         "before-interactive-callback": () => {
           window.clearTimeout(slow);
@@ -93,11 +106,11 @@ function VerificationPrompt({ challenge, isZh }: { challenge: Challenge; isZh: b
       window.clearTimeout(slow);
       if (widgetId !== undefined) window.turnstile?.remove(widgetId);
     };
-  }, [challenge, isZh]);
+  }, [challenge, locale]);
 
   const hint = phase === "interactive"
-    ? (isZh ? "请勾选下方验证框，完成后会自动继续。" : "Select the checkbox below. We’ll continue automatically.")
-    : (isZh ? "正在验证，请稍候。无需再次提交。" : "Checking your request. No need to submit again.");
+    ? (copy("Select the checkbox below. We’ll continue automatically."))
+    : (copy("Checking your request. No need to submit again."));
   return (
     <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={hintId}
       onCancel={event => { event.preventDefault(); challenge.finish(); }}
@@ -105,19 +118,20 @@ function VerificationPrompt({ challenge, isZh }: { challenge: Challenge; isZh: b
       <div className="flex items-center gap-3">
         <ShieldCheck aria-hidden="true" className="size-8 shrink-0 text-mint-text" />
         <h2 ref={heading} id={titleId} tabIndex={-1} className="text-xl font-black outline-none sm:text-2xl">
-          {isZh ? "人机验证" : "Verify you’re human"}
+          {copy("Verify you’re human")}
         </h2>
       </div>
       <p id={hintId} role="status" className="text-base text-muted">{hint}</p>
       <div ref={container} className="text-center" />
       <button type="button" onClick={() => challenge.finish()} className="sticker-btn min-h-11 cursor-pointer bg-white px-5 text-sm font-bold">
-        {isZh ? "取消验证" : "Cancel verification"}
+        {copy("Cancel verification")}
       </button>
     </dialog>
   );
 }
 
-export function useTurnstile(isZh: boolean) {
+export function useTurnstile() {
+  const copy = useCopy();
   const sequence = useRef(0);
   const pending = useRef<Challenge | null>(null);
   const [challenge, setChallenge] = useState<Challenge | null>(null);
@@ -125,19 +139,19 @@ export function useTurnstile(isZh: boolean) {
 
   async function headersFor(action: TurnstileAction): Promise<Record<string, string>> {
     if (!siteKey) return {};
-    if (pending.current) throw new Error(isZh ? "另一项验证正在进行" : "Another verification is in progress");
+    if (pending.current) throw new VerificationError(copy("Another verification is in progress"));
     return new Promise((resolve, reject) => {
       const next: Challenge = { id: ++sequence.current, action, trigger: document.activeElement, finish(token) {
         if (pending.current !== next) return;
         pending.current = null;
         setChallenge(null);
         if (token) resolve({ "x-turnstile-token": token });
-        else reject(new Error(isZh ? "人机验证未完成，请重试" : "Verification was not completed. Please try again."));
+        else reject(new VerificationError(copy("Verification was not completed. Please try again.")));
       } };
       pending.current = next;
       setChallenge(next);
     });
   }
 
-  return { headersFor, widget: challenge && <VerificationPrompt key={challenge.id} challenge={challenge} isZh={isZh} /> };
+  return { headersFor, widget: challenge && <VerificationPrompt key={challenge.id} challenge={challenge} /> };
 }

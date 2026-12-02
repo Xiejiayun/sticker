@@ -1,4 +1,7 @@
 "use client";
+import { truncateCaption } from "@/config/captions.mjs";
+import { useCopy } from "@/i18n/useCopy";
+
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -68,6 +71,7 @@ const CHECKER_STYLE: React.CSSProperties = {
 };
 
 export function StickerPolishModal(props: StickerPolishModalProps) {
+  const copy = useCopy();
   const {
     isZh,
     stickerIndex,
@@ -196,7 +200,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B2E]/65 p-3 sm:p-6 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
-      aria-label={isZh ? `精修第 ${stickerIndex + 1} 张贴纸` : `Polish sticker #${stickerIndex + 1}`}
+      aria-label={copy("Polish sticker #{value0}", { value0: stickerIndex + 1 })}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -209,7 +213,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               #{stickerIndex + 1} / {totalCount}
             </span>
             <h3 className="text-sm font-black sm:text-base">
-              {isZh ? "单张贴纸精修" : "Sticker Quick Polish"}
+              {copy("Sticker Quick Polish")}
             </h3>
           </div>
 
@@ -218,7 +222,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               type="button"
               onClick={() => onSelectIndex((stickerIndex - 1 + totalCount) % totalCount)}
               className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
-              aria-label={isZh ? "上一张" : "Previous sticker"}
+              aria-label={copy("Previous sticker")}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -226,15 +230,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               type="button"
               onClick={() => onSelectIndex((stickerIndex + 1) % totalCount)}
               className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
-              aria-label={isZh ? "下一张" : "Next sticker"}
+              aria-label={copy("Next sticker")}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-[#FFF0F0] text-[#E04848] hover:bg-[#FFE1E1] cursor-pointer"
-              aria-label={isZh ? "关闭" : "Close"}
+              className="ms-1 flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-[#FFF0F0] text-[#E04848] hover:bg-[#FFE1E1] cursor-pointer"
+              aria-label={copy("Close")}
             >
               <X className="h-4 w-4" />
             </button>
@@ -250,7 +254,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               style={surfaceStyle}
             >
               {actual ? <div className="h-full overflow-auto" style={{ backgroundColor: backdrop }}>
-                {previewUrl && <img src={previewUrl} className="max-w-none" alt={isZh ? '实际导出文件' : 'Encoded file'} onLoad={event => {
+                {previewUrl && <img src={previewUrl} className="max-w-none" alt={copy("Encoded file")} onLoad={event => {
                   const image = event.currentTarget;
                   setDimensions({ url: image.src, width: image.naturalWidth, height: image.naturalHeight });
                 }} />}
@@ -264,7 +268,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                       }`}
                     >
                       <MessageCircle className="h-3.5 w-3.5 text-[#0F766E]" />
-                      {isZh ? "聊天气泡预览" : "Chat Preview"}
+                      {copy("Chat Preview")}
                     </span>
                     <button
                       type="button"
@@ -275,7 +279,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                           : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
                       }`}
                     >
-                      {chatDark ? (isZh ? "切浅色" : "Light") : (isZh ? "切深色" : "Dark")}
+                      {chatDark ? (copy("Light")) : (copy("Dark"))}
                     </button>
                   </div>
 
@@ -286,7 +290,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                           chatDark ? "bg-[#262B3D] text-white/90" : "bg-white text-[#1E1B2E]"
                         }`}
                       >
-                        {isZh ? "发个表情包看看！" : "Send that sticker!"}
+                        {copy("Send that sticker!")}
                       </div>
                     </div>
                     <div className="flex justify-end">
@@ -294,7 +298,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                         {previewUrl && (
                           <img
                             src={previewUrl}
-                            alt={`Sticker ${stickerIndex + 1}`}
+                            alt={copy("Sticker {value0}", { value0: stickerIndex + 1 })}
                             className="h-full w-full object-contain"
                           />
                         )}
@@ -307,7 +311,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   {previewUrl && (
                     <img
                       src={previewUrl}
-                      alt={`Sticker ${stickerIndex + 1}`}
+                      alt={copy("Sticker {value0}", { value0: stickerIndex + 1 })}
                       className="h-full w-full object-contain"
                     />
                   )}
@@ -315,17 +319,17 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               )}
 
               {rendering && (
-                <div className="absolute right-2.5 top-2.5 rounded-full bg-white/90 p-1 shadow">
+                <div className="absolute end-2.5 top-2.5 rounded-full bg-white/90 p-1 shadow">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF6B6B]" />
                 </div>
               )}
             </div>
 
             {/* Surface Selector */}
-            <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={actual} onChange={event => setActual(event.target.checked)} />{isZh ? '查看实际导出文件（1:1）' : 'Inspect encoded file (1:1)'}</label>
-            {actual && dimensions && dimensions.url === previewUrl && <p className="text-xs font-bold">{isZh ? '文件尺寸' : 'File size'}: {dimensions.width}×{dimensions.height} px</p>}
-            {actual && <select aria-label={isZh ? '成品底色' : 'File backdrop'} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
-              <option value="#161616">{isZh ? '黑底' : 'Black'}</option><option value="#ffffff">{isZh ? '白底' : 'White'}</option><option value="#317eaf">{isZh ? '蓝底' : 'Blue'}</option></select>}
+            <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={actual} onChange={event => setActual(event.target.checked)} />{copy("Inspect encoded file (1:1)")}</label>
+            {actual && dimensions && dimensions.url === previewUrl && <p className="text-xs font-bold">{copy("File size")}: {dimensions.width}×{dimensions.height} px</p>}
+            {actual && <select aria-label={copy("File backdrop")} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
+              <option value="#161616">{copy("Black")}</option><option value="#ffffff">{copy("White")}</option><option value="#317eaf">{copy("Blue")}</option></select>}
             <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
@@ -343,7 +347,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     previewBg === bg.id ? "bg-[#FFF3C4]" : "bg-white"
                   }`}
                 >
-                  {isZh ? bg.zh : bg.en}
+                  {copy(bg.en)}
                 </button>
               ))}
             </div>
@@ -358,7 +362,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 }`}
               >
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? (isZh ? "已复制" : "Copied") : (isZh ? "复制 PNG" : "Copy")}</span>
+                <span>{copied ? (copy("Copied")) : (copy("Copy"))}</span>
               </button>
 
               <button
@@ -376,7 +380,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 ) : (
                   <Download className="h-3.5 w-3.5" />
                 )}
-                <span>{downloaded ? (isZh ? "已保存" : "Saved") : downloadLabel}</span>
+                <span>{downloaded ? (copy("Saved")) : downloadLabel}</span>
               </button>
 
               {canShare && (
@@ -384,7 +388,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   type="button"
                   onClick={() => onShareSticker(stickerIndex)}
                   className="sticker-btn flex h-9 w-9 items-center justify-center bg-white cursor-pointer"
-                  aria-label={isZh ? "分享" : "Share"}
+                  aria-label={copy("Share")}
                 >
                   <Share2 className="h-3.5 w-3.5" />
                 </button>
@@ -399,7 +403,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-3.5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black">
-                  {isZh ? "裁切框微调（救回切偏/太小的格子）" : "Crop & Position Nudge"}
+                  {copy("Crop & Position Nudge")}
                 </span>
                 {hasAnyAdjustment && (
                   <button
@@ -408,18 +412,19 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 px-2 py-0.5 text-[11px] font-extrabold text-[#645E78] hover:bg-[#F4EFE6] cursor-pointer"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    <span>{isZh ? "还原" : "Reset"}</span>
+                    <span>{copy("Reset")}</span>
                   </button>
                 )}
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span>{isZh ? "缩放比例" : "Zoom"}</span>
+                  <span>{copy("Zoom")}</span>
                   <span className="tabular-nums text-[#645E78]">{Math.round(zoom * 100)}%</span>
                 </div>
                 <input
                   type="range"
+                  dir="ltr"
                   min={0.8}
                   max={1.4}
                   step={0.02}
@@ -433,13 +438,14 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span>{isZh ? "左右微移" : "Shift X"}</span>
+                      <span>{copy("Shift X")}</span>
                       <span className="tabular-nums text-[#645E78]">
                         {Math.round(offsetX * 100)}%
                       </span>
                     </div>
                     <input
                       type="range"
+                      dir="ltr"
                       min={-0.2}
                       max={0.2}
                       step={0.01}
@@ -452,13 +458,14 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   </div>
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span>{isZh ? "上下微移" : "Shift Y"}</span>
+                      <span>{copy("Shift Y")}</span>
                       <span className="tabular-nums text-[#645E78]">
                         {Math.round(offsetY * 100)}%
                       </span>
                     </div>
                     <input
                       type="range"
+                      dir="ltr"
                       min={-0.2}
                       max={0.2}
                       step={0.01}
@@ -477,7 +484,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black">
-                  {isZh ? "本张独立透明底设置" : "Per-Sticker Cutout Override"}
+                  {copy("Per-Sticker Cutout Override")}
                 </span>
                 <label className="flex items-center gap-1.5 text-[11px] font-extrabold cursor-pointer">
                   <input
@@ -501,14 +508,14 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     }}
                     className="h-3.5 w-3.5 accent-[#FF6B6B]"
                   />
-                  <span>{isZh ? "独立覆盖" : "Override"}</span>
+                  <span>{copy("Override")}</span>
                 </label>
               </div>
 
               {hasCellOverride ? (
                 <div className="space-y-2.5 border-t border-[#1E1B2E]/10 pt-2.5">
                   <label className="flex items-center justify-between text-xs font-bold cursor-pointer">
-                    <span>{isZh ? "移除本张纯色背景" : "Remove Solid Background"}</span>
+                    <span>{copy("Remove Solid Background")}</span>
                     <input
                       type="checkbox"
                       checked={cellRemoveBg}
@@ -525,11 +532,12 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <>
                       <div className="space-y-1">
                         <div className="flex justify-between text-[11px] font-bold">
-                          <span>{isZh ? "背景容差" : "Tolerance"}</span>
+                          <span>{copy("Tolerance")}</span>
                           <span className="tabular-nums text-[#645E78]">{cellTolerance}</span>
                         </div>
                         <input
                           type="range"
+                          dir="ltr"
                           min={0}
                           max={80}
                           value={cellTolerance}
@@ -544,11 +552,12 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                       </div>
                       <div className="space-y-1">
                         <div className="flex justify-between text-[11px] font-bold">
-                          <span>{isZh ? "贴纸白边" : "White Border"}</span>
+                          <span>{copy("White Border")}</span>
                           <span className="tabular-nums text-[#645E78]">{cellWhiteBorder}px</span>
                         </div>
                         <input
                           type="range"
+                          dir="ltr"
                           min={0}
                           max={24}
                           value={cellWhiteBorder}
@@ -566,9 +575,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 </div>
               ) : (
                 <p className="text-[11px] text-[#645E78]">
-                  {isZh
-                    ? "当前跟随全局透明底设置；如果单张浅色衣物/毛发被误抠，可点右上角单独调节容差。"
-                    : "Inherits global cutout settings. Enable override if this specific sticker needs a different tolerance."}
+                  {copy("Inherits global cutout settings. Enable override if this specific sticker needs a different tolerance.")}
                 </p>
               )}
             </div>
@@ -578,7 +585,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-xs font-black">
                   <Type className="h-3.5 w-3.5 text-[#E04848]" />
-                  <span>{isZh ? "叠加艺术字文案" : "Sticker Text Overlay"}</span>
+                  <span>{copy("Sticker Text Overlay")}</span>
                 </span>
                 {!overlayEnabled && (
                   <button
@@ -586,19 +593,19 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     onClick={onEnableOverlay}
                     className="rounded-full border border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-0.5 text-[11px] font-extrabold cursor-pointer"
                   >
-                    {isZh ? "开启显示" : "Enable"}
+                    {copy("Enable")}
                   </button>
                 )}
               </div>
               <input
                 type="text"
-                maxLength={14}
+                dir="auto"
                 value={caption}
                 onChange={(e) => {
                   if (!overlayEnabled && e.target.value.trim()) onEnableOverlay();
-                  onUpdateCaption(stickerIndex, e.target.value);
+                  onUpdateCaption(stickerIndex, truncateCaption(e.target.value));
                 }}
-                placeholder={isZh ? `输入第 ${stickerIndex + 1} 张表情文字` : `Caption for #${stickerIndex + 1}`}
+                placeholder={copy("Caption for #{value0}", { value0: stickerIndex + 1 })}
                 className="w-full rounded-xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-bold outline-none focus:border-[#1E1B2E]"
               />
             </div>
@@ -613,7 +620,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 }`}
               >
                 <ImageIcon className="h-3.5 w-3.5" />
-                <span>{isCover ? (isZh ? "当前封面贴纸 ✓" : "Store Cover ✓") : (isZh ? "设为投稿封面" : "Use as Cover")}</span>
+                <span>{isCover ? (copy("Store Cover ✓")) : (copy("Use as Cover"))}</span>
               </button>
               <button
                 type="button"
@@ -623,7 +630,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{isIcon ? (isZh ? "当前图标主体 ✓" : "Panel Icon ✓") : (isZh ? "设为图标主体" : "Use as Icon")}</span>
+                <span>{isIcon ? (copy("Panel Icon ✓")) : (copy("Use as Icon"))}</span>
               </button>
             </div>
           </div>

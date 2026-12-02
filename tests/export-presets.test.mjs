@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as matte from '../src/lib/slicer/matte.ts';
+import * as direction from '../src/lib/slicer/text-direction.ts';
 
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL("../src/lib/slicer/sticker-processor.ts", import.meta.url), "utf8");
@@ -18,6 +19,7 @@ compileFunction(compiled, ["require", "module", "exports"])(
     if (id === "jszip") return require("jszip");
     if (id === "./grid") return {};
     if (id === './matte') return matte;
+    if (id === './text-direction') return direction;
     throw new Error(`Unexpected import: ${id}`);
   },
   mod,

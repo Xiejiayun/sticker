@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { NextIntlClientProvider, hasLocale } from "next-intl";
-import { getMessages, setRequestLocale } from "next-intl/server";
+import { getMessages, getTranslations, setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
+import { getLocaleDirection } from "@/i18n/locales";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { BRAND } from "@/config/brand";
@@ -14,16 +15,14 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>;
 }): Promise<Metadata> {
   const { locale } = await params;
-  const isZh = locale === "zh";
+  if (!hasLocale(routing.locales, locale)) notFound();
+  const t = await getTranslations({ locale, namespace: "metadata" });
+  const brand = await getTranslations({ locale, namespace: "brand" });
 
   return {
-    title: isZh
-      ? `${BRAND.nameZh} ${BRAND.name} — 专属表情包，一次成图，轻松切图`
-      : `${BRAND.name} — Create & Slice Custom Sticker Packs`,
+    title: t("title", { brand: BRAND.name, brandZh: brand("name") }),
     applicationName: BRAND.name,
-    description: isZh
-      ? "上传参考图或描述角色，一次生成整套高清表情包宫格，轻松切图下载单张 PNG 或整套 ZIP。"
-      : "Create a consistent HD sticker sheet from your photos or ideas, then slice and download your finished expressions as PNG or ZIP.",
+    description: t("description"),
     icons: {
       icon: [{ url: "/favicon.ico", sizes: "32x32" }, { url: "/brand-icon.svg", type: "image/svg+xml" }],
       apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
@@ -51,7 +50,7 @@ export default async function LocaleLayout({
   const messages = await getMessages();
 
   return (
-    <html lang={locale} suppressHydrationWarning>
+    <html lang={locale} dir={getLocaleDirection(locale)} suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

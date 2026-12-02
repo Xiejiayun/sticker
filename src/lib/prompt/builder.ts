@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGE_NAMES } from "@/config/captions.mjs";
 import { DEFAULT_STYLE_ID, getStylePresetById } from "@/config/styles";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
@@ -56,14 +57,13 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     lines.push(
       `- Pure visual expressions ONLY. Do NOT draw any text, letters, numbers, or speech bubbles anywhere on the image.`
     );
-  } else if (input.captionMode === "zh") {
-    lines.push(
-      `- Include bold, highly legible Simplified Chinese lettering next to or below each character, matching the exact text specified for each cell below. Use dark high-contrast letters with no white outline, and keep all lettering inside the cell safety margin.`
-    );
   } else {
     lines.push(
-      `- Include bold, highly legible English lettering next to or below each character, matching the exact text specified for each cell below. Use dark high-contrast letters with no white outline, and keep all lettering inside the cell safety margin.`
+      `- Include bold, highly legible ${CAPTION_LANGUAGE_NAMES[input.captionMode]} lettering next to or below each character, matching the exact text specified for each cell below. Preserve user-supplied spelling, punctuation and script; do not translate or transliterate it. Use dark high-contrast letters with no white outline, and keep all lettering inside the cell safety margin.`
     );
+    if (input.captionMode === "ar") {
+      lines.push("- Render Arabic right-to-left with correctly joined letters. Keep the sheet cells in the row/column order specified below.");
+    }
   }
 
   lines.push(``, `[CELL-BY-CELL EXPRESSIONS (Row 1..${dims}, Col 1..${dims})]`);

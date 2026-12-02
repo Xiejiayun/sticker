@@ -1,4 +1,7 @@
+import { CAPTION_MODES, MAX_CAPTION_LENGTH, captionLength } from "@/config/captions.mjs";
 import { NextResponse } from "next/server";
+import { createCopy } from "@/i18n/copy";
+import { loadMessages } from "@/i18n/catalog.mjs";
 import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
@@ -36,16 +39,18 @@ const CreatePackSchema = z.object({
   gridSize: z.enum(["3x3", "4x4"]),
   styleId: z.string().min(1),
   themeId: z.string().min(1),
-  captionMode: z.enum(["none", "zh", "en"]),
+  captionMode: z.enum(CAPTION_MODES),
   poseVariant: z.number().int().min(0).max(10).optional().default(0),
   userPrompt: z.string().max(600).default(""),
   slots: z
     .array(
       z.object({
         index: z.number().int().min(0).max(15),
-        pose: z.string().max(320),
-        poseZh: z.string().max(120).optional(),
-        caption: z.string().max(16),
+        // Edited captions are embedded in derived pose text. Allow its wrapper
+        // above the caption's raw size cap; resolution still validates/rebuilds poses.
+        pose: z.string().max(4096),
+        poseZh: z.string().max(4096).optional(),
+        caption: z.string().max(2048).refine((value) => captionLength(value) <= MAX_CAPTION_LENGTH, "Caption is too long"),
         sourceThemeId: z.string().max(64).optional(),
         sourceSlotIndex: z.number().int().min(0).max(15).optional(),
         sourceVariantIndex: z.number().int().min(0).optional(),
@@ -94,7 +99,8 @@ export async function GET(request: Request) {
 
   if (searchQuery) {
     const likePattern = `%${escapeLikePattern(searchQuery)}%`;
-    const { styleIds, themeIds } = findMatchingPresetIds(searchQuery);
+    const copy = createCopy(await loadMessages(params.get("locale")));
+    const { styleIds, themeIds } = findMatchingPresetIds(searchQuery, copy);
     const searchBranches: SQL[] = [
       sql`${stickerPacks.userPrompt} ilike ${likePattern} escape '\\'`,
       sql`${stickerPacks.styleId} ilike ${likePattern} escape '\\'`,

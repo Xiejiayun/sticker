@@ -20,13 +20,23 @@
 body {
   background-color: #FFFDF7;
   color: #1E1B2E;
-  font-family: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  font-family: "Plus Jakarta Sans", "Noto Sans", "Noto Sans Arabic", "Noto Sans Devanagari", "PingFang SC", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", system-ui, -apple-system, sans-serif;
   background-image: radial-gradient(#E8E1D1 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
 .font-display {
-  font-family: "Fredoka", "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: "Fredoka", "Plus Jakarta Sans", "Noto Sans Arabic", "Noto Sans Devanagari", "PingFang SC", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", system-ui, sans-serif;
+}
+
+/* Arabic shaping must not be separated by Latin display-letter spacing. */
+:lang(ar) {
+  letter-spacing: normal;
+}
+
+/* Wrapping localized copy keeps long labels usable on small screens. */
+button, h1, h2, h3, p {
+  overflow-wrap: anywhere;
 }
 
 .sticker-card {

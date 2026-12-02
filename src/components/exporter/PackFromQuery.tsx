@@ -1,12 +1,12 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useLocale } from "next-intl";
+import { useCopy } from "@/i18n/useCopy";
 import { PackExporter } from "./PackExporter";
 
 export function PackFromQuery() {
   const id = useSearchParams().get("id");
-  const locale = useLocale();
-  if (!id) return <p role="alert">{locale === "zh" ? "缺少作品 ID" : "Missing pack ID"}</p>;
+  const copy = useCopy();
+  if (!id) return <p role="alert">{copy("Missing pack ID")}</p>;
   return <PackExporter key={id} packId={id} />;
 }

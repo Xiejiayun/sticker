@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as matte from '../src/lib/slicer/matte.ts';
+import * as direction from '../src/lib/slicer/text-direction.ts';
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
@@ -39,6 +40,7 @@ const { getExportPresetDimensions } = loadModule("../src/lib/slicer/sticker-proc
   jszip: require("jszip"),
   "./grid": {},
   './matte': matte,
+  './text-direction': direction,
 });
 
 const VALID_UUID = "11111111-2222-4333-8444-555555555555";

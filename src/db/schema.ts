@@ -8,6 +8,7 @@ import {
   jsonb,
   index,
 } from "drizzle-orm/pg-core";
+import type { CaptionMode } from "../config/captions.mjs";
 
 // ============================================================================
 // Better Auth Core Tables
@@ -134,7 +135,7 @@ export const paymentOrders = pgTable(
 
 export type StickerPackStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
 export type GridSize = "3x3" | "4x4";
-export type CaptionMode = "none" | "zh" | "en";
+export type { CaptionMode } from "../config/captions.mjs";
 
 export interface StickerSlotSnapshot {
   index: number;

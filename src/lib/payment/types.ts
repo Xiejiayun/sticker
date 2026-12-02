@@ -1,3 +1,4 @@
+import type { AppLocale } from "@/i18n/locales";
 import type { PaymentProviderName } from "@/db/schema";
 
 export interface CreateCheckoutInput {
@@ -6,6 +7,8 @@ export interface CreateCheckoutInput {
   userEmail: string;
   packageId: string;
   packageName: string;
+  description?: string;
+  locale?: AppLocale;
   credits: number;
   amountCents: number;
   currency: string;
