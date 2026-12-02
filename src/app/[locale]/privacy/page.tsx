@@ -24,7 +24,7 @@ export default async function PrivacyPage({
         },
         {
           title: "3. 账号数据与作品清理",
-          body: `您可以在“我的作品库”中随时删除已生成的表情包，对应原图对象将同步从云端存储中删除。如需注销账号或清理全部历史数据，可通过账号绑定邮箱发信至 ${BRAND.contactEmail} 联系支持团队处理。`,
+          body: `您可以在“我的作品库”中随时删除已完成的表情包：系统会先确认清除对应云端原图、投稿配套素材以及仅被该套作品使用的参考照片，再移除作品记录（若清理暂时失败会保留记录以便重试）；仍被其他作品复用的参考照片会在相关作品全部删除后清理。如需注销账号或清理未提交上传及全部历史数据，可通过账号绑定邮箱发信至 ${BRAND.contactEmail} 联系支持团队处理。`,
         },
         {
           title: "4. Cookie 与支付安全",
@@ -46,7 +46,7 @@ export default async function PrivacyPage({
         },
         {
           title: "3. Deletion & Data Retention",
-          body: `You can delete any sticker pack directly from My Packs at any time, which removes the associated sheet from cloud storage. You may also email ${BRAND.contactEmail} from your registered address to purge your account.`,
+          body: `You can delete any completed sticker pack from My Packs at any time. Cloud storage cleanup (generated sheet, store companion assets, and reference photos used exclusively by that pack) runs before the database record is removed, so failed cleanups can be retried; reference photos shared across multiple packs remain available until all referencing packs are deleted. You may also email ${BRAND.contactEmail} from your registered address to purge uncommitted uploads or your account.`,
         },
         {
           title: "4. Cookies & Payment Security",
