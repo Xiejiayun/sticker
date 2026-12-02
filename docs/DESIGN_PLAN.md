@@ -42,7 +42,7 @@ flowchart TD
 | **国际化 (i18n)** | `next-intl` | 支持中/英文切换，默认跟随浏览器语言 |
 | **数据库** | Neon PostgreSQL + Drizzle ORM | Serverless Postgres（HTTP Driver 兼容 Workers），类型安全 |
 | **认证** | Better Auth | 支持邮箱密码 + Google OAuth，数据全存自有 DB |
-| **对象存储** | Cloudflare R2 (S3 兼容 API) | 10GB 免费存储 + 零出站流量费，支持 CORS 供浏览器 Canvas 读取 |
+| **对象存储** | Cloudflare R2（私有 Bucket + Worker Binding） | 10GB 免费存储 + 零出站流量费，通过同源 `/media/*` HMAC 验签读写（详见 [`docs/R2_STORAGE.md`](./R2_STORAGE.md)） |
 | **图像处理** | 浏览器端 Canvas + JSZip | 零服务端算力，默认保留原图切格，支持可选透明背景与多规格导出 |
 | **支付** | Stripe Checkout + Webhook（适配器模式） | 一次性积分包（永不过期），预留微信支付 / 支付宝扩展口 |
 
@@ -52,7 +52,7 @@ flowchart TD
 
 ### 2.1 异步生成与积分事务流
 
-1. **参考图上传（0~4 张）**：前端自动压缩为 ≤1536px JPEG → 请求 `POST /api/uploads/presign` 获取 R2 预签名 PUT URL → 浏览器直传 R2（本地未配 R2 时自动回退为 inline Data URI）。
+1. **参考图上传（0~4 张）**：前端自动压缩为 ≤1536px JPEG → 请求 `POST /api/uploads/presign` 获取绑定路径、MIME 与大小的 10 分钟限时签名 PUT URL → 浏览器通过同源 `/media/refs/{userId}/{uuid}.jpg` 流式写入私有 R2 桶（未配置 R2 时显式返回 `503`，不再回退为 Base64 写入数据库；详见 [`docs/R2_STORAGE.md`](./R2_STORAGE.md)）。
 2. **创建生成任务**：`POST /api/packs` 校验参数与登录态 → 条件 SQL 原子预扣积分（`UPDATE credit_wallets SET balance = balance - $cost WHERE user_id = $uid AND balance >= $cost`）→ 写入 `credit_ledger(HOLD)` 与 `sticker_packs(PENDING)`。
 3. **请求内生图**：保持 HTTP 请求连接，执行可选 LLM 润色 → 组装宫格 Prompt → 调用 AI Provider → 上传结果图到 R2 并更新为 `COMPLETED`，随后返回 `201`。AI 请求最长五分钟；生成期间保持页面打开。Cloudflare 的 `after()/waitUntil()` 在响应结束后只有 30 秒，不能用于这类长任务。线上继续使用 OpenAI `gpt-image-2.5-flare`、2048×2048。
 4. **失败自动退款**：任意环节失败均记录 `errorMessage`、更新为 `FAILED`，并原子调用 `addCredits(..., "REFUND")` 全额退还积分。

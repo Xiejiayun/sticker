@@ -10,7 +10,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | **Neon PostgreSQL** | 必需（注册/任务/积分） | 0.5 GB 存储、190 计算小时/月免费 | `DATABASE_URL` |
 | 2 | **Better Auth 密钥** | 必需 | 本地随机生成，完全免费 | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` |
-| 3 | **Cloudflare 账号（Workers + R2）** | 上线必需（本地开发可选） | Workers 10万次/天免费；R2 10GB 存储 + **零出站流量费** | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL` |
+| 3 | **Cloudflare 账号（Workers + 私有 R2）** | 上线必需（本地开发自动使用模拟桶） | Workers 10万次/天免费；R2 10GB 存储 + **零出站流量费** | `R2_SIGNING_SECRET`（桶通过 `wrangler.jsonc` 绑定为 `STICKER_IMAGES`，**无需** S3 密钥或公网桶） |
 | 4 | **AI 4K 生图 API（中转/官方）** | 正式生图必需（测试可用 `mock`） | 按次计费（本地调试可先设 `AI_IMAGE_PROVIDER=mock` 免费跑通） | `AI_IMAGE_PROVIDER`, `AI_IMAGE_API_BASE`, `AI_IMAGE_API_KEY`, `AI_IMAGE_MODEL` |
 | 5 | **Google OAuth** | 可选（不配仍支持邮箱注册登录） | 完全免费 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | 6 | **Stripe** | 收费上线必需 | 无月费，仅成交手续费 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` |
@@ -41,46 +41,30 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ---
 
-## 3. Cloudflare R2（对象存储）与 Workers 部署
+## 3. Cloudflare R2（私有对象存储）与 Workers 部署
 
-### 3.1 创建 R2 Bucket 并获取 S3 密钥
+> 现行存储架构与安全约束以 [R2 私有存储说明 (`docs/R2_STORAGE.md`)](./R2_STORAGE.md) 为准，生产发布流程以 [Cloudflare 部署与运行说明 (`docs/CLOUDFLARE_DEPLOYMENT.md`)](./CLOUDFLARE_DEPLOYMENT.md) 为准。
+
+### 3.1 创建私有 R2 Bucket（无需公网访问，无需 S3 密钥）
 1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/)（首次开通 R2 需绑定信用卡/PayPal 验证，10GB 以内不扣费）。
-2. 左侧菜单进入 **R2 Object Storage** → 点击 **Create bucket**，命名为 `stickerjam`。
-3. 开启公开访问（推荐）：进入 Bucket 的 **Settings** → **Public access** → 启用 **R2.dev subdomain** 或绑定自定义域名（如 `https://cdn.yourdomain.com`），将其填入 `R2_PUBLIC_URL`。
-4. 返回 R2 首页 → 点击右侧 **Manage R2 API Tokens** → **Create API token**：
-   - Permissions 选择 **Object Read & Write**
-   - Specify bucket 选择 `stickerjam`
-   - 创建后记录：`Access Key ID`（`R2_ACCESS_KEY_ID`）与 `Secret Access Key`（`R2_SECRET_ACCESS_KEY`）。
-5. Cloudflare 账号主页 URL 或 R2 右侧栏复制 **Account ID**，填入 `R2_ACCOUNT_ID`。
+2. 左侧菜单进入 **R2 Object Storage** → 点击 **Create bucket**，创建与 `wrangler.jsonc` 中 `r2_buckets` 一致的私有桶（生产环境为 `sticker`，绑定名 `STICKER_IMAGES`）。
+3. **保持 Bucket 私有**：**不要**开启 `R2.dev` 公开访问，也**不要**绑定公开自定义域名或创建 S3 Access Key（旧版 `R2_PUBLIC_URL` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` 方案已废弃，仅为历史配置）。
+4. 本地生成一个至少 32 字符的随机签名密钥作为 `R2_SIGNING_SECRET`：
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+   - 本地开发：写入 `.env.local`（`npm run dev` 会自动使用 OpenNext 本地模拟 R2 桶，图片不会写入线上桶）。
+   - 生产环境：作为加密 Secret 配置在目标 Worker 中，绝不提交进代码仓库或 `.env` 构建目录。
 
-### 3.2 配置 R2 CORS（极其重要！）
-浏览器端 Canvas 需要读取 R2 中的 4K 原图像素进行切图与抠图，必须在 R2 Bucket → **Settings** → **CORS Policy** 添加以下规则：
+### 3.2 同源签名读写说明（无需配置 R2 公网 CORS）
+浏览器上传参考图（`PUT /media/refs/...`）与 Canvas 读取原图切图（`GET /media/packs/...`）均通过同源 Worker 的 `/media/*` 路由进行 HMAC 限时验签后直连 R2 Binding 完成，未签名访问会返回 `403`。因此无需暴露公网 R2 域名，也无需在 R2 Bucket 上配置公网 CORS。
 
-```json
-[
-  {
-    "AllowedOrigins": [
-      "http://localhost:3000",
-      "https://你的正式域名.com"
-    ],
-    "AllowedMethods": ["GET", "PUT", "HEAD"],
-    "AllowedHeaders": ["*"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
-```
+完成配置后，可在本地运行 `npm run test:storage` 与 `npm run test:references` 验证签名上传、重放拦截、授权读取及未签名 `403` 拒绝。
 
 ### 3.3 部署到 Cloudflare Workers
-1. 本地登录 Wrangler：
-   ```bash
-   npx wrangler login
-   ```
-2. 将生产环境变量写入 Cloudflare Workers Secrets（推荐在 Cloudflare Dashboard → Workers & Pages → `sticker` → Settings → Variables and Secrets 中批量填入 `.env.example` 中的所有变量）。
-3. 执行构建并发布：
-   ```bash
-   npm run cf:deploy
-   ```
+- **日常发布（唯一推荐路径）**：合并 PR 至 `main` 分支后，由 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) 在干净环境自动执行测试、OpenNext 构建、版本上传、确切版本 ID 推广与线上验收（见 [Cloudflare 部署与运行说明](./CLOUDFLARE_DEPLOYMENT.md)）。
+- **切勿从包含 `.env.local` 的本地目录直接运行 `npm run cf:deploy`**：本地密钥文件可能被打包进构建产物，且会绕过版本核对与基础设施变更保护。
+- 如需手动变更域名、路由或绑定，须走带审批的 `workflow_dispatch`（`mode=full`）；数据库 Schema 变更需单独审慎执行，绝不放入部署工作流。
 
 ---
 
@@ -152,14 +136,14 @@ AI_IMAGE_PROVIDER=mock
 # 1. 安装依赖
 npm install
 
-# 2. 复制环境变量模板并填入 DATABASE_URL 与 BETTER_AUTH_SECRET
+# 2. 复制环境变量模板并填入 DATABASE_URL、BETTER_AUTH_SECRET 与 R2_SIGNING_SECRET（32+ 字符随机串）
 cp .env.example .env.local
 
 # 3. 推送数据库表结构到 Neon
 npm run db:push
 
-# 4. 启动本地开发服务器
+# 4. 启动本地开发服务器（自动使用本地模拟 R2 桶，无需公网桶或 S3 密钥）
 npm run dev
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。注册奖励取自 `CREDITS_SIGNUP_BONUS`；若启用邮箱验证，则在确认邮箱后发放。参见[防刷配置](./ANTI_ABUSE.md)。使用 `AI_IMAGE_PROVIDER=mock` 可在不调用付费生图接口的情况下测试生成与导出。
+打开 [http://localhost:3000](http://localhost:3000)。注册奖励取自 `CREDITS_SIGNUP_BONUS`；若启用邮箱验证，则在确认邮箱后发放。参见[防刷配置](./ANTI_ABUSE.md)。使用 `AI_IMAGE_PROVIDER=mock` 可在不调用付费生图接口的情况下测试参考图签名上传、生成与导出；运行 `npm run test:storage` 可直接验证签名读取与匿名 `403` 拦截。
