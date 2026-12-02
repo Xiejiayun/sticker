@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
@@ -27,7 +27,6 @@ import {
   getSlotPoseVariant,
   getSlotSourcePreset,
   getThemeDisplayName,
-  getThemePackById,
   isDefaultSlotCaption,
   normalizePoseVariant,
 } from "@/config/themes";
@@ -67,7 +66,11 @@ export function PacksGallery() {
   const { data: session, isPending: sessionLoading } = useSession();
 
   const [packs, setPacks] = useState<PackSummary[]>([]);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [filteredCount, setFilteredCount] = useState<number>(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -75,6 +78,7 @@ export function PacksGallery() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [remixingId, setRemixingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "COMPLETED" | "OTHER">("ALL");
 
   async function handleRemix(pack: PackSummary) {
@@ -211,29 +215,22 @@ export function PacksGallery() {
     );
   }
 
-  const filteredPacks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return packs.filter((pack) => {
-      if (statusFilter === "COMPLETED" && pack.status !== "COMPLETED") return false;
-      if (statusFilter === "OTHER" && pack.status === "COMPLETED") return false;
-      if (!q) return true;
-      const style = getStylePresetById(pack.styleId);
-      const theme = getThemePackById(pack.themeId);
-      const haystack = [
-        pack.userPrompt,
-        style?.nameZh,
-        style?.nameEn,
-        theme?.nameZh,
-        theme?.nameEn,
-        pack.styleId,
-        pack.themeId,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [packs, searchQuery, statusFilter]);
+  // Debounce server-side search input so typing does not spam /api/packs
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  function buildPacksUrl(cursor?: string | null) {
+    const params = new URLSearchParams();
+    params.set("limit", "24");
+    if (statusFilter !== "ALL") params.set("status", statusFilter);
+    if (debouncedQuery) params.set("q", debouncedQuery);
+    if (cursor) params.set("cursor", cursor);
+    return `/api/packs?${params.toString()}`;
+  }
 
   function formatStatus(status: StickerPackStatus) {
     if (status === "PENDING") return isZh ? "排队中" : "Queued";
@@ -247,19 +244,33 @@ export function PacksGallery() {
     setLoadError(null);
     if (!session?.user) {
       setPacks([]);
+      setTotalCount(0);
+      setFilteredCount(0);
+      setNextCursor(null);
       setLoading(false);
       return;
     }
     let active = true;
     setLoading(true);
-    fetch("/api/packs")
+    fetch(buildPacksUrl())
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<{ packs?: PackSummary[] }>;
+        return res.json() as Promise<{
+          packs?: PackSummary[];
+          nextCursor?: string | null;
+          totalCount?: number;
+          filteredCount?: number;
+        }>;
       })
-      .then((data: { packs?: PackSummary[] }) => {
+      .then((data) => {
         if (!Array.isArray(data.packs)) throw new Error("Invalid response");
-        if (active) setPacks(data.packs);
+        if (!active) return;
+        setPacks(data.packs);
+        setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
+        setTotalCount(typeof data.totalCount === "number" ? data.totalCount : data.packs.length);
+        setFilteredCount(
+          typeof data.filteredCount === "number" ? data.filteredCount : data.packs.length
+        );
       })
       .catch(() => {
         if (active)
@@ -275,7 +286,40 @@ export function PacksGallery() {
     return () => {
       active = false;
     };
-  }, [session?.user, sessionLoading, loadAttempt, isZh]);
+  }, [session?.user, sessionLoading, loadAttempt, statusFilter, debouncedQuery, isZh]);
+
+  async function handleLoadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadError(null);
+    try {
+      const res = await fetch(buildPacksUrl(nextCursor));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        packs?: PackSummary[];
+        nextCursor?: string | null;
+        totalCount?: number;
+        filteredCount?: number;
+      };
+      if (!Array.isArray(data.packs)) throw new Error("Invalid response");
+      setPacks((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const appended = data.packs!.filter((p) => !seen.has(p.id));
+        return [...prev, ...appended];
+      });
+      setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
+      if (typeof data.totalCount === "number") setTotalCount(data.totalCount);
+      if (typeof data.filteredCount === "number") setFilteredCount(data.filteredCount);
+    } catch {
+      setLoadError(
+        isZh
+          ? "加载更多作品失败，请稍后重试。"
+          : "Failed to load more packs. Please retry."
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function handleDelete(pack: PackSummary) {
     setDeleteError(null);
@@ -303,6 +347,8 @@ export function PacksGallery() {
         throw new Error(`HTTP ${res.status}`);
       }
       setPacks((prev) => prev.filter((p) => p.id !== pack.id));
+      setTotalCount((prev) => Math.max(0, prev - 1));
+      setFilteredCount((prev) => Math.max(0, prev - 1));
       setConfirmDeleteId((prev) => (prev === pack.id ? null : prev));
     } catch {
       setDeleteError(isZh ? "删除失败，请稍后重试。" : "Failed to delete pack. Please try again.");
@@ -389,7 +435,7 @@ export function PacksGallery() {
             {isZh ? "重试" : "Retry"}
           </button>
         </div>
-      ) : packs.length === 0 ? (
+      ) : totalCount === 0 && !debouncedQuery && statusFilter === "ALL" ? (
         <div className="sticker-card p-12 text-center space-y-4">
           <p className="text-base font-bold text-[#645E78]">
             {isZh ? "还没有生成过表情包，去创作你的第一套吧！" : "No sticker packs yet. Create your first one!"}
@@ -420,7 +466,7 @@ export function PacksGallery() {
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: "ALL", zh: `全部 (${packs.length})`, en: `All (${packs.length})` },
+                  { id: "ALL", zh: `全部 (${totalCount})`, en: `All (${totalCount})` },
                   { id: "COMPLETED", zh: "已完成", en: "Completed" },
                   { id: "OTHER", zh: "进行中 / 失败", en: "In Progress / Failed" },
                 ] as const
@@ -441,13 +487,13 @@ export function PacksGallery() {
             </div>
           </div>
 
-          {filteredPacks.length === 0 ? (
+          {packs.length === 0 ? (
             <div className="sticker-panel p-10 text-center text-sm font-bold text-[#645E78]">
               {isZh ? "没有找到符合筛选条件的表情包。" : "No matching sticker packs found."}
             </div>
           ) : (
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredPacks.map((pack) => {
+              {packs.map((pack) => {
                 const style = getStylePresetById(pack.styleId);
                 const styleTitle = style ? (isZh ? style.nameZh : style.nameEn) : pack.styleId;
                 const themeTitle = getThemeDisplayName(pack.themeId, isZh);
@@ -563,6 +609,28 @@ export function PacksGallery() {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {nextCursor && (
+            <div className="flex flex-col items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="sticker-btn inline-flex items-center gap-2 bg-white px-6 py-2.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer disabled:opacity-60"
+              >
+                {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {loadingMore
+                    ? isZh
+                      ? "加载中..."
+                      : "Loading..."
+                    : isZh
+                      ? `加载更多（已显示 ${packs.length} / ${filteredCount}）`
+                      : `Load more (${packs.length} of ${filteredCount})`}
+                </span>
+              </button>
             </div>
           )}
         </div>
