@@ -11,7 +11,7 @@ import {
   isCustomThemeId,
   resolveSlotsForGeneration,
 } from "@/config/themes";
-import { addCredits, holdCredits } from "@/lib/credits";
+import { failPackAndRefundCredits, holdCreditsAndCreatePack } from "@/lib/credits";
 import { getObjectReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
 import { enhanceSubjectDescription } from "@/lib/prompt/enhancer";
 import { buildStickerGridPrompt } from "@/lib/prompt/builder";
@@ -153,28 +153,12 @@ export async function POST(request: Request) {
   const packId = crypto.randomUUID();
   const userId = session.user.id;
 
-  // 1. Atomically hold credits
-  const remainingBalance = await holdCredits(
-    userId,
-    creditsCost,
-    packId,
-    `Generate ${data.gridSize} sticker pack (${data.styleId})`
-  );
-
-  if (remainingBalance === null) {
-    return NextResponse.json(
-      { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
-      { status: 402 }
-    );
-  }
-
-  // 2. Insert PENDING pack record
-  const db = getDb();
+  // 1. Atomically hold credits, insert PENDING pack, and record HOLD ledger entry.
+  let remainingBalance: number | null;
   try {
-    await db.insert(stickerPacks).values({
-      id: packId,
+    remainingBalance = await holdCreditsAndCreatePack({
+      packId,
       userId,
-      status: "PENDING",
       gridSize: data.gridSize,
       styleId: data.styleId,
       themeId: data.themeId,
@@ -183,21 +167,24 @@ export async function POST(request: Request) {
       slotsConfig,
       referenceImages: data.references,
       creditsCost,
+      holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
     });
   } catch (err) {
     console.error(`[pack:${packId}] Failed to create sticker pack record:`, err);
-    const refundedBalance = await addCredits(
-      userId,
-      creditsCost,
-      "REFUND",
-      packId,
-      `Auto refund for failed pack creation ${packId}`
-    );
     return NextResponse.json(
-      { error: "Failed to create sticker pack", remainingBalance: refundedBalance },
+      { error: "Failed to create sticker pack" },
       { status: 500 }
     );
   }
+
+  if (remainingBalance === null) {
+    return NextResponse.json(
+      { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
+      { status: 402 }
+    );
+  }
+
+  const db = getDb();
 
   // Keep the HTTP request open. after()/waitUntil() is cancelled 30 seconds
   // after a response on Workers, even while the image provider is still working.
@@ -267,22 +254,13 @@ export async function POST(request: Request) {
         : err instanceof Error ? err.message : "Generation failed";
       console.error(`[pack:${packId}] Generation failed:`, err);
 
-      await db
-        .update(stickerPacks)
-        .set({
-          status: "FAILED",
-          errorMessage: message.slice(0, 500),
-          updatedAt: new Date(),
-        })
-        .where(eq(stickerPacks.id, packId));
-
-      const refundedBalance = await addCredits(
+      const { balance: refundedBalance } = await failPackAndRefundCredits({
+        packId,
         userId,
         creditsCost,
-        "REFUND",
-        packId,
-        `Auto refund for failed pack ${packId}`
-      );
+        errorMessage: message,
+        refundNote: `Auto refund for failed pack ${packId}`,
+      });
 
       return NextResponse.json({
         packId, status: "FAILED", creditsCost, remainingBalance: refundedBalance, error: message,

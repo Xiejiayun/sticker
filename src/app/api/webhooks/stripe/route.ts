@@ -1,52 +1,36 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
-import { getDb, paymentOrders } from "@/db";
-import { addCredits } from "@/lib/credits";
+import { settlePaidOrderAndGrantCredits } from "@/lib/credits";
 import { StripePaymentProvider } from "@/lib/payment/stripe";
+import type { VerifiedPaymentEvent } from "@/lib/payment/types";
 
 export async function POST(request: Request) {
   const provider = new StripePaymentProvider();
 
+  let verified: VerifiedPaymentEvent | null;
   try {
-    const verified = await provider.verifyWebhook(request);
-    if (!verified || !verified.paid) {
-      return NextResponse.json({ received: true });
-    }
+    verified = await provider.verifyWebhook(request);
+  } catch (err) {
+    console.error("[stripe-webhook] Verification error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Webhook verification error" },
+      { status: 400 }
+    );
+  }
 
-    const db = getDb();
-    // Atomic idempotent transition: only grant credits when transitioning PENDING -> PAID
-    const updated = await db
-      .update(paymentOrders)
-      .set({
-        status: "PAID",
-        externalId: verified.externalId,
-        paidAt: new Date(),
-      })
-      .where(
-        and(
-          eq(paymentOrders.id, verified.orderId),
-          eq(paymentOrders.status, "PENDING")
-        )
-      )
-      .returning();
+  if (!verified || !verified.paid) {
+    return NextResponse.json({ received: true });
+  }
 
-    if (updated.length > 0) {
-      const order = updated[0];
-      await addCredits(
-        order.userId,
-        order.creditsGranted,
-        "PURCHASE",
-        order.id,
-        `Stripe credit pack purchase (${order.packageId})`
-      );
-    }
-
+  try {
+    // Single atomic SQL statement: PENDING -> PAID + wallet credit + PURCHASE ledger.
+    // On DB error, nothing commits and 500 asks Stripe to retry cleanly.
+    await settlePaidOrderAndGrantCredits(verified.orderId, verified.externalId);
     return NextResponse.json({ received: true });
   } catch (err) {
-    console.error("[stripe-webhook] Verification or processing error:", err);
+    console.error("[stripe-webhook] Settlement error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Webhook error" },
-      { status: 400 }
+      { error: "Failed to settle payment order" },
+      { status: 500 }
     );
   }
 }

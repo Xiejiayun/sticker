@@ -1,8 +1,22 @@
-import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
-import { getDb, creditWallets, creditLedger, user, type CreditLedgerType } from "@/db";
+import { desc, eq, sql, type SQL } from "drizzle-orm";
+import {
+  getDb,
+  creditWallets,
+  creditLedger,
+  paymentOrders,
+  stickerPacks,
+  user,
+  type CaptionMode,
+  type CreditLedgerType,
+  type GridSize,
+  type ReferenceImageRecord,
+  type StickerSlotSnapshot,
+} from "@/db";
 import { getSignupBonusCredits } from "@/config/pricing";
 import { getSignupBonusCreditsForEmail } from "@/lib/access-control";
 import { requiresVerifiedEmail } from "@/lib/verification-email";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function ensureWalletWithSignupBonus(userId: string): Promise<number> {
   const db = getDb();
@@ -62,8 +76,19 @@ export async function getCreditLedger(userId: string, limit = 30) {
     .limit(limit);
 }
 
+async function readWalletBalance(userId: string): Promise<number> {
+  const db = getDb();
+  const rows = await db
+    .select({ balance: creditWallets.balance })
+    .from(creditWallets)
+    .where(eq(creditWallets.userId, userId))
+    .limit(1);
+  return rows[0]?.balance ?? 0;
+}
+
 /**
- * Atomically deducts credits if balance >= cost.
+ * Atomically deducts credits and writes the matching HOLD ledger row in a
+ * single SQL statement if balance >= cost and no HOLD exists for refId.
  * Returns the new balance on success, or null if insufficient balance.
  */
 export async function holdCredits(
@@ -74,33 +99,37 @@ export async function holdCredits(
 ): Promise<number | null> {
   await ensureWalletWithSignupBonus(userId);
   const db = getDb();
+  const ledgerNote = note ?? "Sticker pack generation hold";
 
-  const updated = await db
-    .update(creditWallets)
-    .set({
-      balance: sql`${creditWallets.balance} - ${cost}`,
-      updatedAt: new Date(),
-    })
-    .where(and(eq(creditWallets.userId, userId), gte(creditWallets.balance, cost)))
-    .returning({ balance: creditWallets.balance });
+  const result = await db.execute<{ balance: number }>(sql`
+    with held as (
+      update ${creditWallets}
+      set balance = balance - ${cost}::integer, updated_at = now()
+      where ${creditWallets.userId} = ${userId}
+        and ${creditWallets.balance} >= ${cost}::integer
+        and not exists (
+          select 1 from ${creditLedger}
+          where ${creditLedger.userId} = ${userId}
+            and ${creditLedger.type} = 'HOLD'
+            and ${creditLedger.refId} = ${refId}
+        )
+      returning user_id, balance
+    ),
+    recorded as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select user_id, ${-cost}::integer, 'HOLD', ${refId}, ${ledgerNote}
+      from held
+    )
+    select balance from held
+  `);
 
-  if (updated.length === 0) {
-    return null;
-  }
-
-  await db.insert(creditLedger).values({
-    userId,
-    delta: -cost,
-    type: "HOLD",
-    refId,
-    note: note ?? "Sticker pack generation hold",
-  });
-
-  return updated[0].balance;
+  const row = result.rows[0];
+  return row ? Number(row.balance) : null;
 }
 
 /**
- * Adds credits to a user's wallet (used for REFUND or PURCHASE).
+ * Atomically adds credits and writes the matching ledger row in a single SQL
+ * statement. Idempotent per (userId, type, refId).
  */
 export async function addCredits(
   userId: string,
@@ -112,22 +141,251 @@ export async function addCredits(
   await ensureWalletWithSignupBonus(userId);
   const db = getDb();
 
-  const updated = await db
-    .update(creditWallets)
-    .set({
-      balance: sql`${creditWallets.balance} + ${amount}`,
-      updatedAt: new Date(),
-    })
-    .where(eq(creditWallets.userId, userId))
-    .returning({ balance: creditWallets.balance });
+  const result = await db.execute<{ balance: number }>(sql`
+    with credited as (
+      update ${creditWallets}
+      set balance = balance + ${amount}::integer, updated_at = now()
+      where ${creditWallets.userId} = ${userId}
+        and not exists (
+          select 1 from ${creditLedger}
+          where ${creditLedger.userId} = ${userId}
+            and ${creditLedger.type} = ${type}
+            and ${creditLedger.refId} = ${refId}
+        )
+      returning user_id, balance
+    ),
+    recorded as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select user_id, ${amount}::integer, ${type}, ${refId}, ${note ?? null}
+      from credited
+    )
+    select balance from credited
+  `);
 
-  await db.insert(creditLedger).values({
-    userId,
-    delta: amount,
-    type,
-    refId,
-    note,
-  });
+  const row = result.rows[0];
+  if (row) return Number(row.balance);
+  return readWalletBalance(userId);
+}
 
-  return updated[0]?.balance ?? 0;
+export interface SettledOrderResult {
+  settled: boolean;
+  orderId: string;
+  userId?: string;
+  creditsGranted?: number;
+  balance?: number;
+}
+
+/**
+ * Atomically transitions a PENDING payment order to PAID, adds purchased
+ * credits to the wallet, and records the PURCHASE ledger entry in one SQL
+ * statement so partial settlement cannot occur.
+ */
+export async function settlePaidOrderAndGrantCredits(
+  orderId: string,
+  externalId: string
+): Promise<SettledOrderResult> {
+  if (!UUID_RE.test(orderId)) {
+    return { settled: false, orderId };
+  }
+
+  const db = getDb();
+  const orderRow = (
+    await db
+      .select({
+        userId: paymentOrders.userId,
+        status: paymentOrders.status,
+      })
+      .from(paymentOrders)
+      .where(eq(paymentOrders.id, orderId))
+      .limit(1)
+  )[0];
+
+  if (!orderRow || orderRow.status !== "PENDING") {
+    return { settled: false, orderId, userId: orderRow?.userId };
+  }
+
+  await ensureWalletWithSignupBonus(orderRow.userId);
+
+  const result = await db.execute<{
+    user_id: string;
+    balance: number;
+    credits_granted: number;
+  }>(sql`
+    with paid as (
+      update ${paymentOrders}
+      set status = 'PAID', external_id = ${externalId}, paid_at = now()
+      where ${paymentOrders.id} = ${orderId}::uuid
+        and ${paymentOrders.status} = 'PENDING'
+      returning id, user_id, package_id, credits_granted
+    ),
+    credited as (
+      update ${creditWallets} cw
+      set balance = cw.balance + paid.credits_granted, updated_at = now()
+      from paid
+      where cw.user_id = paid.user_id
+        and not exists (
+          select 1 from ${creditLedger} cl
+          where cl.user_id = paid.user_id
+            and cl.type = 'PURCHASE'
+            and cl.ref_id = paid.id::text
+        )
+      returning cw.user_id, cw.balance, paid.id as order_id, paid.package_id, paid.credits_granted
+    ),
+    recorded as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select
+        user_id,
+        credits_granted,
+        'PURCHASE',
+        order_id::text,
+        'Stripe credit pack purchase (' || package_id || ')'
+      from credited
+    )
+    select user_id, balance, credits_granted from credited
+  `);
+
+  const row = result.rows[0];
+  if (!row) {
+    return { settled: false, orderId, userId: orderRow.userId };
+  }
+
+  return {
+    settled: true,
+    orderId,
+    userId: row.user_id,
+    creditsGranted: Number(row.credits_granted),
+    balance: Number(row.balance),
+  };
+}
+
+export interface CreateHeldPackInput {
+  packId: string;
+  userId: string;
+  gridSize: GridSize;
+  styleId: string;
+  themeId: string;
+  captionMode: CaptionMode;
+  userPrompt: string;
+  slotsConfig: StickerSlotSnapshot[];
+  referenceImages: ReferenceImageRecord[];
+  creditsCost: number;
+  holdNote: string;
+}
+
+/**
+ * Atomically deducts credits, inserts the PENDING sticker pack, and writes the
+ * HOLD ledger entry in one SQL statement. Returns null on insufficient balance;
+ * throws and rolls back all changes if any insert fails.
+ */
+export async function holdCreditsAndCreatePack(
+  input: CreateHeldPackInput
+): Promise<number | null> {
+  await ensureWalletWithSignupBonus(input.userId);
+  const db = getDb();
+
+  const result = await db.execute<{ balance: number }>(sql`
+    with held as (
+      update ${creditWallets}
+      set balance = balance - ${input.creditsCost}::integer, updated_at = now()
+      where ${creditWallets.userId} = ${input.userId}
+        and ${creditWallets.balance} >= ${input.creditsCost}::integer
+      returning user_id, balance
+    ),
+    created_pack as (
+      insert into ${stickerPacks} (
+        id,
+        user_id,
+        status,
+        grid_size,
+        style_id,
+        theme_id,
+        caption_mode,
+        user_prompt,
+        slots_config,
+        reference_keys,
+        credits_cost
+      )
+      select
+        ${input.packId}::uuid,
+        held.user_id,
+        'PENDING',
+        ${input.gridSize},
+        ${input.styleId},
+        ${input.themeId},
+        ${input.captionMode},
+        ${input.userPrompt},
+        ${JSON.stringify(input.slotsConfig)}::jsonb,
+        ${JSON.stringify(input.referenceImages)}::jsonb,
+        ${input.creditsCost}::integer
+      from held
+      returning id
+    ),
+    recorded as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select
+        held.user_id,
+        ${-input.creditsCost}::integer,
+        'HOLD',
+        created_pack.id::text,
+        ${input.holdNote}
+      from held
+      join created_pack on true
+    )
+    select balance from held
+  `);
+
+  const row = result.rows[0];
+  return row ? Number(row.balance) : null;
+}
+
+/**
+ * Atomically transitions an active pack (PENDING/PROCESSING) to FAILED,
+ * refunds credits to the wallet, and writes a single REFUND ledger entry.
+ */
+export async function failPackAndRefundCredits(params: {
+  packId: string;
+  userId: string;
+  creditsCost: number;
+  errorMessage: string;
+  refundNote: string;
+}): Promise<{ refunded: boolean; balance: number }> {
+  await ensureWalletWithSignupBonus(params.userId);
+  const db = getDb();
+  const truncatedError = params.errorMessage.slice(0, 500);
+
+  const result = await db.execute<{ balance: number }>(sql`
+    with failed as (
+      update ${stickerPacks}
+      set status = 'FAILED', error_message = ${truncatedError}, updated_at = now()
+      where ${stickerPacks.id} = ${params.packId}::uuid
+        and ${stickerPacks.userId} = ${params.userId}
+        and ${stickerPacks.status} in ('PENDING', 'PROCESSING')
+      returning id, user_id
+    ),
+    refunded as (
+      update ${creditWallets} cw
+      set balance = cw.balance + ${params.creditsCost}::integer, updated_at = now()
+      from failed
+      where cw.user_id = failed.user_id
+        and not exists (
+          select 1 from ${creditLedger} cl
+          where cl.user_id = failed.user_id
+            and cl.type = 'REFUND'
+            and cl.ref_id = failed.id::text
+        )
+      returning cw.user_id, cw.balance, failed.id as pack_id
+    ),
+    recorded as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select user_id, ${params.creditsCost}::integer, 'REFUND', pack_id::text, ${params.refundNote}
+      from refunded
+    )
+    select balance from refunded
+  `);
+
+  const row = result.rows[0];
+  if (row) {
+    return { refunded: true, balance: Number(row.balance) };
+  }
+  return { refunded: false, balance: await readWalletBalance(params.userId) };
 }
