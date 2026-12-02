@@ -18,6 +18,7 @@ import {
   evaluatePlatformChecklist,
   type DiscordMode,
   type StorePlatformId,
+  type StoreSizeCheckResult,
 } from "@/lib/slicer/platform-specs";
 import type { ProcessedSticker, SliceOptions } from "@/lib/slicer/sticker-processor";
 import {
@@ -69,6 +70,7 @@ interface StoreAssetWorkshopProps {
   useAiIcon: boolean;
   useAiBanner: boolean;
   aiAssets: Partial<Record<StoreAssetKind, string>>;
+  sizeCheckResult?: StoreSizeCheckResult | null;
   onChangePlatform: (p: StorePlatformId) => void;
   onChangeDiscordMode: (m: DiscordMode) => void;
   onChangeCoverCell: (idx: number) => void;
@@ -310,6 +312,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     hasAiIcon: Boolean(useAiIcon && aiAssets.icon),
     hasAiBanner: Boolean(useAiBanner && aiAssets.banner),
     discordMode,
+    sizeCheckResult: props.sizeCheckResult,
   });
 
   return (

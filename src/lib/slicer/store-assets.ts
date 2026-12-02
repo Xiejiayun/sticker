@@ -431,12 +431,19 @@ export async function renderAiBannerCanvas(params: {
   return canvas;
 }
 
+export interface OversizedStoreFile {
+  path: string;
+  bytes: number;
+  maxBytes: number;
+}
+
 export interface StoreExportResult {
   blob: Blob;
   filename: string;
   fileCount: number;
   maxFileBytes: number;
   allWithinLimits: boolean;
+  oversizedFiles: OversizedStoreFile[];
 }
 
 function buildReadme(
@@ -539,12 +546,16 @@ export async function exportStoreSubmissionZip(params: {
   let fileCount = 0;
   let maxFileBytes = 0;
   let allWithinLimits = true;
+  const oversizedFiles: OversizedStoreFile[] = [];
 
   const addBlob = (path: string, blob: Blob, limitBytes: number) => {
     zip.file(path, blob);
     fileCount++;
     if (blob.size > maxFileBytes) maxFileBytes = blob.size;
-    if (blob.size > limitBytes) allWithinLimits = false;
+    if (blob.size > limitBytes) {
+      allWithinLimits = false;
+      oversizedFiles.push({ path, bytes: blob.size, maxBytes: limitBytes });
+    }
   };
 
   const mainFolder = params.platform === "wechat" ? "01_表情主图_240x240" : "stickers";
@@ -639,11 +650,13 @@ export async function exportStoreSubmissionZip(params: {
   const blob = await zip.generateAsync({ type: "blob" });
   const suffix =
     params.platform === "discord" ? `discord_${discordMode}` : params.platform;
+  const variant = allWithinLimits ? "store" : "store_draft";
   return {
     blob,
-    filename: `stickerjam_${suffix}_store_${params.packId.slice(0, 6)}.zip`,
+    filename: `stickerjam_${suffix}_${variant}_${params.packId.slice(0, 6)}.zip`,
     fileCount,
     maxFileBytes,
     allWithinLimits,
+    oversizedFiles,
   };
 }

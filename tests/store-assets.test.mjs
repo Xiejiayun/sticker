@@ -103,7 +103,28 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slac
     hasAiCover: true,
     hasAiIcon: false,
   });
-  assert.equal(wechatOk.every((i) => i.status === "pass"), true);
+  // Before packaging/encoding, byte budget is informational (target spec), not pre-marked pass.
+  assert.equal(wechatOk.find((i) => i.id === "size")?.status, "info");
+  assert.equal(wechatOk.filter((i) => i.id !== "size").every((i) => i.status === "pass"), true);
+
+  // After packaging: compliant result turns size check to pass; oversized files turn it to warn.
+  const wechatVerified = evaluatePlatformChecklist({
+    platform: "wechat",
+    stickerCount: 16,
+    removeBackground: true,
+    sizeCheckResult: { allWithinLimits: true, oversizedCount: 0 },
+  });
+  assert.equal(wechatVerified.find((i) => i.id === "size")?.status, "pass");
+
+  const wechatOversized = evaluatePlatformChecklist({
+    platform: "wechat",
+    stickerCount: 16,
+    removeBackground: true,
+    sizeCheckResult: { allWithinLimits: false, oversizedCount: 2 },
+  });
+  assert.equal(wechatOversized.find((i) => i.id === "size")?.status, "warn");
+  assert.match(wechatOversized.find((i) => i.id === "size").labelZh, /2 个文件/);
+  assert.match(wechatOversized.find((i) => i.id === "size").labelEn, /2 file\(s\)/);
 
   const wechat9 = evaluatePlatformChecklist({
     platform: "wechat",
@@ -119,7 +140,7 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slac
     removeBackground: true,
   });
   assert.equal(lineOk.find((i) => i.id === "count")?.status, "pass");
-  assert.equal(lineOk.find((i) => i.id === "size")?.status, "pass");
+  assert.equal(lineOk.find((i) => i.id === "size")?.status, "info");
 
   assert.deepEqual(getExportPresetDimensions("discord-sticker"), {
     width: 320,
