@@ -61,6 +61,25 @@ test("home shows the public landing page only to guests", async suite => {
       assert.equal(await brandLink.getAttribute("href"), "/");
       assert.equal(sessionRequests, 1);
 
+      await page.setViewportSize({ width: 390, height: 844 });
+      const mobileLayout = await page.evaluate(() => {
+        const viewport = document.documentElement.clientWidth;
+        const samples = [...document.querySelectorAll("main section:first-of-type img")];
+        return {
+          viewport,
+          contentWidth: document.documentElement.scrollWidth,
+          sampleCount: samples.length,
+          samplesFit: samples.every(image => {
+            const bounds = image.getBoundingClientRect();
+            return bounds.left >= 0 && bounds.right <= viewport;
+          }),
+        };
+      });
+      assert.equal(mobileLayout.contentWidth, mobileLayout.viewport, "the mobile homepage must not overflow horizontally");
+      assert.equal(mobileLayout.sampleCount, 9);
+      assert.ok(mobileLayout.samplesFit, "every style sample must fit within the mobile viewport");
+      await page.setViewportSize({ width: 1280, height: 720 });
+
       gate = Promise.withResolvers();
       const refetch = page.waitForRequest(req => new URL(req.url()).pathname === sessionPath);
       const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === sessionPath);
