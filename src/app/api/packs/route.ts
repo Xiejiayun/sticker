@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
 import { checkStudioMutation } from "@/lib/studio-request";
@@ -17,6 +17,14 @@ import {
   holdCreditsAndCreatePack,
 } from "@/lib/credits";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
+import {
+  decodePackCursor,
+  encodePackCursor,
+  escapeLikePattern,
+  findMatchingPresetIds,
+  normalizePackPageLimit,
+  normalizePackStatusFilter,
+} from "@/lib/packs-list";
 import { getObjectReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
 import { enhanceSubjectDescription } from "@/lib/prompt/enhancer";
 import { buildStickerGridPrompt } from "@/lib/prompt/builder";
@@ -63,26 +71,88 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const params = new URL(request.url).searchParams;
+  const limit = normalizePackPageLimit(params.get("limit"), 24);
+  const statusFilter = normalizePackStatusFilter(params.get("status"));
+  const searchQuery = (params.get("q") ?? "").trim().slice(0, 120);
+  const rawCursor = params.get("cursor")?.trim() ?? "";
+
+  let cursor = null;
+  if (rawCursor) {
+    cursor = decodePackCursor(rawCursor);
+    if (!cursor) {
+      return NextResponse.json({ error: "Invalid cursor" }, { status: 400 });
+    }
+  }
+
+  const filterClauses: SQL[] = [eq(stickerPacks.userId, session.user.id)];
+  if (statusFilter === "COMPLETED") {
+    filterClauses.push(eq(stickerPacks.status, "COMPLETED"));
+  } else if (statusFilter === "OTHER") {
+    filterClauses.push(ne(stickerPacks.status, "COMPLETED"));
+  }
+
+  if (searchQuery) {
+    const likePattern = `%${escapeLikePattern(searchQuery)}%`;
+    const { styleIds, themeIds } = findMatchingPresetIds(searchQuery);
+    const searchBranches: SQL[] = [
+      sql`${stickerPacks.userPrompt} ilike ${likePattern} escape '\\'`,
+      sql`${stickerPacks.styleId} ilike ${likePattern} escape '\\'`,
+      sql`${stickerPacks.themeId} ilike ${likePattern} escape '\\'`,
+    ];
+    if (styleIds.length > 0) {
+      searchBranches.push(inArray(stickerPacks.styleId, styleIds));
+    }
+    if (themeIds.length > 0) {
+      searchBranches.push(inArray(stickerPacks.themeId, themeIds));
+    }
+    filterClauses.push(or(...searchBranches)!);
+  }
+
+  const pageClauses: SQL[] = [...filterClauses];
+  if (cursor) {
+    pageClauses.push(
+      sql`(${stickerPacks.createdAt}, ${stickerPacks.id}) < (${cursor.createdAtMicro}::timestamp, ${cursor.id}::uuid)`
+    );
+  }
+
   const db = getDb();
-  const rows = await db
-    .select({
-      id: stickerPacks.id,
-      status: stickerPacks.status,
-      gridSize: stickerPacks.gridSize,
-      styleId: stickerPacks.styleId,
-      themeId: stickerPacks.themeId,
-      userPrompt: stickerPacks.userPrompt,
-      creditsCost: stickerPacks.creditsCost,
-      createdAt: stickerPacks.createdAt,
-      masterImageUrl: stickerPacks.masterImageUrl,
-    })
-    .from(stickerPacks)
-    .where(eq(stickerPacks.userId, session.user.id))
-    .orderBy(desc(stickerPacks.createdAt))
-    .limit(50);
+  const [rows, totalRows, filteredRows] = await Promise.all([
+    db
+      .select({
+        id: stickerPacks.id,
+        status: stickerPacks.status,
+        gridSize: stickerPacks.gridSize,
+        styleId: stickerPacks.styleId,
+        themeId: stickerPacks.themeId,
+        userPrompt: stickerPacks.userPrompt,
+        creditsCost: stickerPacks.creditsCost,
+        createdAt: stickerPacks.createdAt,
+        createdAtCursor: sql<string>`to_char(${stickerPacks.createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
+        masterImageUrl: stickerPacks.masterImageUrl,
+      })
+      .from(stickerPacks)
+      .where(and(...pageClauses))
+      .orderBy(desc(stickerPacks.createdAt), desc(stickerPacks.id))
+      .limit(limit + 1),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(stickerPacks)
+      .where(eq(stickerPacks.userId, session.user.id)),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(stickerPacks)
+      .where(and(...filterClauses)),
+  ]);
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const lastRow = pageRows[pageRows.length - 1];
+  const nextCursor =
+    hasMore && lastRow ? encodePackCursor(lastRow.createdAtCursor, lastRow.id) : null;
 
   const packs = await Promise.all(
-    rows.map(async (row) => {
+    pageRows.map(async (row) => {
       const masterImageUrl = row.masterImageUrl ? await getObjectReadUrl(row.masterImageUrl) : null;
       return {
         id: row.id,
@@ -98,7 +168,13 @@ export async function GET(request: Request) {
     })
   );
 
-  return NextResponse.json({ packs });
+  return NextResponse.json({
+    packs,
+    nextCursor,
+    hasMore,
+    totalCount: Number(totalRows[0]?.count ?? packs.length),
+    filteredCount: Number(filteredRows[0]?.count ?? packs.length),
+  });
 }
 
 export async function POST(request: Request) {

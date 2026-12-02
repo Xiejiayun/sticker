@@ -7,13 +7,25 @@ import ts from "typescript";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { derivePackIdFromRequest, UUID_RE } from "../src/lib/pack-request-id.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
+import { STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import {
+  CUSTOM_THEME_ID,
+  THEME_PACKS,
   getThemePackById,
   isCustomThemeId,
   resolveSlotsForGeneration,
 } from "../src/config/themes.ts";
 
 const require = createRequire(import.meta.url);
+const packsListSrc = fs.readFileSync(new URL("../src/lib/packs-list.ts", import.meta.url), "utf8");
+const packsListCompiled = ts.transpileModule(packsListSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const packsListMod = { exports: {} };
+compileFunction(packsListCompiled, ["require", "module", "exports"])(id => {
+  if (id === "@/config/styles") return { STYLE_PRESETS, getStylePresetById };
+  if (id === "@/config/themes") return { CUSTOM_THEME_ID, THEME_PACKS };
+  if (id === "@/lib/pack-request-id") return { UUID_RE };
+  throw new Error(`Unexpected packs-list dependency: ${id}`);
+}, packsListMod, packsListMod.exports);
 const source = fs.readFileSync(new URL("../src/app/api/packs/route.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const referenceUrl = "https://sticker.example/media/refs/user-a/1234.jpg";
@@ -74,11 +86,16 @@ function fixture(generate, options = {}) {
       and: (...args) => ({ op: "and", args }),
       desc: value => value,
       eq: (field, value) => ({ op: "eq", field, value }),
+      inArray: (field, values) => ({ op: "inArray", field, values }),
+      ne: (field, value) => ({ op: "ne", field, value }),
+      or: (...args) => ({ op: "or", args }),
+      sql: (strings, ...values) => ({ op: "sql", strings, values }),
     },
     zod: require("zod"),
     "@/lib/auth": { getServerSession: async () => options.anonymous ? null : { user: { id: activeUserId } } },
     "@/lib/studio-request": { checkStudioMutation },
     "@/lib/pack-request-id": { derivePackIdFromRequest, UUID_RE },
+    "@/lib/packs-list": packsListMod.exports,
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "userId", status: "status", gridSize: "gridSize", styleId: "styleId", themeId: "themeId", userPrompt: "userPrompt", creditsCost: "creditsCost", createdAt: "createdAt", masterImageUrl: "masterImageUrl", errorMessage: "errorMessage" } },
     "@/config/pricing": { getGridCreditCost: () => 15 },
     "@/config/styles": { getStylePresetById: () => ({}) },
