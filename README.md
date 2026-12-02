@@ -23,7 +23,7 @@
 
 <p>
   <a href="https://sticker.jeremyxie.com">🚀 在线体验</a> ·
-  <a href="#-12-种精选画风">🎨 画风预览</a> ·
+  <a href="#-18-种精选画风">🎨 画风预览</a> ·
   <a href="#-核心特性">✨ 核心特性</a> ·
   <a href="#-技术架构">🧩 技术架构</a> ·
   <a href="#-快速开始">⚡ 快速开始</a> ·
@@ -38,75 +38,111 @@
 
 > 线上体验地址：**[https://sticker.jeremyxie.com](https://sticker.jeremyxie.com)**。当前仅支持 Google 账号登录；新用户欢迎积分由 `CREDITS_SIGNUP_BONUS` 决定。参见[防刷配置与上线检查](docs/ANTI_ABUSE.md)。
 
-## 🎨 12 种精选画风
+## 🎨 18 种精选画风
 
-每种画风都针对贴纸轮廓和纯色背景切分做了优化。下方用不同角色展示各自的笔触、材质和配色；生成时，主角以你的照片或描述为准。
+每种画风都针对贴纸轮廓和纯色背景切分做了优化。下方统一展示同一只白色比熊朝同一方向打招呼，便于对比各画风的笔触、材质和配色；生成时，主角以你的照片或描述为准。
 
 <table>
   <tr>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
+      <img src="./public/styles/doodle-meme.webp" width="180" alt="魔性简笔画" /><br />
+      <strong>🤪 魔性简笔画</strong><br />
+      <sub>Meme Doodle</sub>
+    </td>
+    <td align="center" width="33%">
       <img src="./public/styles/chibi-handdrawn.webp" width="180" alt="日系 Q 版手绘" /><br />
       <strong>🌸 日系 Q 版手绘</strong><br />
       <sub>Chibi Hand-Drawn</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="./public/styles/3d-blindbox.webp" width="180" alt="3D 盲盒粘土" /><br />
-      <strong>🧸 3D 盲盒粘土</strong><br />
-      <sub>3D Blind Box Clay</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="./public/styles/american-bold.webp" width="180" alt="美式粗线条卡通" /><br />
-      <strong>⚡ 美式粗线条卡通</strong><br />
-      <sub>Retro Bold Cartoon</sub>
-    </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="./public/styles/flat-vector.webp" width="180" alt="扁平矢量贴纸" /><br />
       <strong>✨ 扁平矢量贴纸</strong><br />
       <sub>Flat Vector Sticker</sub>
     </td>
   </tr>
   <tr>
-    <td align="center" width="25%">
-      <img src="./public/styles/watercolor-cute.webp" width="180" alt="治愈水彩插画" /><br />
-      <strong>🎨 治愈水彩插画</strong><br />
-      <sub>Soft Watercolor</sub>
+    <td align="center" width="33%">
+      <img src="./public/styles/photo-cutout.webp" width="180" alt="写实照片抠图" /><br />
+      <strong>📸 写实照片抠图</strong><br />
+      <sub>Photo Cutout</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="./public/styles/pixel-retro.webp" width="180" alt="复古像素风" /><br />
-      <strong>👾 复古像素风</strong><br />
-      <sub>Retro Pixel Art</sub>
+    <td align="center" width="33%">
+      <img src="./public/styles/american-bold.webp" width="180" alt="美式粗线条卡通" /><br />
+      <strong>⚡ 美式粗线条卡通</strong><br />
+      <sub>Retro Bold Cartoon</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="./public/styles/doodle-meme.webp" width="180" alt="魔性简笔画" /><br />
-      <strong>🤪 魔性简笔画</strong><br />
-      <sub>Meme Doodle</sub>
+    <td align="center" width="33%">
+      <img src="./public/styles/3d-blindbox.webp" width="180" alt="3D 盲盒粘土" /><br />
+      <strong>🧸 3D 盲盒粘土</strong><br />
+      <sub>3D Blind Box Clay</sub>
     </td>
-    <td align="center" width="25%">
+  </tr>
+  <tr>
+    <td align="center" width="33%">
       <img src="./public/styles/plush-felt.webp" width="180" alt="羊毛毡毛绒" /><br />
       <strong>🧶 羊毛毡毛绒</strong><br />
       <sub>Cozy Wool Felt</sub>
     </td>
-  </tr>
-  <tr>
-    <td align="center" width="25%">
-      <img src="./public/styles/crayon-storybook.webp" width="180" alt="童趣蜡笔涂鸦" /><br />
-      <strong>🖍️ 童趣蜡笔涂鸦</strong><br />
-      <sub>Crayon Storybook</sub>
-    </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="./public/styles/anime-cel.webp" width="180" alt="日系动漫赛璐璐" /><br />
       <strong>💫 日系动漫赛璐璐</strong><br />
       <sub>Anime Cel-Shaded</sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
+      <img src="./public/styles/paper-collage.webp" width="180" alt="立体纸艺拼贴" /><br />
+      <strong>✂️ 立体纸艺拼贴</strong><br />
+      <sub>Paper Collage</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./public/styles/monochrome-manga.webp" width="180" alt="黑白漫画网点" /><br />
+      <strong>🖋️ 黑白漫画网点</strong><br />
+      <sub>Monochrome Manga</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./public/styles/watercolor-cute.webp" width="180" alt="治愈水彩插画" /><br />
+      <strong>🎨 治愈水彩插画</strong><br />
+      <sub>Soft Watercolor</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./public/styles/pixel-retro.webp" width="180" alt="复古像素风" /><br />
+      <strong>👾 复古像素风</strong><br />
+      <sub>Retro Pixel Art</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
       <img src="./public/styles/guochao-ink.webp" width="180" alt="国潮水墨萌趣" /><br />
       <strong>🏮 国潮水墨萌趣</strong><br />
       <sub>Guochao Ink Cute</sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
+      <img src="./public/styles/crayon-storybook.webp" width="180" alt="童趣蜡笔涂鸦" /><br />
+      <strong>🖍️ 童趣蜡笔涂鸦</strong><br />
+      <sub>Crayon Storybook</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./public/styles/embroidered-patch.webp" width="180" alt="精致刺绣布贴" /><br />
+      <strong>🪡 精致刺绣布贴</strong><br />
+      <sub>Embroidered Patch</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
       <img src="./public/styles/y2k-glossy.webp" width="180" alt="Y2K 糖果果冻" /><br />
       <strong>🍬 Y2K 糖果果冻</strong><br />
       <sub>Y2K Glossy Jelly</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./public/styles/retro-woodcut.webp" width="180" alt="复古木刻版画" /><br />
+      <strong>🪵 复古木刻版画</strong><br />
+      <sub>Retro Woodcut</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./public/styles/low-poly-3d.webp" width="180" alt="低多边形 3D" /><br />
+      <strong>💎 低多边形 3D</strong><br />
+      <sub>Low-Poly 3D</sub>
     </td>
   </tr>
 </table>
@@ -225,12 +261,12 @@ npm run dev
 ├── .github/workflows/deploy.yml   # main 分支自动测试、构建并部署至 Cloudflare Workers
 ├── cloudflare/                    # Workers 入口、静态路由白名单与私有 R2 签名媒体处理
 ├── docs/                          # 架构设计、资源配置、Cloudflare 部署与 R2 存储文档
-├── public/                        # 品牌图标与 12 张画风预览插画 (public/styles/*.webp)
+├── public/                        # 品牌图标与 18 张画风预览插画 (public/styles/*.webp)
 ├── scripts/                       # 静态页准备、切图回归服务、部署验收与历史数据清理脚本
 ├── src/
 │   ├── app/                       # Next.js App Router 页面 ([locale]/*) 与 API Routes (api/*)
 │   ├── components/                # Studio、PackExporter、PacksGallery、Pricing、Auth 与导航组件
-│   ├── config/                    # 品牌、12 种画风、12 大主题套组与积分套餐配置
+│   ├── config/                    # 品牌、18 种画风、12 大主题套组与积分套餐配置
 │   ├── db/                        # Drizzle PostgreSQL Schema 与数据库连接
 │   ├── i18n/ & messages/          # next-intl 无前缀路由配置与中 / 英文词条
 │   └── lib/                       # AI Provider、Prompt 构建/润色、Canvas 切图引擎、积分与 R2 签名

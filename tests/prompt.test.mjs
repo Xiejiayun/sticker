@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
-import { STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
+import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import {
   CUSTOM_THEME_ID,
   THEME_CATEGORIES,
@@ -25,9 +25,26 @@ const source = fs.readFileSync(new URL("../src/lib/prompt/builder.ts", import.me
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const mod = { exports: {} };
 compileFunction(compiled, ["require", "module", "exports"])(id => {
-  assert.equal(id, "@/config/styles"); return { STYLE_PRESETS, getStylePresetById };
+  assert.equal(id, "@/config/styles"); return { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById };
 }, mod, mod.exports);
 const { buildStickerGridPrompt } = mod.exports;
+
+test("the 18-style catalog keeps the selected order and legacy IDs", () => {
+  assert.equal(STYLE_PRESETS.length, 18);
+  assert.equal(new Set(STYLE_PRESETS.map(style => style.id)).size, 18);
+  assert.deepEqual(STYLE_PRESETS.slice(0, 3).map(style => style.id), ["doodle-meme", "chibi-handdrawn", "flat-vector"]);
+  assert.equal(getStylePresetById("enamel-pin"), undefined);
+  for (const id of ["chibi-handdrawn", "3d-blindbox", "american-bold", "flat-vector", "watercolor-cute", "pixel-retro", "doodle-meme", "plush-felt", "crayon-storybook", "anime-cel", "guochao-ink", "y2k-glossy"]) {
+    assert.ok(getStylePresetById(id), `Existing packs and drafts must still resolve ${id}`);
+  }
+});
+
+test("the default generation style stays chibi when display order changes", () => {
+  assert.equal(DEFAULT_STYLE_ID, "chibi-handdrawn");
+  const prompt = buildStickerGridPrompt({ styleId: "unknown", gridSize: "3x3", captionMode: "none", subjectDescription: "a dog", referenceRoles: [], slots: [] });
+  assert.ok(prompt.includes(getStylePresetById(DEFAULT_STYLE_ID).promptSnippet));
+  assert.ok(!prompt.includes(getStylePresetById("doodle-meme").promptSnippet));
+});
 
 test("all styles ask for finished border-free artwork and preserve cell captions", () => {
   for (const style of STYLE_PRESETS) for (const grid of ["3x3", "4x4"]) {

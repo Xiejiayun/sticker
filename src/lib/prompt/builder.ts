@@ -1,4 +1,4 @@
-import { getStylePresetById, STYLE_PRESETS } from "@/config/styles";
+import { DEFAULT_STYLE_ID, getStylePresetById } from "@/config/styles";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
 export interface BuildPromptInput {
@@ -18,7 +18,7 @@ const ROLE_LABELS: Record<"character" | "pet" | "outfit" | "prop", string> = {
 };
 
 export function buildStickerGridPrompt(input: BuildPromptInput): string {
-  const style = getStylePresetById(input.styleId) ?? STYLE_PRESETS[0];
+  const style = getStylePresetById(input.styleId) ?? getStylePresetById(DEFAULT_STYLE_ID)!;
   const dims = input.gridSize === "4x4" ? 4 : 3;
   const total = dims * dims;
 
