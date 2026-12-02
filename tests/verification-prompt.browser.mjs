@@ -137,3 +137,101 @@ test("signed-in studio uploads two photos and submits generation without request
   assert.deepEqual(challenges, []);
   assert.equal(await page.getByRole("dialog").count(), 0);
 });
+
+test("uploaded studio references and roles survive locale reload without re-uploading, and stay isolated across accounts", async ctx => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  ctx.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  let activeUser = { id: "draft-user-a", name: "User A", email: "a@example.invalid" };
+  const presigns = [];
+  const previewCalls = [];
+  let pngBuffer = Buffer.alloc(0);
+
+  await page.route("**/*", async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.pathname === "/api/auth/get-session" && request.method() === "GET") {
+      return route.fulfill({
+        json: { user: activeUser, session: { userId: activeUser.id } },
+        headers: {
+          "Access-Control-Allow-Origin": origin.origin,
+          "Access-Control-Allow-Credentials": "true",
+        },
+      });
+    }
+    if (url.origin !== origin.origin) return route.abort();
+    if (url.pathname === "/api/credits") return route.fulfill({ json: { balance: 100 } });
+    if (url.pathname === "/api/uploads/presign" && request.method() === "POST") {
+      presigns.push(request);
+      const object = new URL(`/media/refs/${activeUser.id}/11111111-2222-4333-8444-00000000000${presigns.length}.jpg`, origin).href;
+      return route.fulfill({ json: { mode: "r2", uploadUrl: object, url: object } });
+    }
+    if (url.pathname.startsWith(`/media/refs/${activeUser.id}/`) && request.method() === "PUT") {
+      return route.fulfill({ status: 201 });
+    }
+    if (url.pathname === "/api/uploads/preview" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      previewCalls.push({ userId: activeUser.id, urls: body.urls });
+      const items = (body.urls || [])
+        .filter((u) => u.includes(`/media/refs/${activeUser.id}/`))
+        .map((u) => ({ url: u, previewUrl: `${u}?signature=restored` }));
+      return route.fulfill({ json: { items } });
+    }
+    if (url.pathname.startsWith("/media/refs/") && request.method() === "GET") {
+      return route.fulfill({ status: 200, contentType: "image/png", body: pngBuffer });
+    }
+    return request.method() === "GET" ? route.continue() : route.abort();
+  });
+
+  await page.goto(new URL("/studio", origin).href);
+  await page.getByRole("link", { name: /^(Credits:\s*|当前余额：\s*)100$/ }).waitFor();
+
+  const pngBase64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 4;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ff6b6b";
+    ctx.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  pngBuffer = Buffer.from(pngBase64, "base64");
+
+  await Promise.all([
+    page.waitForResponse(r => r.request().method() === "PUT" && r.url().includes("000000000002.jpg")),
+    page.locator('input[type="file"]').setInputFiles(["a.png", "b.png"].map(name => ({
+      name, mimeType: "image/png", buffer: pngBuffer,
+    }))),
+  ]);
+
+  // Change second reference role from default "outfit" to "prop" and ensure draft persisted
+  const roleSelects = page.locator("select").filter({ has: page.locator('option[value="prop"]') });
+  assert.equal(await roleSelects.count(), 2);
+  await roleSelects.nth(1).selectOption("prop");
+  await page.waitForFunction(() => {
+    const raw = sessionStorage.getItem("stickerjam_studio_draft_v1");
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed.references) && parsed.references.length === 2 && parsed.references[1].role === "prop";
+  });
+
+  // Switch locale (which triggers window.location.reload())
+  const localeBtn = page.locator("header").getByRole("button", { name: /^(EN|中文)$/ }).first();
+  await Promise.all([
+    page.waitForResponse(r => r.url().includes("/api/uploads/preview")),
+    localeBtn.click(),
+  ]);
+
+  // Both photos and their exact roles survive without any new presign upload!
+  await page.waitForFunction(() => document.querySelectorAll('select option[value="prop"]').length === 2);
+  assert.equal(presigns.length, 2);
+  assert.equal(previewCalls.length, 1);
+  assert.equal(await roleSelects.count(), 2);
+  assert.equal(await roleSelects.nth(0).inputValue(), "character");
+  assert.equal(await roleSelects.nth(1).inputValue(), "prop");
+
+  // Switching to a different account in the same tab restores zero references from user A.
+  activeUser = { id: "draft-user-b", name: "User B", email: "b@example.invalid" };
+  await page.reload();
+  await page.getByRole("link", { name: /^(Credits:\s*|当前余额：\s*)100$/ }).waitFor();
+  assert.equal(await roleSelects.count(), 0);
+  assert.equal(previewCalls.length, 1, "Account B must not request preview URLs for Account A references");
+});

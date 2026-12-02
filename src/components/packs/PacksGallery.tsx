@@ -17,6 +17,7 @@ import {
   Repeat2,
 } from "lucide-react";
 import { useSession } from "@/lib/auth-client";
+import { writeStudioDraft, type SavedDraftReference } from "@/lib/studio-draft";
 import { getStylePresetById } from "@/config/styles";
 import {
   buildCustomActionPose,
@@ -84,12 +85,7 @@ export function PacksGallery() {
     let captionMode: CaptionMode = isZh ? "zh" : "en";
     let nextSlots: StickerSlotSnapshot[] | undefined;
     let editedIndices: number[] = [];
-    let references: Array<{
-      url: string;
-      previewUrl: string;
-      mimeType: string;
-      role: "character" | "pet" | "outfit" | "prop";
-    }> = [];
+    let references: SavedDraftReference[] = [];
 
     try {
       const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`);
@@ -182,10 +178,9 @@ export function PacksGallery() {
 
           if (Array.isArray(detail.referenceImages)) {
             references = detail.referenceImages
-              .filter((ref) => Boolean(ref?.url && ref?.previewUrl))
+              .filter((ref) => Boolean(ref?.url))
               .map((ref) => ({
                 url: ref.url,
-                previewUrl: ref.previewUrl!,
                 mimeType: ref.mimeType,
                 role: ref.role,
               }));
@@ -198,24 +193,18 @@ export function PacksGallery() {
       setRemixingId(null);
     }
 
-    try {
-      sessionStorage.setItem(
-        "stickerjam_studio_draft_v1",
-        JSON.stringify({
-          userPrompt: pack.userPrompt,
-          styleId: pack.styleId,
-          themeId: pack.themeId,
-          gridSize: pack.gridSize,
-          captionMode,
-          poseVariant: nextVariant,
-          slots: nextSlots,
-          editedIndices,
-          references,
-        })
-      );
-    } catch {
-      // Ignore storage errors
-    }
+    writeStudioDraft({
+      ownerUserId: session?.user?.id ?? null,
+      userPrompt: pack.userPrompt,
+      styleId: pack.styleId,
+      themeId: pack.themeId,
+      gridSize: pack.gridSize,
+      captionMode,
+      poseVariant: nextVariant,
+      slots: nextSlots ?? buildDefaultSlots(pack.themeId, "4x4", captionMode, nextVariant),
+      editedIndices,
+      references,
+    });
 
     router.push(
       `/studio?style=${encodeURIComponent(pack.styleId)}&theme=${encodeURIComponent(pack.themeId)}&remix=1`
