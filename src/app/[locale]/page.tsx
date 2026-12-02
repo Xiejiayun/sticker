@@ -18,13 +18,13 @@ export default async function HomePage({ params }: {
   const heroPreviewCells = [
     { img: "/styles/chibi-handdrawn.webp", caption: isZh ? "早安" : "GM!" },
     { img: "/styles/3d-blindbox.webp", caption: isZh ? "OK" : "OK!" },
-    { img: "/styles/plush-felt.webp", caption: isZh ? "比心" : "Love u" },
-    { img: "/styles/anime-cel.webp", caption: isZh ? "哈哈哈" : "LOL" },
-    { img: "/styles/watercolor-cute.webp", caption: isZh ? "摸鱼中" : "Slacking" },
-    { img: "/styles/crayon-storybook.webp", caption: isZh ? "干饭啦" : "Food!" },
+    { img: "/styles/plush-felt.webp", caption: isZh ? "无语" : "Seriously?" },
+    { img: "/styles/anime-cel.webp", caption: isZh ? "真的假的" : "Really?!" },
+    { img: "/styles/watercolor-cute.webp", caption: isZh ? "你好呀" : "Hey!" },
+    { img: "/styles/crayon-storybook.webp", caption: isZh ? "嗨" : "Hi!" },
     { img: "/styles/guochao-ink.webp", caption: isZh ? "冲呀" : "Let's go" },
-    { img: "/styles/y2k-glossy.webp", caption: isZh ? "贴贴" : "Cuddle" },
-    { img: "/styles/flat-vector.webp", caption: isZh ? "晚安" : "Night" },
+    { img: "/styles/y2k-glossy.webp", caption: isZh ? "哇塞" : "Wow!" },
+    { img: "/styles/flat-vector.webp", caption: isZh ? "啊？" : "Huh?!" },
   ];
 
   const faqs = isZh
