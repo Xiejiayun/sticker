@@ -27,6 +27,7 @@ import {
   Type,
 } from "lucide-react";
 import { BRAND } from "@/config/brand";
+import { getMarketProfile, getOrderedPlatformsForLocale } from "@/config/markets";
 import { getStylePresetById } from "@/config/styles";
 import { getThemeDisplayName, isCustomThemeId } from "@/config/themes";
 import type { GridSize, StickerPackStatus, StickerSlotSnapshot } from "@/db/schema";
@@ -142,7 +143,10 @@ export function PackExporter({
 
   // Export mode & store pack state
   const [exportMode, setExportMode] = useState<ExportMode>("chat");
-  const [storePlatform, setStorePlatform] = useState<StorePlatformId>("wechat");
+  const [storePlatform, setStorePlatform] = useState<StorePlatformId>(
+    () => getMarketProfile(locale).defaultExportPlatform
+  );
+  const platformOrder = useMemo(() => getOrderedPlatformsForLocale(locale), [locale]);
   const [discordMode, setDiscordMode] = useState<DiscordMode>("emoji");
   const [coverCellIndex, setCoverCellIndex] = useState(0);
   const [iconCellIndex, setIconCellIndex] = useState(0);
@@ -1212,6 +1216,7 @@ export function PackExporter({
                   isSignedIn={Boolean(session?.user)}
                   assetCreditCost={assetCreditCost}
                   platform={storePlatform}
+                  platformOrder={platformOrder}
                   discordMode={discordMode}
                   coverCellIndex={coverCellIndex}
                   iconCellIndex={iconCellIndex}

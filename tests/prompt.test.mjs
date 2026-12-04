@@ -1,4 +1,5 @@
 import * as captions from "../src/config/captions.mjs";
+import * as markets from "../src/config/markets.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -27,6 +28,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.Modu
 const mod = { exports: {} };
 compileFunction(compiled, ["require", "module", "exports"])(id => {
   if (id === "@/config/captions.mjs") return captions;
+  if (id === "@/config/markets") return markets;
   assert.equal(id, "@/config/styles"); return { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById };
 }, mod, mod.exports);
 const { buildStickerGridPrompt } = mod.exports;
@@ -141,8 +143,8 @@ test("resolveSlotsForGeneration respects poseVariant, adapts edited captions, an
   assert.notEqual(noTextV0[3].pose, noTextV2[3].pose);
 });
 
-test("theme catalog contains 12 categorized packs with valid category and caption lengths", () => {
-  assert.equal(THEME_PACKS.length, 12);
+test("theme catalog contains 19 categorized packs with valid category and caption lengths", () => {
+  assert.equal(THEME_PACKS.length, 19);
   const validCategories = new Set(THEME_CATEGORIES.map((c) => c.id));
   for (const theme of THEME_PACKS) {
     assert.ok(validCategories.has(theme.category), `Invalid category for ${theme.id}: ${theme.category}`);

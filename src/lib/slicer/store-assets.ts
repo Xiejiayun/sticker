@@ -473,6 +473,20 @@ function buildReadme(
       "3. tab_96x74.png : Chat room tab icon (96×74 transparent PNG).",
     ].join("\n");
   }
+  if (platform === "kakaotalk") {
+    return [
+      "=== KakaoTalk Emoticon Studio Guide ===",
+      `1. stickers/ : ${stickerCount} transparent PNGs (360×360, ≤200KB each).`,
+      "2. Static emoticon proposals require 24 or 32 images — combine two 4×4 packs to reach 32.",
+    ].join("\n");
+  }
+  if (platform === "imessage") {
+    return [
+      "=== Apple iMessage Stickers Guide ===",
+      `1. stickers/ : ${stickerCount} transparent PNGs (408×408 Medium spec, ≤500KB each).`,
+      "2. Import into Xcode Sticker Pack Extension or save to iPhone Photos and long-press to add as iMessage stickers.",
+    ].join("\n");
+  }
   if (platform === "whatsapp") {
     return [
       "=== WhatsApp Sticker Pack Guide ===",

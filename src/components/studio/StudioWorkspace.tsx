@@ -1,5 +1,6 @@
 "use client";
-import { CAPTION_MODES, isCaptionMode, getDefaultCaptionMode, truncateCaption } from "@/config/captions.mjs";
+import { CAPTION_MODES, isCaptionMode, getDefaultCaptionMode, truncateCaption, type CaptionLanguage } from "@/config/captions.mjs";
+import { getMarketProfile, getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/markets";
 import { getLocaleLabel } from "@/i18n/locales";
 import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
@@ -269,14 +270,19 @@ export function StudioWorkspace({
   const copy = useCopy();
   const locale = useLocale();
   const isZh = locale === "zh";
+  const market = useMemo(() => getMarketProfile(locale), [locale]);
   const { data: session, isPending: sessionLoading } = useSession();
 
   const validInitialStyle =
-    STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ?? DEFAULT_STYLE_ID;
+    STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ??
+    STYLE_PRESETS.find((s) => s.id === market.defaultStyleId)?.id ??
+    DEFAULT_STYLE_ID;
   const validInitialTheme =
     initialThemeId === CUSTOM_THEME_ID
       ? CUSTOM_THEME_ID
-      : THEME_PACKS.find((t) => t.id === initialThemeId)?.id ?? THEME_PACKS[0].id;
+      : THEME_PACKS.find((t) => t.id === initialThemeId)?.id ??
+        THEME_PACKS.find((t) => t.id === market.defaultThemeId)?.id ??
+        THEME_PACKS[0].id;
 
   const [styleId, setStyleId] = useState(validInitialStyle);
   const [styleCategory, setStyleCategory] = useState<"all" | StyleCategory>("all");
@@ -1030,15 +1036,25 @@ export function StudioWorkspace({
 
   const anyUploading = useMemo(() => references.some((r) => r.uploading), [references]);
 
+  const orderedStyles = useMemo(
+    () => getOrderedStylesForLocale(locale, STYLE_PRESETS),
+    [locale]
+  );
+
+  const orderedThemes = useMemo(
+    () => getOrderedThemesForLocale(locale, THEME_PACKS),
+    [locale]
+  );
+
   const visibleStyles = useMemo(() => {
-    if (styleCategory === "all") return STYLE_PRESETS;
-    return STYLE_PRESETS.filter((s) => s.category === styleCategory);
-  }, [styleCategory]);
+    if (styleCategory === "all") return orderedStyles;
+    return orderedStyles.filter((s) => s.category === styleCategory);
+  }, [styleCategory, orderedStyles]);
 
   const visibleThemes = useMemo(() => {
-    if (themeCategory === "all") return THEME_PACKS;
-    return THEME_PACKS.filter((t) => t.category === themeCategory);
-  }, [themeCategory]);
+    if (themeCategory === "all") return orderedThemes;
+    return orderedThemes.filter((t) => t.category === themeCategory);
+  }, [themeCategory, orderedThemes]);
 
   const activeTheme = useMemo(
     () => getThemePackById(themeId) ?? THEME_PACKS[0],
@@ -1603,8 +1619,27 @@ export function StudioWorkspace({
 
           {/* Caption Mode */}
           <div className="space-y-2">
-            <div className="text-xs font-extrabold text-[#1E1B2E]">
-              {copy("Sticker Captions")}
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-[#1E1B2E]">
+                {copy("Sticker Captions")}
+              </div>
+              {market.preferNoTextOption && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectCaptionMode(
+                      captionMode === "none" ? getDefaultCaptionMode(locale) : "none"
+                    )
+                  }
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold transition-colors cursor-pointer ${
+                    captionMode === "none"
+                      ? "bg-[#1E1B2E] text-white"
+                      : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
+                  }`}
+                >
+                  {copy("No Text")}
+                </button>
+              )}
             </div>
             <select
               aria-label={copy("Sticker Captions")}
@@ -1713,6 +1748,9 @@ export function StudioWorkspace({
         <div className="flex flex-wrap gap-2">
           {visibleThemes.map((theme) => {
             const active = theme.id === themeId;
+            const isLocalPick = Boolean(
+              theme.featuredLocales?.includes(locale as CaptionLanguage)
+            );
             return (
               <button
                 key={theme.id}
@@ -1721,7 +1759,9 @@ export function StudioWorkspace({
                 className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
                   active
                     ? "border-2 border-[#1E1B2E] bg-[#1E1B2E] text-white"
-                    : "border border-[#1E1B2E]/20 bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
+                    : isLocalPick
+                      ? "border-2 border-[#0F766E]/50 bg-[#E8FAF8] text-[#0F766E] hover:bg-[#D1F5EF]"
+                      : "border border-[#1E1B2E]/20 bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
                 }`}
               >
                 <span>{theme.emoji}</span>

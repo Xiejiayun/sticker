@@ -467,8 +467,10 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
   const plannerMod = { exports: {} };
   const stylesMod = await import("../src/config/styles.ts");
   const themesMod = await import("../src/config/themes.ts");
+  const marketsMod = await import("../src/config/markets.ts");
   compileFunction(plannerCompiled, ["require", "module", "exports"])(id => {
     if (id === "@/config/captions.mjs") return captions;
+    if (id === "@/config/markets") return marketsMod;
     if (id === "@/config/styles") return stylesMod;
     if (id === "@/config/themes") return themesMod;
     throw new Error(`Unexpected planner dependency: ${id}`);

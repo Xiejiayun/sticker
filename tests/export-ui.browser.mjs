@@ -131,6 +131,8 @@ test('store cards identify the small file and offer native detail without changi
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
   await page.getByText(/Each cell ≈ 512×512 px/).waitFor();
   await page.getByRole('button',{name:'Store Pack',exact:true}).click();
+  await page.getByRole('button',{name:'512×512 WEBP',exact:true}).first().waitFor();
+  await page.getByRole('button',{name:/WeChat Sticker Store/}).click();
   const platform=await download(page,page.getByRole('button',{name:'240×240 PNG',exact:true}).first(),/_wechat\.png$/);
   assert.deepEqual([platform.readUInt32BE(16),platform.readUInt32BE(20)],[240,240]);
   const native=await download(page,page.getByRole('button',{name:'Save native PNG instead'}).first(),/_original\.png$/);

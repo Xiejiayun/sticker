@@ -1,4 +1,5 @@
 import { CAPTION_LANGUAGE_NAMES, MAX_CAPTION_LENGTH, truncateCaption, type CaptionLanguage } from "@/config/captions.mjs";
+import { getMarketProfile } from "@/config/markets";
 import { getStylePresetById } from "@/config/styles";
 import { buildCustomActionPose, sanitizeCustomAction } from "@/config/themes";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
@@ -166,6 +167,8 @@ export async function planCustomThemeSlots(
   const count = input.gridSize === "4x4" ? 16 : 9;
   const tone = input.tone ?? "auto";
   const style = input.styleId ? getStylePresetById(input.styleId) : undefined;
+  const targetMarketLocale = input.captionMode !== "none" ? input.captionMode : (input.locale ?? "en");
+  const market = getMarketProfile(targetMarketLocale);
   const fetchSignal = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(25_000)])
     : AbortSignal.timeout(25_000);
@@ -181,6 +184,8 @@ export async function planCustomThemeSlots(
     `- Exactly ${count} items in "slots", all visibly distinct in gesture, expression, and small props.`,
     `- Describe concrete visual actions/expressions (hands, face, props) suitable for small chat stickers.`,
     `- Keep everything safe-for-work, friendly, and copyright-free.`,
+    `- Cultural adaptation: ${market.culturalPromptGuidance}`,
+    `- Avoid stiff literal translations of memes from other languages; use authentic local chat expressions.`,
     `- Tone: ${TONE_GUIDANCE[tone]}`,
   ].join("\n");
 

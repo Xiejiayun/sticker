@@ -1,7 +1,9 @@
 export type StorePlatformId =
   | "wechat"
   | "line"
+  | "kakaotalk"
   | "whatsapp"
+  | "imessage"
   | "telegram"
   | "discord"
   | "slack";
@@ -123,6 +125,21 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
       labelEn: "Tab Icon (96×74)",
     },
   },
+  kakaotalk: {
+    id: "kakaotalk",
+    nameZh: "KakaoTalk 表情商店",
+    nameEn: "KakaoTalk Emoticons",
+    badgeZh: "360px PNG",
+    badgeEn: "360px PNG",
+    summaryZh: "360×360 透明 PNG (≤200KB)，适配韩国 KakaoTalk 24/32 张静态投稿",
+    summaryEn: "360×360 transparent PNG (≤200KB) for KakaoTalk 24/32-pack review",
+    stickerWidth: 360,
+    stickerHeight: 360,
+    stickerFormat: "png",
+    stickerMaxBytes: 200 * 1024,
+    requiresTransparency: true,
+    validCounts: [24, 32],
+  },
   whatsapp: {
     id: "whatsapp",
     nameZh: "WhatsApp 贴纸包",
@@ -146,6 +163,21 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
       labelZh: "Tray 托盘图标 (96×96)",
       labelEn: "Tray Icon (96×96)",
     },
+  },
+  imessage: {
+    id: "imessage",
+    nameZh: "iMessage 贴纸",
+    nameEn: "iMessage Stickers",
+    badgeZh: "408px PNG",
+    badgeEn: "408px PNG",
+    summaryZh: "408×408 透明 PNG (≤500KB)，适配 Apple iMessage 贴纸标准",
+    summaryEn: "408×408 transparent PNG (≤500KB) for Apple iMessage Stickers",
+    stickerWidth: 408,
+    stickerHeight: 408,
+    stickerFormat: "png",
+    stickerMaxBytes: 500 * 1024,
+    requiresTransparency: true,
+    validCounts: { min: 1, max: 60 },
   },
   telegram: {
     id: "telegram",
@@ -251,6 +283,19 @@ export function evaluatePlatformChecklist(input: {
         ? `表情数量 ${input.stickerCount} 张（符合 LINE 8/16/24/32/40 张档位）`
         : `当前 ${input.stickerCount} 张（LINE 上架需选 8 张，导出包内可任选 8 张上传）`,
       labelEn: exact ? copy("{value0} stickers (matches LINE tier)", { value0: input.stickerCount }) : copy("{value0} stickers (select 8 of them when submitting an 8-pack on LINE)", { value0: input.stickerCount }),
+    });
+  } else if (input.platform === "kakaotalk") {
+    const counts = spec.validCounts as number[];
+    const exact = counts.includes(input.stickerCount);
+    items.push({
+      id: "count",
+      status: exact ? "pass" : "info",
+      labelZh: exact
+        ? `表情数量 ${input.stickerCount} 张（符合 KakaoTalk 24/32 张静态投稿规格）`
+        : `当前 ${input.stickerCount} 张（KakaoTalk 静态投稿需 24 或 32 张，可合并 2 套 4×4 凑齐 32 张）`,
+      labelEn: exact
+        ? copy("{value0} stickers (matches KakaoTalk 24/32-pack rule)", { value0: input.stickerCount })
+        : copy("{value0} stickers (KakaoTalk static sets need 24 or 32; combine two 4×4 packs for 32)", { value0: input.stickerCount }),
     });
   } else if (Array.isArray(spec.validCounts)) {
     const valid = spec.validCounts.includes(input.stickerCount);
