@@ -278,6 +278,7 @@ npm run dev
 - 📐 **[架构设计与开发规划方案 (`docs/DESIGN_PLAN.md`)](./docs/DESIGN_PLAN.md)** — 产品约束、系统架构、数据库 Schema 与切图算法说明
 - 🌍 **[全球分区域表情包本土化与市场定制实施计划 (`docs/REGIONAL_STICKER_MARKET_PLAN.md`)](./docs/REGIONAL_STICKER_MARKET_PLAN.md)** — 12 大语言市场的流行风格、本土热梗候选库、文化合规红线与分阶段工程落地方案
 - 🔑 **[外部资源与配置指南 (`docs/RESOURCES_AND_SETUP.md`)](./docs/RESOURCES_AND_SETUP.md)** — Neon、Better Auth、Cloudflare R2、AI 中转、Google OAuth 与 Stripe 配置步骤
+- 💳 **[海内外支付可行性与接入方案](./docs/GLOBAL_PAYMENTS_PLAN.md)** — 按收款主体选择国际卡或境内钱包，附接入步骤、退款对账、风险与灰度验收
 - ☁️ **[Cloudflare 部署与运行说明 (`docs/CLOUDFLARE_DEPLOYMENT.md`)](./docs/CLOUDFLARE_DEPLOYMENT.md)** — GitHub Actions 自动发布、本地发布、静态路由与 Free 套餐限制
 - 🖼️ **[R2 私有存储与数据清理恢复 (`docs/R2_STORAGE.md`)](./docs/R2_STORAGE.md)** — 签名上传/读取数据流、安全策略与备份恢复流程
 - 📋 **[项目现状与优化建议 (`docs/PROJECT_OPTIMIZATION_REVIEW.md`)](./docs/PROJECT_OPTIMIZATION_REVIEW.md)** — 工程可靠性、体验与性能优化路线图
