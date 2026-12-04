@@ -1,4 +1,5 @@
 import { CAPTION_LANGUAGE_NAMES } from "@/config/captions.mjs";
+import { getMarketProfile } from "@/config/markets";
 import { DEFAULT_STYLE_ID, getStylePresetById } from "@/config/styles";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
@@ -63,6 +64,10 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     );
     if (input.captionMode === "ar") {
       lines.push("- Render Arabic right-to-left with correctly joined letters. Keep the sheet cells in the row/column order specified below.");
+    }
+    const hint = getMarketProfile(input.captionMode).typographyAndSafetyHint;
+    if (hint) {
+      lines.push(`- ${hint}`);
     }
   }
 

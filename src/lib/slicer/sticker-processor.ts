@@ -40,6 +40,8 @@ export type ExportPreset =
   | "telegram"
   | "whatsapp"
   | "line"
+  | "kakaotalk"
+  | "imessage"
   | "discord"
   | "discord-sticker"
   | "slack";
@@ -60,6 +62,10 @@ export function getExportPresetDimensions(preset: ExportPreset): ExportPresetDim
       return { width: 512, height: 512, ext: "webp" };
     case "line":
       return { width: 370, height: 320, ext: "png" };
+    case "kakaotalk":
+      return { width: 360, height: 360, ext: "png" };
+    case "imessage":
+      return { width: 408, height: 408, ext: "png" };
     case "discord":
       return { width: 128, height: 128, ext: "png" };
     case "discord-sticker":

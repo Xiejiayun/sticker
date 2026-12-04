@@ -5,6 +5,7 @@ import test from "node:test";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as captions from "../src/config/captions.mjs";
+import * as markets from "../src/config/markets.ts";
 import * as styles from "../src/config/styles.ts";
 import * as themes from "../src/config/themes.ts";
 import { supportedLocales } from "../src/i18n/locales.ts";
@@ -27,10 +28,12 @@ function load(path, mocks) {
 
 const { buildStickerGridPrompt } = load("src/lib/prompt/builder.ts", {
   "@/config/captions.mjs": captions,
+  "@/config/markets": markets,
   "@/config/styles": styles,
 });
 const planner = load("src/lib/prompt/theme-planner.ts", {
   "@/config/captions.mjs": captions,
+  "@/config/markets": markets,
   "@/config/styles": styles,
   "@/config/themes": themes,
 });
@@ -118,6 +121,7 @@ test("theme planner requests native captions in the selected language", async (t
   t.mock.method(globalThis, "fetch", async (_url, init) => {
     const request = JSON.parse(init.body);
     assert.match(request.messages[0].content, /naturally in Hindi, using its native script/);
+    assert.match(request.messages[0].content, /Cultural adaptation:.*Indian WhatsApp sticker culture/);
     return Response.json({ choices: [{ message: { content: JSON.stringify({ slots: Array.from({ length: 9 }, () => ({ pose: "waving hello", caption: "नमस्ते" })) }) } }] });
   });
   const result = await planner.planCustomThemeSlots({ idea: "friendly cat", gridSize: "3x3", captionMode: "hi", locale: "hi" });

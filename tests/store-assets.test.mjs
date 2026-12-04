@@ -167,6 +167,29 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slac
   assert.equal(lineOk.find((i) => i.id === "count")?.status, "pass");
   assert.equal(lineOk.find((i) => i.id === "size")?.status, "info");
 
+  const kakao16 = evaluatePlatformChecklist({
+    platform: "kakaotalk",
+    stickerCount: 16,
+    removeBackground: true,
+  });
+  assert.equal(kakao16.find((i) => i.id === "count")?.status, "info");
+  assert.equal(kakao16.find((i) => i.id === "transparency")?.status, "pass");
+
+  const kakao24 = evaluatePlatformChecklist({
+    platform: "kakaotalk",
+    stickerCount: 24,
+    removeBackground: true,
+  });
+  assert.equal(kakao24.find((i) => i.id === "count")?.status, "pass");
+
+  const imessageOk = evaluatePlatformChecklist({
+    platform: "imessage",
+    stickerCount: 9,
+    removeBackground: true,
+  });
+  assert.equal(imessageOk.find((i) => i.id === "count")?.status, "pass");
+  assert.equal(imessageOk.find((i) => i.id === "transparency")?.status, "pass");
+
   assert.deepEqual(getExportPresetDimensions("discord-sticker"), {
     width: 320,
     height: 320,

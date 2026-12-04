@@ -3,6 +3,8 @@ import { getMessages } from "next-intl/server";
 import Link from "next/link";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Sparkles, Grid3x3, Scissors, Palette, ArrowRight, ShieldCheck, MessageCircleHeart } from "lucide-react";
+import { getDefaultCaptionMode, getPresetCaption } from "@/config/captions.mjs";
+import { getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/markets";
 import { STYLE_PRESETS } from "@/config/styles";
 import { THEME_CATEGORIES, THEME_PACKS } from "@/config/themes";
 import { getAdvertisedSignupBonusCredits } from "@/config/pricing";
@@ -15,20 +17,26 @@ export default async function HomePage({ params }: {
   setRequestLocale(locale);
   const copy = createCopy(await getMessages());
   const t = await getTranslations();
-  const isZh = locale === "zh";
   const signupBonus = getAdvertisedSignupBonusCredits();
+  const orderedStyles = getOrderedStylesForLocale(locale, STYLE_PRESETS);
+  const orderedThemes = getOrderedThemesForLocale(locale, THEME_PACKS);
+  const captionLang = getDefaultCaptionMode(locale);
 
-  const heroPreviewCells = [
-    { img: "/styles/chibi-handdrawn.webp", caption: copy("GM!") },
-    { img: "/styles/3d-blindbox.webp", caption: copy("OK!") },
-    { img: "/styles/plush-felt.webp", caption: copy("Seriously?") },
-    { img: "/styles/anime-cel.webp", caption: copy("Really?!") },
-    { img: "/styles/watercolor-cute.webp", caption: copy("Hey!") },
-    { img: "/styles/crayon-storybook.webp", caption: copy("Hi!") },
-    { img: "/styles/guochao-ink.webp", caption: copy("Let's go") },
-    { img: "/styles/y2k-glossy.webp", caption: copy("Wow!") },
-    { img: "/styles/flat-vector.webp", caption: copy("Huh?!") },
+  const heroSampleCaptions = [
+    copy("Morning!"),
+    copy("OK!"),
+    copy("Seriously?"),
+    copy("Really?!"),
+    copy("Hey!"),
+    copy("Hi!"),
+    copy("Let's go"),
+    copy("Wow!"),
+    copy("Huh?!"),
   ];
+  const heroPreviewCells = orderedStyles.slice(0, 9).map((style, idx) => ({
+    img: style.previewImage,
+    caption: heroSampleCaptions[idx] ?? copy("OK!"),
+  }));
 
   const faqs = [
 { q: copy("Are my uploaded photos private and safe?"), a: copy("Yes. Reference photos stay in private storage strictly for your generation—never published or used to train public models. You can delete packs anytime from My Packs.") },
@@ -171,7 +179,7 @@ export default async function HomePage({ params }: {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {STYLE_PRESETS.map((style) => (
+          {orderedStyles.map((style) => (
             <Link
               key={style.id}
               href={`/studio?style=${style.id}`}
@@ -214,7 +222,7 @@ export default async function HomePage({ params }: {
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {THEME_PACKS.map((theme) => {
+          {orderedThemes.map((theme) => {
             const categoryMeta = THEME_CATEGORIES.find((c) => c.id === theme.category);
             return (
               <Link
@@ -248,7 +256,7 @@ export default async function HomePage({ params }: {
                       key={idx}
                       className="rounded-full bg-[#F4EFE6] px-2.5 py-0.5 text-xs font-bold text-[#1E1B2E]"
                     >
-                      {copy(slot.captionEn)}
+                      {getPresetCaption(slot, captionLang)}
                     </span>
                   ))}
                 </div>

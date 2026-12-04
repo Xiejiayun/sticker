@@ -14,7 +14,7 @@ test("home shows the public landing page only to guests", async suite => {
 
   for (const [locale, brand, cta, sample, studio] of [
     ["zh", "贴纸酱", "立即免费制作", "早安", "表情包创作工作台"],
-    ["en", "StickerJam", "Start Creating Free", "GM!", "Sticker Pack Studio"],
+    ["en", "StickerJam", "Start Creating Free", "Morning!", "Sticker Pack Studio"],
   ]) {
     await suite.test(`${locale}: guest visit and signed-in refresh`, async scenario => {
       const page = await browser.newPage({ locale, serviceWorkers: "block" });

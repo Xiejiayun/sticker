@@ -1,4 +1,4 @@
-import { getPresetCaption, truncateCaption } from "./captions.mjs";
+import { getPresetCaption, truncateCaption, type CaptionLanguage } from "./captions.mjs";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
 export interface PoseVariant {
@@ -14,13 +14,14 @@ export interface ThemeSlotPreset {
   captionEn: string;
 }
 
-export type ThemeCategory = "daily-chat" | "work-study" | "relationships" | "lifestyle";
+export type ThemeCategory = "regional" | "daily-chat" | "work-study" | "relationships" | "lifestyle";
 
 export const THEME_CATEGORIES: Array<{
   id: ThemeCategory;
   nameZh: string;
   nameEn: string;
 }> = [
+  { id: "regional", nameZh: "本地热梗", nameEn: "Local Picks" },
   { id: "daily-chat", nameZh: "聊天斗图", nameEn: "Daily & Meme" },
   { id: "work-study", nameZh: "职场校园", nameEn: "Work & Study" },
   { id: "relationships", nameZh: "恋爱萌宠", nameEn: "Love & Pets" },
@@ -30,6 +31,7 @@ export const THEME_CATEGORIES: Array<{
 export interface ThemePack {
   id: string;
   category: ThemeCategory;
+  featuredLocales?: CaptionLanguage[];
   nameZh: string;
   nameEn: string;
   descriptionZh: string;
@@ -47,7 +49,7 @@ export const THEME_PACKS: ThemePack[] = [
     nameZh: "日常通用",
     nameEn: "Daily Essentials",
     descriptionZh: "覆盖早安、OK、谢谢、比心、大笑等高频聊天场景",
-    descriptionEn: "Everyday reactions: GM, OK, Thanks, Love, LOL & more",
+    descriptionEn: "Everyday reactions: Morning, OK, Thanks, Love, LOL & more",
     emoji: "☀️",
     slots: [
       {
@@ -58,7 +60,7 @@ export const THEME_PACKS: ThemePack[] = [
           { pose: "raising a steaming morning mug happily with a cheerful wink", poseZh: "举起冒热气早餐杯眨眼问早" },
         ],
         captionZh: "早安",
-        captionEn: "GM!",
+        captionEn: "Morning!",
       },
       {
         pose: "giving an enthusiastic OK hand sign and wink",
@@ -2090,6 +2092,1210 @@ export const THEME_PACKS: ThemePack[] = [
         ],
         captionZh: "节日快乐",
         captionEn: "Celebrate!",
+      },
+    ],
+  },
+  {
+    id: "en-reaction-memes",
+    category: "regional",
+    featuredLocales: ["en"],
+    nameZh: "欧美反应热梗",
+    nameEn: "Western Reactions",
+    descriptionZh: "地道英文聊天反应、冷面吐槽与 Slack/Discord 高频梗",
+    descriptionEn: "Expressive reactions, deadpan slang & remote chat banter",
+    emoji: "🔥",
+    slots: [
+      {
+        pose: "placing one hand earnestly on chest raising the other palm sincerely",
+        poseZh: "单手按胸诚恳发誓绝不骗人",
+        variants: [
+          { pose: "pointing straight forward with intense honest sparkling eyes", poseZh: "目光诚挚坚定指着前方保证" },
+          { pose: "holding up a tiny glowing truth badge with a serious nod", poseZh: "举起闪亮真相徽章认真点头" },
+        ],
+        captionZh: "不骗你",
+        captionEn: "No cap",
+      },
+      {
+        pose: "glancing sharply sideways with narrowed skeptical eyes and flat mouth",
+        poseZh: "斜眼翻白眼一脸怀疑表情",
+        variants: [
+          { pose: "peering suspiciously over lowered sunglasses with one raised eyebrow", poseZh: "拉低墨镜挑眉斜视审视" },
+          { pose: "sipping a drink while giving an intense silent side glance", poseZh: "淡定喝饮料悄悄递出眼神杀" },
+        ],
+        captionZh: "白眼杀",
+        captionEn: "Side-eye",
+      },
+      {
+        pose: "melting flat onto the floor with dizzy spiral eyes and faint steam",
+        poseZh: "彻底摊成一滩冒热气完蛋了",
+        variants: [
+          { pose: "staring blankly upward clutching head with tiny cartoon smoke puffs", poseZh: "抱头呆望天花板头顶冒青烟" },
+          { pose: "slumping over a table like a deflated pancake looking defeated", poseZh: "像泄气小饼一样瘫倒桌上" },
+        ],
+        captionZh: "完蛋了",
+        captionEn: "Cooked",
+      },
+      {
+        pose: "giving a confident crisp nod with double finger guns and sunglasses",
+        poseZh: "戴墨镜双手比枪自信点头",
+        variants: [
+          { pose: "snapping both fingers sharply with a cool sly smirk", poseZh: "潇洒打响指嘴角微扬答应" },
+          { pose: "tapping a fist onto open palm ready for action", poseZh: "握拳轻击掌心爽快成交" },
+        ],
+        captionZh: "一言为定",
+        captionEn: "Bet!",
+      },
+      {
+        pose: "striking a fabulous runway pose tipping a sparkling tiny crown",
+        poseZh: "扶正闪亮小皇冠自信走秀",
+        variants: [
+          { pose: "flipping imaginary hair dramatically surrounded by bright stars", poseZh: "帅气甩头周身闪耀星光" },
+          { pose: "posing with hands on hips radiating dazzling sparkle lines", poseZh: "叉腰摆出霸气闪耀姿势" },
+        ],
+        captionZh: "太飒了",
+        captionEn: "Slay!",
+      },
+      {
+        pose: "floating dreamily among pastel clouds with starry heart eyes",
+        poseZh: "眼冒星光飘在粉红云朵里幻想",
+        variants: [
+          { pose: "hugging a puffy daydream cloud giggling in blissful fantasy", poseZh: "抱着白日梦云朵傻乐沉醉" },
+          { pose: "wearing rose-tinted glasses staring happily at floating hearts", poseZh: "戴着粉红滤镜眼镜陶醉微笑" },
+        ],
+        captionZh: "幻想症",
+        captionEn: "Delulu",
+      },
+      {
+        pose: "holding a cool finger to lips with a sharp knowing wink",
+        poseZh: "竖指抵唇酷酷眨眼心领神会",
+        variants: [
+          { pose: "giving a subtle confident salute with cool half-lidded eyes", poseZh: "淡定敬个酷礼表示秒懂" },
+          { pose: "waving one hand casually while putting on dark shades", poseZh: "单手潇洒挥挥顺手戴上墨镜" },
+        ],
+        captionZh: "懂了别说",
+        captionEn: "Say less",
+      },
+      {
+        pose: "slouching blankly in a cozy oversized hoodie sipping iced coffee",
+        poseZh: "窝在宽大卫衣里发呆吸冰美式",
+        variants: [
+          { pose: "wrapped tightly in a blanket burrito staring calmly ahead", poseZh: "裹紧小被子卷平静放空" },
+          { pose: "resting chin heavily on both palms with relatable tired eyes", poseZh: "双手托腮满脸写着本人现状" },
+        ],
+        captionZh: "本人现状",
+        captionEn: "Mood",
+      },
+      {
+        pose: "lying dramatically on the ground laughing hard as tiny ghost floats up",
+        poseZh: "笑倒在地灵魂飘出体外",
+        variants: [
+          { pose: "clutching stomach curling up weeping tears of uncontrollable laughter", poseZh: "捂着肚子笑成一团狂飙眼泪" },
+          { pose: "pounding the floor weakly while gasping for air laughing", poseZh: "无力拍地笑到快喘不过气" },
+        ],
+        captionZh: "笑晕了",
+        captionEn: "I'm dead",
+      },
+      {
+        pose: "pointing firmly forward with deadpan nodding eyes of deep agreement",
+        poseZh: "表情冷峻坚定指前频频点头",
+        variants: [
+          { pose: "holding up a bold wooden stamp marked true with solemn eyes", poseZh: "严肃高举实话印章深表赞同" },
+          { pose: "clapping slowly with an impressed knowing expression", poseZh: "缓缓鼓掌露出太真实了表情" },
+        ],
+        captionZh: "太真实了",
+        captionEn: "Real",
+      },
+      {
+        pose: "spinning briskly away holding up a bold stop palm with eye roll",
+        poseZh: "果断转身抬手叫停翻白眼",
+        variants: [
+          { pose: "backing slowly into tiny cartoon bushes with awkward wide eyes", poseZh: "尴尬瞪眼慢慢退回草丛消失" },
+          { pose: "crossing both arms into a giant X shaking head firmly", poseZh: "双臂交叉比大叉坚决拒绝" },
+        ],
+        captionZh: "绝不",
+        captionEn: "Nope!",
+      },
+      {
+        pose: "sitting calmly smiling with a warm mug while tiny comic sparks pop",
+        poseZh: "手捧热杯淡定微笑周围冒火花",
+        variants: [
+          { pose: "giving a shaky cheerful smile while sweat drops fly around", poseZh: "强颜欢笑额头冷汗直冒" },
+          { pose: "sipping tea serenely amidst swirling tiny paper chaos", poseZh: "乱飞纸片中淡定喝茶微笑" },
+        ],
+        captionZh: "问题不大",
+        captionEn: "This is fine",
+      },
+      {
+        pose: "gently offering a cute little green potted sprout with teasing grin",
+        poseZh: "坏笑递上一盆绿油油小嫩芽",
+        variants: [
+          { pose: "pointing cheerfully toward a tiny sunny park tree icon", poseZh: "笑眯眯指向小太阳和绿树" },
+          { pose: "patting a fluffy patch of green grass invitingly", poseZh: "轻轻拍拍小草地示意出去透气" },
+        ],
+        captionZh: "出去透透气",
+        captionEn: "Touch grass",
+      },
+      {
+        pose: "stamping a crisp green checkmark onto a document confidently",
+        poseZh: "干脆利落盖下绿色通过大章",
+        variants: [
+          { pose: "holding up a glowing green check sign with a bright wink", poseZh: "眨眼高举闪亮绿色对勾" },
+          { pose: "signing a clipboard smoothly with sparkling approval stars", poseZh: "潇洒签字通过星光闪烁" },
+        ],
+        captionZh: "准了通过",
+        captionEn: "LGTM!",
+      },
+      {
+        pose: "rolling up sleeves zooming forward with heroic determined sparkles",
+        poseZh: "卷起袖子元气冲锋马上搞定",
+        variants: [
+          { pose: "typing energetically on a mini laptop with flying speed lines", poseZh: "小电脑前疾速敲字带速度线" },
+          { pose: "giving a snappy salute sprinting into action", poseZh: "利落敬礼迈步飞奔去处理" },
+        ],
+        captionZh: "马上搞定",
+        captionEn: "On it!",
+      },
+      {
+        pose: "lounging in sunglasses with a tropical juice cup and tiny palm leaf",
+        poseZh: "戴墨镜捧果汁配椰叶快乐休假",
+        variants: [
+          { pose: "hanging a cheerful gone-fishing door sign waving goodbye", poseZh: "挂出休假小牌开心挥手告别" },
+          { pose: "relaxing on a colorful beach float waving lazily", poseZh: "躺在彩色泳圈上悠闲招手" },
+        ],
+        captionZh: "休假勿扰",
+        captionEn: "OOO",
+      },
+    ],
+  },
+  {
+    id: "ja-keigo-daily",
+    category: "regional",
+    featuredLocales: ["ja"],
+    nameZh: "日系敬语日常",
+    nameEn: "Japanese Keigo & LINE",
+    descriptionZh: "专为 LINE 打造：得体敬语职场回复 + 大字一键日常沟通",
+    descriptionEn: "Polite Japanese keigo replies & everyday LINE essentials",
+    emoji: "🙇",
+    slots: [
+      {
+        pose: "bowing brightly with a fresh morning smile and warm sun sparkle",
+        poseZh: "迎着晨光精神鞠躬问好",
+        variants: [
+          { pose: "holding a warm teacup waving politely with cheerful eyes", poseZh: "捧着热茶礼貌微笑挥手问早" },
+          { pose: "standing neatly bowing gently surrounded by soft morning petals", poseZh: "花瓣微光中端正鞠躬问候" },
+        ],
+        captionZh: "您好早安",
+        captionEn: "Good day!",
+      },
+      {
+        pose: "offering a steaming cup of green tea with a gentle appreciative bow",
+        poseZh: "双手捧上热绿茶温柔鞠躬慰劳",
+        variants: [
+          { pose: "wiping brow gently and smiling warmly with soft sparkles", poseZh: "微笑轻拭额头送上贴心慰问" },
+          { pose: "bowing gratefully with warm pastel glow and small flower", poseZh: "暖光小花伴随礼貌鞠躬致意" },
+        ],
+        captionZh: "您辛苦了",
+        captionEn: "Hard work!",
+      },
+      {
+        pose: "nodding crisply with both hands clasped neatly and clear polite smile",
+        poseZh: "双手端正交叠干脆点头收到",
+        variants: [
+          { pose: "giving a neat respectful salute with bright attentive eyes", poseZh: "眼神专注行端正敬礼表示明白" },
+          { pose: "jotting a careful note on a tiny notepad nodding politely", poseZh: "在小本本上认真记下点头确认" },
+        ],
+        captionZh: "收到明白",
+        captionEn: "Understood",
+      },
+      {
+        pose: "bowing deeply with grateful shimmering eyes and floating tiny flowers",
+        poseZh: "深深鞠躬眼中带笑飘落小花",
+        variants: [
+          { pose: "clasping hands gently near cheek radiating warm gratitude hearts", poseZh: "双手轻贴脸侧满怀感激微笑" },
+          { pose: "presenting a neat ribboned thank-you bouquet respectfully", poseZh: "恭敬递上丝带小花束表达感谢" },
+        ],
+        captionZh: "万分感谢",
+        captionEn: "Many thanks",
+      },
+      {
+        pose: "bowing courteously with hands together and friendly hopeful smile",
+        poseZh: "微笑合手礼貌鞠躬请多关照",
+        variants: [
+          { pose: "holding a small neat greeting card bowing warmly forward", poseZh: "双手递上小名片温和鞠躬" },
+          { pose: "tilting head politely with sparkling sincere eyes", poseZh: "礼貌歪头真诚微笑拜托对方" },
+        ],
+        captionZh: "请多关照",
+        captionEn: "Kind regards",
+      },
+      {
+        pose: "peering carefully at a tidy clipboard holding a small magnifying glass",
+        poseZh: "手持放大镜认真查看小清单",
+        variants: [
+          { pose: "reading a neat smartphone message attentively nodding gently", poseZh: "专注低头查看手机仔细确认" },
+          { pose: "adjusting round glasses inspecting notes with diligent focus", poseZh: "推推圆框眼镜仔细核对信息" },
+        ],
+        captionZh: "马上确认",
+        captionEn: "Checking",
+      },
+      {
+        pose: "bowing very low with apologetic watery eyes and tiny sweat drop",
+        poseZh: "深深低头鞠躬眼含愧疚冷汗",
+        variants: [
+          { pose: "pressing palms together humbly bowing deeply in sincere apology", poseZh: "双手合十诚恳深鞠躬致歉" },
+          { pose: "kneeling neatly in polite apology bow with drooping ears", poseZh: "端正跪坐深鞠躬表达歉意" },
+        ],
+        captionZh: "非常抱歉",
+        captionEn: "So sorry!",
+      },
+      {
+        pose: "clasping hands in relieved joy with sparkling grateful tears",
+        poseZh: "松一口气双手合十感动致谢",
+        variants: [
+          { pose: "beaming brightly holding a tiny shining star of relief", poseZh: "捧起闪亮小星星露出得救笑容" },
+          { pose: "bowing happily with hands over heart feeling truly helped", poseZh: "手抚胸口开心鞠躬感谢解围" },
+        ],
+        captionZh: "帮大忙了",
+        captionEn: "Big help!",
+      },
+      {
+        pose: "waving both hands gently with a reassuring soft smile",
+        poseZh: "轻摆双手露出温和体贴微笑",
+        variants: [
+          { pose: "patting chest calmly smiling softly to put someone at ease", poseZh: "轻拍胸口温柔安抚请勿客气" },
+          { pose: "tilting head kindly offering a warm cozy flower", poseZh: "和善歪头递出小花示意无妨" },
+        ],
+        captionZh: "不用客气",
+        captionEn: "No worries!",
+      },
+      {
+        pose: "holding a neat bag bowing politely near a doorway waving softly",
+        poseZh: "拎起小包礼貌鞠躬挥手先走",
+        variants: [
+          { pose: "tipping a tiny hat respectfully turning gently to head home", poseZh: "礼貌抚帽致意准备先告辞" },
+          { pose: "bowing cheerfully with sunset sparkles waving goodbye", poseZh: "夕阳微光中微笑鞠躬先撤" },
+        ],
+        captionZh: "先告辞了",
+        captionEn: "Heading out",
+      },
+      {
+        pose: "forming a clear round circle gesture with a calm reassuring smile",
+        poseZh: "微笑比出清晰圆圈表示没问题",
+        variants: [
+          { pose: "nodding reassuringly with gentle closed-eye smile and soft glow", poseZh: "闭眼温柔点头安抚一切安好" },
+          { pose: "holding up a cheerful green ok signboard warmly", poseZh: "举起温和绿色小牌示意没事" },
+        ],
+        captionZh: "没关系的",
+        captionEn: "All fine!",
+      },
+      {
+        pose: "raising one polite index finger holding a tiny hourglass smiling",
+        poseZh: "礼貌竖起一根手指手托小沙漏",
+        variants: [
+          { pose: "gesturing gently with open palm next to a cute pocket watch", poseZh: "身旁小怀表轻抬掌心请稍候" },
+          { pose: "bowing slightly while hurrying neatly with a tiny memo", poseZh: "手拿小便签微鞠躬示意马上来" },
+        ],
+        captionZh: "请稍等",
+        captionEn: "Hold on!",
+      },
+      {
+        pose: "giving a crisp cheerful salute with bright confident sparkle",
+        poseZh: "元气清爽敬礼闪光表示了解",
+        variants: [
+          { pose: "making a neat circle above head with happy sparkling eyes", poseZh: "双手过顶比大圆圈爽快答应" },
+          { pose: "giving a bright energetic nod holding a tiny check badge", poseZh: "举着小对勾徽章元气点头" },
+        ],
+        captionZh: "了解收到",
+        captionEn: "Roger!",
+      },
+      {
+        pose: "offering a warm mug and cozy scarf with gentle caring eyes",
+        poseZh: "递上热杯与暖围巾关切叮嘱",
+        variants: [
+          { pose: "holding a soft plush pillow smiling warmly with tiny hearts", poseZh: "抱着软枕头温柔微笑祝安康" },
+          { pose: "wrapping hands warmly around a glowing gentle star of care", poseZh: "捧着暖光小星星祝保重身体" },
+        ],
+        captionZh: "保重身体",
+        captionEn: "Take care!",
+      },
+      {
+        pose: "clapping enthusiastically with glowing flower petals and praise stars",
+        poseZh: "花瓣星光中热情鼓掌猛夸真棒",
+        variants: [
+          { pose: "patting the air gently with proud sparkling eyes of praise", poseZh: "满眼骄傲温柔拍拍头夸夸" },
+          { pose: "holding up a cute gold star sticker smiling proudly", poseZh: "举起金色小星星贴纸开心表扬" },
+        ],
+        captionZh: "真棒夸夸",
+        captionEn: "Good job!",
+      },
+      {
+        pose: "waving softly while holding a tiny phone with friendly sparkles",
+        poseZh: "拿着小手机微笑挥手回头联系",
+        variants: [
+          { pose: "sending a tiny paper airplane message with a warm smile", poseZh: "微笑放飞小纸飞机表示再联系" },
+          { pose: "bowing lightly waving goodbye with a cheerful phone icon", poseZh: "轻鞠躬挥手告别回头再聊" },
+        ],
+        captionZh: "回头联系",
+        captionEn: "Ping later",
+      },
+    ],
+  },
+  {
+    id: "ko-k-meme",
+    category: "regional",
+    featuredLocales: ["ko"],
+    nameZh: "韩系松弛梗",
+    nameEn: "Korean Deadpan & Office",
+    descriptionZh: "KakaoTalk 爆款松弛感搞笑、社畜反差吐槽与敬语撒娇",
+    descriptionEn: "Deadpan Korean humor, relatable office pain & warm banter",
+    emoji: "🐻",
+    slots: [
+      {
+        pose: "giggling mischievously covering mouth with squinting happy eyes",
+        poseZh: "捂嘴眯眼偷笑停不下来",
+        variants: [
+          { pose: "rolling sideways chuckling with shaky comedic laughter lines", poseZh: "笑到歪倒一旁抖肩狂乐" },
+          { pose: "snickering playfully peeking behind both paws", poseZh: "躲在手后调皮憋笑" },
+        ],
+        captionZh: "哈哈哈",
+        captionEn: "Hehehe",
+      },
+      {
+        pose: "leaning in wide-eyed staring straight ahead in deadpan disbelief",
+        poseZh: "睁大呆萌圆眼凑近难以置信",
+        variants: [
+          { pose: "tilting head sharply with blank dot eyes and tiny question mark", poseZh: "豆豆眼歪头顶着问号发懵" },
+          { pose: "freezing mid-step blinking slowly in pure stunned shock", poseZh: "原地定格缓缓眨眼震惊" },
+        ],
+        captionZh: "真的假的",
+        captionEn: "For real?",
+      },
+      {
+        pose: "wearing a cheeky smug grin while poking air annoyingly cute",
+        poseZh: "欠揍得意笑伸手调皮戳戳",
+        variants: [
+          { pose: "twitching eyelid with stiff forced smile and tiny anger vein", poseZh: "眼角抽搐强忍微笑好气又好笑" },
+          { pose: "doing a silly wiggling dance with maximally smug face", poseZh: "扭来扭去一脸欠扁得意表情" },
+        ],
+        captionZh: "好气又好笑",
+        captionEn: "So annoying",
+      },
+      {
+        pose: "clinging dramatically to a clock crying to go home from work",
+        poseZh: "紧抱挂钟泪眼汪汪求下班",
+        variants: [
+          { pose: "dragging a tiny backpack toward the door with desperate eyes", poseZh: "背着小包眼巴巴扒门想回家" },
+          { pose: "melting off an office chair reaching weakly toward a tiny house", poseZh: "从工位滑落伸手够远处小房子" },
+        ],
+        captionZh: "放我下班",
+        captionEn: "Let me go!",
+      },
+      {
+        pose: "lying dramatically on floor holding empty spoon and rumbling tummy",
+        poseZh: "拿着空勺子饿倒在地捂肚子",
+        variants: [
+          { pose: "staring longingly at a floating dream bubble of tasty food", poseZh: "两眼放光盯着头顶美食泡泡" },
+          { pose: "clinging weakly to a dining table with watery hungry eyes", poseZh: "扒着饭桌泪眼汪汪喊好饿" },
+        ],
+        captionZh: "啊好饿",
+        captionEn: "So hungry",
+      },
+      {
+        pose: "holding a glowing four-leaf clover beaming with sparkling positivity",
+        poseZh: "高举闪亮四叶草元气满满好运",
+        variants: [
+          { pose: "twirling joyfully under floating lucky stars with bright grin", poseZh: "幸运星围绕中开心转圈" },
+          { pose: "making bright sparkle hands with radiant cheerful eyes", poseZh: "双手比星光满脸幸运笑容" },
+        ],
+        captionZh: "超幸运",
+        captionEn: "Super lucky",
+      },
+      {
+        pose: "squinting vaguely away whistling innocently pretending not to see",
+        poseZh: "眼神放空移开装作什么都没看见",
+        variants: [
+          { pose: "covering eyes loosely with spread fingers peeking slightly", poseZh: "虚虚遮眼假装看不见现实" },
+          { pose: "looking up at the ceiling calmly with blank unfocused eyes", poseZh: "呆呆望天眼神失焦选择性失明" },
+        ],
+        captionZh: "装没看见",
+        captionEn: "Ignoring it",
+      },
+      {
+        pose: "sitting hunched in a tiny dark corner staring blankly into space",
+        poseZh: "缩在角落头顶小乌云呆坐破防",
+        variants: [
+          { pose: "staring empty-eyed while autumn leaves drift past slowly", poseZh: "秋叶飘过眼神空洞陷入沉思" },
+          { pose: "slumping over knees with a tiny cartoon soul floating out", poseZh: "抱膝低头灵魂出窍进入贤者时间" },
+        ],
+        captionZh: "破防了",
+        captionEn: "Reality hit",
+      },
+      {
+        pose: "bowing politely at ninety degrees with warm sparkling gratitude",
+        poseZh: "端正九十度鞠躬真诚致谢",
+        variants: [
+          { pose: "holding up a cute heart cushion bowing warmly", poseZh: "抱着爱心抱枕礼貌鞠躬感谢" },
+          { pose: "clasping both hands cheerfully with grateful shiny eyes", poseZh: "双手合十眼里闪光礼貌道谢" },
+        ],
+        captionZh: "谢谢您",
+        captionEn: "Thank you!",
+      },
+      {
+        pose: "clapping warmly with a respectful bow and encouraging sparkles",
+        poseZh: "礼貌鞠躬鼓掌送上贴心鼓励",
+        variants: [
+          { pose: "offering a warm iced coffee politely with gentle smile", poseZh: "双手递上冰咖啡礼貌慰劳" },
+          { pose: "bowing courteously with tiny flower petals floating around", poseZh: "小花围绕中礼貌点头称赞辛苦" },
+        ],
+        captionZh: "您辛苦了",
+        captionEn: "Great work",
+      },
+      {
+        pose: "bowing deeply clutching paws together with sad apologetic eyes",
+        poseZh: "双手紧握深鞠躬满脸愧疚",
+        variants: [
+          { pose: "hiding shyly behind a tiny sorry sign bowing low", poseZh: "举着抱歉小牌低头诚恳认错" },
+          { pose: "drooping head down with trembling teary puppy eyes", poseZh: "低头耷拉耳朵泪眼汪汪道歉" },
+        ],
+        captionZh: "对不起",
+        captionEn: "My apologies",
+      },
+      {
+        pose: "giving a neat crisp checkmark nod while holding a small clipboard",
+        poseZh: "手拿小本本利落点头已确认",
+        variants: [
+          { pose: "stamping a tidy document with a bright polite smile", poseZh: "微笑盖下确认印章端正回应" },
+          { pose: "giving a clean respectful OK nod with shining eyes", poseZh: "礼貌点头示意内容已核实" },
+        ],
+        captionZh: "已确认",
+        captionEn: "Confirmed!",
+      },
+      {
+        pose: "waving both arms frantically sinking into a pile of mini tasks",
+        poseZh: "深陷杂事堆拼命挥手喊救命",
+        variants: [
+          { pose: "hanging dramatically by fingertips from a tiny ledge crying", poseZh: "双手扒边泪目大喊救救我" },
+          { pose: "flailing wildly in comic panic with spiral dizzy eyes", poseZh: "原地疯狂摆手满眼圈圈求救" },
+        ],
+        captionZh: "救救我",
+        captionEn: "Help me!",
+      },
+      {
+        pose: "dancing wildly with bright party sparkles celebrating Friday night",
+        poseZh: "星光闪耀中欢呼热舞迎周五",
+        variants: [
+          { pose: "leaping joyfully throwing mini confetti into the air", poseZh: "高高跃起抛洒彩纸欢庆周末" },
+          { pose: "wearing fun star sunglasses grooving excitedly", poseZh: "戴星星墨镜开心摇摆嗨起来" },
+        ],
+        captionZh: "火热周五",
+        captionEn: "Hot Friday!",
+      },
+      {
+        pose: "hugging knees looking wistfully up with soft blushing cheeks",
+        poseZh: "抱膝脸红眼巴巴抬头想念",
+        variants: [
+          { pose: "holding a tiny glowing heart close to chest with teary eyes", poseZh: "怀抱暖光小爱心满眼想你" },
+          { pose: "drawing tiny hearts on the floor looking shyly longing", poseZh: "低头在地上画爱心软萌想念" },
+        ],
+        captionZh: "好想你",
+        captionEn: "Miss you!",
+      },
+      {
+        pose: "tucked snugly inside a fluffy pastel blanket with peaceful smile",
+        poseZh: "钻进蓬松软被窝安心微笑入睡",
+        variants: [
+          { pose: "hugging a crescent moon pillow with tiny sleepy zzz floating", poseZh: "抱着月牙抱枕冒出小小 Zzz" },
+          { pose: "wearing a cute sleep cap waving drowsily goodnight", poseZh: "戴着睡帽迷糊挥手道晚安" },
+        ],
+        captionZh: "好好睡",
+        captionEn: "Sleep tight",
+      },
+    ],
+  },
+  {
+    id: "zh-tw-sassy",
+    category: "regional",
+    featuredLocales: ["zh-TW"],
+    nameZh: "台味贱萌日常",
+    nameEn: "Taiwanese Sassy Chat",
+    descriptionZh: "地道台湾 LINE 贴图语感：贱萌吐槽、厌世搞笑与日常礼貌",
+    descriptionEn: "Cheeky Taiwanese banter, deadpan humor & LINE favorites",
+    emoji: "🧋",
+    slots: [
+      {
+        pose: "nodding casually with a relaxed playful wink and bright smile",
+        poseZh: "眨眼轻松点头爽快答应好喔",
+        variants: [
+          { pose: "leaning lazily while flashing a cheerful relaxed peace sign", poseZh: "懒洋洋歪身比耶表示好喔" },
+          { pose: "bouncing lightly giving a breezy agreeable wave", poseZh: "轻快蹦一下随性挥手答应" },
+        ],
+        captionZh: "好喔",
+        captionEn: "Sure thing",
+      },
+      {
+        pose: "cupping one ear leaning forward with comical wide confused eyes",
+        poseZh: "手放耳边前倾瞪眼疑惑发问",
+        variants: [
+          { pose: "tilting head way sideways with crooked baffled mouth", poseZh: "大幅度歪头满脸问号听不清" },
+          { pose: "squinting dramatically pointing at own ear in disbelief", poseZh: "夸张眯眼指着耳朵满脸困惑" },
+        ],
+        captionZh: "蛤什么",
+        captionEn: "Whaat?",
+      },
+      {
+        pose: "waving a lecturing finger side to side with shocked scolding face",
+        poseZh: "摇着手指一脸震惊连喊不行",
+        variants: [
+          { pose: "holding up a tiny red stop paddle shaking head intensely", poseZh: "举起小红禁止牌拼命摇头" },
+          { pose: "covering mouth gasping while making a big no-no gesture", poseZh: "捂嘴倒吸凉气示意千万别" },
+        ],
+        captionZh: "不行喔",
+        captionEn: "No way!",
+      },
+      {
+        pose: "slapping knee howling with laughter leaning way backward",
+        poseZh: "拍腿仰头爆笑到快翻过去",
+        variants: [
+          { pose: "pointing and laughing uncontrollably with streaming joyful tears", poseZh: "指着前方笑到飙泪停不下来" },
+          { pose: "curling into a laughing ball giggling helplessly", poseZh: "笑成一团捂肚子直打滚" },
+        ],
+        captionZh: "笑死",
+        captionEn: "Hilarious",
+      },
+      {
+        pose: "freezing stiff with wide blank dot eyes and dropped jaw",
+        poseZh: "彻底石化豆豆眼下巴掉地上",
+        variants: [
+          { pose: "staring emptily sideways with tiny comic shock lines", poseZh: "斜眼放空头顶冒出无语线条" },
+          { pose: "standing motionless as a tiny tumbleweed rolls by", poseZh: "原地呆立一阵风吹过超傻眼" },
+        ],
+        captionZh: "傻眼猫咪",
+        captionEn: "Speechless",
+      },
+      {
+        pose: "leaning way in with sparkling gossiping wide eyes asking eagerly",
+        poseZh: "瞪大八卦双眼猛凑过来追问",
+        variants: [
+          { pose: "holding cheeks in dramatic surprise eyebrows raised high", poseZh: "双手捧脸高挑眉毛大感意外" },
+          { pose: "peeking intensely over imaginary glasses asking in shock", poseZh: "探头越过眼镜满脸不敢相信" },
+        ],
+        captionZh: "真的假的啦",
+        captionEn: "Seriously?!",
+      },
+      {
+        pose: "stepping backward waving both palms politely declining with shy grin",
+        poseZh: "尴尬微笑连连摆手后退拒绝",
+        variants: [
+          { pose: "hiding behind a tiny shield shaking head gently", poseZh: "躲在小盾牌后轻轻摇头婉拒" },
+          { pose: "turning politely away making a polite pass gesture", poseZh: "礼貌转身摆手示意先算了" },
+        ],
+        captionZh: "先不要",
+        captionEn: "Pass please",
+      },
+      {
+        pose: "pointing confidently with a bold determined wink and sparkle",
+        poseZh: "自信指前眨眼闪光笃定确认",
+        variants: [
+          { pose: "stamping foot playfully nodding with absolute certainty", poseZh: "元气笃定点头拍胸脯保证" },
+          { pose: "giving a crisp confident double nod smiling proudly", poseZh: "得意微笑利落点头完全确定" },
+        ],
+        captionZh: "确定啦",
+        captionEn: "For sure!",
+      },
+      {
+        pose: "throwing head back wailing dramatically with twin waterfall tears",
+        poseZh: "仰天夸张大哭眼泪像瀑布",
+        variants: [
+          { pose: "slumping onto knees clutching tissues sobbing comically", poseZh: "跪地扯纸巾搞笑委屈痛哭" },
+          { pose: "staring dramatically skyward with giant shiny comic tear", poseZh: "望天落下一滴巨大委屈眼泪" },
+        ],
+        captionZh: "哭啊",
+        captionEn: "Oh nooo",
+      },
+      {
+        pose: "jumping cheerfully flashing an enthusiastic double-fist cheer",
+        poseZh: "开心跳起双手握拳欢呼太赞",
+        variants: [
+          { pose: "beaming proudly shooting bright stars from both hands", poseZh: "得意灿笑双手放出闪亮星星" },
+          { pose: "clapping happily with glowing praise sparkles around", poseZh: "星光围绕开心鼓掌猛赞" },
+        ],
+        captionZh: "赞啦",
+        captionEn: "Awesome!",
+      },
+      {
+        pose: "rubbing back of head awkwardly with apologetic sheepish grin",
+        poseZh: "不好意思挠挠后脑勺尴尬赔笑",
+        variants: [
+          { pose: "bowing slightly peeking up with cute guilty eyes", poseZh: "微微鞠躬偷瞄一眼软萌道歉" },
+          { pose: "pressing palms together smiling shyly with tiny sweat drop", poseZh: "双手合十冒小汗珠憨笑致歉" },
+        ],
+        captionZh: "不好意思",
+        captionEn: "My bad pls",
+      },
+      {
+        pose: "clasping hands happily glowing with heartfelt golden sparkles",
+        poseZh: "双手合十金光闪闪满怀感恩",
+        variants: [
+          { pose: "bowing warmly sending floating thank-you hearts", poseZh: "温暖鞠躬飘出满满感谢爱心" },
+          { pose: "hugging chest gratefully smiling with happy closed eyes", poseZh: "闭眼捧心露出超感恩微笑" },
+        ],
+        captionZh: "感恩啦",
+        captionEn: "So thankful",
+      },
+      {
+        pose: "lying flat on back proudly smiling doing absolutely nothing",
+        poseZh: "理直气壮仰面躺平得意微笑",
+        variants: [
+          { pose: "slouching like a cozy potato holding a tiny remote happily", poseZh: "像软绵土豆窝着一脸佛系" },
+          { pose: "melting comfortably on a cushion giving a lazy thumbs-up", poseZh: "摊在软垫上悠闲竖起大拇指" },
+        ],
+        captionZh: "我就烂",
+        captionEn: "I give up",
+      },
+      {
+        pose: "striking a cool celebratory victory pose with sparkling stars",
+        poseZh: "帅气摆出胜利手势闪耀全场",
+        variants: [
+          { pose: "winking brightly tossing a tiny confetti burst upward", poseZh: "俏皮眨眼抛出一把小彩纸" },
+          { pose: "pumping fist happily with an ecstatic proud grin", poseZh: "骄傲大笑握拳挥臂干得漂亮" },
+        ],
+        captionZh: "漂亮太棒",
+        captionEn: "Nice one!",
+      },
+      {
+        pose: "sipping bubble tea stealthily behind a propped-up work binder",
+        poseZh: "躲在文件夹后偷偷吸珍珠奶茶",
+        variants: [
+          { pose: "tiptoeing away from a desk holding a snack with cheeky grin", poseZh: "坏笑拿零食悄悄溜离工位" },
+          { pose: "spinning slowly in an office chair scrolling phone slyly", poseZh: "转着办公椅偷刷手机摸鱼" },
+        ],
+        captionZh: "薪水小偷",
+        captionEn: "Desk break",
+      },
+      {
+        pose: "clasping paws under chin gazing up with irresistible sparkling eyes",
+        poseZh: "双手托下巴星星眼撒娇拜托",
+        variants: [
+          { pose: "tugging gently on an imaginary sleeve pleading sweetly", poseZh: "轻轻扯衣角软萌撒娇请求" },
+          { pose: "blinking big glistening eyes with tiny floating hearts", poseZh: "眨巴大眼睛冒爱心甜美拜托" },
+        ],
+        captionZh: "拜托啦",
+        captionEn: "Pretty pls",
+      },
+    ],
+  },
+  {
+    id: "latam-zoeira",
+    category: "regional",
+    featuredLocales: ["pt", "es"],
+    nameZh: "拉美巴西热梗",
+    nameEn: "LatAm & Brazil Vibes",
+    descriptionZh: "WhatsApp 高热戏剧感反应、吃瓜整活、周五狂欢与热情祝福",
+    descriptionEn: "Dramatic WhatsApp reactions, Friday energy, gossip & warmth",
+    emoji: "🎉",
+    slots: [
+      {
+        pose: "dancing joyfully in party sunglasses with colorful festive confetti",
+        poseZh: "戴派对墨镜漫天彩纸欢舞迎周五",
+        variants: [
+          { pose: "jumping high throwing both arms up cheering for the weekend", poseZh: "高举双臂欢呼雀跃迎接周末" },
+          { pose: "jamming happily with tiny maracas and bright sparkles", poseZh: "摇动小沙锤伴着星光热舞" },
+        ],
+        captionZh: "周五狂欢",
+        captionEn: "Friday joy!",
+      },
+      {
+        pose: "bursting into huge open-mouthed laughter wiping happy tears",
+        poseZh: "张大嘴放声狂笑边抹欢乐泪",
+        variants: [
+          { pose: "rolling backward kicking legs in unstoppable fits of giggles", poseZh: "笑到仰翻蹬腿根本停不下" },
+          { pose: "clutching belly shaking wildly laughing out loud", poseZh: "捧腹笑到全身发抖乐不可支" },
+        ],
+        captionZh: "哈哈大笑",
+        captionEn: "Hahaha!",
+      },
+      {
+        pose: "grabbing cheeks in theatrical soap-opera panic yelling for rescue",
+        poseZh: "戏精上身捧脸惊呼快来救命",
+        variants: [
+          { pose: "running wildly in circles waving arms in comic distress", poseZh: "搞笑转圈挥手大喊救救我" },
+          { pose: "fainting dramatically onto a tiny sofa with back of hand on brow", poseZh: "手背贴额戏精晕倒在沙发" },
+        ],
+        captionZh: "救命啊",
+        captionEn: "Rescue me!",
+      },
+      {
+        pose: "hugging a giant bright heart beaming with pure ecstatic love",
+        poseZh: "紧抱巨大红心满眼幸福爱了",
+        variants: [
+          { pose: "leaping happily surrounded by floating rosy hearts and sparkles", poseZh: "漫天粉红爱心围绕开心跳跃" },
+          { pose: "clasping cheeks with giant starry heart eyes swooning", poseZh: "双手捧脸眼冒大爱心陶醉" },
+        ],
+        captionZh: "超爱了",
+        captionEn: "Loved it!",
+      },
+      {
+        pose: "leaning eagerly forward holding a warm cup listening intently to gossip",
+        poseZh: "端着小茶杯探身瞪眼准备听瓜",
+        variants: [
+          { pose: "cupping both hands behind ears peeking excitedly with wide eyes", poseZh: "双手拢耳满眼放光快讲八卦" },
+          { pose: "munching popcorn eagerly leaning in with playful smirk", poseZh: "坏笑嚼爆米花前倾吃瓜看戏" },
+        ],
+        captionZh: "有瓜快讲",
+        captionEn: "Got gossip?",
+      },
+      {
+        pose: "jaw dropping wide with popping cartoon eyes in total disbelief",
+        poseZh: "下巴惊掉双眼瞪圆太离谱了",
+        variants: [
+          { pose: "throwing both hands up staring in dramatic shock", poseZh: "高举双手满脸写着不可能吧" },
+          { pose: "gasping loudly clutching chest overwhelmed by surprise", poseZh: "捂着胸口倒吸冷气震惊极了" },
+        ],
+        captionZh: "太离谱",
+        captionEn: "No way!!",
+      },
+      {
+        pose: "striking an over-the-top telenovela pose with fluttering dramatic cape",
+        poseZh: "戏精附体摆出浮夸肥皂剧动作",
+        variants: [
+          { pose: "pointing dramatically forward with intense theatrical tear", poseZh: "含泪夸张指前上演戏剧大戏" },
+          { pose: "leaning back dramatically fanning face in playful outrage", poseZh: "摇着小扇夸张仰头太有戏了" },
+        ],
+        captionZh: "好戏精",
+        captionEn: "So dramatic",
+      },
+      {
+        pose: "charging forward pumping fist energetically with fiery determination",
+        poseZh: "元气挥拳大步向前走起冲呀",
+        variants: [
+          { pose: "waving friends along enthusiastically ready for adventure", poseZh: "热情挥手招呼大家一起出发" },
+          { pose: "leaping into action wearing a cool headband with bright sparks", poseZh: "戴酷头带星光四射立刻开冲" },
+        ],
+        captionZh: "走起冲呀",
+        captionEn: "Let's roll!",
+      },
+      {
+        pose: "giving an energetic friendly fist bump with a huge warm grin",
+        poseZh: "灿烂大笑伸拳碰拳谢啦哥们",
+        variants: [
+          { pose: "saluting warmly with a bright wink and friendly sparkle", poseZh: "眨眼暖心敬礼表示多谢兄弟" },
+          { pose: "waving gratefully with open cheerful smile and tiny stars", poseZh: "星光围绕开心挥手谢意满满" },
+        ],
+        captionZh: "谢啦哥们",
+        captionEn: "Cheers pal",
+      },
+      {
+        pose: "patting the air downward gently with calm soothing closed-eye smile",
+        poseZh: "微笑闭眼双手下压示意冷静",
+        variants: [
+          { pose: "sipping a cool drink wearing sunglasses radiating chill vibes", poseZh: "戴墨镜喝冷饮浑身散发淡定" },
+          { pose: "breathing deeply in peaceful zen pose smiling warmly", poseZh: "深呼吸盘坐微笑别急放轻松" },
+        ],
+        captionZh: "先冷静下",
+        captionEn: "Chill out",
+      },
+      {
+        pose: "holding up a tiny glowing microphone smiling eagerly to hear a voice note",
+        poseZh: "举起小麦克风笑眯眯示意发语音",
+        variants: [
+          { pose: "pressing a phone close to ear nodding with amused grin", poseZh: "把手机贴在耳边笑眯眯听语音" },
+          { pose: "pointing cheerfully at a cute sound-wave bubble", poseZh: "指着可爱声波泡泡期待语音" },
+        ],
+        captionZh: "发语音吧",
+        captionEn: "Voice note",
+      },
+      {
+        pose: "holding an empty coffee mug out desperately with sleepy pleading eyes",
+        poseZh: "举着空咖啡杯睡眼惺忪求咖啡",
+        variants: [
+          { pose: "hugging a giant steaming coffee cup sighing in pure bliss", poseZh: "紧抱冒热气大咖啡杯幸福长叹" },
+          { pose: "sniffing the aroma of fresh coffee floating like a cartoon cloud", poseZh: "陶醉闻着飘来的咖啡香气" },
+        ],
+        captionZh: "咖啡呢",
+        captionEn: "Coffee pls?",
+      },
+      {
+        pose: "curling up adorably under a cozy star blanket ready to sleep",
+        poseZh: "乖巧钻进星星小被窝准备睡觉",
+        variants: [
+          { pose: "hugging a fluffy pillow yawning big with sleepy closed eyes", poseZh: "抱着软枕头大打哈欠困极了" },
+          { pose: "dozing peacefully on a tiny puffy cloud with little stars", poseZh: "躺在蓬松小云朵上安心入梦" },
+        ],
+        captionZh: "睡觉去啦",
+        captionEn: "Sleepy time",
+      },
+      {
+        pose: "freezing wide-eyed with hair standing up in comical electric shock",
+        poseZh: "头发炸起瞪大双眼彻底震惊",
+        variants: [
+          { pose: "holding hands on head staring in stunned amazement", poseZh: "抱头呆望满眼写着不敢相信" },
+          { pose: "dropping a tiny coffee cup in cartoon astonishment", poseZh: "惊到手中水杯晃动目瞪口呆" },
+        ],
+        captionZh: "震惊了",
+        captionEn: "Shocked!",
+      },
+      {
+        pose: "twirling confidently flipping sunglasses with dazzling victory stars",
+        poseZh: "戴墨镜自信转圈星光满格超飒",
+        variants: [
+          { pose: "giving a proud mic-drop pose radiating sparkling confidence", poseZh: "霸气放下小话筒完美收场" },
+          { pose: "cheering proudly wearing a shiny golden star badge", poseZh: "佩戴金色大星徽章骄傲欢呼" },
+        ],
+        captionZh: "太飒了",
+        captionEn: "Nailed it!",
+      },
+      {
+        pose: "sending warm shining golden light and flowers with open welcoming smile",
+        poseZh: "满怀暖意捧出金光与鲜花送祝福",
+        variants: [
+          { pose: "clasping hands softly surrounded by warm sunrise rays and doves", poseZh: "晨光暖意中轻合双手献祝福" },
+          { pose: "hugging a bright bouquet smiling tenderly with gentle sparkles", poseZh: "抱着明媚花束温柔微笑送平安" },
+        ],
+        captionZh: "祝福你",
+        captionEn: "Blessings!",
+      },
+    ],
+  },
+  {
+    id: "warm-hospitality-festive",
+    category: "regional",
+    featuredLocales: ["ar", "hi", "id"],
+    nameZh: "暖心待客与节庆",
+    nameEn: "Hospitality, Chai & Eid",
+    descriptionZh: "适配中东、印度与印尼：热情待客、茶咖日常与斋月/排灯/开斋欢庆",
+    descriptionEn: "Warm greetings, chai & coffee banter, Ramadan, Eid & Diwali",
+    emoji: "🌙",
+    slots: [
+      {
+        pose: "placing right hand warmly over heart waving with a radiant welcoming smile",
+        poseZh: "右手抚心满脸灿烂微笑热情问好",
+        variants: [
+          { pose: "pressing both palms gently together in a graceful warm greeting", poseZh: "双手优雅合十微笑致以亲切问候" },
+          { pose: "opening arms warmly with floating marigold petals and sparkles", poseZh: "花瓣星光中张开双臂热情欢迎" },
+        ],
+        captionZh: "热情你好",
+        captionEn: "Warm hello!",
+      },
+      {
+        pose: "offering a steaming ornamental cup of spiced tea or coffee warmly",
+        poseZh: "微笑奉上冒热气的香浓热茶咖啡",
+        variants: [
+          { pose: "sipping a warm fragrant cup with happy closed eyes and steam swirls", poseZh: "闭眼陶醉品尝热腾腾香茶咖啡" },
+          { pose: "pouring fragrant hot tea into a small festive glass cheerfully", poseZh: "开心斟上一杯热气腾腾的香茶" },
+        ],
+        captionZh: "喝茶喝咖啡",
+        captionEn: "Chai & brew",
+      },
+      {
+        pose: "beaming with delighted admiration surrounded by shining golden stars",
+        poseZh: "金星闪耀中满脸赞叹微笑夸赞",
+        variants: [
+          { pose: "clapping joyfully with shimmering starry eyes of genuine praise", poseZh: "眼神发亮开心鼓掌连声叫好" },
+          { pose: "raising both hands happily admiring something wonderful", poseZh: "喜笑颜开赞叹实在太棒了" },
+        ],
+        captionZh: "真棒绝了",
+        captionEn: "Marvelous!",
+      },
+      {
+        pose: "bowing slightly with hand over heart radiating warm grateful glow",
+        poseZh: "轻抚胸口微微致意满怀暖心感谢",
+        variants: [
+          { pose: "offering a fragrant blooming rose with a gentle thankful smile", poseZh: "微笑递上鲜花送上诚挚谢意" },
+          { pose: "clasping hands gently surrounded by warm golden sparkles", poseZh: "暖金色微光中轻合双手道谢" },
+        ],
+        captionZh: "辛苦安康",
+        captionEn: "Bless you!",
+      },
+      {
+        pose: "tapping chest confidently with a warm dependable beaming smile",
+        poseZh: "自信轻拍胸口灿烂微笑包在我身上",
+        variants: [
+          { pose: "nodding firmly with sparkling reliable eyes and cheerful energy", poseZh: "元气坚定点头表示放心交给我" },
+          { pose: "holding up a gleaming golden star seal promising full support", poseZh: "举起金色星星印章爽快承诺" },
+        ],
+        captionZh: "包在我身上",
+        captionEn: "Count on me",
+      },
+      {
+        pose: "giving a crisp cheerful nod next to a bright glowing checkmark",
+        poseZh: "身旁亮起绿色对勾干脆点头搞定",
+        variants: [
+          { pose: "dusting off hands cleanly with a satisfied triumphant grin", poseZh: "轻松拍拍手得意微笑一切稳妥" },
+          { pose: "snapping fingers happily with sparkling tidy check stars", poseZh: "星光中轻打响指表示全部妥当" },
+        ],
+        captionZh: "搞定没问题",
+        captionEn: "All set!",
+      },
+      {
+        pose: "holding cheeks in lively comic amazement with wide expressive eyes",
+        poseZh: "双手捧脸瞪大眼睛惊呼天哪",
+        variants: [
+          { pose: "placing palm dramatically on forehead blinking in playful surprise", poseZh: "夸张扶额眨眼大感意外" },
+          { pose: "leaning back wide-eyed waving hands in funny astonishment", poseZh: "仰身摆手满脸写着不得了啦" },
+        ],
+        captionZh: "天哪不得了",
+        captionEn: "Oh my!",
+      },
+      {
+        pose: "laughing heartily with scrunched joyous eyes and floating sparkles",
+        poseZh: "眯眼开怀大笑周身充满欢快星光",
+        variants: [
+          { pose: "clapping hands while giggling merrily with rosy cheeks", poseZh: "脸颊红扑扑拍手笑个不停" },
+          { pose: "leaning forward chuckling warmly with tears of pure mirth", poseZh: "前倾暖心大笑眼角泛起欢喜泪" },
+        ],
+        captionZh: "开心大笑",
+        captionEn: "Haha joy",
+      },
+      {
+        pose: "lounging peacefully on a soft patterned cushion smiling serenely",
+        poseZh: "靠在柔软花纹抱枕上悠然微笑",
+        variants: [
+          { pose: "wearing cool shades relaxing calmly with a fresh iced tea", poseZh: "戴墨镜端冰茶佛系淡定放轻松" },
+          { pose: "stretching comfortably in warm sunshine feeling completely chill", poseZh: "在暖阳下惬意伸懒腰悠闲自在" },
+        ],
+        captionZh: "佛系放松",
+        captionEn: "So cozy!",
+      },
+      {
+        pose: "zooming briskly forward carrying a cute satchel waving cheerfully",
+        poseZh: "背着小包疾步向前开心挥手在路上",
+        variants: [
+          { pose: "riding a cute tiny scooter happily with fluttering scarf", poseZh: "骑着可爱小踏板车飞奔赶来" },
+          { pose: "jogging energetically checking a tiny wristwatch with a grin", poseZh: "边看小手表边笑着飞快跑来" },
+        ],
+        captionZh: "在路上啦",
+        captionEn: "On my way!",
+      },
+      {
+        pose: "raising a shining golden star ribbon cheering proudly with sparkles",
+        poseZh: "高举金色闪耀丝带星骄傲欢呼",
+        variants: [
+          { pose: "applauding enthusiastically with glowing celebratory rays", poseZh: "金色光芒中热烈鼓掌夸赞漂亮" },
+          { pose: "beaming brightly holding up a sparkling medal of honor", poseZh: "灿烂微笑亮出闪亮荣誉勋章" },
+        ],
+        captionZh: "干得漂亮",
+        captionEn: "Great feat!",
+      },
+      {
+        pose: "tilting head gently with apologetic puppy eyes and clasped hands",
+        poseZh: "双手合十温柔歪头软萌表达歉意",
+        variants: [
+          { pose: "offering a tiny apologetic flower with a shy warm smile", poseZh: "害羞微笑递上一朵小花致歉" },
+          { pose: "rubbing hands sheepishly looking sincerely sorry", poseZh: "腼腆搓手诚恳露出抱歉表情" },
+        ],
+        captionZh: "不好意思",
+        captionEn: "So sorry",
+      },
+      {
+        pose: "holding a glowing ornate golden crescent lantern smiling joyfully",
+        poseZh: "手提闪亮金色雕花灯笼喜迎佳节",
+        variants: [
+          { pose: "holding a warm glowing clay festival lamp surrounded by stars", poseZh: "双手捧起暖光节庆小灯星光环绕" },
+          { pose: "admiring a shining golden crescent moon and twinkling stars warmly", poseZh: "微笑望向金色弯月与闪烁繁星" },
+        ],
+        captionZh: "斋月欢庆",
+        captionEn: "Ramadan joy",
+      },
+      {
+        pose: "celebrating joyfully beneath festive glowing fairy lights and colorful petals",
+        poseZh: "彩灯与缤纷花瓣下欢快庆祝佳节",
+        variants: [
+          { pose: "holding a festive ribboned box of traditional sweets smiling brightly", poseZh: "捧着精致节日甜点礼盒灿烂微笑" },
+          { pose: "tossing colorful joyful festival petals into the air laughing", poseZh: "开心抛洒缤纷花瓣欢庆节日" },
+        ],
+        captionZh: "节日吉庆",
+        captionEn: "Festive Eid",
+      },
+      {
+        pose: "extending both hands gently releasing warm golden stars and flowers",
+        poseZh: "双手轻展送出暖金星光与繁花祝福",
+        variants: [
+          { pose: "bowing warmly with serene joyful eyes and glowing pastel halo", poseZh: "柔光环绕中温柔鞠躬献上祝愿" },
+          { pose: "holding a tiny decorative greeting card with radiant smile", poseZh: "手捧精致贺卡绽放温暖笑容" },
+        ],
+        captionZh: "诚挚祝福",
+        captionEn: "Warm wishes",
+      },
+      {
+        pose: "waving softly beside a gentle glowing crescent moon and twinkling stars",
+        poseZh: "弯月星光旁温柔挥手互道晚安",
+        variants: [
+          { pose: "cozying up with a soft pillow smiling peacefully goodnight", poseZh: "抱着软枕安详微笑祝好梦" },
+          { pose: "sending a gentle twinkling star kiss under a soft night sky", poseZh: "星夜微光中轻轻送上晚安祝福" },
+        ],
+        captionZh: "晚安好梦",
+        captionEn: "Sweet night",
+      },
+    ],
+  },
+  {
+    id: "euro-dry-wit",
+    category: "regional",
+    featuredLocales: ["fr", "de"],
+    nameZh: "欧式冷幽默生活",
+    nameEn: "Euro Dry Wit & Cafe",
+    descriptionZh: "法德高频聊天场景：冷面吐槽、咖啡下班仪式感与松弛周末",
+    descriptionEn: "Dry European humor, coffee rituals, clocking off & weekend bliss",
+    emoji: "☕",
+    slots: [
+      {
+        pose: "peeking out cheerfully with a charming friendly little wave",
+        poseZh: "探出小脑袋俏皮挥手打招呼",
+        variants: [
+          { pose: "tipping a cozy beret or beanie with a bright casual smile", poseZh: "轻抚小帽檐轻松微笑问好" },
+          { pose: "waving warmly while holding a fresh bakery paper bag", poseZh: "拎着烘焙纸袋温暖挥手问候" },
+        ],
+        captionZh: "嗨你好",
+        captionEn: "Hey there!",
+      },
+      {
+        pose: "giving an iconic understated shrug with raised eyebrows and flat mouth",
+        poseZh: "标志性耸肩挑眉一脸无所谓",
+        variants: [
+          { pose: "tilting hand side to side with an unimpressed deadpan look", poseZh: "单手晃晃满脸冷漠觉得一般般" },
+          { pose: "sighing gently with half-closed eyes looking mildly unbothered", poseZh: "半闭双眼轻叹一声兴致平平" },
+        ],
+        captionZh: "一般般吧",
+        captionEn: "Meh...",
+      },
+      {
+        pose: "draping limply over a cozy armchair with completely drained comic battery",
+        poseZh: "软绵绵挂在沙发扶手上懒得动弹",
+        variants: [
+          { pose: "lying face-down on a fluffy rug refusing to move a muscle", poseZh: "趴在软地毯上彻底不想动" },
+          { pose: "staring sideways from under a blanket waving lazily", poseZh: "躲在毛毯下懒洋洋摆摆手" },
+        ],
+        captionZh: "懒得动",
+        captionEn: "Zero energy",
+      },
+      {
+        pose: "laughing joyfully tipping backward with sparkling tears of amusement",
+        poseZh: "开怀后仰大笑眼角闪着欢乐泪",
+        variants: [
+          { pose: "holding sides laughing hard with a delighted cheeky grin", poseZh: "捂着腰笑得前仰后合停不下来" },
+          { pose: "chuckling brightly covering face with both hands", poseZh: "双手捂脸乐不可支笑出声" },
+        ],
+        captionZh: "笑死啦",
+        captionEn: "Cracking up",
+      },
+      {
+        pose: "pointing firmly with an enthusiastic deadpan nod of full agreement",
+        poseZh: "表情认真指前用力点头太对了",
+        variants: [
+          { pose: "raising an espresso cup in sharp emphatic agreement", poseZh: "高举浓缩咖啡杯强烈表示赞同" },
+          { pose: "clapping twice crisply with an impressed knowing smile", poseZh: "干脆拍手微笑深感完全正确" },
+        ],
+        captionZh: "太对了",
+        captionEn: "Totally!",
+      },
+      {
+        pose: "closing a laptop decisively and raising a sparkling festive drink happily",
+        poseZh: "果断合上电脑举杯欢呼下班啦",
+        variants: [
+          { pose: "tossing office papers aside stepping out into warm evening glow", poseZh: "潇洒告别工位迈入惬意傍晚" },
+          { pose: "stretching joyfully beside a five-o-clock wall clock", poseZh: "在五点钟表旁舒展双臂下班自由" },
+        ],
+        captionZh: "下班啦",
+        captionEn: "Clocked off",
+      },
+      {
+        pose: "snapping fingers crisply with a sleek satisfied wink and sparkle",
+        poseZh: "利落打响指满意眨眼一切顺利",
+        variants: [
+          { pose: "sliding smoothly in cool sunglasses giving an effortless nod", poseZh: "戴墨镜丝滑滑行淡定点头稳了" },
+          { pose: "balancing a neat stack effortlessly with a proud smile", poseZh: "轻松稳稳搞定露出自豪微笑" },
+        ],
+        captionZh: "稳了完美",
+        captionEn: "Smooth!",
+      },
+      {
+        pose: "wincing awkwardly through gritted teeth with a tiny nervous sweat drop",
+        poseZh: "咬牙尴尬吸气冒出紧张小冷汗",
+        variants: [
+          { pose: "tugging collar nervously looking sideways in comic tension", poseZh: "扯扯衣领斜眼张望感觉够呛" },
+          { pose: "covering one eye peeking nervously through fingers", poseZh: "捂住一只眼紧张偷看不敢直视" },
+        ],
+        captionZh: "哎呀够呛",
+        captionEn: "Yikes...",
+      },
+      {
+        pose: "nodding smoothly with a warm assured smile and tidy check gesture",
+        poseZh: "温和自信点头示意没问题行",
+        variants: [
+          { pose: "giving a crisp friendly OK gesture with calm reliable eyes", poseZh: "淡定比出清晰手势表示妥当" },
+          { pose: "jotting a quick checkmark in a pocket notebook smiling", poseZh: "在口袋小本上画勾爽快敲定" },
+        ],
+        captionZh: "行没问题",
+        captionEn: "Sounds good",
+      },
+      {
+        pose: "covering mouth with wide sheepish eyes after dropping a tiny croissant",
+        poseZh: "掉了一小块可颂捂嘴睁眼糟糕",
+        variants: [
+          { pose: "blushing shyly shrugging shoulders with guilty cute smile", poseZh: "害羞脸红耸肩露出闯祸憨笑" },
+          { pose: "tiptoeing backward awkwardly with tiny cartoon sparks", poseZh: "尴尬踮脚后退假装无事发生" },
+        ],
+        captionZh: "糟糕",
+        captionEn: "Whoops!",
+      },
+      {
+        pose: "blowing a sweet warm kiss with floating little pink hearts",
+        poseZh: "送上温柔飞吻飘出粉红小爱心",
+        variants: [
+          { pose: "hugging self gently sending warm affectionate sparkles", poseZh: "温柔环抱送去满满暖心问候" },
+          { pose: "winking sweetly holding a tiny heart envelope", poseZh: "眨眼递出小爱心信封表达想念" },
+        ],
+        captionZh: "亲亲问候",
+        captionEn: "Sending xo",
+      },
+      {
+        pose: "leaning back calmly in a cafe chair sipping slowly with serene smile",
+        poseZh: "悠然靠在咖啡馆椅背淡定慢饮",
+        variants: [
+          { pose: "making a gentle calm-down gesture radiating peaceful zen energy", poseZh: "轻柔挥手散发别焦虑淡定气场" },
+          { pose: "wearing cozy scarf strolling unhurriedly smiling softly", poseZh: "围着暖围巾不紧不慢悠闲微笑" },
+        ],
+        captionZh: "别焦虑",
+        captionEn: "Stay chill",
+      },
+      {
+        pose: "hugging a steaming espresso mug and flaky croissant with dreamy eyes",
+        poseZh: "一手热咖啡一手酥脆可颂陶醉微笑",
+        variants: [
+          { pose: "holding up a tiny coffee cup with serious sleepy eyes before talking", poseZh: "睡眼惺忪高举咖啡杯先续命再说" },
+          { pose: "inhaling rich coffee steam as energy sparkles wake up eyes", poseZh: "闻着浓郁咖啡香瞬间星光苏醒" },
+        ],
+        captionZh: "先喝咖啡",
+        captionEn: "Coffee 1st",
+      },
+      {
+        pose: "skipping happily with a cozy tote bag and sunshine rays for the weekend",
+        poseZh: "拎着帆布包在暖阳下欢快迎周末",
+        variants: [
+          { pose: "riding a cute bicycle with a tiny flower basket beaming", poseZh: "骑着带花篮的小单车灿烂过周末" },
+          { pose: "raising both arms cheerfully under a bright weekend sun", poseZh: "暖阳下欢呼伸展享受周末时光" },
+        ],
+        captionZh: "周末愉快",
+        captionEn: "Happy WE!",
+      },
+      {
+        pose: "raising a sparkling festive glass cheerfully in a celebratory toast",
+        poseZh: "开心举杯相碰送上欢快干杯祝福",
+        variants: [
+          { pose: "clinking two cheerful cafe glasses with floating bubbles", poseZh: "气泡闪烁中欢快碰杯庆祝" },
+          { pose: "beaming warmly raising a glowing celebratory cup", poseZh: "灿烂微笑高举庆祝饮品致意" },
+        ],
+        captionZh: "干杯庆祝",
+        captionEn: "Clink cup!",
+      },
+      {
+        pose: "bowing lightly offering a small cheerful flower bouquet in warm thanks",
+        poseZh: "轻鞠一躬递上明媚小花束致谢",
+        variants: [
+          { pose: "placing hand over heart smiling warmly with thankful sparkles", poseZh: "手抚胸口暖心微笑多谢关照" },
+          { pose: "holding up a neat thank-you ribbon card with happy eyes", poseZh: "举着丝带感谢卡眉眼弯弯道谢" },
+        ],
+        captionZh: "多谢你",
+        captionEn: "Much thanks",
       },
     ],
   },

@@ -44,7 +44,9 @@ const CHECKER_BG: React.CSSProperties = {
 const PLATFORM_ORDER: StorePlatformId[] = [
   "wechat",
   "line",
+  "kakaotalk",
   "whatsapp",
+  "imessage",
   "telegram",
   "discord",
   "slack",
@@ -60,6 +62,7 @@ interface StoreAssetWorkshopProps {
   isSignedIn: boolean;
   assetCreditCost: number;
   platform: StorePlatformId;
+  platformOrder?: StorePlatformId[];
   discordMode: DiscordMode;
   coverCellIndex: number;
   iconCellIndex: number;
@@ -325,7 +328,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           {copy("1. Target Platform")}
         </div>
         <div className="grid grid-cols-2 gap-1.5">
-          {PLATFORM_ORDER.map((pid) => {
+          {(props.platformOrder ?? PLATFORM_ORDER).map((pid) => {
             const pSpec = STORE_PLATFORM_SPECS[pid];
             const active = platform === pid;
             return (

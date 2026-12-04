@@ -34,6 +34,8 @@ test("export preset dimensions and extensions match IM platform specs", () => {
   assert.deepEqual(getExportPresetDimensions("telegram"), { width: 512, height: 512, ext: "png" });
   assert.deepEqual(getExportPresetDimensions("whatsapp"), { width: 512, height: 512, ext: "webp" });
   assert.deepEqual(getExportPresetDimensions("line"), { width: 370, height: 320, ext: "png" });
+  assert.deepEqual(getExportPresetDimensions("kakaotalk"), { width: 360, height: 360, ext: "png" });
+  assert.deepEqual(getExportPresetDimensions("imessage"), { width: 408, height: 408, ext: "png" });
   assert.deepEqual(getExportPresetDimensions("discord"), { width: 128, height: 128, ext: "png" });
 });
 

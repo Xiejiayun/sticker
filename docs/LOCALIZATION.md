@@ -55,13 +55,17 @@ preserving user-written captions. The action editor displays translated preset
 descriptions without altering the underlying generation instructions.
 
 `src/config/captions.mjs` owns caption validation and Unicode limits.
-`src/config/preset-captions.json` supplies the 191 distinct preset captions in the
-10 added languages; simplified Chinese and English retain the existing presets.
-Update both when adding a caption language or preset. Captions allow 24 grapheme
-clusters (visible characters), so emoji sequences, accents, and Indic syllables
-remain intact. The API also enforces a raw input size limit. Existing saved packs
-and drafts remain valid; the database already stores caption modes as text, so
-this change requires no migration.
+`src/config/preset-captions.json` supplies the 303 distinct preset captions across
+the 19 theme packs (including 7 regional local-pick packs) in the 10 added
+languages; simplified Chinese and English retain the curated presets.
+`src/config/markets.ts` maps each of the 12 locales to its market-tailored default
+art style, recommended style/theme ordering, default store export platform
+(including KakaoTalk and iMessage), and cultural/typography prompt guidance.
+Update these configs together when adding a caption language, regional pack, or
+preset. Captions allow 24 grapheme clusters (visible characters), so emoji
+sequences, accents, and Indic syllables remain intact. The API also enforces a raw
+input size limit. Existing saved packs and drafts remain valid; the database
+already stores caption modes as text, so this change requires no migration.
 
 AI theme planning requests action descriptions in the interface language and
 captions in the selected caption language. Image prompts preserve the submitted
