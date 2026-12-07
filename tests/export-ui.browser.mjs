@@ -30,6 +30,7 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
       }
       if (cellSize > 100) {
         paint.fillStyle='#232323'; paint.fillRect(col+20,row+20,cellSize-40,cellSize-40);
+        paint.fillStyle='#919191'; paint.fillRect(col+19,row+20,1,cellSize-40);
         paint.fillStyle='#efefef';
         for (let stripe=100;stripe<cellSize-100;stripe+=2) paint.fillRect(col+stripe,row+100,1,cellSize-200);
       }
@@ -88,7 +89,10 @@ test('static pack: change matte, inspect real file, save PNG and compare downloa
   const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
   const settings=page.getByRole('button',{name:'Cutout settings'});
-  await settings.click(); await page.getByLabel(/Soft matte/).check(); await settings.click();
+  await settings.click();
+  assert.equal(await page.getByLabel(/Soft matte/).isChecked(),true,'Soft matte should be enabled by default');
+  await page.getByLabel(/Transparent Cutout/).check();
+  await settings.click();
   await page.getByTitle('Click to polish').first().click();
   const modal=page.getByRole('dialog');
   const draft=modal.getByRole('img',{name:'Sticker 1',exact:true});
@@ -136,6 +140,16 @@ test('store cards identify the small file and offer native detail without changi
   const platform=await download(page,page.getByRole('button',{name:'240×240 PNG',exact:true}).first(),/_wechat\.png$/);
   assert.deepEqual([platform.readUInt32BE(16),platform.readUInt32BE(20)],[240,240]);
   const native=await download(page,page.getByRole('button',{name:'Save native PNG instead'}).first(),/_original\.png$/);
+  const softEdgeCount=await page.evaluate(async bytes => {
+    const image=await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
+    const surface=document.createElement('canvas'); surface.width=image.width; surface.height=image.height;
+    const ctx=surface.getContext('2d'); ctx.drawImage(image,0,0); image.close();
+    const rgba=ctx.getImageData(0,0,surface.width,surface.height).data;
+    let soft=0;
+    for (let off=0;off<rgba.length;off+=4) if (Math.abs(rgba[off]-35)<=8 && Math.abs(rgba[off+3]-128)<=12) soft++;
+    return soft;
+  },[...native]);
+  assert.equal(softEdgeCount,472,'Store mode cutout must default to soft matte without gray halos');
   await page.getByTitle('Click to polish').first().click();
   const modal=page.getByRole('dialog');
   await modal.getByLabel(/Inspect encoded file/).check();
@@ -177,7 +191,7 @@ test('clay downloads protect a cream surface adjoining white paper and can resto
     assert.deepEqual(result,{cream:expected,corner:0});
   }
   await checkCream(15*20);
-  await settings.click(); await protection.uncheck(); await settings.click();
+  await settings.click(); await page.getByLabel(/Soft matte/).uncheck(); await protection.uncheck(); await settings.click();
   await checkCream(0);
 });
 

@@ -205,7 +205,7 @@ export function PackExporter({
 
   // Canvas & slicing controls
   const [removeBackground, setRemoveBackground] = useState(false);
-  const [softMatte, setSoftMatte] = useState(false);
+  const [softMatte, setSoftMatte] = useState(true);
   const [protectMaterials, setProtectMaterials] = useState(true);
   const [tolerance, setTolerance] = useState(32);
   const [whiteBorderPx, setWhiteBorderPx] = useState(0);
@@ -415,7 +415,7 @@ export function PackExporter({
   const gridSize = pack?.gridSize ?? '3x3';
   const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
   const clayPack = pack?.styleId === '3d-blindbox';
-  const protectPaleColors = clayPack && protectMaterials && !softMatte;
+  const protectPaleColors = clayPack && protectMaterials;
   const sliceOptions = useMemo<SliceOptions>(() => ({
     gridSize,
     matteMode: softMatte ? 'coverage' : 'classic',
@@ -941,7 +941,7 @@ export function PackExporter({
                       </label>
                       {removeBackground && (
                         <>
-                          {clayPack && !softMatte && <label className="flex items-center justify-between gap-2 text-xs font-bold">
+                          {clayPack && <label className="flex items-center justify-between gap-2 text-xs font-bold">
                             {copy("Protect pale materials on white (off: classic)")}
                             <input type="checkbox" checked={protectMaterials} onChange={event => setProtectMaterials(event.target.checked)} />
                           </label>}

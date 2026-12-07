@@ -552,12 +552,18 @@ export function sheetBackground(image: HTMLImageElement) {
   return sheetColors.get(image);
 }
 
-export function removeSolidBackgroundOnCanvas(canvas: HTMLCanvasElement, tolerance = 32, mode: MatteMode = 'classic', background?: ReturnType<typeof sampleBorder>): void {
+export function removeSolidBackgroundOnCanvas(
+  canvas: HTMLCanvasElement,
+  tolerance = 32,
+  mode: MatteMode = 'classic',
+  background?: ReturnType<typeof sampleBorder>,
+  protectPaleColors = false
+): void {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  if (mode === 'coverage') recoverCoverage(imgData, tolerance, background);
-  else floodFillRemoveBackground(imgData, tolerance);
+  if (mode === 'coverage') recoverCoverage(imgData, tolerance, background, protectPaleColors);
+  else floodFillRemoveBackground(imgData, tolerance, protectPaleColors);
   ctx.putImageData(imgData, 0, 0);
 }
 
@@ -1054,7 +1060,13 @@ function createCutoutEntry(
     source.width = nativeW;
     source.height = nativeH;
     source.getContext("2d")!.drawImage(img, sx, sy, sw, sh, 0, 0, nativeW, nativeH);
-    removeSolidBackgroundOnCanvas(source, cellTolerance, "coverage", sheetBackground(img));
+    removeSolidBackgroundOnCanvas(
+      source,
+      cellTolerance,
+      "coverage",
+      sheetBackground(img),
+      Boolean(options.protectPaleColors)
+    );
     cellCtx.drawImage(
       source,
       nativeW * ((1 - zoom) / 2 + offsetX * zoom),
@@ -1101,7 +1113,9 @@ function createCutoutEntry(
 
   const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
   if (soft) {
-    if (!hasCropAdjustment) recoverCoverage(imgData, cellTolerance, sheetBackground(img));
+    if (!hasCropAdjustment) {
+      recoverCoverage(imgData, cellTolerance, sheetBackground(img), Boolean(options.protectPaleColors));
+    }
   } else {
     floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
   }
@@ -1247,8 +1261,8 @@ function processSingleCell(
       const scale = Math.min(1, targetDims.width / nativeW, targetDims.height / nativeH);
       const width = Math.round(nativeW * scale);
       const height = Math.round(nativeH * scale);
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(
+      drawScaledRegion(
+        ctx,
         cellCanvas,
         0,
         0,
@@ -1257,7 +1271,8 @@ function processSingleCell(
         Math.floor((targetDims.width - width) / 2),
         Math.floor((targetDims.height - height) / 2),
         width,
-        height
+        height,
+        Boolean(options.pixelEdges)
       );
       releaseCanvas(cellCanvas);
       return finalizeCellCanvas(output, options, cellIndex);
@@ -1278,8 +1293,8 @@ function processSingleCell(
       const scale = Math.min(1, targetDims.width / nativeW, targetDims.height / nativeH);
       const w = Math.round(nativeW * scale);
       const h = Math.round(nativeH * scale);
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(
+      drawScaledRegion(
+        ctx,
         cellCanvas,
         0,
         0,
@@ -1288,7 +1303,8 @@ function processSingleCell(
         Math.floor((targetDims.width - w) / 2),
         Math.floor((targetDims.height - h) / 2),
         w,
-        h
+        h,
+        Boolean(options.pixelEdges)
       );
       releaseCanvas(cellCanvas);
       return finalizeCellCanvas(output, options, cellIndex);
@@ -1313,8 +1329,7 @@ function processSingleCell(
     const ctx = output.getContext("2d")!;
     ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
     ctx.fillRect(0, 0, outW, outH);
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
+    drawScaledRegion(ctx, cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, Boolean(options.pixelEdges));
     releaseCanvas(cellCanvas);
     return finalizeCellCanvas(output, options, cellIndex);
   }
@@ -1387,7 +1402,7 @@ function processSingleCell(
     const dx = Math.round((outW - dw) / 2);
     const dy = Math.round((outH - dh) / 2);
 
-    centeredCtx.drawImage(cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
+    drawScaledRegion(centeredCtx, cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, Boolean(options.pixelEdges));
   } else {
     const availW = Math.max(1, outW - padding * 2);
     const availH = Math.max(1, outH - padding * 2);
@@ -1396,7 +1411,7 @@ function processSingleCell(
     const dh = Math.round(nativeH * scale);
     const dx = Math.round((outW - dw) / 2);
     const dy = Math.round((outH - dh) / 2);
-    centeredCtx.drawImage(cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, dw, dh);
+    drawScaledRegion(centeredCtx, cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, dw, dh, Boolean(options.pixelEdges));
   }
 
   const res =
@@ -1694,8 +1709,66 @@ export async function renderSingleStickerCanvas(
 }
 
 /**
+ * Progressive halving downscale into a destination rectangle to prevent aliasing /
+ * jagged stair-steps when shrinking high-res cells (>2x ratio, e.g. 1024px -> 240px or 50px).
+ */
+export function drawScaledRegion(
+  targetCtx: CanvasRenderingContext2D,
+  source: HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  pixelEdges = false
+): void {
+  targetCtx.imageSmoothingEnabled = !pixelEdges;
+  targetCtx.imageSmoothingQuality = "high";
+
+  if (pixelEdges || dw <= 0 || dh <= 0 || (sw <= dw * 2 && sh <= dh * 2)) {
+    targetCtx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+    return;
+  }
+
+  let curCanvas: HTMLCanvasElement = source;
+  let curX = sx;
+  let curY = sy;
+  let curW = sw;
+  let curH = sh;
+  const temps: HTMLCanvasElement[] = [];
+
+  try {
+    while (curW > dw * 2 || curH > dh * 2) {
+      const nextW = curW > dw * 2 ? Math.max(dw, Math.ceil(curW / 2)) : Math.max(1, Math.round(curW));
+      const nextH = curH > dh * 2 ? Math.max(dh, Math.ceil(curH / 2)) : Math.max(1, Math.round(curH));
+      const step = document.createElement("canvas");
+      step.width = nextW;
+      step.height = nextH;
+      const stepCtx = step.getContext("2d")!;
+      stepCtx.imageSmoothingEnabled = true;
+      stepCtx.imageSmoothingQuality = "high";
+      stepCtx.drawImage(curCanvas, curX, curY, curW, curH, 0, 0, nextW, nextH);
+      temps.push(step);
+      curCanvas = step;
+      curX = 0;
+      curY = 0;
+      curW = nextW;
+      curH = nextH;
+    }
+    targetCtx.drawImage(curCanvas, curX, curY, curW, curH, dx, dy, dw, dh);
+  } finally {
+    for (const temp of temps) {
+      releaseCanvas(temp);
+    }
+  }
+}
+
+/**
  * Downscales or fits an already-rendered sticker/cutout canvas onto a target canvas
- * using high-quality image smoothing (avoids repeating expensive background removal).
+ * using progressive high-quality image smoothing (avoids aliasing and repeating cutouts).
  */
 export function downscaleStickerCanvas(
   source: HTMLCanvasElement,
@@ -1718,7 +1791,7 @@ export function downscaleStickerCanvas(
   const dh = Math.round(source.height * scale);
   const dx = Math.round((targetWidth - dw) / 2);
   const dy = Math.round((targetHeight - dh) / 2);
-  ctx.drawImage(source, 0, 0, source.width, source.height, dx, dy, dw, dh);
+  drawScaledRegion(ctx, source, 0, 0, source.width, source.height, dx, dy, dw, dh, pixelEdges);
   return out;
 }
 

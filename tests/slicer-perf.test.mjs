@@ -632,6 +632,29 @@ test("downscaleStickerCanvas fits source dimensions cleanly while preserving asp
   assert.equal(centerPixel[3], 255, "Center pixel must remain opaque after downscale");
 });
 
+test("drawScaledRegion progressively halves large >2x reductions when pixelEdges is off, and skips halving for pixelEdges", () => {
+  const { counters, processor, FakeCanvas } = createMockBrowserEnv();
+  const src = new FakeCanvas();
+  src.width = 1024;
+  src.height = 1024;
+  src.getContext("2d").fillRect(0, 0, 1024, 1024);
+
+  const smoothOut = new FakeCanvas();
+  smoothOut.width = 240;
+  smoothOut.height = 240;
+  const drawsBeforeSmooth = counters.drawImageCalls;
+  processor.drawScaledRegion(smoothOut.getContext("2d"), src, 0, 0, 1024, 1024, 0, 0, 240, 240, false);
+  // 1024 -> 512 -> 256 -> 240 (3 drawImage calls total)
+  assert.equal(counters.drawImageCalls - drawsBeforeSmooth, 3, "Expected progressive halving steps for 1024 -> 240");
+
+  const pixelOut = new FakeCanvas();
+  pixelOut.width = 240;
+  pixelOut.height = 240;
+  const drawsBeforePixel = counters.drawImageCalls;
+  processor.drawScaledRegion(pixelOut.getContext("2d"), src, 0, 0, 1024, 1024, 0, 0, 240, 240, true);
+  assert.equal(counters.drawImageCalls - drawsBeforePixel, 1, "pixelEdges must keep single-step nearest draw");
+});
+
 test("findNonBgBounds fast coarse-and-refine path on >256px opaque cells matches exact edges", async () => {
   const { processor, registerSheet } = createMockBrowserEnv();
   const sheetUrl = "https://mock.local/large-opaque.png";

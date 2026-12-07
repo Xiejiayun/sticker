@@ -8,6 +8,7 @@ import {
 } from "./platform-specs";
 import {
   downscaleStickerCanvas,
+  drawScaledRegion,
   findAlphaBounds,
   loadStickerImage,
   removeSolidBackgroundOnCanvas,
@@ -237,7 +238,11 @@ export async function encodeWebpWithinBudget(
   return bestFitting ?? best;
 }
 
-function fitCutoutOntoSquareCanvas(img: HTMLImageElement, targetSize: number): HTMLCanvasElement {
+function fitCutoutOntoSquareCanvas(
+  img: HTMLImageElement,
+  targetSize: number,
+  options?: Pick<SliceOptions, "matteMode" | "protectPaleColors" | "pixelEdges" | "tolerance">
+): HTMLCanvasElement {
   const workSide = Math.min(768, Math.max(targetSize, img.naturalWidth, img.naturalHeight));
   const work = document.createElement("canvas");
   work.width = workSide;
@@ -248,18 +253,26 @@ function fitCutoutOntoSquareCanvas(img: HTMLImageElement, targetSize: number): H
   const dh = Math.round(img.naturalHeight * scale);
   wCtx.imageSmoothingQuality = "high";
   wCtx.drawImage(img, Math.round((workSide - dw) / 2), Math.round((workSide - dh) / 2), dw, dh);
-  removeSolidBackgroundOnCanvas(work, 30);
+  const matteMode = options?.matteMode ?? "coverage";
+  const tolerance = options?.tolerance ?? 30;
+  removeSolidBackgroundOnCanvas(
+    work,
+    tolerance,
+    matteMode,
+    undefined,
+    Boolean(options?.protectPaleColors)
+  );
 
   const imgData = wCtx.getImageData(0, 0, workSide, workSide);
-  const bounds = findAlphaBounds(imgData);
+  const bounds = findAlphaBounds(imgData, matteMode === "coverage" ? 1 : 128);
 
   const out = document.createElement("canvas");
   out.width = targetSize;
   out.height = targetSize;
   const oCtx = out.getContext("2d")!;
-  oCtx.imageSmoothingQuality = "high";
   const pad = Math.round(targetSize * 0.06);
   const avail = Math.max(1, targetSize - pad * 2);
+  const pixelEdges = Boolean(options?.pixelEdges);
 
   if (bounds) {
     const bw = bounds.maxX - bounds.minX + 1;
@@ -267,7 +280,8 @@ function fitCutoutOntoSquareCanvas(img: HTMLImageElement, targetSize: number): H
     const fit = Math.min(avail / bw, avail / bh);
     const rw = Math.round(bw * fit);
     const rh = Math.round(bh * fit);
-    oCtx.drawImage(
+    drawScaledRegion(
+      oCtx,
       work,
       bounds.minX,
       bounds.minY,
@@ -276,10 +290,11 @@ function fitCutoutOntoSquareCanvas(img: HTMLImageElement, targetSize: number): H
       Math.round((targetSize - rw) / 2),
       Math.round((targetSize - rh) / 2),
       rw,
-      rh
+      rh,
+      pixelEdges
     );
   } else {
-    oCtx.drawImage(work, 0, 0, workSide, workSide, pad, pad, avail, avail);
+    drawScaledRegion(oCtx, work, 0, 0, workSide, workSide, pad, pad, avail, avail, pixelEdges);
   }
 
   work.width = 0;
@@ -298,7 +313,7 @@ export async function renderStoreCoverCanvas(params: {
   const size = params.size ?? 240;
   if (params.aiCoverUrl) {
     const img = await loadStickerImage(params.aiCoverUrl);
-    return fitCutoutOntoSquareCanvas(img, size);
+    return fitCutoutOntoSquareCanvas(img, size, params.sliceOptions);
   }
   if (params.preRenderedCanvas) {
     return downscaleStickerCanvas(
@@ -331,7 +346,7 @@ export async function renderStoreIconCanvas(params: {
 }): Promise<HTMLCanvasElement> {
   const ownsSource = !(params.preRenderedCanvas && !params.aiIconUrl);
   const sourceCanvas = params.aiIconUrl
-    ? fitCutoutOntoSquareCanvas(await loadStickerImage(params.aiIconUrl), 256)
+    ? fitCutoutOntoSquareCanvas(await loadStickerImage(params.aiIconUrl), 256, params.sliceOptions)
     : params.preRenderedCanvas
       ? params.preRenderedCanvas
       : await renderSingleStickerCanvas(
@@ -343,24 +358,30 @@ export async function renderStoreIconCanvas(params: {
 
   const sCtx = sourceCanvas.getContext("2d", { willReadFrequently: true })!;
   const imgData = sCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
-  const bounds = findAlphaBounds(imgData);
+  const bounds = findAlphaBounds(imgData, params.sliceOptions.matteMode === "coverage" ? 1 : 128);
 
   const out = document.createElement("canvas");
   out.width = params.width;
   out.height = params.height;
   const oCtx = out.getContext("2d")!;
-  oCtx.imageSmoothingQuality = "high";
+  const pixelEdges = Boolean(params.sliceOptions.pixelEdges);
 
   if (!bounds) {
     const fit = Math.min(params.width / sourceCanvas.width, params.height / sourceCanvas.height);
     const dw = Math.round(sourceCanvas.width * fit);
     const dh = Math.round(sourceCanvas.height * fit);
-    oCtx.drawImage(
+    drawScaledRegion(
+      oCtx,
       sourceCanvas,
+      0,
+      0,
+      sourceCanvas.width,
+      sourceCanvas.height,
       Math.round((params.width - dw) / 2),
       Math.round((params.height - dh) / 2),
       dw,
-      dh
+      dh,
+      pixelEdges
     );
     if (ownsSource) {
       sourceCanvas.width = 0;
@@ -391,7 +412,7 @@ export async function renderStoreIconCanvas(params: {
   const dx = Math.round(centerTargetX - (bw * baseScale) / 2);
   const dy = Math.round(centerTargetY - cropAnchorY * baseScale);
 
-  oCtx.drawImage(sourceCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
+  drawScaledRegion(oCtx, sourceCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, pixelEdges);
   if (ownsSource) {
     sourceCanvas.width = 0;
     sourceCanvas.height = 0;
