@@ -33,7 +33,8 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     ``,
     `[LAYOUT & BACKGROUND RULES — CRITICAL FOR AUTO-SLICING]`,
     `- Solid pure #FFFFFF white background across the entire canvas.`,
-    `- No white sticker outlines, die-cut rims, offset halos, backing shapes, glow or drop shadows. Dark contours intrinsic to the selected art style are allowed.`,
+    `- No white sticker outlines, die-cut rims, inner white separator halos around hair/hands/props, backing shapes, glow or drop shadows. Dark contours intrinsic to the selected art style are allowed.`,
+    `- Render ONLY the isolated character, small handheld props, minimal floating mood accents, and optional caption directly on the pure #FFFFFF background—do NOT paint opaque scene backdrops, sky/room patches, colored blobs, or vignette shapes behind the character.`,
     `- NO visible grid lines, frames, dividing boxes, cell numbers, watermarks or sheet titles.`,
     `- Divide the full canvas into equal cells with no extra outer sheet margin. Place exactly one complete expression in each cell.`,
     `- Keep the character, props, motion marks and any caption inside the central 80% of each cell, leaving the same 10% clear safety margin on each side. Nothing may touch an edge or cross into a neighboring cell.`,
@@ -59,8 +60,12 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
       `- Pure visual expressions ONLY. Do NOT draw any text, letters, numbers, or speech bubbles anywhere on the image.`
     );
   } else {
+    const monochrome = style.id === "monochrome-manga";
+    const captionColorGuidance = monochrome
+      ? "Style the lettering with a crisp medium-light gray fill and clean dark ink outline (avoid pure pitch-black solid fill and avoid white outer halos) so every character stays legible on both light and dark chat backgrounds"
+      : "Style the lettering with a vibrant, saturated colored fill and a clean dark outline (avoid pure pitch-black solid fill and avoid white outer halos) so every character stays legible on both light and dark chat backgrounds";
     lines.push(
-      `- Include bold, highly legible ${CAPTION_LANGUAGE_NAMES[input.captionMode]} lettering next to or below each character, matching the exact text specified for each cell below. Preserve user-supplied spelling, punctuation and script; do not translate or transliterate it. Use dark high-contrast letters with no white outline, and keep all lettering inside the cell safety margin.`
+      `- Include bold, highly legible ${CAPTION_LANGUAGE_NAMES[input.captionMode]} lettering next to or below each character, matching the exact text specified for each cell below. Preserve user-supplied spelling, punctuation and script; do not translate or transliterate it. ${captionColorGuidance}, and keep all lettering inside the cell safety margin.`
     );
     if (input.captionMode === "ar") {
       lines.push("- Render Arabic right-to-left with correctly joined letters. Keep the sheet cells in the row/column order specified below.");

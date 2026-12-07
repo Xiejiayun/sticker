@@ -42,6 +42,181 @@ const knightOffsets: ReadonlyArray<readonly [number, number, number]> = [
 ];
 
 /**
+ * Clears enclosed background counter-holes inside detached dark/colored caption glyphs
+ * (e.g. 宵/口/目/起/O/A) while strictly protecting the main character's eyes, teeth, and clothing.
+ */
+function clearEnclosedStrokeHoles(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  bg: Color,
+  borderNoise: number,
+  bgLimit: number,
+  paper: ReturnType<typeof sampleNeutralPaper>,
+  layer: Uint8Array,
+  queue: Int32Array
+) {
+  const count = width * height;
+  const bg0 = bg[0], bg1 = bg[1], bg2 = bg[2];
+
+  // Label 4-connected foreground components (layer === 0) so we never clear holes inside the main character.
+  const fgComp = new Int32Array(count).fill(-1);
+  const compArea: number[] = [];
+  let maxCompArea = 0;
+  let maxCompId = -1;
+
+  for (let p = 0; p < count; p++) {
+    if (layer[p] !== 0 || fgComp[p] >= 0) continue;
+    const id = compArea.length;
+    let head = 0, tail = 0;
+    fgComp[p] = id;
+    queue[tail++] = p;
+    while (head < tail) {
+      const cur = queue[head++], col = cur % width;
+      if (col && layer[cur - 1] === 0 && fgComp[cur - 1] < 0) { fgComp[cur - 1] = id; queue[tail++] = cur - 1; }
+      if (col < width - 1 && layer[cur + 1] === 0 && fgComp[cur + 1] < 0) { fgComp[cur + 1] = id; queue[tail++] = cur + 1; }
+      if (cur >= width && layer[cur - width] === 0 && fgComp[cur - width] < 0) { fgComp[cur - width] = id; queue[tail++] = cur - width; }
+      if (cur < count - width && layer[cur + width] === 0 && fgComp[cur + width] < 0) { fgComp[cur + width] = id; queue[tail++] = cur + width; }
+    }
+    compArea.push(tail);
+    if (tail > maxCompArea) {
+      maxCompArea = tail;
+      maxCompId = id;
+    }
+  }
+
+  if (compArea.length <= 1) return;
+
+  const holeBgLimit = paper
+    ? Math.min(bgLimit, Math.max(8, borderNoise + 6))
+    : Math.min(bgLimit, Math.max(18, bgLimit * 0.9));
+  const holeBgSq = 3 * holeBgLimit * holeBgLimit;
+  const strictCoreLimit = paper
+    ? Math.min(holeBgLimit, Math.max(6, borderNoise + 5))
+    : Math.min(holeBgLimit, Math.max(18, borderNoise + 14));
+  const strictCoreSq = 3 * strictCoreLimit * strictCoreLimit;
+  const maxHolePixels = Math.max(4, Math.floor(count * 0.015));
+  const maxDetachedCompArea = Math.floor(Math.min(maxCompArea * 0.45, count * 0.18));
+  const maxWall = Math.max(6, Math.round(Math.min(width, height) * 0.065));
+  const rimContrastSq = 3 * 65 * 65;
+  const strongWallSq = 3 * 75 * 75;
+  // Legible text strokes on white stay <= 175 luma; bright pastel/yellow specular highlights (>190 luma) are excluded.
+  const maxStrokeLuma = 175;
+
+  const colorDistSq = (offset: number) => {
+    const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
+    return dr * dr + dg * dg + db * db;
+  };
+  const lumaAt = (offset: number) => 0.299 * data[offset] + 0.587 * data[offset + 1] + 0.114 * data[offset + 2];
+  const castWall = (sx: number, sy: number, dx: number, dy: number) => {
+    let peakSq = 0;
+    let minLuma = 255;
+    for (let step = 1; step <= maxWall; step++) {
+      const x = sx + dx * step, y = sy + dy * step;
+      if (x < 0 || y < 0 || x >= width || y >= height) return { dist: step, peakSq, minLuma };
+      const idx = y * width + x;
+      if (layer[idx] === 1) return { dist: step, peakSq, minLuma };
+      const o = idx * 4;
+      const d2 = colorDistSq(o);
+      if (d2 > peakSq) peakSq = d2;
+      const luma = lumaAt(o);
+      if (luma < minLuma) minLuma = luma;
+    }
+    return { dist: maxWall + 1, peakSq, minLuma };
+  };
+
+  const holeVisited = new Uint8Array(count);
+  for (let p = 0; p < count; p++) {
+    if (layer[p] !== 0 || holeVisited[p]) continue;
+    const ownerComp = fgComp[p];
+    if (ownerComp === maxCompId || compArea[ownerComp] > maxDetachedCompArea) continue;
+    if (colorDistSq(p * 4) > holeBgSq) continue;
+
+    let head = 0, tail = 0;
+    holeVisited[p] = 1;
+    queue[tail++] = p;
+    let hasStrictCore = false;
+    let minX = width, maxX = -1, minY = height, maxY = -1;
+    let rimCount = 0, rimContrastCount = 0;
+
+    while (head < tail) {
+      const cur = queue[head++], col = cur % width, row = (cur - col) / width;
+      if (col < minX) minX = col;
+      if (col > maxX) maxX = col;
+      if (row < minY) minY = row;
+      if (row > maxY) maxY = row;
+
+      const co = cur * 4;
+      const dr = data[co] - bg0, dg = data[co + 1] - bg1, db = data[co + 2] - bg2;
+      const d2 = dr * dr + dg * dg + db * db;
+      if (d2 <= strictCoreSq && Math.max(dr, dg, db) - Math.min(dr, dg, db) <= 14) {
+        hasStrictCore = true;
+      }
+
+      const checkN = (np: number, dx: number, dy: number) => {
+        if (layer[np] !== 0 || holeVisited[np]) return;
+        const no = np * 4;
+        const nd2 = colorDistSq(no);
+        if (nd2 <= holeBgSq) {
+          holeVisited[np] = 1;
+          queue[tail++] = np;
+        } else {
+          // Step up to 2px outward so 1px anti-aliased inner fringe does not mask solid dark/colored strokes.
+          let peakRimSq = nd2;
+          let minRimLuma = lumaAt(no);
+          const nx = (np % width) + dx, ny = Math.floor(np / width) + dy;
+          if (nx >= 0 && ny >= 0 && nx < width && ny < height) {
+            const np2 = ny * width + nx;
+            if (layer[np2] === 0) {
+              const no2 = np2 * 4;
+              const nd2_2 = colorDistSq(no2);
+              const luma2 = lumaAt(no2);
+              if (nd2_2 > peakRimSq) peakRimSq = nd2_2;
+              if (luma2 < minRimLuma) minRimLuma = luma2;
+            }
+          }
+          rimCount++;
+          if (peakRimSq >= rimContrastSq && minRimLuma <= maxStrokeLuma) rimContrastCount++;
+        }
+      };
+      if (col) checkN(cur - 1, -1, 0);
+      if (col < width - 1) checkN(cur + 1, 1, 0);
+      if (cur >= width) checkN(cur - width, 0, -1);
+      if (cur < count - width) checkN(cur + width, 0, 1);
+    }
+
+    if (!hasStrictCore || tail > maxHolePixels || rimCount === 0) continue;
+    if (rimContrastCount / rimCount < 0.7) continue;
+
+    const cx = Math.round((minX + maxX) / 2);
+    const cy = Math.round((minY + maxY) / 2);
+    const wL = castWall(minX, cy, -1, 0);
+    const wR = castWall(maxX, cy, 1, 0);
+    const wU = castWall(cx, minY, 0, -1);
+    const wD = castWall(cx, maxY, 0, 1);
+    const hOk =
+      wL.dist <= maxWall &&
+      wR.dist <= maxWall &&
+      wL.peakSq >= strongWallSq &&
+      wR.peakSq >= strongWallSq &&
+      wL.minLuma <= maxStrokeLuma &&
+      wR.minLuma <= maxStrokeLuma;
+    const vOk =
+      wU.dist <= maxWall &&
+      wD.dist <= maxWall &&
+      wU.peakSq >= strongWallSq &&
+      wD.peakSq >= strongWallSq &&
+      wU.minLuma <= maxStrokeLuma &&
+      wD.minLuma <= maxStrokeLuma;
+    if (!hOk && !vOk) continue;
+
+    for (let i = 0; i < tail; i++) {
+      layer[queue[i]] = 1;
+    }
+  }
+}
+
+/**
  * Recovers continuous anti-aliased edge coverage and decontaminates foreground RGB
  * along solid-background sticker contours without eroding interior highlights.
  */
@@ -120,6 +295,10 @@ export function recoverCoverage(
         }
       }
     }
+  }
+
+  if (tolerance > 0) {
+    clearEnclosedStrokeHoles(data, width, height, bg, borderNoise, bgLimit, paper, layer, queue);
   }
 
   const radius = Math.max(2, Math.min(5, Math.ceil(Math.min(width, height) / 220)));

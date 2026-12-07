@@ -310,3 +310,31 @@ test("custom theme helpers support blank slots, bulk paste, fillEmptySlotsFromLi
   assert.ok(resolved[3].sourceThemeId);
   assert.ok(resolved.every((s) => s.pose.length > 0));
 });
+
+test("prompts forbid scene backdrops and inner white separator halos, and keep captions legible on dark/light chat", () => {
+  const coloredPrompt = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "zh",
+    subjectDescription: "cute boy eating skewers",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "holding skewers", caption: "宵夜走起" }],
+  });
+  assert.match(coloredPrompt, /inner white separator halos/);
+  assert.match(coloredPrompt, /do NOT paint opaque scene backdrops/);
+  assert.match(coloredPrompt, /vibrant, saturated colored fill/);
+  assert.match(coloredPrompt, /avoid pure pitch-black solid fill/);
+
+  const monoPrompt = buildStickerGridPrompt({
+    styleId: "monochrome-manga",
+    gridSize: "3x3",
+    captionMode: "ja",
+    subjectDescription: "manga cat",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "grinning", caption: "やった" }],
+  });
+  assert.match(monoPrompt, /inner white separator halos/);
+  assert.match(monoPrompt, /do NOT paint opaque scene backdrops/);
+  assert.match(monoPrompt, /medium-light gray fill/);
+  assert.doesNotMatch(monoPrompt, /vibrant, saturated colored fill/);
+});
