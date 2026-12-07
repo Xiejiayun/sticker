@@ -1,0 +1,545 @@
+# 贴纸酱 StickerJam — 产品需求设计、技术架构与运维总览（DESIGN）
+
+> 本文档是 **贴纸酱 StickerJam**（`https://sticker.jeremyxie.com`）的单一权威设计文档，完整汇总产品需求定义、内容与全球本土化策略、系统架构、数据库与原子事务、AI 生图与私有 R2 存储、浏览器端切图与透明抠图引擎、防刷与海内外支付、本地开发测试、Cloudflare 生产发布与回滚手册，以及长期战略路线图。
+
+## 目录
+
+- [1. 产品需求设计、业务边界与内容体系](#1-产品需求设计业务边界与内容体系)
+- [2. 全球化、12 语言架构与区域市场本土化设计](#2-全球化12-语言架构与区域市场本土化设计)
+- [3. 系统架构、边缘路由与代码组织](#3-系统架构边缘路由与代码组织)
+- [4. 数据模型与原子积分/订单事务实现](#4-数据模型与原子积分订单事务实现)
+- [5. AI 生图、提示词工程与私有 R2 存储管线](#5-ai-生图提示词工程与私有-r2-存储管线)
+- [6. 浏览器端切图、透明抠图与多平台投稿导出引擎](#6-浏览器端切图透明抠图与多平台投稿导出引擎)
+- [7. 认证、防刷风控与海内外支付体系](#7-认证防刷风控与海内外支付体系)
+- [8. 外部资源配置、本地开发与质量验收测试](#8-外部资源配置本地开发与质量验收测试)
+- [9. Cloudflare 生产发布、验收与回滚手册](#9-cloudflare-生产发布验收与回滚手册)
+- [10. 商业模式、竞争护城河与长期演进路线图](#10-商业模式竞争护城河与长期演进路线图)
+
+---
+
+## 1. 产品需求设计、业务边界与内容体系
+
+### 1.1 产品定位与核心用户旅程
+
+StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包创作 SaaS，核心闭环为：
+
+1. **匿名浏览与登录转化**：游客可在首页浏览 18 种画风预览、示例效果与定价；点击创作或登录后进入 Studio 工作台。当前唯一登录方式为 **Google OAuth**（邮箱密码接口已关闭）。
+2. **Studio 创作配置（`src/components/studio/StudioWorkspace.tsx`）**：
+   - 上传 **0~4 张参考图**（支持标注用途：`character` 主角人像 / `pet` 萌宠 / `outfit` 服装穿搭 / `prop` 道具配饰），或纯文字描述角色（≤600 字符）。
+   - 选择 **18 种锁定画风**、**3×3（9 张）或 4×4（16 张）宫格**、**19 大预设主题或自定义主题**、**配文模式（12 种语言或无字模式 `none`）**。
+   - 支持单格自定义动作（≤60 字符）、自定义配文（≤24 个可见字符 / grapheme clusters）、3 组动作变体轮换、跨主题单格替换、随机混搭、批量粘贴动作清单，以及基于 LLM 的 **AI 主题一键策划**（`POST /api/themes/plan`）。
+   - 支持按账号/本地草稿暂存（`src/lib/studio-draft.ts`），切换语言或参数时保留参考图引用与用户编辑内容，防止误覆盖。
+3. **一次成图与交付**：提交后在单次 HTTP 请求内完成积分原子预扣、AI 宫格生成与私有 R2 落盘；任意环节失败均自动全额退还积分。生成完成后直达导出工作台（`GenerationComplete.tsx` → `PackExporter.tsx`），反复切图调参不二次扣费。
+4. **端侧切图精修与多平台打包（`src/components/exporter/PackExporter.tsx`）**：
+   - 默认原像素切格，支持一键柔边透明抠图、背景容差（0–80）、浅色材质保护、文字内部孔洞清理、像素风硬边、EDT 抗锯齿贴纸白边（0–24px）、单格平移缩放精修（`StickerPolishModal.tsx`）、矢量字幕叠加层、拖拽重排导出顺序。
+   - 内置 8 大平台投稿规格检查与一键 ZIP 打包，以及按需付费生成的 AI 投稿辅助物料（封面、详情页横幅、聊天图标，`StoreAssetWorkshop.tsx`）。
+5. **个人作品库与同款复用（`src/components/packs/PacksGallery.tsx`）**：支持服务端关键词搜索、状态筛选、游标分页、私有 WebP 缩略图加速加载、重新导出、删除（存储优先可重试）以及一键 **Remix（沿用同角色与配置再创作）**。
+
+### 1.2 静态主线决策与动态表情包演进结论
+
+经专项成本、延迟、技术天花板、维护开销与新手漏斗五维评估，项目已**正式采纳并执行静态表情包单一主线决策**，彻底移除了所有基于静态文生图宫格（Sprite Sheet）的 AI 逐帧动图生成、编码与 UI 代码，原因如下：
+
+- **经济与延迟代价过高**：Sprite Sheet 动图按 8/16 帧生成时单张成本为静态贴纸的 4×–16×（16 张流畅 8 帧微信专辑需串行 8 次 4×4 调用、耗费 120 积分与 4–8 分钟等待，移动端极易断连且跨批画风/角色漂移）。
+- **底层模型上限**：静态文生图模型缺乏时序注意力（Temporal Attention），极易出现换脸、多指与重心跳动，迫使导出端堆叠 5,000+ 行稳像/配准/回程采样代码兜底。
+- **未来真动图演进路径**：若未来商业化需要高质量真动图，将采用 **「静态成套定稿 → 选中最满意的 1~3 张静态单图 → 轻量图生视频（I2V 首尾同帧无缝循环）抽帧导出」** 的高毛利加购形态（Upsell），彻底消灭盲抽风险并保证 100% 角色一致。
+
+### 1.3 限定内容体系（Config-Driven）
+
+#### 18 种精选画风（`src/config/styles.ts`）
+
+所有预览图均为优化后的 WebP 资源（`public/styles/*.webp`），默认生成兜底画风 ID 为 `chibi-handdrawn`（展示排序与区域默认由 `src/config/markets.ts` 驱动）：
+
+| ID | 中文名 | 英文名 | 预览图资源 |
+| :--- | :--- | :--- | :--- |
+| `doodle-meme` | 魔性简笔画 | Meme Doodle | `/styles/doodle-meme.webp` |
+| `chibi-handdrawn` | 日系 Q 版手绘 | Chibi Hand-Drawn | `/styles/chibi-handdrawn.webp` |
+| `flat-vector` | 扁平矢量贴纸 | Flat Vector Sticker | `/styles/flat-vector.webp` |
+| `photo-cutout` | 写实照片抠图 | Photo Cutout | `/styles/photo-cutout.webp` |
+| `american-bold` | 美式粗线条卡通 | Retro Bold Cartoon | `/styles/american-bold.webp` |
+| `3d-blindbox` | 3D 盲盒粘土 | 3D Blind Box Clay | `/styles/3d-blindbox.webp` |
+| `plush-felt` | 羊毛毡毛绒 | Cozy Wool Felt | `/styles/plush-felt.webp` |
+| `anime-cel` | 日系动漫赛璐璐 | Anime Cel-Shaded | `/styles/anime-cel.webp` |
+| `paper-collage` | 立体纸艺拼贴 | Paper Collage | `/styles/paper-collage.webp` |
+| `monochrome-manga` | 黑白漫画网点 | Monochrome Manga | `/styles/monochrome-manga.webp` |
+| `watercolor-cute` | 治愈水彩插画 | Soft Watercolor | `/styles/watercolor-cute.webp` |
+| `pixel-retro` | 复古像素风 | Retro Pixel Art | `/styles/pixel-retro.webp` |
+| `guochao-ink` | 国潮水墨萌趣 | Guochao Ink Cute | `/styles/guochao-ink.webp` |
+| `crayon-storybook` | 童趣蜡笔涂鸦 | Crayon Storybook | `/styles/crayon-storybook.webp` |
+| `embroidered-patch` | 精致刺绣布贴 | Embroidered Patch | `/styles/embroidered-patch.webp` |
+| `y2k-glossy` | Y2K 糖果果冻 | Y2K Glossy Jelly | `/styles/y2k-glossy.webp` |
+| `retro-woodcut` | 复古木刻版画 | Retro Woodcut | `/styles/retro-woodcut.webp` |
+| `low-poly-3d` | 低多边形 3D | Low-Poly 3D | `/styles/low-poly-3d.webp` |
+
+#### 19 大主题套组与自定义主题（`src/config/themes.ts`）
+
+分为 5 大分类（`regional` / `daily-chat` / `work-study` / `relationships` / `lifestyle`），每套固定包含 **16 个槽位 × 3 组差异化中英文动作变体**（3×3 取前 9 格，4×4 取全部 16 格），另内置 `custom` 自定义主题模式：
+
+- **通用场景套组（12 套）**：`daily-essentials`、`meme-chaos`、`polite-etiquette`、`office-worker`、`student-study`、`gamer-squad`、`couple-love`、`bestie-vibes`、`cute-pet`、`foodie-life`、`chill-sloth`、`festive-celebration`。
+- **区域原生套组（7 套）**：`en-reaction-memes`、`ja-keigo-daily`、`ko-k-meme`、`zh-tw-sassy`、`latam-zoeira`、`warm-hospitality-festive`、`euro-dry-wit`。
+
+### 1.4 积分与定价规则（`src/config/pricing.ts`）
+
+- **一次性永不过期积分包**（当前结算币种为 USD）：
+  - `pack-starter`（Starter Pack）：50 积分 / `$4.99`（约 `$1.00` / 套 3×3）
+  - `pack-creator`（Creator Pack，主推）：150 积分 / `$12.99`（约 `$0.87` / 套 3×3）
+  - `pack-studio`（Studio Pack）：400 积分 / `$29.99`（约 `$0.75` / 套 3×3）
+- **默认消耗标准**（由服务端配置与构建变量保持一致，定价页经 `formatCreditPackageSummary` 动态换算套数与单价）：
+  - 3×3 宫格生成：`CREDITS_COST_3X3`（默认 **10** 积分）
+  - 4×4 宫格生成：`CREDITS_COST_4X4`（默认 **15** 积分）
+  - AI 投稿辅助物料（单次生成封面/横幅/图标）：`CREDITS_COST_STORE_ASSET`（默认 **5** 积分）
+  - 新用户欢迎积分：`CREDITS_SIGNUP_BONUS`（未配置时后端默认 **100**，`0` 表示关闭；VIP 名单 `CREDITS_VIP_EMAILS` 默认 **1000** 积分）
+
+---
+
+## 2. 全球化、12 语言架构与区域市场本土化设计
+
+### 2.1 12 语言注册与无前缀路由（`src/i18n/`）
+
+- **单一语言注册源**：`src/i18n/locales.json` 定义全部 12 种支持语言（默认 `en`）：
+  `en`、`zh`、`zh-TW`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ar`（`direction: "rtl"`）、`hi`、`id`。
+  Next.js 中间件、Cloudflare 静态 Worker、静态页构建脚本、导航栏选择器与部署验收脚本全部共用同一注册源。
+- **语言协商优先级**：`NEXT_LOCALE` Cookie（有效期 1 年） > 浏览器带权重的 `Accept-Language` > 兜底 `en`。繁体中文地区或显式 `Hant` 映射至 `zh-TW`，`Hans` 映射至 `zh`。
+- **无前缀公共 URL 与隐私缓存**：
+  - 公共路径保持无语言前缀（`/`、`/studio`、`/pricing`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`）。访问带前缀链接（如 `/ja/studio`）会写入 `NEXT_LOCALE` Cookie 并 `307` 重定向至 `/studio`（保留查询参数）。
+  - 静态 HTML / RSC 响应设置 `Cache-Control: private, no-cache, must-revalidate` 与 `Vary: Cookie, Accept-Language, RSC, ...`，严防跨访客缓存串语言。
+  - 阿拉伯语（`ar`）启用文档级 RTL 布局，同时保持贴纸宫格物理索引顺序与图像编辑控件方向不被反转。
+- **翻译维护与路由级裁剪**：
+  - 词条位于 `src/messages/<locale>.json`，由 `src/i18n/route-messages.ts` 按页面路由仅下发必需命名空间，降低前端水合体积。
+  - 客户端通过 `useCopy()`、服务端通过 `createCopy(messages)` 消费词条，使用 `copyKey(sourceText)` 哈希英文模板并在翻译后再做命名插值。严禁翻译稳定 ID、金额、模型英文指令或用户输入。
+
+### 2.2 贴纸配文语言与 `MarketProfile` 区域默认配置
+
+UI 语言与贴纸内配文语言完全解耦：
+
+- 12 种语言均可作为独立贴纸配文模式（外加 `none` 无字模式），由 `src/config/captions.mjs` 统一校验长度上限（**24 个 grapheme clusters**，确保 Emoji 序列、变音符与天城文连字不被截断；API 同时限制原始字节大小）。
+- `src/config/preset-captions.json` 为 19 套主题的 303 条预设配文提供 10 种扩展语言的地道本地化表达（简中与英文保留在 `themes.ts`）。
+- **`src/config/markets.ts`** 作为区域化体验单一事实源，为每个 `locale` 定义 `defaultStyleId`、`recommendedStyleIds`、`defaultThemeId`、`recommendedThemeIds`、`defaultExportPlatform`、`exportPlatformOrder`、`preferNoTextOption`、`culturalPromptGuidance` 及 `typographyAndSafetyHint`，直接驱动首页画风排序、Studio 新草稿默认值、导出页默认平台排序，以及 AI 主题规划/生图提示词的文化语境注入。
+
+### 2.3 全球 12 大市场全景基准与文化合规红线
+
+| 市场 | 主力平台 | 默认画风与推荐 Top 3 | 默认主题 | 核心文化策略与排版/合规要点 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`zh`** | 微信、抖音、小红书 | `doodle-meme`、`3d-blindbox`、`chibi-handdrawn` | `daily-essentials` | 简中 2–4 字热梗与职场情绪共鸣；微信 16/24 张投稿物料刚需。 |
+| **`zh-TW`** | LINE、IG | `chibi-handdrawn`、`doodle-meme`、`crayon-storybook` | `zh-tw-sassy` | 严禁用大陆网络词机械繁化；强调純繁體字形与台味賤萌/社畜口語。 |
+| **`ja`** | LINE、X | `chibi-handdrawn`、`watercolor-cute`、`crayon-storybook` | `ja-keigo-daily` | 低压力社交润滑；严格区分敬語与タメ口；强调高对比大字（デカ文字）。 |
+| **`ko`** | KakaoTalk、IG | `doodle-meme`、`crayon-storybook`、`plush-felt` | `ko-k-meme` | 松弛涂鸦与社畜反差幽默；区分존댓말/반말；清晰圆润韩文；适配 KakaoTalk 360px。 |
+| **`en`** | WhatsApp、iMessage、Discord、Slack | `photo-cutout`、`american-bold`、`pixel-retro` | `en-reaction-memes` | 反应优先（Reaction-first）、1–2 词极简梗，突出**无字纯表情模式**（`preferNoTextOption: true`）。 |
+| **`es`** | WhatsApp | `photo-cutout`、`american-bold`、`anime-cel` | `latam-zoeira` | 高情绪戏剧感（吃瓜/戏精/温暖祝福），采用泛拉美与西班牙通用表达。 |
+| **`pt`** | WhatsApp | `photo-cutout`、`doodle-meme`、`american-bold` | `latam-zoeira` | 巴西 `Figurinhas` 文化、Zoeira 整活、周五 `Sextou!` 与真实照片抠图。 |
+| **`fr`** | WhatsApp、iMessage | `watercolor-cute`、`flat-vector`、`retro-woodcut` | `euro-dry-wit` | 克制冷幽默（Bof / La flemme）、咖啡与绘本审美，突出无字选项。 |
+| **`de`** | WhatsApp、Signal | `flat-vector`、`crayon-storybook`、`plush-felt` | `euro-dry-wit` | 简洁直球回复、下班 `Feierabend` 仪式感、极重照片隐私与合规声明。 |
+| **`ar`** | WhatsApp、Telegram | `3d-blindbox`、`flat-vector`、`watercolor-cute` | `warm-hospitality-festive` | 热情待客、咖啡/茶、斋月/开斋节；RTL 连写 1–3 短词；**严禁猪、酒精、暴露服饰或歧义手势**。 |
+| **`hi`** | WhatsApp | `american-bold`、`photo-cutout`、`3d-blindbox` | `warm-hospitality-festive` | 茶歇（Chai）、宝莱坞戏剧感与排灯节/洒红节；天城文严控 1–2 短词防断笔，后续可扩展 Hinglish 双轨。 |
+| **`id`** | WhatsApp、LINE | `chibi-handdrawn`、`doodle-meme`、`anime-cel` | `warm-hospitality-festive` | 幽默缩写（Wkwkwk/Santuy/Mager）、圆润萌系与斋月/开斋节；遵循清真文化敏感度。 |
+
+**跨市场红线与后续扩展**：
+- **宗教与饮食**：`ar`/`id` 严禁猪、酒精碰杯（改用咖啡/茶）、赌博与暴露着装；`hi` 避免不当恶搞宗教意象。
+- **手势安全**：避免巴西语境敏感的 OK 手势或中东歧义手势，优先采用挥手、比心、击掌、举咖啡/星星等全球正向动作。
+- **IP 合规**：区域风格仅吸收视觉质感与情绪结构，绝不抄袭具体知名 IP 造型或受版权保护肖像。
+- **后续储备规划**：新增 5 种高潜区域画风（`korean-lazy-doodle`、`line-big-text`、`rubberhose-retro`、`ligne-claire-bd`、`desi-pop-vibrant`），以及 Phase 3 新语种扩展（第一顺位 **泰语 `th`** 直连 LINE 生态，其次 **越南语 `vi`** 与 **俄语 `ru`**）。核心验证 KPI 包括分语种首单转化率、预设文案保留率（目标 ≥65%）、画风命中率（≥75%）与平台导出完成率（≥80%）。
+
+---
+
+## 3. 系统架构、边缘路由与代码组织
+
+### 3.1 总体架构图
+
+采用 **Cloudflare Workers（边缘静态入口 + OpenNext API）+ 私有 Cloudflare R2 + Neon PostgreSQL + 浏览器端 Canvas 图像处理** 架构，将高 CPU/高内存的图像切分、透明抠图、白边渲染与 ZIP 打包完全卸载至客户端，兼享 R2 零出站流量费与全球边缘分发。
+
+```mermaid
+flowchart LR
+    Browser["浏览器 (Next.js UI · 12 语 i18n · Canvas 切图/抠图/EDT/JSZip)"]
+    Edge["Cloudflare Worker 入口 (cloudflare/worker.js)"]
+    Assets["Workers Static Assets (12 语预渲染 HTML/RSC)"]
+    Media["同源签名媒体路由 (/media/* · cloudflare/media.js)"]
+    OpenNext["OpenNext Next.js API Routes (/api/*)"]
+    R2["Cloudflare R2 私有桶 (STICKER_IMAGES)"]
+    DB["Neon PostgreSQL (Drizzle ORM + Better Auth)"]
+    AI["可插拔 AI Provider (mock / openai-relay / gemini-relay) + LLM"]
+    Pay["支付适配层 (Stripe Checkout & Webhook)"]
+
+    Browser -->|"公共页 GET/HEAD"| Edge
+    Edge -->|"零 SSR 直出 (0–2ms CPU)"| Assets
+    Edge -->|"Cookie-less get-session 快速路径"| Browser
+    Browser -->|"限时签名 PUT/GET"| Media
+    Media -->|"HMAC 验签 + ETag 304"| R2
+    Edge -->|"/api/*"| OpenNext
+    OpenNext -->|"单条 SQL 原子事务 / 认证"| DB
+    OpenNext -->|"直连 R2 Binding 读写"| R2
+    OpenNext -->|"生图 / 主题策划 / 润色"| AI
+    OpenNext -->|"结账下单 / 幂等回调"| Pay
+```
+
+### 3.2 核心技术栈
+
+| 层级 | 技术选型 | 关键说明 |
+| :--- | :--- | :--- |
+| **前端与全栈** | Next.js 15 (App Router) · React 19 · TypeScript 5.8 · Tailwind CSS v4 · Lucide Icons | 公共页静态预渲染 + 动态 API Routes，路由级按需加载 i18n |
+| **边缘运行时** | Cloudflare Workers (`@opennextjs/cloudflare` + `wrangler`) | 自定义边缘入口 `cloudflare/worker.js`，`nodejs_compat` |
+| **对象存储** | Cloudflare R2（私有桶 `sticker`，Binding `STICKER_IMAGES`） | 无需 S3 Key 或公网桶，HMAC-SHA256 限时同源签名读写 |
+| **数据库与认证** | Neon PostgreSQL (`@neondatabase/serverless`) · Drizzle ORM · Better Auth | HTTP Serverless Driver 兼容 Workers；仅开放 Google OAuth |
+| **国际化** | `next-intl` v4 + 自研 `copyKey` 静态目录 | Cookie + `Accept-Language` 无前缀 12 语切换 |
+| **端侧图像处理** | HTML5 Canvas · 自定义 PNG/WebP 编码与压缩 · JSZip | 覆盖率透明抠图、孔洞清理、2D EDT 白边、渐进缩放、8 平台打包 |
+| **AI 与支付** | OpenAI / Gemini 中转适配器 + 可选 LLM · Stripe SDK | 支持 `mock` 零成本全流程本地调试 |
+
+### 3.3 边缘静态路由与性能边界
+
+- **静态公共页白名单（`cloudflare/public-routes.json`）**：`""`、`/studio`、`/pricing`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`。`npm run cf:build` 通过 `scripts/prepare-static.mjs` 为 12 种语言逐一校验并复制静态 `.html`/`.rsc` 产物到 `.open-next/assets`（若某公共页退化为动态渲染则构建直接失败）。
+- **边缘直出与快速路径（`cloudflare/worker.js`）**：
+  - 公共页由 `env.ASSETS` 直接响应（实测仅 0–2 ms CPU），不加载 OpenNext SSR 包；公共页不含任何个人数据，用户态通过前端调用 `/api/*` 获取；不支持 Server Actions；未知路径返回 404 不触发 SSR。
+  - **游客会话快速路径**：无 `session_token=` Cookie 的 `GET /api/auth/get-session` 直接在边缘返回 `null` JSON（标记 `X-Sticker-Auth-Fastpath: 1`），跳过 OpenNext 冷启动与 Neon 查询。
+  - 作品详情统一使用静态壳 `/packs/view?id=...`，历史 `/packs/{id}` 路径自动 `307` 重定向至 `/packs/view?id=...`。
+- **Workers Free 限制边界**：Workers Free 单次调用 CPU 上限为 10 ms，且响应结束后 `after()/waitUntil()` 仅存活 30 秒。因此长耗时生图必须保持在 `POST /api/packs` 请求连接内完成；对于高并发或重度动态 API 负载，生产保障建议升级 Workers Paid。
+
+### 3.4 仓库目录结构
+
+```text
+.
+├── .github/workflows/
+│   ├── deploy.yml               # main 受控发布流水线（version 日常晋级 / full 审批制基础设施变更）
+│   └── sticker-quality.yml      # PR 质量门禁（单测、typecheck、浏览器切图与本地 Worker E2E）
+├── cloudflare/
+│   ├── worker.js                # Cloudflare Worker 边缘入口（媒体签名、auth 快速路径、12 语静态直出）
+│   ├── media.js                 # /media/* HMAC 限时验签、防重放上传、ETag 304 与安全头
+│   └── public-routes.json       # 允许静态直出的公共页面白名单
+├── docs/DESIGN.md               # 本文档（唯一需求与技术设计总览）
+├── drizzle/                     # 归档参考迁移脚本（不参与自动部署工作流）
+├── public/                      # 品牌图标与 18 张画风 WebP 预览图（public/styles/*.webp）
+├── scripts/                     # 静态产物准备、切图回归服务、部署验收、版本发布、R2 审计与历史清理脚本
+├── src/
+│   ├── app/[locale]/            # App Router 页面（首页、Studio、作品库、详情、定价、登录、隐私/条款）
+│   ├── app/api/                 # 全部后端 API（auth、packs、uploads、themes/plan、credits、billing、webhooks、health）
+│   ├── components/              # Studio、PackExporter、StickerPolishModal、StoreAssetWorkshop、PacksGallery、Pricing、Auth
+│   ├── config/                  # 品牌、18 画风、19 主题、12 市场配置、配文规则、积分套餐
+│   ├── db/                      # Drizzle PostgreSQL Schema 与数据库连接
+│   ├── i18n/ & messages/        # 12 语言注册表、路由级消息裁剪、copy 辅助与 12 份词条 JSON
+│   └── lib/                     # 原子积分、访问控制、Turnstile、R2、AI Provider、Prompt、端侧 Slicer 引擎、Payment
+└── tests/                       # Node 回归测试（含 PGlite 真实 SQL 原子性测试）与 Playwright 浏览器 E2E
+```
+
+---
+
+## 4. 数据模型与原子积分/订单事务实现
+
+### 4.1 数据库 Schema（`src/db/schema.ts`）
+
+基于 Neon PostgreSQL + Drizzle ORM：
+
+- **Better Auth 核心表**：`user`、`session`、`account`、`verification`。
+- **积分钱包与账本**：
+  - `credit_wallets`：`user_id`（PK）、`balance`、`signup_bonus_claimed`、`updated_at`。
+  - `credit_ledger`：`id`（UUID）、`user_id`、`delta`、`type`（`SIGNUP_BONUS` | `PURCHASE` | `HOLD` | `REFUND` | `ADJUSTMENT`）、`ref_id`、`note`、`created_at`（建有 `(user_id, created_at)` 索引）。
+- **套餐与支付订单**：
+  - `credit_packages`：`id`、`name_zh`、`name_en`、`credits`、`price_cents`、`currency`、`active`、`sort_order`。
+  - `payment_orders`：`id`（UUID）、`user_id`、`package_id`、`provider`（`stripe` | `wechat` | `alipay`）、`external_id`（Unique）、`amount_cents`、`currency`、`credits_granted`、`status`（`PENDING` | `PAID` | `FAILED`）、`created_at`、`paid_at`。
+- **表情包任务表 `sticker_packs`**：
+  - `id`（UUID）、`user_id`、`status`（`PENDING` | `PROCESSING` | `COMPLETED` | `FAILED`）、`grid_size`（`3x3` | `4x4`）、`style_id`、`theme_id`、`caption_mode`、`user_prompt`、`slots_config`（JSONB `StickerSlotSnapshot[]`）、`reference_keys`（ORM 映射 `referenceImages`，存 `{url, role, mimeType}[]`）、`final_prompt`、`master_image_key`（ORM 映射 `masterImageUrl`，存稳定 `/media/...` URL，保留物理列名以兼容回滚）、`credits_cost`、`error_message`、`created_at`、`updated_at`。
+
+### 4.2 单条 SQL CTE 原子事务与幂等保障（`src/lib/credits.ts`）
+
+为彻底消除“已扣费未记流水”或“订单已转 `PAID` 但积分未到账”的失败窗口，所有核心账务均通过**单条 PostgreSQL CTE 语句**实现原子提交与幂等去重（AI 与 R2 网络调用严格留在事务之外），并由 `tests/credits-atomicity.test.mjs` 与 `tests/anti-abuse.test.mjs` 在 PGlite 中实测验证：
+
+1. **欢迎积分原子发放（`ensureWalletWithSignupBonus`）**：
+   - 兼容线上表是否包含 `signup_bonus_claimed` 列（通过 `to_jsonb` 检测），在同一条 SQL 中完成建钱包/标记领取并写入唯一 `SIGNUP_BONUS` 流水，并发登录不重复发分。
+2. **创建任务 + 余额检查预扣 + `HOLD` 流水（`holdCreditsAndCreatePack`）**：
+   - 在单条 SQL 中校验 `balance >= cost` → 扣减余额 → 插入 `sticker_packs(PENDING)` → 插入 `credit_ledger(HOLD)`。余额不足返回 `null`（API 返回 `402` 且不调用 AI）。
+   - 配合前端传递的 `clientRequestId`（UUID），服务端经 `derivePackIdFromRequest`（`src/lib/pack-request-id.ts`）按用户确定性派生 `packId`：断线重试命中同一 `packId` 时直接返回既有任务状态（处理中/已完成/失败），避免重复扣费。
+3. **失败终态 + 全额退款 + `REFUND` 流水（`failPackAndRefundCredits`）**：
+   - 仅当 `status IN ('PENDING', 'PROCESSING')` 且不存在同 `ref_id` 的 `REFUND` 流水时，在单条 SQL 中置为 `FAILED`、退回余额并记账，确保最多退款一次。
+4. **支付结算 + 钱包入账 + `PURCHASE` 流水（`settlePaidOrderAndGrantCredits`）**：
+   - 仅当订单 `status = 'PENDING'` 且无同 `ref_id` 的 `PURCHASE` 流水时，在单条 SQL 中将订单置 `PAID`、记录 `external_id` 与 `paid_at`、增加钱包余额并写入 `PURCHASE` 流水。
+5. **通用 `holdCredits` / `addCredits`**：同样采用单条 CTE 并按 `(user_id, type, ref_id)` 幂等防重（用于 AI 投稿物料生成等场景）。
+
+### 4.3 作品库游标分页、搜索与缩略图（`src/lib/packs-list.ts`）
+
+- `GET /api/packs` 支持 `limit`（默认 24）、`status` 过滤、`q` 关键词检索（匹配提示词、槽位文案及画风/主题名称）以及基于 `(createdAt, id)` 稳定排序的 Base64 游标 `cursor`，彻底解决固定只取前 50 条的问题。
+- 列表响应剔除参考图数组与冗余提示词大字段，优先签发轻量的私有 WebP 缩略图（`packs/{userId}/{packId}/thumb.webp`，由客户端首次渲染完成后通过 `POST /api/packs/[id]/thumb` 回传，严格校验 `image/webp` 魔数与体积上限 `MAX_THUMB_BYTES`），显著降低作品库带宽与 CPU 开销。
+
+---
+
+## 5. AI 生图、提示词工程与私有 R2 存储管线
+
+### 5.1 核心 API 清单与请求安全边界
+
+| 路由 | 方法 | 鉴权与边界要求 | 核心职责 |
+| :--- | :--- | :--- | :--- |
+| `/api/auth/[...all]` | GET/POST | Better Auth；邮箱密码接口强制返回 `400 EMAIL_PASSWORD_DISABLED`；`sign-in/social` 按配置验 Turnstile | Google OAuth 登录、回调、登出与会话读取 |
+| `/api/uploads/presign` | POST | 已登录 + `application/json` + 同源 `Origin` | 校验 MIME/大小（≤10 MiB），签发 10 分钟限时 `PUT /media/refs/{uid}/{uuid}.{ext}` |
+| `/api/uploads/preview` | POST | 已登录 + `application/json` + 同源 `Origin` | 为本人既有参考图 URL 续签 1 小时可读预览 URL（草稿恢复/跨语切换用） |
+| `/api/packs` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | GET 游标分页检索作品库；POST 原子扣费并同步等待 AI 生图落盘 R2 |
+| `/api/packs/[id]` | GET / DELETE | 已登录 + 所有权 + UUID 校验 | GET 签发 1 小时母图/参考图读链接；DELETE 拒绝删除进行中任务（409），存储优先可重试删除 |
+| `/api/packs/[id]/thumb` | POST | 已登录 + 同源 `Origin` + `image/webp` | 上传作品库轻量 WebP 缩略图至 R2 |
+| `/api/packs/[id]/assets` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | 列出或付费生成商店投稿物料（封面 `cover` / 横幅 `banner` / 图标 `icon`） |
+| `/api/themes/plan` | POST | 已登录 + `application/json` + 同源 `Origin` | 调用 LLM 按市场文化语境规划 9/16 格自定义动作与配文 |
+| `/api/credits` | GET | 已登录 | 返回钱包余额、最近账本流水及当前用户订单状态（用于结账回跳核实入账） |
+| `/api/billing/checkout` | POST | 已登录 | 按服务端套餐报价创建 `PENDING` 订单并跳转 Stripe Checkout（透传当前语言） |
+| `/api/webhooks/stripe` | POST | 原始请求体 Stripe 签名校验 | 验签并调用 `settlePaidOrderAndGrantCredits` 原子入账 |
+| `/api/health` | GET | 公开 | 服务健康检查与部署探活 |
+
+### 5.2 生图执行流、提示词安全与可插拔 Provider
+
+1. **请求内同步生图（5 分钟截止）**：
+   - `POST /api/packs` 保持 HTTP 连接开放，依次执行：校验参考图归属与存在性 → 原子预扣并建 `PENDING` 任务 → 置为 `PROCESSING` → 可选 LLM 角色描述润色（`src/lib/prompt/enhancer.ts`） → 组装宫格提示词 → 通过 R2 Binding 直读参考图字节 → 调用 AI Provider（最长 5 分钟期限，监听请求中断 `request.signal`）→ 写入 `packs/{userId}/{packId}/master.{ext}` → 更新 `COMPLETED` 返回 `201`。
+   - **禁止迁移到 `after()` / `waitUntil()`**：Cloudflare Workers 会在响应结束后 30 秒强行取消后台任务。
+2. **提示词约束与防注入（`src/lib/prompt/builder.ts` & `src/config/themes.ts`）**：
+   - 服务端通过 `resolveSlotsForGeneration` 严防客户端伪造 `pose` 注入指令：未修改配文的槽位强制还原配置表动作；用户编辑配文或提供 `customPose` 时做字符清洗并用安全模板封装。
+   - 明确约束纯色干净背景、每格 **10% 安全边距**、均匀网格等分、**禁止绘制不透明场景底板**、**禁止贴纸白边与字符/主体内部白色分隔光晕（inner white separator halos）**。
+   - **亮/暗聊天背景配文可读性**：彩色画风要求文字采用高饱和彩色填充（避免纯黑实心字在深色聊天底消失）；黑白漫画画风（`monochrome-manga`）特化为中浅灰填充配深色描边，兼顾黑白背景可读性。
+   - 结合 `MarketProfile.typographyAndSafetyHint` 注入繁简约束、日文大字、韩文圆体、阿拉伯文 RTL（且不反转网格坐标）及天城文简洁词指令。
+3. **可插拔 AI Provider（`src/lib/ai/`）**：
+   - `mock`：生成纯白底合成宫格 SVG/图像，零成本完整跑通上传、扣费、切图与导出。
+   - `openai-relay`：兼容 OpenRouter / OneAPI / OpenAI 图像编辑与对话接口（OpenAI edits 传 multipart 文件，chat 传内联图；线上常用 2048×2048 / 2K，支持 `AI_IMAGE_RESOLUTION=4K` 配置，中转可按能力回退尺寸）。
+   - `gemini-relay`：兼容 Google Gemini 官方或中转 `v1beta` API。
+   - **AI 主题策划（`src/lib/prompt/theme-planner.ts`）**：支持独立配置 `LLM_THEME_PLAN_*`（缺省回退至 `LLM_ENHANCE_*`），输出界面语言动作说明 + 目标配文语言地道短句，并自动注入区域文化指导与安全约束。
+
+### 5.3 私有 Cloudflare R2 存储架构与运维安全（`cloudflare/media.js` & `src/lib/r2.ts`）
+
+- **私有桶与零密钥原则**：生产环境绑定账号 `9198bde6a94accd267e7ead951ed037e` 下的私有桶 `sticker`（Binding `STICKER_IMAGES`）。**严禁**开启 `R2.dev` 公开访问、绑定公网桶域名或创建 S3 Access Key；不再支持 Base64 落库回退（未配置 R2 时显式返回 `503`）。
+- **同源 HMAC 限时签名数据流**：
+  1. 客户端压缩参考图至 ≤1536px JPEG → `POST /api/uploads/presign` 校验 MIME（JPEG/PNG/WebP）与字节数（≤10 MiB）→ 签发绑定精确 `key`、MIME 与 `size` 的 **10 分钟** `PUT` URL。
+  2. 浏览器流式 `PUT /media/refs/{userId}/{uuid}.{ext}`，`cloudflare/media.js` 校验 `R2_SIGNING_SECRET`（≥32 字符随机 Secret）签名，使用 `onlyIf: { etagDoesNotMatch: "*" }` 写入 R2，禁止重放覆盖已有对象（冲突返回 `409`）。
+  3. 成品母图由 Worker 写入 `packs/{userId}/{packId}/master.{ext}`，数据库仅保存不含签名的稳定 URL（`https://sticker.jeremyxie.com/media/...`）。
+  4. 鉴权读取接口签发 **1 小时**有效期的 `GET` 签名 URL；`/media/*` 验签后直接从 R2 流式吐出（不触发 Next/DB），未签名访问返回 `403`。
+  5. 安全与缓存响应头：支持 `ETag` / `If-None-Match` 返回 `304`、私有缓存策略（`mediaCacheControlForKey`）、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox; default-src 'none'`、`Referrer-Policy: no-referrer`。`wrangler.jsonc` 开启 `observability.redact_query_string: true` 防止观测日志记录签名参数。
+  6. 生图时 Worker 直接通过 `STICKER_IMAGES` Binding 读取参考图字节，避免同 Zone `fetch()` 绕过 Worker 触发 522 错误。
+- **存储优先可重试删除与共享参考图保护（`DELETE /api/packs/[id]`）**：
+  - 拒绝删除 `PENDING`/`PROCESSING` 状态任务（返回 `409`）。
+  - 先删除 R2 母图、缩略图、`packs/{userId}/{packId}/assets/*` 物料，以及**未被该用户其他任何作品（如 Remix 作品）引用的独占参考图**，全部成功后才删除数据库 `sticker_packs` 行；若任意 R2 删除失败则保留数据库行并返回 `502`（`retryable: true`），依托 R2 删除幂等性安全重试。
+- **运维审计与历史清理脚本**：
+  - **只读 R2 + Neon 存储对账审计**：`npm run audit:r2`（`scripts/audit-r2-storage.mjs`）严格只读，按 `active_master` / `orphan_master` / `referenced_ref` / `orphan_ref` 等 9 类统计 R2 与数据库差异及容量分布，绝不读取 `.env.local` 或打印密钥。
+  - **历史内联数据清理/恢复**：`scripts/cleanup-legacy-packs-20261120.mjs` 支持 `--backup` / `--apply`（SHA-256 校验 + 临时表恢复演练 + 行指纹比对）/ `--restore`（仅补缺不覆盖新记录）。
+
+---
+
+## 6. 浏览器端切图、透明抠图与多平台投稿导出引擎
+
+核心引擎位于 `src/lib/slicer/`，完全运行于用户浏览器 Canvas，零服务端算力开销。
+
+### 6.1 网格切分与单格精修管线（`grid.ts` & `sticker-processor.ts`）
+
+- **共享整数边界切分（`getGridCellRect`）**：按 3×3 或 4×4 精确整数边界无漏像素切分母图（如 2048px 的 3×3 单格为 682/683px，4×4 为 512px）。默认保留原像素、不强制抠图、不强加白边。
+- **可选智能切缝与自动居中**：支持 `smartSeam` 避让主体边界寻找低能量切缝，以及 `autoCenter` 基于主体包围盒居中排版（同时保留软边与独立字幕/汗滴，避免硬裁发梢）。
+- **单格增量缓存与预览性能**：维护基于 `WeakMap<HTMLImageElement, Map>` 的单格抠图 LRU 缓存（每张母图上限 32 项，释放时置零 canvas 宽高回收内存）；编辑单格参数时经 `computeDirtyPreviewCells` 仅重算受影响格子，避免整套重复编码。
+- **逐格微调、矢量字幕与拖拽重排**：
+  - `StickerPolishModal.tsx` 支持单格 `offsetX/Y`（-25%..25%）、`zoom`（0.75..1.5）及独立抠图/容差/白边覆写，提供透明网格、浅色、深色及 1:1 真实文件验收视图。
+  - `CaptionOverlayOptions` 支持前端叠加 `bold-pop` / `bubble` / `neon-dark` 三种样式的顶部/底部矢量字幕（经 `text-direction.ts` 自动识别阿拉伯语 RTL 方向）。
+  - `src/lib/slicer/order.ts` 支持拖拽调整贴纸导出顺序，并同步作用于预览网格、ZIP 编号命名及投稿包。
+
+### 6.2 透明抠图、边缘反混色与抗锯齿白边算法（`matte.ts` & `sticker-processor.ts`）
+
+针对白底母图在深色聊天背景产生不透明灰边、浅色衣物被抠穿、中文/拉丁文字闭合孔洞残留白块以及下采样锯齿等核心画质痛点，引擎实现了分层处理：
+
+1. **边缘一致性背景采样（`sampleBorder` / `sampleNeutralPaper`）**：沿单格四边均匀采样 128 个点，计算通道中位数与 70% 一致性共识，并测量中性白纸（`min >= 235`、色偏 `<= 8`）的 95 分位噪声基线。
+2. **默认柔边覆盖率恢复（`matteMode: "coverage"`，可选切回 `"classic"`）**：
+   - 保留原图已自带的有效透明通道；对纯色底图先由四边做连通背景标记，确定背景与主体内侧确定前景之间构建未知过渡带。
+   - 在未知带内沿 8 方向/跳步射线寻找可靠邻近前景色 $F$ 与背景色 $B$，依据混合模型 $C \approx \alpha F + (1 - \alpha)B$ 求解连续覆盖率 $\alpha$ 并反混色剥离底色，从根源消除深色底上的灰线与毛刺（低 $\alpha$ 区域抑制噪声放大）。
+3. **浅色材质保护（`protectPaleColors`）**：对高亮度低饱和画风（如 `3d-blindbox` 的奶油沙发/浅灰云雾）在稳定中性白底上按纸面实测噪声自动收紧亮度容差并区分带色调材质，避免抠穿前景。
+4. **独立配文闭合孔洞清理（`clearEnclosedStrokeHoles`）**：先对前景连通域标记面积，严格排除最大主体连通域（100% 保护主角眼睛、牙齿、高光与衣物），仅针对面积较小的独立深色/彩色文字笔画连通域内部封闭的背景残孔（如「口」「目」「O」「A」内部）进行定向清理。
+5. **二维欧氏距离场（2D EDT）平滑模切白边**：按 512px 归一化空间支持 `0–24px` 抗锯齿平滑白边（基于覆盖率与平滑距离场，消除阶梯锯齿）；同时为 `pixel-retro` 等画风提供 `pixelEdges` 硬边/最近邻保留选项。
+6. **预乘 Alpha 渐进式下采样（Progressive Downscaling）**：先在源单格完成抠图与描边，再通过多级预乘 Alpha 渐进缩小至目标平台尺寸（如 240px / 128px），杜绝白底透明像素插值渗色与一次性剧烈缩小的混叠失真。
+
+### 6.3 8 大平台投稿规范与物料工坊（`platform-specs.ts` & `store-assets.ts`）
+
+| 平台 ID | 主图规格与格式 | 单图上限 | 数量要求 | 配套物料（自动生成 / AI 工坊） |
+| :--- | :--- | :--- | :--- | :--- |
+| `wechat` | `240×240` 透明 PNG | ≤100 KB | 16 / 24 张 | 120×120 缩略图(≤50KB) · 240×240 封面(≤80KB) · 50×50 图标(≤30KB) · 750×400 无字横幅 JPG(≤80KB) |
+| `line` | `370×320` 透明 PNG | ≤1 MB | 8/16/24/32/40 张 | 240×240 Main 主图 · 96×74 Tab 图标 |
+| `kakaotalk` | `360×360` 透明 PNG | ≤200 KB | 24 / 32 张 | 透明底 + 抗深色模式白边建议 |
+| `whatsapp` | `512×512` 透明 WebP | ≤100 KB | 3–30 张 | 96×96 Tray 托盘图标 PNG(≤50KB) |
+| `imessage` | `408×408` 透明 PNG | ≤500 KB | 1–60 张 | Apple iMessage Medium 贴纸规范 |
+| `telegram` | `512×512` 透明 PNG | ≤512 KB | 1–120 张 | 100×100 可选贴纸包图标 |
+| `discord` | `128×128` Emoji / `320×320` 贴纸 PNG | 256 / 512 KB | 不限 | 双模式切换 |
+| `slack` | `128×128` PNG | <128 KB (127KB) | 不限 | 严格单文件体积控制 |
+
+- **编码后真实合规检查**：`exportStoreSubmissionZip` 在完成实际 PNG/WebP 编码与体积优化后，逐文件核验字节数，明确报告是否存在超限文件（绝不把超限包伪装为已达标），且不破坏半透明边缘平滑度。
+- **AI 投稿物料工坊（`POST /api/packs/[id]/assets`）**：以已完成母图为参考图，调用 `buildStoreAssetPrompt` 单独生成符合平台无字/构图要求的封面、横幅或图标，结果持久化在 `packs/{userId}/{packId}/assets/` 供反复打包复用。
+
+---
+
+## 7. 认证、防刷风控与海内外支付体系
+
+### 7.1 认证、白名单与 Turnstile 人机验证
+
+**核心原则：发布代码不等于开启风控。** 当前应用仅支持 Google OAuth（邮箱密码注册/登录接口已关闭，返回 `400 EMAIL_PASSWORD_DISABLED`）。
+
+#### 关键配置分布
+
+- 公开构建变量：GitHub **Settings → Environments → production → Environment variables**
+- 敏感运行时 Secret：Cloudflare **Workers & Pages → sticker → Settings → Variables and Secrets**（绝不进 Git、构建产物或日志）
+
+| 配置项 | 存放位置 | 行为与边界 |
+| :--- | :--- | :--- |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Worker Secret / 本地 `.env.local` | Google OAuth 凭据（当前唯一登录方式） |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | GitHub `production` Variable / `.env.local` | 公开 Site Key，构建静态页时注入 |
+| `TURNSTILE_SECRET` | Worker Secret / `.env.local` | 仅服务端调用 Siteverify；**两钥均空则关闭，只配其一则拒绝受保护操作（Fail-Closed）** |
+| `BETTER_AUTH_URL` | Worker Vars / 本地运行时 | 固定为部署域名，Siteverify 校验的 `hostname` 必须与之严格匹配 |
+| `AUTH_ACCESS_ALLOWLIST` | Worker 变量 / 本地运行时 | 逗号分隔放行邮箱；未设置时默认仅放行 `furnace09@gmail.com,furnace2026@gmail.com`；设为 `*` 或 `off` 开放全量 Google 登录 |
+| `CREDITS_VIP_EMAILS` / `CREDITS_VIP_SIGNUP_BONUS` | Worker 变量 / 本地运行时 | VIP 欢迎积分名单与额度（默认上述两账号各 **1000** 积分，仅首次建钱包生效） |
+| `CREDITS_SIGNUP_BONUS` | Worker 变量（可选同名构建变量） | 非 VIP 默认欢迎积分（未设默认 **100**，`0` 不送）；若构建变量未填，静态页不承诺具体数值 |
+
+#### 请求边界与 Turnstile 启用/验收规范
+
+- **作用范围**：仅 `POST /api/auth/sign-in/social`（action=`google`，请求头 `x-turnstile-token`）校验 Turnstile。OAuth 回调与进入 Studio 后的上传、生图均不弹人机验证（由会话、同源 `Origin` 与 `application/json` 边界保护）。
+- **交互体验**：Managed Widget 快速自动通过时不弹窗；需交互勾选时屏幕居中提示（超过 2.5 秒显示等待态），支持点击「取消验证」或 `Esc` 关闭重试；通过后自动续跳 Google 授权。
+- **启用与排错**：在 Cloudflare Turnstile 创建生产专用 Managed Widget（允许域名仅填 `sticker.jeremyxie.com`，不含协议/路径；严禁把测试密钥或 localhost 放入生产）。前后端两把钥匙须随同一版本上线。
+  - `403 TURNSTILE_REJECTED`：核查令牌过期/重放、action 或 hostname 不匹配。
+  - `503 TURNSTILE_UNAVAILABLE`：核查双钥是否配齐、前后端版本一致、Siteverify 连通性。
+- **本地弹窗验收**：在不含生产密钥的目录设置 Cloudflare 测试 Site Key（*Forces interactive challenge*），运行 `npm run cf:build` 与 `npx wrangler dev --local --ip 127.0.0.1 --port 4387`，执行 `npm run test:verification-ui` 验证登录弹窗、取消重试及 Studio 不触发 Turnstile。生产首次启用后仍需在真实浏览器完成一次 Google 登录跳转人工验收。
+
+### 7.2 现有 Stripe 支付闭环与海内外支付扩展方案
+
+#### 当前实现（`src/lib/payment/`）
+
+- `POST /api/billing/checkout` 校验登录态与服务端套餐 ID，创建 `payment_orders(PENDING)` 快照后由 `StripePaymentProvider` 创建一次性 Checkout Session，透传当前 `locale`（Arabic/Hindi 由 Stripe 自动协商支持语言），并把 `orderId` 写入 metadata。
+- `POST /api/webhooks/stripe` 对原始请求体做 Stripe Webhook 验签，确认 `checkout.session.completed` 且 `payment_status === "paid"` 后，调用 `settlePaidOrderAndGrantCredits` 原子转 `PAID` 并入账积分。定价页回跳后轮询 `GET /api/credits` 核实真实 `PURCHASE` 流水后再提示到账。
+
+#### 海内外商业化扩展方案（分主体选路与账务规范）
+
+面向一次性永不过期积分包的合规扩区策略：
+
+1. **按收款主体选路（不先盲目开发三套收银台）**：
+   - **路线 A（首选，具备 Stripe 支持地区经营主体）**：复用 Stripe 托管 Checkout + 动态支付方式（国际卡、Apple Pay / Google Pay）；若主体与商品类目在商户后台获批，可在同一 Stripe 收银台开启支付宝 / 微信支付（无需新增入账逻辑，仍由 Stripe 统一收单）。
+   - **路线 B（仅中国大陆主体或硬性要求境内人民币结算）**：以本商户直签微信支付 API v3（PC Native / 外部手机浏览器 H5 / 微信内 JSAPI，注意生成 6–32 位商户单号替代 36 位带连字符 UUID、平台公钥验签与 API v3 解密）或支付宝（`alipay.trade.page.pay` / `wap.pay` + RSA2 验签 + `alipay.trade.query` 补查）。
+   - **准入红线**：未获主体/类目书面批准的「主体 × 市场 × 支付方式 × 币种」组合默认关闭；不借用主体、不用个人收款码、不篡改商品名规避审核。
+2. **定价核算公式**：单笔贡献 = 买家实付 − 代收税款 − 渠道比例与固定手续费 − 跨境/换汇费 − 预计生图成本 − 退款/拒付损耗。每档套餐（尤其最便宜的 Starter 包）须用合同实价重算，确保正贡献。界面语言不等于计费币种（`zh` 不代表 CNY），新增币种须使用服务端版本化价目表。
+3. **全渠道通用账务规则**：
+   - **订单幂等与主动查单**：客户端携购买请求号防重复下单；渠道超时不直接判 `FAILED`，保持待确认并主动查单；仅以验签后的渠道实收通知/查单为准，不采信浏览器回跳或截图。
+   - **两层去重**：增设渠道事件收件箱以「渠道 + 商户 + 环境 + 事件号」唯一去重，配合内部订单唯一 `PURCHASE` 流水，与现有单条 SQL 原子结算合并提交；补充监听 `checkout.session.async_payment_succeeded/failed`、`checkout.session.expired` 及退款/争议事件。
+   - **现金退款与拒付分账**：与生图失败退积分（`REFUND`）严格区分；核验未用积分并预留后原路退款，成功写冲正流水、拒付冻结争议额度，不扣成负数、不删除历史、不把人像照片作为拒付申诉材料。
+   - **次日对账与灰度回滚**：按商户/币种/账单时区逐单核对 `payment_orders`、`credit_ledger` 与渠道结算批次；上线门槛要求重复发分或错币种 **0 笔**、已付超 5 分钟未入账即告警；各市场/渠道设服务端新单开关，异常时立即停新单但保留旧单回调、查单与退款能力，绝不回滚钱包余额。
+
+---
+
+## 8. 外部资源配置、本地开发与质量验收测试
+
+### 8.1 外部资源与环境变量清单（`.env.example`）
+
+| 资源 | 是否必需 | 免费额度 / 费用 | 关键环境变量 |
+| :--- | :--- | :--- | :--- |
+| **Neon PostgreSQL** | 必需 | 0.5 GB 存储、190 计算小时/月免费 | `DATABASE_URL` |
+| **Better Auth** | 必需 | 免费（本地生成 32+ 字符密钥） | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `NEXT_PUBLIC_APP_URL` |
+| **Google OAuth** | 必需 | 免费（回调 `/api/auth/callback/google`） | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| **Cloudflare Workers + 私有 R2** | 上线必需（本地自动模拟） | Workers 10万次/天；R2 10GB + 零出站费 | `R2_SIGNING_SECRET`（≥32 字符；桶绑定为 `STICKER_IMAGES`） |
+| **AI 生图 Provider** | 正式生图必需（本地用 `mock`） | 按量计费（`mock` 免费） | `AI_IMAGE_PROVIDER` (`mock`\|`openai-relay`\|`gemini-relay`), `AI_IMAGE_API_BASE`, `AI_IMAGE_API_KEY`, `AI_IMAGE_MODEL`, `AI_IMAGE_RESOLUTION` (`2K`\|`4K`) |
+| **LLM 润色与主题策划** | 可选 | 按 Token 计费 | `LLM_ENHANCE_ENABLED`, `LLM_ENHANCE_API_BASE/KEY/MODEL`, `LLM_THEME_PLAN_*` |
+| **Turnstile 与访问控制** | 可选（按需开启） | 免费 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`, `AUTH_ACCESS_ALLOWLIST` |
+| **积分规则** | 可选（有默认值） | — | `CREDITS_SIGNUP_BONUS`, `CREDITS_VIP_EMAILS`, `CREDITS_VIP_SIGNUP_BONUS`, `CREDITS_COST_3X3`, `CREDITS_COST_4X4`, `CREDITS_COST_STORE_ASSET` |
+| **Stripe 支付** | 收费上线必需 | 无月费，仅成交手续费 | `PAYMENT_PROVIDER=stripe`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` |
+
+### 8.2 本地开发启动流程
+
+```bash
+# 1. 安装依赖（Node.js 20+，CI/生产使用 Node 24）
+npm install
+
+# 2. 复制环境变量模板
+cp .env.example .env.local
+# 至少配置 DATABASE_URL、BETTER_AUTH_SECRET、R2_SIGNING_SECRET（32+ 字符随机串）
+# 默认 AI_IMAGE_PROVIDER=mock，自动使用 OpenNext 本地模拟 R2 桶，零成本跑通全流程
+
+# 3. 推送表结构到 Neon PostgreSQL
+npm run db:push
+
+# 4. 启动本地开发服务器
+npm run dev
+```
+
+本地调试 Stripe Webhook 可运行：`stripe listen --forward-to localhost:3000/api/webhooks/stripe`。修改 `wrangler.jsonc` 绑定后运行 `npm run cf:types` 重新生成 `cloudflare-env.d.ts`。
+
+### 8.3 测试矩阵与 PR 质量门禁（`.github/workflows/sticker-quality.yml`）
+
+PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证：
+
+| 命令 | 验证范围 |
+| :--- | :--- |
+| `node --test tests/*.test.mjs` | 全部 Node 回归单测：PGlite 积分/订单原子性、防刷与访问控制、12 语与路由消息完整性、市场默认与 19 主题/18 画风、Prompt 安全与 README 画风一致性、R2 签名与 304、参考图/UUID/游标分页、导出规格与排序、R2 审计脚本、版本发布脚本 |
+| `npm run typecheck` | TypeScript 全局严格类型检查（`tsc --noEmit`） |
+| `npm run test:slicer` | 浏览器真实 Canvas/PNG/ZIP 回归（合成图验证整数切格、柔边透明还原、白眼/浅色保护、文字孔洞清理、EDT 白边与 ZIP 解码；加 `-- --serve` 可交互查看） |
+| `npm run cf:build` + `npx wrangler deploy --dry-run` | OpenNext 构建、12 语全静态页产出校验与 Wrangler 打包预检 |
+| `npm run test:home-ui` | 本地回环 Worker（默认 `http://127.0.0.1:4387`）验证首页游客/登录态 |
+| `npm run test:localization-ui` | 本地 Worker 验证 12 语切换、持久性、移动端宽度与阿拉伯语 RTL |
+| `npm run test:verification-ui` | 本地 Worker 验证 Turnstile 登录弹窗、取消重试及 Studio 不触发验证 |
+| `npm run test:export-ui` | 本地 Worker 从真实工作台与导出按钮下载并解码 PNG/ZIP 校验内容 |
+
+---
+
+## 9. Cloudflare 生产发布、验收与回滚手册
+
+### 9.1 生产目标与安全铁律
+
+- **生产 Worker**：`sticker`
+- **生产域名**：`https://sticker.jeremyxie.com`
+- **Cloudflare Account ID**：`9198bde6a94accd267e7ead951ed037e`
+- **强制红线**：
+  1. 必须通过 `main` 分支的 `.github/workflows/deploy.yml` 在干净环境发布；**严禁**从包含 `.env.local` 的本地目录直接构建或发布（OpenNext 会将本地 env 文件嵌入生成模块）。
+  2. 日常发布采用**上传版本并推广确切 UUID**，严禁改为 `push` 直接 `wrangler deploy`，严禁给日常 Token 提权管理域名/DNS。
+  3. 严禁打印绑定值、Secret 或验证令牌；部署工作流内绝不自动运行数据库迁移。
+
+### 9.2 GitHub Actions 双模式发布入口
+
+| 场景 | 触发方式与参数 | 是否改动域名/路由/绑定 | 使用凭据与环境 |
+| :--- | :--- | :--- | :--- |
+| **日常代码/页面/静态资源更新** | 合并 PR 至 `main`（需仓库变量 `WORKER_AUTO_RELEASE=true`）或手动 `workflow_dispatch` 选 `mode=version` | **否**；仅上传并推广确切 Worker 版本 ID | `production` 环境 `CLOUDFLARE_API_TOKEN`（最小版本发布权限） |
+| **基础设施变更**（Worker 名称、域名、路由、Cron、绑定、可观测性等） | 手动 `workflow_dispatch` 选 `mode=full` 且 `confirm_full` 填入 `sticker` | **会**；需环境人工审批后执行完整部署 | `production-infrastructure` 环境专用 `CLOUDFLARE_INFRA_API_TOKEN`（限制仅 `main` 且设 required reviewer，绝不回退日常 Token） |
+
+两种模式共享同一生产并发组 `cloudflare-production`（不中断进行中发布），并支持可选输入 `expected_sha` 绑定已通过 E2E 验收的精确提交。关闭自动发布可将仓库变量 `WORKER_AUTO_RELEASE` 设为 `false`（不影响手动 `version`）。
+
+### 9.3 发布流程与成功判定（`scripts/worker-release.mjs`）
+
+1. **构建前验证（Node 24）**：`npm ci` → `node --test tests/*.test.mjs` → `npm run cf:build` → `npm run typecheck` → `npx wrangler deploy --dry-run`；若配置了 `NEXT_PUBLIC_TURNSTILE_SITE_KEY`，切流前自动拉起本地 Worker 运行 `npm run test:verification-ui`。
+2. **线上基线与配置漂移拦截**：读取线上真实流量，确认唯一版本承载 100%，将原版本 UUID 写入 Actions Summary 作为回滚锚点。`version` 模式从线上版本注解 `github-main-<40位SHA>` 反查基线提交，确认是当前提交的祖先，并比对 `wrangler.jsonc/json/toml` 全文（含注释）；若存在任何配置漂移则中止并要求走审批制 `full` 发布。
+3. **确切版本上传、绑定核对与切流**：
+   - `version` 模式执行 `wrangler versions upload`（`--keep-vars`），从**当次命令结构化 JSONL 回执**提取唯一候选 UUID；校验注解提交、`R2_SIGNING_SECRET`、`STICKER_IMAGES`、`ASSETS`、已有全部绑定以及 Turnstile 双钥一致性（防止单钥上线）；二次确认线上仍是原版本后，才执行 `wrangler versions deploy <UUID>@100% --yes`。
+   - `full` 模式经审批后执行完整部署，失败时附带只读诊断（仅输出 API 操作名与 HTTP 状态码，不打印响应体或凭据）。
+4. **上线后全量冒烟验收（`npm run verify:deployment`）**：
+   - 核对线上 100% 流量确为本次 UUID，校验线上精确构建 ID、全部 12 种语言公共页与静态资源、`/api/health` 返回 200、匿名 `/api/packs` 返回 401、禁用邮箱登录返回 `400 EMAIL_PASSWORD_DISABLED`，以及开启 Turnstile 时无令牌发起 Google 登录返回 `403 TURNSTILE_REJECTED`（`503` 或旧构建均判失败）。
+
+### 9.4 失败处置与紧急回滚
+
+- **切流前失败**：旧版本仍承载 100% 流量，核对 Summary 与 `npx wrangler deployments status`，修复缺失 Secret 或配置后重新发布。
+- **切流后验收失败**：Actions 标红但**不会自动回滚**。
+  1. 暂停自动发布（`WORKER_AUTO_RELEASE=false`），确认故障版本仍在承载流量；
+  2. 使用同一账户执行回滚至 Summary 中记录的原版本 UUID：
+     ```bash
+     npx wrangler versions deploy <原版本-UUID>@100% --yes
+     ```
+  3. 复检流量分布、`/api/health`、多语言登录页与故障路径，记录失败与恢复的两个 UUID。
+- **回滚边界**：版本回滚仅恢复 Worker 代码、静态资产与版本绑定，**不回滚 Neon 数据库记录、钱包余额、R2 对象或路由等基础设施**。
+- **本地紧急恢复（仅限无 CI 应急）**：在不含 `.env.local` 的干净目录通过进程环境变量注入构建参数 → `npm run cf:build` → `npm run typecheck` → `npx wrangler deploy --dry-run` → 将运行时密钥置于构建目录之外的受保护文件执行 `npm run cf:deploy -- -- --secrets-file <绝对路径> --keep-vars` → 完整人工与脚本验收并记录新旧版本 ID。
+
+---
+
+## 10. 商业模式、竞争护城河与长期演进路线图
+
+### 10.1 行业定位与单位经济模型警示
+
+- **赛道交汇**：横跨数字社交表达（LINE 750 万+创作者、微信赞赏、Twitch/Discord Emotes）、宠物与情感消费，以及高毛利个性化实体印刷（POD）。相比聊天原生巨头（Apple Genmoji / Meta AI 仅出零散单张、不可还原真实宠物/人物且无法成套导出）和通用设计套件（Canva/Recraft 订阅贵且无表情包垂直工作流），StickerJam 聚焦 **“多参考图锁定高一致角色 + 一键成套 + 零成本端侧精抠与多平台投稿打包”**。
+- **单位经济警戒**：单纯依赖 `$4.99` 一次性积分包且获客靠免费试玩摊销，若用户“做完一套即流失（One-and-Done）”，扣除支付手续费、AI 履约成本与免费用户分摊后难以覆盖海外买量 CAC。因此商业化必须同步依赖 **防刷止损 + 提升复购与客单价（Pro 订阅 / 实体 POD）+ 社交裂变获客**。
+
+### 10.2 三层递进式市场切入点（GTM Wedge）
+
+1. **第一层（病毒获客尖刀）— 毛孩子 / 萌娃 / 情侣专属数字分身**：以高情感溢价切入宠物主与情侣，通过专属专题页和「一键印成防水模切贴纸页 / 亚克力挂件（对接 Printful/Printify/Gelato 或国内柔性快印）」实现数字引流 + 实体高毛利变现。
+2. **第二层（高复购现金牛）— 跨平台表情包创作者 & 主播生产工厂**：服务 LINE / KakaoTalk / 微信投稿创作者与 Twitch / Discord 主播，推出 Creator Pro 订阅（解锁角色基因库、单格重绘、商用授权书与多平台过审包）。
+3. **第三层（高客单 B2B/SMB）— 中小品牌与远程团队吉祥物套件**：输出 Slack/飞书自定义表情与 300DPI/CMYK 包装贴纸印刷源文件。
+
+### 10.3 五大长期复利护城河
+
+单纯的 Prompt、外部生图模型与基础网格切图均属**伪护城河**（极易被复刻）；真正壁垒来自五维共振：
+
+1. **Character DNA 角色基因库（切换成本）**：将「角色（如我家橘猫）」升级为一等公民对象，沉淀标准化视觉锚点，在节日与热点来临时一键续画第 2~10 套。
+2. **端到端垂直工作流深度**：融合零错字矢量排版层、单格局部一致性重绘、柔边透明抠图 + EDT 模切白边/印刷刀版线，以及 Telegram Bot 直装、WhatsApp `<100KB` WebP、LINE/微信/KakaoTalk 全套投稿打包。
+3. **热梗模板与 Remix 社交裂变飞轮**：结合全球节庆日历与每周热梗广场，提供公开分享卡片与「用我的宠物/头像一键拍同款（Remix）」低成本增长闭环。
+4. **专有偏好质量数据飞轮**：脱敏沉淀单格重绘、删格与下载偏好，反哺自动化视觉质检，拉高一次成片可用率。
+5. **边缘与端侧卸载的结构性成本护城河**：继续保持 R2 零出站费与浏览器端算力卸载，结合分级模型路由与端侧 AI 抠图压缩综合履约成本。
+
+### 10.4 工程现状复盘与下一阶段演进 Backlog
+
+**已落地里程碑**（原审计与优化项已完成）：
+- 18 种画风预览全面 WebP 化、全站补齐 Footer/隐私/条款声明、12 种语言与 7 套区域原生主题及 `MarketProfile` 区域默认上线、8 大平台导出规格与编码后真实体积校验、单条 SQL 原子积分/订单结算与 `clientRequestId` 防重、存储优先可重试删除与共享参考图保护、作品库服务端游标分页/检索与私有 WebP 缩略图、边缘 `get-session` 快速路径与路由级 i18n 裁剪、柔边覆盖率抠图/浅色保护/文字孔洞清理/渐进下采样与拖拽重排。
+
+**下一阶段优先演进清单**：
+1. **断线找回与异步任务队列**：完善前端未落盘请求标识恢复视图；结合实际断线比例与流量规模，择机升级 Cloudflare Workers Paid + 异步任务队列（Queues）与进度推送，摆脱页面必须保持打开的约束。
+2. **多渠道支付与本土登录**：按第 7.2 节选路，完成 Stripe 异步事件/退款/对账补强与获批市场钱包开通；若拓展大陆市场，先评估本地可达的验证码登录与境内收单方案。
+3. **单格局部重绘与角色基因库（Character DNA）**：允许花费少量积分（如 2 积分）单独重绘崩坏单格，并推出独立「我的角色」资产管理与跨套复用。
+4. **区域深化与新语种扩张**：新增韩系松弛线稿/日台大字等区域特色画风、印度 Hinglish 配文支持、区域化聊天气泡实景预览，并优先拓展泰语（`th`）、越南语（`vi`）、俄语（`ru`）。
+5. **移动端端侧切图性能压测与未来真动图**：基于 2048×2048 4×4 固定样本实测移动端 P95 预览耗时，按需评估 Web Worker 卸载；远期在单张精修面板以按需加购形态引入「静态定稿 → I2V 单图活化」真动图能力。
