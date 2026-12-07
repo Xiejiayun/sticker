@@ -3,6 +3,7 @@ import { textDirection } from "./text-direction";
 import type { GridSize } from "@/db/schema";
 import { getGridCellRect } from "./grid";
 import { recoverCoverage, sampleBorder, sampleNeutralPaper, type MatteMode } from './matte';
+import { normalizeStickerOrder } from "./order";
 
 export interface CaptionOverlayOptions {
   enabled: boolean;
@@ -1595,12 +1596,15 @@ async function encodeCanvasForPreset(canvas: HTMLCanvasElement, preset: ExportPr
 
 /**
  * Exports all stickers in the chosen preset resolution packaged into a single ZIP Blob.
+ * When `cellOrder` is provided, files are numbered 01..N in that order while preserving
+ * each sticker's source cell, adjustment, and caption.
  */
 export async function exportStickerPackZip(
   masterImageUrl: string,
   options: SliceOptions,
   preset: ExportPreset,
-  captions?: string[]
+  captions?: string[],
+  cellOrder?: readonly number[]
 ): Promise<Blob> {
   const img = await loadStickerImage(masterImageUrl);
   const dims = options.gridSize === "4x4" ? 4 : 3;
@@ -1612,15 +1616,17 @@ export async function exportStickerPackZip(
 
   const zip = new JSZip();
   const cellCount = dims * dims;
+  const orderedCells = normalizeStickerOrder(cellOrder, cellCount);
   const BATCH_SIZE = 4;
   const entries: Array<{ name: string; blob: Blob }> = [];
 
   for (let start = 0; start < cellCount; start += BATCH_SIZE) {
     const end = Math.min(cellCount, start + BATCH_SIZE);
-    const batchIndices = Array.from({ length: end - start }, (_, k) => start + k);
+    const batchPositions = Array.from({ length: end - start }, (_, k) => start + k);
     const batchEntries = await Promise.all(
-      batchIndices.map(async (i) => {
-        const cell = resolveCellRect(img, options, i);
+      batchPositions.map(async (exportPos) => {
+        const cellIndex = orderedCells[exportPos];
+        const cell = resolveCellRect(img, options, cellIndex);
         const canvas = processSingleCell(
           img,
           cell.x,
@@ -1629,16 +1635,16 @@ export async function exportStickerPackZip(
           cell.height,
           targetSize,
           options,
-          i
+          cellIndex
         );
 
         const { blob, ext } = await encodeCanvasForPreset(canvas, preset);
         releaseCanvas(canvas);
 
-        const num = String(i + 1).padStart(2, "0");
+        const num = String(exportPos + 1).padStart(2, "0");
         // Retain letters from every script, but exclude path separators, controls,
         // punctuation and emoji from filenames. Never cut a combining character.
-        const filenameText = (captions?.[i] ?? "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
+        const filenameText = (captions?.[cellIndex] ?? "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
         const filenameCaption = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(filenameText))
           .slice(0, 10).map(({ segment }) => segment).join("");
         const safeCaption = filenameCaption ? `_${filenameCaption}` : "";
@@ -1655,9 +1661,10 @@ export async function exportStickerPackZip(
     zip.file(entry.name, entry.blob);
   }
 
-  // Include platform companion icon assets (Tray / Main / Tab) from cell 0
+  // Include platform companion icon assets (Tray / Main / Tab) from first ordered cell
   if (preset === "whatsapp" || preset === "line") {
-    const firstCell = resolveCellRect(img, options, 0);
+    const firstCellIndex = orderedCells[0] ?? 0;
+    const firstCell = resolveCellRect(img, options, firstCellIndex);
     const companionSpecs =
       preset === "whatsapp"
         ? [{ name: "tray_icon_96x96.png", width: 96, height: 96 }]
@@ -1674,7 +1681,7 @@ export async function exportStickerPackZip(
         firstCell.height,
         { width: spec.width, height: spec.height },
         { ...options, captionOverlay: undefined },
-        0
+        firstCellIndex
       );
       const blob = await canvasToBlob(c, "image/png");
       releaseCanvas(c);

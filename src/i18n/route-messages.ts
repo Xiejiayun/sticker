@@ -202,6 +202,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Dark Mode",
   "Download Draft ZIP Anyway",
   "Download native PNG ZIP ({value0})",
+  "Drag to reorder",
   "Each cell ≈",
   "Emoji (128×128)",
   "Enable",
@@ -236,6 +237,8 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Loading sticker pack...",
   "Mint Breeze",
   "Missing pack ID",
+  "Move sticker earlier",
+  "Move sticker later",
   "Native PNG",
   "Native PNG (Recommended)",
   "Next sticker",
@@ -267,6 +270,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Rendering preview...",
   "Requires {value0}–{value1} stickers",
   "Reset",
+  "Reset order",
   "Save Sheet",
   "Save native PNG instead",
   "Save sticker",
@@ -333,6 +337,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "{value0} stickers (select 8 of them when submitting an 8-pack on LINE)",
   "{value0} stickers (within {value1}–{value2})",
   "{value0} stickers · Click any image to polish crop or text",
+  "{value0} stickers · Drag to reorder · Click to polish",
 ];
 
 /**

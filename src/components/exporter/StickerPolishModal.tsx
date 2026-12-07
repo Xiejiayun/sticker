@@ -48,6 +48,14 @@ interface StickerPolishModalProps {
   downloaded: boolean;
   copied: boolean;
   canShare: boolean;
+  /**
+   * 0-based export position (0..totalCount-1) displayed in header badge and navigation.
+   * Defaults to `stickerIndex` when no custom ordering is active.
+   */
+  displayPosition?: number;
+  /** Optional custom navigation callbacks (e.g. step through user-reordered stickers). */
+  onPrevious?: () => void;
+  onNext?: () => void;
   isCover?: boolean;
   isIcon?: boolean;
   onClose: () => void;
@@ -91,6 +99,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     downloaded,
     copied,
     canShare,
+    displayPosition,
+    onPrevious,
+    onNext,
     isCover,
     isIcon,
     onClose,
@@ -128,14 +139,16 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowLeft") {
-        onSelectIndex((stickerIndex - 1 + totalCount) % totalCount);
+        if (onPrevious) onPrevious();
+        else onSelectIndex((stickerIndex - 1 + totalCount) % totalCount);
       } else if (e.key === "ArrowRight") {
-        onSelectIndex((stickerIndex + 1) % totalCount);
+        if (onNext) onNext();
+        else onSelectIndex((stickerIndex + 1) % totalCount);
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [stickerIndex, totalCount, onClose, onSelectIndex]);
+  }, [stickerIndex, totalCount, onClose, onSelectIndex, onPrevious, onNext]);
 
   useEffect(() => {
     const { actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload } = request;
@@ -182,6 +195,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
   if (stickerIndex === null) return null;
 
+  const displayNumber = (displayPosition ?? stickerIndex) + 1;
   const adj: CellAdjustment = sliceOptions.cellAdjustments?.[stickerIndex] ?? {};
   const zoom = adj.zoom ?? 1;
   const offsetX = adj.offsetX ?? 0;
@@ -210,7 +224,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B2E]/65 p-3 sm:p-6 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
-      aria-label={copy("Polish sticker #{value0}", { value0: stickerIndex + 1 })}
+      aria-label={copy("Polish sticker #{value0}", { value0: displayNumber })}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -220,7 +234,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
         <div className="flex items-center justify-between border-b-2 border-[#1E1B2E] bg-white px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5">
             <span className="rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-0.5 text-xs font-black">
-              #{stickerIndex + 1} / {totalCount}
+              #{displayNumber} / {totalCount}
             </span>
             <h3 className="text-sm font-black sm:text-base">
               {copy("Sticker Quick Polish")}
@@ -230,7 +244,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onSelectIndex((stickerIndex - 1 + totalCount) % totalCount)}
+              onClick={() =>
+                onPrevious ? onPrevious() : onSelectIndex((stickerIndex - 1 + totalCount) % totalCount)
+              }
               className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
               aria-label={copy("Previous sticker")}
             >
@@ -238,7 +254,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             </button>
             <button
               type="button"
-              onClick={() => onSelectIndex((stickerIndex + 1) % totalCount)}
+              onClick={() =>
+                onNext ? onNext() : onSelectIndex((stickerIndex + 1) % totalCount)
+              }
               className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
               aria-label={copy("Next sticker")}
             >
@@ -308,7 +326,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                         {previewUrl && (
                           <img
                             src={previewUrl}
-                            alt={copy("Sticker {value0}", { value0: stickerIndex + 1 })}
+                            alt={copy("Sticker {value0}", { value0: displayNumber })}
                             className="h-full w-full object-contain"
                           />
                         )}
@@ -321,7 +339,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   {previewUrl && (
                     <img
                       src={previewUrl}
-                      alt={copy("Sticker {value0}", { value0: stickerIndex + 1 })}
+                      alt={copy("Sticker {value0}", { value0: displayNumber })}
                       className="h-full w-full object-contain"
                     />
                   )}
@@ -615,7 +633,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   if (!overlayEnabled && e.target.value.trim()) onEnableOverlay();
                   onUpdateCaption(stickerIndex, truncateCaption(e.target.value));
                 }}
-                placeholder={copy("Caption for #{value0}", { value0: stickerIndex + 1 })}
+                placeholder={copy("Caption for #{value0}", { value0: displayNumber })}
                 className="w-full rounded-xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-bold outline-none focus:border-[#1E1B2E]"
               />
             </div>
