@@ -880,7 +880,7 @@ export function applyDieCutWhiteBorder(
 
   const rawMask = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
-    rawMask[i] = sData[i * 4 + 3] >= 160 ? 1 : 0;
+    rawMask[i] = sData[i * 4 + 3] >= 128 ? 1 : 0;
   }
 
   const cleanMask = new Uint8Array(w * h);
@@ -897,11 +897,33 @@ export function applyDieCutWhiteBorder(
         rawMask[idx - w + 1] +
         rawMask[idx + w - 1] +
         rawMask[idx + w + 1];
-      if (neighbors >= 3) cleanMask[idx] = 1;
+      if (neighbors >= 2) cleanMask[idx] = 1;
     }
   }
 
   const dist = computeDistanceField(cleanMask, w, h);
+  // One separable 3x3 tent pass softens binary pixel-grid staircase kinks in the distance field.
+  const horiz = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x < w - 1 ? x + 1 : w - 1;
+      horiz[rowOff + x] = 0.25 * dist[rowOff + xm] + 0.5 * dist[rowOff + x] + 0.25 * dist[rowOff + xp];
+    }
+  }
+  const smoothDist = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const ym = y > 0 ? y - 1 : 0;
+    const yp = y < h - 1 ? y + 1 : h - 1;
+    const rowOff = y * w;
+    const rowM = ym * w;
+    const rowP = yp * w;
+    for (let x = 0; x < w; x++) {
+      smoothDist[rowOff + x] = 0.25 * horiz[rowM + x] + 0.5 * horiz[rowOff + x] + 0.25 * horiz[rowP + x];
+    }
+  }
+
   const borderCanvas = document.createElement("canvas");
   borderCanvas.width = w;
   borderCanvas.height = h;
@@ -909,11 +931,12 @@ export function applyDieCutWhiteBorder(
   const borderImg = borderCtx.createImageData(w, h);
   const bData = borderImg.data;
 
-  const innerEdge = borderRadius - 0.75;
-  const outerEdge = borderRadius + 0.75;
+  const innerEdge = borderRadius - 0.85;
+  const outerEdge = borderRadius + 0.85;
+  const span = outerEdge - innerEdge;
 
   for (let i = 0; i < w * h; i++) {
-    const d = dist[i];
+    const d = smoothDist[i];
     if (d <= outerEdge) {
       const o = i * 4;
       bData[o] = 255;
@@ -922,7 +945,8 @@ export function applyDieCutWhiteBorder(
       if (d <= innerEdge) {
         bData[o + 3] = 255;
       } else {
-        bData[o + 3] = Math.round(((outerEdge - d) / (outerEdge - innerEdge)) * 255);
+        const t = (outerEdge - d) / span;
+        bData[o + 3] = Math.round(t * t * (3 - 2 * t) * 255);
       }
     }
   }
@@ -1056,6 +1080,7 @@ function createCutoutEntry(
 
   const soft = options.matteMode === "coverage";
   cellCtx.imageSmoothingEnabled = !options.pixelEdges;
+  cellCtx.imageSmoothingQuality = "high";
   if (hasCropAdjustment && soft) {
     const source = document.createElement("canvas");
     source.width = nativeW;

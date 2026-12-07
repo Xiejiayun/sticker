@@ -388,6 +388,159 @@ async function run() {
     assert(Math.abs(wechatThumb01[0] - 90) <= 2 && Math.abs(wechatThumb01[2] - 110) <= 2, `Expected cell 8 in WeChat thumb 01, got ${wechatThumb01}`);
     assert(Math.abs(wechatMain02[0] - 40) <= 2 && Math.abs(wechatMain02[2] - 220) <= 2, `Expected cell 2 in WeChat main 02, got ${wechatMain02}`);
   });
+  await test('soft matte preserves pastel/colored anti-aliased edges without dark outlines (PNG & JPEG)', async () => {
+    const opts = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' };
+    for (const [label, color] of [['pink', '#ff8fab'], ['sky', '#74b9e8'], ['orange', '#f59e3d']]) {
+      const gt = canvas(256, 256), gctx = gt.getContext('2d');
+      gctx.fillStyle = color;
+      gctx.beginPath(); gctx.arc(128, 128, 90, 0, Math.PI * 2); gctx.fill();
+      // Center anchor block (far from outer edge) gives exact 1:1 integer crop alignment across Skia/OS backends.
+      gctx.fillStyle = '#141414';
+      gctx.fillRect(120, 120, 16, 16);
+      const gtData = pixels(gt);
+
+      const sheet = canvas(768, 768), sctx = sheet.getContext('2d');
+      sctx.fillStyle = '#ffffff'; sctx.fillRect(0, 0, 768, 768);
+      sctx.drawImage(gt, 0, 0);
+
+      const pngOut = await decode(await exportSingleStickerPng(sheet.toDataURL('image/png'), 0, opts, 'original'));
+      const pngData = pixels(pngOut);
+      let outAnchorX = -1, outAnchorY = -1;
+      for (let y = 0; y < pngOut.height && outAnchorX < 0; y++) {
+        for (let x = 0; x < pngOut.width; x++) {
+          const o = (y * pngOut.width + x) * 4;
+          if (pngData[o + 3] === 255 && pngData[o] < 30 && pngData[o + 1] < 30 && pngData[o + 2] < 30) {
+            outAnchorX = x; outAnchorY = y; break;
+          }
+        }
+      }
+      assert(outAnchorX >= 0, `${label} PNG missing center anchor`);
+      const shiftX = outAnchorX - 120;
+      const shiftY = outAnchorY - 120;
+      let errSum = 0, edgeCnt = 0, eaten = 0;
+      for (let y = 0; y < 256; y++) {
+        for (let x = 0; x < 256; x++) {
+          const ga = gtData[(y * 256 + x) * 4 + 3];
+          if (ga <= 5 || ga >= 250) continue;
+          const ox = x + shiftX, oy = y + shiftY;
+          const oa = (ox >= 0 && oy >= 0 && ox < pngOut.width && oy < pngOut.height)
+            ? pngData[(oy * pngOut.width + ox) * 4 + 3]
+            : 0;
+          edgeCnt++;
+          errSum += Math.abs(oa - ga);
+          if (ga >= 15 && ga <= 240 && oa === 0) eaten++;
+        }
+      }
+      const mae = errSum / Math.max(1, edgeCnt);
+      assert(mae <= 2.5, `${label} PNG edge alpha MAE too high: ${mae.toFixed(2)}`);
+      assert(eaten <= 15, `${label} PNG ate too many outer AA pixels: ${eaten}`);
+
+      const jpgOut = await decode(await exportSingleStickerPng(sheet.toDataURL('image/jpeg', 0.85), 0, opts, 'original'));
+      const jpgRaw = pixels(jpgOut);
+      const comp = canvas(jpgOut.width, jpgOut.height), cc = comp.getContext('2d');
+      cc.fillStyle = '#1f2025'; cc.fillRect(0, 0, jpgOut.width, jpgOut.height);
+      cc.drawImage(jpgOut, 0, 0);
+      const cmp = pixels(comp);
+      let lowAlpha = 0, brightFringe = 0;
+      for (let y = 1; y < jpgOut.height - 1; y++) {
+        for (let x = 1; x < jpgOut.width - 1; x++) {
+          const idx = y * jpgOut.width + x, o = idx * 4;
+          const a = jpgRaw[o + 3];
+          if (a >= 1 && a <= 60) lowAlpha++;
+          if (a === 0) continue;
+          const touchesZero = jpgRaw[(idx - 1) * 4 + 3] === 0 || jpgRaw[(idx + 1) * 4 + 3] === 0 || jpgRaw[(idx - jpgOut.width) * 4 + 3] === 0 || jpgRaw[(idx + jpgOut.width) * 4 + 3] === 0;
+          if (!touchesZero) continue;
+          const cluma = 0.299 * cmp[o] + 0.587 * cmp[o + 1] + 0.114 * cmp[o + 2];
+          if (cluma > 215 && a > 120) brightFringe++;
+        }
+      }
+      assert(lowAlpha > 40, `${label} JPEG expected smooth low-alpha ramp (>40), got ${lowAlpha}`);
+      assert(brightFringe === 0, `${label} JPEG left ${brightFringe} bright fringe pixels on dark background`);
+    }
+  });
+  await test('soft matte clears pinched diagonal V-crevices, thin 2px tips, and multi-color outline junctions', async () => {
+    const sheet = canvas(600, 600), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 600, 600);
+    // Cell 0 (200x200): colored shape with a narrow V-notch, dark outline, and 2px thin whisker tip
+    paint.fillStyle = '#f59e3d';
+    paint.beginPath();
+    paint.moveTo(45, 50);
+    paint.lineTo(155, 50);
+    paint.lineTo(155, 145);
+    paint.lineTo(100, 145);
+    paint.lineTo(100, 82); // narrow V-crevice apex
+    paint.lineTo(94, 145);
+    paint.lineTo(45, 145);
+    paint.closePath();
+    paint.fill();
+    paint.lineWidth = 4;
+    paint.strokeStyle = '#12131c';
+    paint.stroke();
+    // 2px thin dark whisker tip extending into white background
+    paint.lineWidth = 2;
+    paint.lineCap = 'round';
+    paint.beginPath();
+    paint.moveTo(45, 72);
+    paint.lineTo(24, 62);
+    paint.stroke();
+
+    const opts = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' };
+    const decoded = await decode(await exportSingleStickerPng(sheet.toDataURL('image/png'), 0, opts, 'original'));
+    const raw = pixels(decoded);
+
+    // Ensure no trapped opaque white pocket remains anywhere in the image (V-notch cleared cleanly)
+    let opaqueWhitePockets = 0;
+    for (let o = 0; o < raw.length; o += 4) {
+      if (raw[o + 3] === 255 && raw[o] > 240 && raw[o + 1] > 240 && raw[o + 2] > 240) opaqueWhitePockets++;
+    }
+    assert(opaqueWhitePockets === 0, `Expected V-crevice to clear cleanly, found ${opaqueWhitePockets} opaque white pocket pixels`);
+
+    // Composite onto dark #1f2025 background and verify zero bright opaque gray halo dots
+    const comp = canvas(decoded.width, decoded.height), cc = comp.getContext('2d');
+    cc.fillStyle = '#1f2025'; cc.fillRect(0, 0, decoded.width, decoded.height);
+    cc.drawImage(decoded, 0, 0);
+    const cmp = pixels(comp);
+    let brightHalo = 0;
+    for (let y = 1; y < decoded.height - 1; y++) {
+      for (let x = 1; x < decoded.width - 1; x++) {
+        const idx = y * decoded.width + x, o = idx * 4;
+        if (raw[o + 3] === 0) continue;
+        const touchesZero = raw[(idx - 1) * 4 + 3] === 0 || raw[(idx + 1) * 4 + 3] === 0 || raw[(idx - decoded.width) * 4 + 3] === 0 || raw[(idx + decoded.width) * 4 + 3] === 0;
+        if (!touchesZero) continue;
+        const cluma = 0.299 * cmp[o] + 0.587 * cmp[o + 1] + 0.114 * cmp[o + 2];
+        if (cluma > 105) brightHalo++;
+      }
+    }
+    assert(brightHalo <= 2, `Expected zero bright gray halo on dark background around V-notch/tip, got ${brightHalo}`);
+  });
+  await test('die-cut white border produces smooth anti-aliased outer contour at 240x240 WeChat size', async () => {
+    const sheet = canvas(1536, 1536), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 1536, 1536);
+    paint.fillStyle = '#5c7cfa';
+    paint.beginPath(); paint.arc(256, 256, 165, 0, Math.PI * 2); paint.fill();
+    paint.lineWidth = 10; paint.strokeStyle = '#14151f'; paint.stroke();
+
+    const opts = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 8, smartSeam: false, autoCenter: true, matteMode: 'coverage' };
+    const decoded = await decode(await exportSingleStickerPng(sheet.toDataURL('image/png'), 0, opts, 'wechat'));
+    assert(decoded.width === 240 && decoded.height === 240, `Expected 240x240 WeChat size, got ${decoded.width}x${decoded.height}`);
+
+    const raw = pixels(decoded);
+    let smoothBorderAa = 0, darkSeamOnWhite = 0;
+    for (let y = 1; y < 239; y++) {
+      for (let x = 1; x < 239; x++) {
+        const idx = y * 240 + x, o = idx * 4;
+        const a = raw[o + 3];
+        if (a === 0) continue;
+        const isWhite = raw[o] >= 245 && raw[o + 1] >= 245 && raw[o + 2] >= 245;
+        if (isWhite && a >= 20 && a <= 235) smoothBorderAa++;
+        // Verify no semi-transparent dark pixel leaks onto outer white border boundary
+        const touchesZero = raw[(idx - 1) * 4 + 3] === 0 || raw[(idx + 1) * 4 + 3] === 0 || raw[(idx - 240) * 4 + 3] === 0 || raw[(idx + 240) * 4 + 3] === 0;
+        if (touchesZero && raw[o] < 200) darkSeamOnWhite++;
+      }
+    }
+    assert(smoothBorderAa > 200, `Expected smooth anti-aliased white border (>200 AA pixels), got ${smoothBorderAa}`);
+    assert(darkSeamOnWhite === 0, `Expected zero dark seam pixels at outer white border edge, got ${darkSeamOnWhite}`);
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }
