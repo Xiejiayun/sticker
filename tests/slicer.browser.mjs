@@ -541,6 +541,110 @@ async function run() {
     assert(smoothBorderAa > 200, `Expected smooth anti-aliased white border (>200 AA pixels), got ${smoothBorderAa}`);
     assert(darkSeamOnWhite === 0, `Expected zero dark seam pixels at outer white border edge, got ${darkSeamOnWhite}`);
   });
+  await test('soft matte clears enclosed counter-holes in detached dark/colored text while preserving character white eyes and teeth', async () => {
+    const sheet = canvas(1536, 1536), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 1536, 1536);
+
+    // Main character in upper half (y ~ 71..279) with white eyes & white teeth
+    paint.fillStyle = '#ffcfb0';
+    paint.beginPath(); paint.arc(256, 175, 100, 0, Math.PI * 2); paint.fill();
+    paint.lineWidth = 8; paint.strokeStyle = '#141418'; paint.stroke();
+    paint.fillStyle = '#ffffff';
+    paint.beginPath(); paint.arc(224, 160, 14, 0, Math.PI * 2); paint.fill();
+    paint.lineWidth = 4; paint.stroke();
+    paint.beginPath(); paint.arc(288, 160, 14, 0, Math.PI * 2); paint.fill(); paint.stroke();
+    paint.fillRect(232, 200, 48, 16); paint.strokeRect(232, 200, 48, 16);
+
+    // Detached caption glyphs below character (y ~ 340..396) separated by clear white gap
+    // 1. Dark hollow square ('口')
+    paint.fillStyle = '#0c0c10'; paint.fillRect(110, 340, 52, 52);
+    paint.fillStyle = '#ffffff'; paint.fillRect(120, 350, 32, 32);
+    // 2. Dark double-slit glyph ('目' / '宵'-style) with one pure white slit and one slightly darkened #efefef slit
+    paint.fillStyle = '#101014'; paint.fillRect(220, 340, 56, 56);
+    paint.fillStyle = '#ffffff'; paint.fillRect(230, 354, 36, 5);
+    paint.fillStyle = '#efefef'; paint.fillRect(230, 376, 36, 5);
+    // 3. Saturated red hollow ring ('O')
+    paint.strokeStyle = '#d93025'; paint.lineWidth = 10;
+    paint.beginPath(); paint.arc(360, 368, 23, 0, Math.PI * 2); paint.stroke();
+
+    const opts = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' };
+    for (const [fmt, url] of [['PNG', sheet.toDataURL('image/png')], ['JPEG', sheet.toDataURL('image/jpeg', 0.88)]]) {
+      const decoded = await decode(await exportSingleStickerPng(url, 0, opts, 'original'));
+      const raw = pixels(decoded);
+
+      // Locate transparent horizontal gap separating character (above) and caption glyphs (below)
+      let gapY = -1;
+      for (let y = Math.floor(decoded.height * 0.45); y < Math.floor(decoded.height * 0.78); y++) {
+        let rowOpaque = false;
+        for (let x = 0; x < decoded.width; x++) {
+          if (raw[(y * decoded.width + x) * 4 + 3] > 0) { rowOpaque = true; break; }
+        }
+        if (!rowOpaque) { gapY = y; break; }
+      }
+      assert(gapY > 0, `${fmt}: expected clear horizontal gap between character and caption`);
+
+      // Upper character half must keep opaque white eyes & teeth
+      let preservedWhite = 0;
+      for (let y = 0; y < gapY; y++) {
+        for (let x = 0; x < decoded.width; x++) {
+          const o = (y * decoded.width + x) * 4;
+          if (raw[o + 3] === 255 && raw[o] > 240 && raw[o + 1] > 240 && raw[o + 2] > 240) preservedWhite++;
+        }
+      }
+      assert(preservedWhite >= 900, `${fmt}: character white eyes/teeth were damaged (kept ${preservedWhite})`);
+
+      // Lower caption half must have zero trapped opaque white counter-hole pixels and clear enclosed holes
+      let trappedWhite = 0, clearedHolePixels = 0;
+      for (let y = gapY + 1; y < decoded.height - 1; y++) {
+        for (let x = 1; x < decoded.width - 1; x++) {
+          const idx = y * decoded.width + x, o = idx * 4;
+          const a = raw[o + 3];
+          if (a === 255 && raw[o] > 230 && raw[o + 1] > 230 && raw[o + 2] > 230) trappedWhite++;
+          if (a === 0) {
+            let hitLeft = false, hitRight = false, hitUp = false, hitDown = false;
+            for (let dx = 1; dx <= 40; dx++) {
+              if (x - dx >= 0 && raw[(y * decoded.width + x - dx) * 4 + 3] >= 200) { hitLeft = true; break; }
+            }
+            for (let dx = 1; dx <= 40; dx++) {
+              if (x + dx < decoded.width && raw[(y * decoded.width + x + dx) * 4 + 3] >= 200) { hitRight = true; break; }
+            }
+            for (let dy = 1; dy <= 40; dy++) {
+              if (y - dy >= gapY && raw[((y - dy) * decoded.width + x) * 4 + 3] >= 200) { hitUp = true; break; }
+            }
+            for (let dy = 1; dy <= 40; dy++) {
+              if (y + dy < decoded.height && raw[((y + dy) * decoded.width + x) * 4 + 3] >= 200) { hitDown = true; break; }
+            }
+            if (hitLeft && hitRight && hitUp && hitDown) clearedHolePixels++;
+          }
+        }
+      }
+      assert(trappedWhite === 0, `${fmt}: found ${trappedWhite} trapped opaque white counter-hole pixels in caption`);
+      assert(clearedHolePixels > 400, `${fmt}: expected enclosed glyph counter-holes to clear (>400 px), got ${clearedHolePixels}`);
+
+      // Composite onto dark #1f2025 and verify zero bright white halo along dark glyph inner rims
+      const comp = canvas(decoded.width, decoded.height), cc = comp.getContext('2d');
+      cc.fillStyle = '#1f2025'; cc.fillRect(0, 0, decoded.width, decoded.height);
+      cc.drawImage(decoded, 0, 0);
+      const cmp = pixels(comp);
+      let brightRimHalo = 0;
+      for (let y = gapY + 1; y < decoded.height - 1; y++) {
+        for (let x = 1; x < decoded.width - 1; x++) {
+          const idx = y * decoded.width + x, o = idx * 4;
+          if (raw[o + 3] === 0) continue;
+          const touchesZero = raw[(idx - 1) * 4 + 3] === 0 || raw[(idx + 1) * 4 + 3] === 0 || raw[(idx - decoded.width) * 4 + 3] === 0 || raw[(idx + decoded.width) * 4 + 3] === 0;
+          if (!touchesZero) continue;
+          let darkNeighbor = false;
+          for (const no of [(idx - 1) * 4, (idx + 1) * 4, (idx - decoded.width) * 4, (idx + decoded.width) * 4]) {
+            if (raw[no + 3] >= 200 && (0.299 * raw[no] + 0.587 * raw[no + 1] + 0.114 * raw[no + 2]) < 80) darkNeighbor = true;
+          }
+          if (!darkNeighbor) continue;
+          const cluma = 0.299 * cmp[o] + 0.587 * cmp[o + 1] + 0.114 * cmp[o + 2];
+          if (cluma > 135) brightRimHalo++;
+        }
+      }
+      assert(brightRimHalo === 0, `${fmt}: left ${brightRimHalo} bright white halo pixels on dark glyph inner rim`);
+    }
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }

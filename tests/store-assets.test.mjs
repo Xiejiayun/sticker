@@ -87,6 +87,8 @@ test("buildStoreAssetPrompt enforces no-text banner rules and includes user dire
     customUserPrompt: "waving happily",
   });
   assert.match(coverPrompt, /#FFFFFF/);
+  assert.match(coverPrompt, /NO opaque scene backdrop blobs/);
+  assert.match(coverPrompt, /NO inner white separator halos/);
   assert.match(coverPrompt, /waving happily/);
 
   const iconPrompt = buildStoreAssetPrompt({
@@ -96,6 +98,8 @@ test("buildStoreAssetPrompt enforces no-text banner rules and includes user dire
     packUserPrompt: "cute cat",
   });
   assert.match(iconPrompt, /HEAD-AND-FACE CLOSE-UP/);
+  assert.match(iconPrompt, /NO opaque scene backdrop blobs/);
+  assert.match(iconPrompt, /NO inner white separator halos/);
   assert.match(iconPrompt, /50x50/);
 });
 

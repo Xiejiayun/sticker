@@ -91,7 +91,7 @@ export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string
       `- Create ONE iconic flagship pose (half-body or full-body) of the exact character from Reference Image 1, smiling or waving welcomingly as the storefront cover.`,
       `- Mood: ${moodDirection}.`,
       `- Background MUST be solid pure #FFFFFF white across the entire canvas so it cuts cleanly to transparent.`,
-      `- NO square frames, NO borders, NO backing cards, NO stickersheet grid, NO drop shadow cast onto the background.`,
+      `- NO square frames, NO borders, NO backing cards, NO opaque scene backdrop blobs, NO inner white separator halos around hair or props, NO stickersheet grid, NO drop shadow cast onto the background.`,
       `- Keep the entire character comfortably centered inside the middle 82% of the square so nothing is cropped at edges.`,
       `- ABSOLUTELY ZERO text, NO letters, NO numbers, NO speech bubbles, NO watermarks.`
     );
@@ -102,7 +102,7 @@ export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string
       `- Create a clean, bold, front-facing HEAD-AND-FACE CLOSE-UP portrait of the character from Reference Image 1 (filling ~75% of the canvas).`,
       `- Optimize for ultra-high legibility at tiny 50x50 pixel chat-tab icon size: bold silhouette, clear eyes and expression, minimal tiny clutter.`,
       `- Background MUST be solid pure #FFFFFF white across the entire canvas so it cuts cleanly to transparent.`,
-      `- NO square frames, NO borders, NO hands/props cutting off awkwardly, NO grid.`,
+      `- NO square frames, NO borders, NO opaque scene backdrop blobs, NO inner white separator halos, NO hands/props cutting off awkwardly, NO grid.`,
       `- ABSOLUTELY ZERO text, NO letters, NO numbers, NO watermarks.`
     );
   } else {
