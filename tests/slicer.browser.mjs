@@ -394,14 +394,10 @@ async function run() {
       const gt = canvas(256, 256), gctx = gt.getContext('2d');
       gctx.fillStyle = color;
       gctx.beginPath(); gctx.arc(128, 128, 90, 0, Math.PI * 2); gctx.fill();
+      // Center anchor block (far from outer edge) gives exact 1:1 integer crop alignment across Skia/OS backends.
+      gctx.fillStyle = '#141414';
+      gctx.fillRect(120, 120, 16, 16);
       const gtData = pixels(gt);
-      let gtCoreMinX = 256, gtCoreMinY = 256;
-      for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-        if (gtData[(y * 256 + x) * 4 + 3] === 255) {
-          if (x < gtCoreMinX) gtCoreMinX = x;
-          if (y < gtCoreMinY) gtCoreMinY = y;
-        }
-      }
 
       const sheet = canvas(768, 768), sctx = sheet.getContext('2d');
       sctx.fillStyle = '#ffffff'; sctx.fillRect(0, 0, 768, 768);
@@ -409,15 +405,18 @@ async function run() {
 
       const pngOut = await decode(await exportSingleStickerPng(sheet.toDataURL('image/png'), 0, opts, 'original'));
       const pngData = pixels(pngOut);
-      let outCoreMinX = pngOut.width, outCoreMinY = pngOut.height;
-      for (let y = 0; y < pngOut.height; y++) for (let x = 0; x < pngOut.width; x++) {
-        if (pngData[(y * pngOut.width + x) * 4 + 3] === 255) {
-          if (x < outCoreMinX) outCoreMinX = x;
-          if (y < outCoreMinY) outCoreMinY = y;
+      let outAnchorX = -1, outAnchorY = -1;
+      for (let y = 0; y < pngOut.height && outAnchorX < 0; y++) {
+        for (let x = 0; x < pngOut.width; x++) {
+          const o = (y * pngOut.width + x) * 4;
+          if (pngData[o + 3] === 255 && pngData[o] < 30 && pngData[o + 1] < 30 && pngData[o + 2] < 30) {
+            outAnchorX = x; outAnchorY = y; break;
+          }
         }
       }
-      const shiftX = outCoreMinX - gtCoreMinX;
-      const shiftY = outCoreMinY - gtCoreMinY;
+      assert(outAnchorX >= 0, `${label} PNG missing center anchor`);
+      const shiftX = outAnchorX - 120;
+      const shiftY = outAnchorY - 120;
       let errSum = 0, edgeCnt = 0, eaten = 0;
       for (let y = 0; y < 256; y++) {
         for (let x = 0; x < 256; x++) {
