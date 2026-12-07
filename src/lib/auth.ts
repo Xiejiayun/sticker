@@ -41,6 +41,12 @@ function createAuth() {
     emailAndPassword: {
       enabled: false,
     },
+    session: {
+      cookieCache: {
+        enabled: true,
+        maxAge: 300,
+      },
+    },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const action = protectedActions.get(ctx.path);

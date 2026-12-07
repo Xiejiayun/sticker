@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { errorCopy } from "@/i18n/errors";
 
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -23,7 +23,12 @@ import {
   type StorePlatformId,
   type StoreSizeCheckResult,
 } from "@/lib/slicer/platform-specs";
-import type { ProcessedSticker, SliceOptions } from "@/lib/slicer/sticker-processor";
+import {
+  canvasToPreviewUrl,
+  revokePreviewUrl,
+  type ProcessedSticker,
+  type SliceOptions,
+} from "@/lib/slicer/sticker-processor";
 import {
   BANNER_TEMPLATES,
   renderAiBannerCanvas,
@@ -133,6 +138,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [iconPreviewUrl, setIconPreviewUrl] = useState<string | null>(null);
   const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
+  const coverUrlRef = useRef<string | null>(null);
+  const iconUrlRef = useRef<string | null>(null);
+  const bannerUrlRef = useRef<string | null>(null);
 
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
   const [assetError, setAssetError] = useState<{ msg: string; needsTopup?: boolean } | null>(null);
@@ -142,9 +150,23 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [bannerMood, setBannerMood] = useState<StoreAssetMood>("auto");
   const [editingBannerSlot, setEditingBannerSlot] = useState<0 | 1 | 2 | null>(null);
 
+  // Revoke any active preview object URLs on unmount
+  useEffect(() => {
+    return () => {
+      revokePreviewUrl(coverUrlRef.current);
+      revokePreviewUrl(iconUrlRef.current);
+      revokePreviewUrl(bannerUrlRef.current);
+      coverUrlRef.current = null;
+      iconUrlRef.current = null;
+      bannerUrlRef.current = null;
+    };
+  }, []);
+
   // Render Cover preview
   useEffect(() => {
     if (!spec.cover) {
+      revokePreviewUrl(coverUrlRef.current);
+      coverUrlRef.current = null;
       setCoverPreviewUrl(null);
       return;
     }
@@ -158,9 +180,21 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           aiCoverUrl: useAiCover ? aiAssets.cover : null,
           size: spec.cover!.width,
         });
-        if (!cancelled) setCoverPreviewUrl(c.toDataURL("image/png"));
-        c.width = 0;
-        c.height = 0;
+        let nextUrl: string;
+        try {
+          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+        if (cancelled) {
+          revokePreviewUrl(nextUrl);
+          return;
+        }
+        const prevUrl = coverUrlRef.current;
+        coverUrlRef.current = nextUrl;
+        setCoverPreviewUrl(nextUrl);
+        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
       } catch {
         // Ignore transient preview errors
       }
@@ -174,6 +208,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   // Render Icon preview
   useEffect(() => {
     if (!spec.icon) {
+      revokePreviewUrl(iconUrlRef.current);
+      iconUrlRef.current = null;
       setIconPreviewUrl(null);
       return;
     }
@@ -192,9 +228,21 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           focusY: iconFocusY,
           zoom: iconZoom,
         });
-        if (!cancelled) setIconPreviewUrl(c.toDataURL("image/png"));
-        c.width = 0;
-        c.height = 0;
+        let nextUrl: string;
+        try {
+          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+        if (cancelled) {
+          revokePreviewUrl(nextUrl);
+          return;
+        }
+        const prevUrl = iconUrlRef.current;
+        iconUrlRef.current = nextUrl;
+        setIconPreviewUrl(nextUrl);
+        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
       } catch {
         // Ignore transient preview errors
       }
@@ -219,6 +267,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   // Render Banner preview
   useEffect(() => {
     if (!spec.banner) {
+      revokePreviewUrl(bannerUrlRef.current);
+      bannerUrlRef.current = null;
       setBannerPreviewUrl(null);
       return;
     }
@@ -240,9 +290,21 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 width: spec.banner!.width,
                 height: spec.banner!.height,
               });
-        if (!cancelled) setBannerPreviewUrl(c.toDataURL("image/jpeg", 0.9));
-        c.width = 0;
-        c.height = 0;
+        let nextUrl: string;
+        try {
+          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+        if (cancelled) {
+          revokePreviewUrl(nextUrl);
+          return;
+        }
+        const prevUrl = bannerUrlRef.current;
+        bannerUrlRef.current = nextUrl;
+        setBannerPreviewUrl(nextUrl);
+        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
       } catch {
         // Ignore transient preview errors
       }

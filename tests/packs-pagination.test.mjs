@@ -113,6 +113,7 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
     "@/lib/r2": {
       deleteR2Object: async () => assert.fail("not used"),
       getObjectReadUrl: async (url) => `${url}?signature=ok`,
+      getPackThumbReadUrl: async (url) => url.replace(/\/master\.[^/?#]+$/, "/thumb.webp?signature=thumb-ok"),
       getReferenceImage: async () => assert.fail("not used"),
       isOwnedReferenceUrl: () => true,
       isR2Configured: () => true,
@@ -136,6 +137,16 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
     const body = await res.json();
     assert.equal(body.totalCount, 60);
     assert.equal(body.filteredCount, 60);
+    for (const pack of body.packs) {
+      if (pack.masterImageUrl) {
+        assert.equal(
+          pack.thumbImageUrl,
+          `https://sticker.example/media/packs/user-a/${pack.id}/thumb.webp?signature=thumb-ok`
+        );
+      } else {
+        assert.equal(pack.thumbImageUrl, null);
+      }
+    }
     collected.push(...body.packs.map((p) => p.id));
     cursor = body.nextCursor;
     pages++;
@@ -246,6 +257,7 @@ test("GET /api/packs avoids duplicate COUNT(*) query when unfiltered", async (t)
     "@/lib/r2": {
       deleteR2Object: async () => assert.fail("not used"),
       getObjectReadUrl: async (url) => `${url}?signature=ok`,
+      getPackThumbReadUrl: async (url) => url.replace(/\/master\.[^/?#]+$/, "/thumb.webp?signature=thumb-ok"),
       getReferenceImage: async () => assert.fail("not used"),
       isOwnedReferenceUrl: () => true,
       isR2Configured: () => true,

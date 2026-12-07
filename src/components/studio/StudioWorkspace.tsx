@@ -1056,51 +1056,120 @@ export function StudioWorkspace({
       })),
     ]);
 
-    await Promise.all(
-      placeholders.map(async ({ file, tempId, previewUrl }) => {
+    // Phase 1: compress and hash all selected files in parallel.
+    const prepared = await Promise.all(
+      placeholders.map(async (entry) => {
         try {
-          const { blob, mimeType } = await compressReferenceImage(file, 1024);
+          const { blob, mimeType } = await compressReferenceImage(entry.file, 1024);
           const sha256 = await computeBlobSha256Hex(blob);
 
-          if (removedRefIdsRef.current.has(tempId)) {
-            removedRefIdsRef.current.delete(tempId);
-            revokePreviewUrl(previewUrl);
-            return;
+          if (removedRefIdsRef.current.has(entry.tempId)) {
+            removedRefIdsRef.current.delete(entry.tempId);
+            revokePreviewUrl(entry.previewUrl);
+            return null;
           }
 
           const compressedPreviewUrl = URL.createObjectURL(blob);
           objectUrlsRef.current.add(compressedPreviewUrl);
 
           setReferences((prev) => {
-            const exists = prev.some((item) => item.id === tempId);
+            const exists = prev.some((item) => item.id === entry.tempId);
             if (!exists) {
               revokePreviewUrl(compressedPreviewUrl);
               return prev;
             }
             return prev.map((item) =>
-              item.id === tempId
+              item.id === entry.tempId
                 ? {
                     ...item,
                     previewUrl: compressedPreviewUrl,
                     mimeType,
                     blob,
                     sha256,
-                    uploading: false,
                     isLocalPreview: true,
                   }
                 : item
             );
           });
 
-          revokePreviewUrl(previewUrl);
+          revokePreviewUrl(entry.previewUrl);
+          return {
+            tempId: entry.tempId,
+            role: entry.role,
+            previewUrl: compressedPreviewUrl,
+            mimeType,
+            blob,
+            sha256,
+          };
         } catch (err) {
-          removedRefIdsRef.current.delete(tempId);
-          revokePreviewUrl(previewUrl);
-          setError(errorCopy(copy, err, "Failed to prepare reference image"));
-          setReferences((prev) => prev.filter((item) => item.id !== tempId));
+          removedRefIdsRef.current.delete(entry.tempId);
+          revokePreviewUrl(entry.previewUrl);
+          setError(errorCopy(copy, err, "Failed to upload reference image"));
+          setReferences((prev) => prev.filter((item) => item.id !== entry.tempId));
+          return null;
         }
       })
     );
+
+    // Phase 2: eagerly presign & upload in selection order so canonical URLs persist
+    // to sessionStorage immediately (surviving locale switches / reloads) and match
+    // deterministic upload ordering.
+    for (const item of prepared) {
+      if (!item) continue;
+      if (removedRefIdsRef.current.has(item.tempId)) {
+        removedRefIdsRef.current.delete(item.tempId);
+        revokePreviewUrl(item.previewUrl);
+        continue;
+      }
+
+      try {
+        const uploaded = await uploadPendingReference({
+          id: item.tempId,
+          previewUrl: item.previewUrl,
+          url: "",
+          mimeType: item.mimeType,
+          role: item.role,
+          uploading: true,
+          blob: item.blob,
+          sha256: item.sha256,
+          isLocalPreview: true,
+        });
+
+        if (removedRefIdsRef.current.has(item.tempId)) {
+          removedRefIdsRef.current.delete(item.tempId);
+          revokePreviewUrl(item.previewUrl);
+          continue;
+        }
+
+        setReferences((prev) => {
+          const exists = prev.some((ref) => ref.id === item.tempId);
+          if (!exists) {
+            revokePreviewUrl(item.previewUrl);
+            return prev;
+          }
+          return prev.map((ref) => {
+            if (ref.id !== item.tempId) return ref;
+            if (uploaded.replacedLocalPreview) {
+              revokePreviewUrl(ref.previewUrl);
+            }
+            return {
+              ...ref,
+              url: uploaded.url,
+              previewUrl: uploaded.previewUrl,
+              mimeType: uploaded.mimeType,
+              uploading: false,
+              blob: undefined,
+              isLocalPreview: uploaded.replacedLocalPreview ? false : ref.isLocalPreview,
+            };
+          });
+        });
+      } catch (err) {
+        removedRefIdsRef.current.delete(item.tempId);
+        revokePreviewUrl(item.previewUrl);
+        setError(errorCopy(copy, err, "Failed to upload reference image"));
+        setReferences((prev) => prev.filter((ref) => ref.id !== item.tempId));
+      }
+    }
   }
 
   function removeReference(id: string) {
@@ -1280,8 +1349,8 @@ export function StudioWorkspace({
     let expectedPackId = "";
     let packPostStarted = false;
     try {
-      // Lazily upload any local references in parallel right before creating the pack
-      // so selecting/removing photos or abandoning Studio leaks 0 R2 objects.
+      // Safety fallback: upload any reference that somehow still lacks a canonical URL
+      // (under eager upload, handleFileSelect has already populated ref.url).
       const pendingRefs = references.filter((ref) => !ref.url);
       let refPayload: Array<{
         url: string;

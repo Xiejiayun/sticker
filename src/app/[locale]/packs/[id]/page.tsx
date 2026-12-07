@@ -1,10 +1,19 @@
+import { NextIntlClientProvider } from "next-intl";
+import { getMessages, setRequestLocale } from "next-intl/server";
 import { PackExporter } from "@/components/exporter/PackExporter";
+import { pickRouteMessages } from "@/i18n/route-messages";
 
 export default async function PackDetailPage({
   params,
 }: {
-  params: Promise<{ id: string }>;
+  params: Promise<{ locale: string; id: string }>;
 }) {
-  const { id } = await params;
-  return <PackExporter packId={id} />;
+  const { locale, id } = await params;
+  setRequestLocale(locale);
+  const messages = pickRouteMessages(await getMessages(), "packView", locale);
+  return (
+    <NextIntlClientProvider locale={locale} messages={messages}>
+      <PackExporter packId={id} />
+    </NextIntlClientProvider>
+  );
 }

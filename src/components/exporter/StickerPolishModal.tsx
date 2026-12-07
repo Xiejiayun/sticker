@@ -21,7 +21,9 @@ import {
 } from "lucide-react";
 import type { GridSize } from "@/db/schema";
 import {
+  canvasToPreviewUrl,
   renderSingleStickerCanvas,
+  revokePreviewUrl,
   type CellAdjustment,
   type SliceOptions,
 } from "@/lib/slicer/sticker-processor";
@@ -153,11 +155,19 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           sliceOptions,
           384
         );
-        if (!cancelled) {
-          setResult({ request, url: canvas.toDataURL("image/png") });
+        let previewObjectUrl = '';
+        try {
+          previewObjectUrl = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
         }
-        canvas.width = 0;
-        canvas.height = 0;
+        if (cancelled) {
+          revokePreviewUrl(previewObjectUrl);
+          return;
+        }
+        fileUrl = previewObjectUrl;
+        setResult({ request, url: previewObjectUrl });
       } catch (error) {
         if (!cancelled) setResult({ request, error: error instanceof Error ? error.message : 'Preview failed' });
       }
@@ -165,7 +175,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
     return () => {
       cancelled = true;
-      if (fileUrl) URL.revokeObjectURL(fileUrl);
+      if (fileUrl) revokePreviewUrl(fileUrl);
       clearTimeout(timer);
     };
   }, [request]);

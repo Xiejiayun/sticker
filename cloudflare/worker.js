@@ -14,6 +14,22 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/media/")) return serveMedia(request, env);
+    // Cookie-less GET /api/auth/get-session fast-path: return null JSON at the edge
+    // without loading the OpenNext bundle or querying Neon when no session cookie is present.
+    if (
+      request.method === "GET" &&
+      url.pathname === "/api/auth/get-session" &&
+      !/session_token=/i.test(request.headers.get("cookie") ?? "")
+    ) {
+      return new Response("null", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "private, no-store",
+          "X-Sticker-Auth-Fastpath": "1",
+        },
+      });
+    }
     // Keep authorization, cookies, mutations and all API responses in Next/Better Auth.
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       const { default: worker } = await import("../.open-next/worker.js");

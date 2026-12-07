@@ -6,20 +6,24 @@ import ts from "typescript";
 import * as media from "../src/lib/storage/media.ts";
 import { serveMedia } from "../cloudflare/media.js";
 
-const {
-  buildReferenceKey,
-  detectImageMimeType,
-  extensionForMime,
-  imageUrl,
-  mediaCacheControlForKey,
-  objectKey,
-  ownedPackMaster,
-  ownedReference,
-  signedImageUrl,
-  validObjectKey,
-  verifyImageUrl,
-  MAX_REFERENCE_BYTES,
-} = media;
+  const {
+    buildReferenceKey,
+    detectImageMimeType,
+    extensionForMime,
+    imageUrl,
+    isImmutableObjectKey,
+    mediaCacheControlForKey,
+    objectKey,
+    ownedPackMaster,
+    ownedReference,
+    packThumbKey,
+    packThumbKeyFromMasterUrl,
+    signedImageUrl,
+    validObjectKey,
+    verifyImageUrl,
+    MAX_REFERENCE_BYTES,
+    MAX_THUMB_BYTES,
+  } = media;
 
 const origin = "https://sticker.example.com";
 const secret = "test-secret-only-not-for-production-123456789";
@@ -79,6 +83,26 @@ test("buildReferenceKey, extensionForMime, validObjectKey and ownedPackMaster su
   assert.equal(mediaCacheControlForKey(shaKey), "private, max-age=3600, immutable");
   assert.equal(validObjectKey("packs/user-a/11111111-2222-4333-8444-555555555555/master.gif"), false);
   assert.equal(validObjectKey("packs/user-a/11111111-2222-4333-8444-555555555555/assets/cover.gif"), false);
+
+  // Immutable gallery thumbnail key validation & derivation
+  const thumbKey = packThumbKey("user-a", "11111111-2222-4333-8444-555555555555");
+  assert.equal(thumbKey, "packs/user-a/11111111-2222-4333-8444-555555555555/thumb.webp");
+  assert.equal(validObjectKey(thumbKey), true);
+  assert.equal(isImmutableObjectKey(thumbKey), true);
+  assert.equal(mediaCacheControlForKey(thumbKey), "private, max-age=3600, immutable");
+  assert.equal(ownedPackMaster(imageUrl(thumbKey, origin), "user-a", origin), false);
+  assert.equal(validObjectKey("packs/user-a/11111111-2222-4333-8444-555555555555/thumb.png"), false);
+  assert.equal(
+    packThumbKeyFromMasterUrl(`${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/master.png`),
+    thumbKey
+  );
+  assert.equal(
+    packThumbKeyFromMasterUrl(`${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/master.webp`),
+    thumbKey
+  );
+  assert.equal(packThumbKeyFromMasterUrl(`${origin}/media/refs/user-a/1234.png`), null);
+  assert.equal(packThumbKeyFromMasterUrl(`${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/master.png?sig=1`), null);
+  assert.equal(MAX_THUMB_BYTES, 256 * 1024);
 });
 
 test("image permissions expire and bind the path, method, size and MIME type", async () => {
@@ -328,21 +352,23 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
   assert.equal(await r2NoImages.referenceExists(masterUrl), true);
 
   // 2. With env.IMAGES present: >512KiB PNG master transcodes to WebP (.webp key & contentType)
+  //    and automatically writes write-once 480x480 thumb.webp alongside it
   const webpOut = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
-  let transformCalls = 0;
+  const transformOpts = [];
+  const outputOpts = [];
   const r2WithImages = loadR2Module({
     ...baseEnv,
     IMAGES: {
       input() {
         return {
           transform(opts) {
-            transformCalls++;
+            transformOpts.push(opts);
             assert.equal(opts.fit, "scale-down");
             return this;
           },
           async output(opts) {
+            outputOpts.push(opts);
             assert.equal(opts.format, "image/webp");
-            assert.equal(opts.quality, 88);
             return { response: () => new Response(webpOut, { status: 200 }) };
           },
         };
@@ -351,12 +377,22 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
   });
 
   const transcodedUrl = await r2WithImages.uploadBufferToR2({ key: masterKey, body: largePng, contentType: "image/png" });
-  assert.equal(transformCalls, 1);
+  assert.equal(transformOpts.length, 2);
+  assert.equal(transformOpts[0].width, 2048);
+  assert.equal(outputOpts[0].quality, 88);
+  assert.equal(transformOpts[1].width, 480);
+  assert.equal(transformOpts[1].height, 480);
+  assert.equal(outputOpts[1].quality, 78);
   assert.equal(transcodedUrl, `${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/master.webp`);
   assert.equal(puts[2].key, "packs/user-a/11111111-2222-4333-8444-555555555555/master.webp");
   assert.equal(puts[2].options.httpMetadata.contentType, "image/webp");
   assert.equal(puts[2].options.httpMetadata.cacheControl, "private, max-age=3600, immutable");
   assert.deepEqual(puts[2].body, webpOut);
+  assert.equal(puts[3].key, "packs/user-a/11111111-2222-4333-8444-555555555555/thumb.webp");
+  assert.equal(puts[3].options.onlyIf.etagDoesNotMatch, "*");
+  assert.equal(puts[3].options.httpMetadata.contentType, "image/webp");
+  assert.equal(puts[3].options.httpMetadata.cacheControl, "private, max-age=3600, immutable");
+  assert.deepEqual(puts[3].body, webpOut);
 
   // 3. When env.IMAGES throws, falls back cleanly to original PNG bytes without failing upload
   const r2FailingImages = loadR2Module({
@@ -372,7 +408,7 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
   });
   const fallbackUrl = await r2FailingImages.uploadBufferToR2({ key: masterKey, body: largePng, contentType: "image/png" });
   assert.equal(fallbackUrl, `${origin}/media/${masterKey}`);
-  assert.equal(puts[3].key, masterKey);
-  assert.equal(puts[3].options.httpMetadata.contentType, "image/png");
-  assert.equal(puts[3].body.byteLength, largePng.byteLength);
+  assert.equal(puts[4].key, masterKey);
+  assert.equal(puts[4].options.httpMetadata.contentType, "image/png");
+  assert.equal(puts[4].body.byteLength, largePng.byteLength);
 });

@@ -1,0 +1,107 @@
+import { NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { getServerSession } from "@/lib/auth";
+import { getDb, stickerPacks } from "@/db";
+import { isR2Configured, uploadPackThumb } from "@/lib/r2";
+import { MAX_THUMB_BYTES, detectImageMimeType } from "@/lib/storage/media";
+import { UUID_RE } from "@/lib/pack-request-id";
+
+function checkThumbOrigin(request: Request): Response | null {
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== new URL(process.env.BETTER_AUTH_URL || request.url).origin) {
+    return NextResponse.json({ error: "Cross-origin request not allowed" }, { status: 403 });
+  }
+  return null;
+}
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const session = await getServerSession(request.headers);
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const originFailure = checkThumbOrigin(request);
+  if (originFailure) return originFailure;
+
+  const mediaType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "image/webp") {
+    return NextResponse.json({ error: "Expected image/webp" }, { status: 415 });
+  }
+
+  const { id } = await context.params;
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "Pack not found" }, { status: 404 });
+  }
+
+  if (!isR2Configured()) {
+    return NextResponse.json({ error: "Image storage is not configured" }, { status: 503 });
+  }
+
+  const rawLength = request.headers.get("content-length");
+  if (rawLength !== null) {
+    const parsedLength = Number(rawLength);
+    if (!Number.isFinite(parsedLength) || parsedLength <= 0) {
+      return NextResponse.json({ error: "Empty or invalid thumbnail payload" }, { status: 400 });
+    }
+    if (parsedLength > MAX_THUMB_BYTES) {
+      return NextResponse.json(
+        { error: `Thumbnail exceeds ${MAX_THUMB_BYTES} bytes limit` },
+        { status: 413 }
+      );
+    }
+  }
+
+  const db = getDb();
+  const rows = await db
+    .select({
+      id: stickerPacks.id,
+      status: stickerPacks.status,
+      masterImageUrl: stickerPacks.masterImageUrl,
+    })
+    .from(stickerPacks)
+    .where(and(eq(stickerPacks.id, id), eq(stickerPacks.userId, session.user.id)))
+    .limit(1);
+
+  if (rows.length === 0) {
+    return NextResponse.json({ error: "Pack not found" }, { status: 404 });
+  }
+
+  const pack = rows[0];
+  if (pack.status !== "COMPLETED" || !pack.masterImageUrl) {
+    return NextResponse.json(
+      { error: "Pack must be completed before uploading a thumbnail" },
+      { status: 409 }
+    );
+  }
+
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength === 0) {
+    return NextResponse.json({ error: "Empty thumbnail payload" }, { status: 400 });
+  }
+  if (bytes.byteLength > MAX_THUMB_BYTES) {
+    return NextResponse.json(
+      { error: `Thumbnail exceeds ${MAX_THUMB_BYTES} bytes limit` },
+      { status: 413 }
+    );
+  }
+  if (detectImageMimeType(bytes) !== "image/webp") {
+    return NextResponse.json({ error: "Invalid WebP image data" }, { status: 400 });
+  }
+
+  const result = await uploadPackThumb({
+    userId: session.user.id,
+    packId: id,
+    body: bytes,
+  });
+
+  return NextResponse.json(
+    { ok: true, created: result.created },
+    {
+      status: result.created ? 201 : 200,
+      headers: { "Cache-Control": "no-store" },
+    }
+  );
+}

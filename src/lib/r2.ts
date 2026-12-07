@@ -1,9 +1,13 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import {
+  MAX_THUMB_BYTES,
+  detectImageMimeType,
   extensionForMime,
   imageUrl,
   mediaCacheControlForKey,
   objectKey,
+  packThumbKey,
+  packThumbKeyFromMasterUrl,
   signedImageUrl,
   ownedReference,
   readReferenceImage,
@@ -24,6 +28,8 @@ interface CloudflareImagesBinding {
 const PNG_TRANSCODE_THRESHOLD_BYTES = 512 * 1024;
 const MASTER_MAX_DIMENSION = 2048;
 const STORE_ASSET_MAX_DIMENSION = 1536;
+const THUMB_MAX_DIMENSION = 480;
+const THUMB_WEBP_QUALITY = 78;
 
 function storage() {
   const { env } = getCloudflareContext();
@@ -86,6 +92,47 @@ async function maybeTranscodePngToWebp(params: {
   } catch (err) {
     console.warn("[r2] Optional IMAGES transcoding failed, keeping original PNG:", err);
     return { body, contentType, transcoded: false };
+  }
+}
+
+async function maybeGeneratePackThumb(params: {
+  images?: CloudflareImagesBinding;
+  bucket: R2Bucket;
+  masterKey: string;
+  body: Uint8Array;
+  contentType: string;
+}): Promise<void> {
+  const { images, bucket, masterKey, body, contentType } = params;
+  if (!images || contentType === "image/svg+xml" || body.byteLength === 0) {
+    return;
+  }
+  const match = masterKey.match(/^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg)$/);
+  if (!match) return;
+  try {
+    const transformed = await images
+      .input(bytesToReadableStream(body))
+      .transform({ width: THUMB_MAX_DIMENSION, height: THUMB_MAX_DIMENSION, fit: "scale-down" })
+      .output({ format: "image/webp", quality: THUMB_WEBP_QUALITY });
+    const res = transformed.response();
+    if (!res.ok) return;
+    const thumbBytes = new Uint8Array(await res.arrayBuffer());
+    if (
+      thumbBytes.byteLength === 0 ||
+      thumbBytes.byteLength > MAX_THUMB_BYTES ||
+      detectImageMimeType(thumbBytes) !== "image/webp"
+    ) {
+      return;
+    }
+    const thumbKey = packThumbKey(match[1], match[2]);
+    await bucket.put(thumbKey, thumbBytes, {
+      onlyIf: { etagDoesNotMatch: "*" },
+      httpMetadata: {
+        contentType: "image/webp",
+        cacheControl: mediaCacheControlForKey(thumbKey),
+      },
+    });
+  } catch (err) {
+    console.warn("[r2] Optional IMAGES thumbnail generation failed:", err);
   }
 }
 
@@ -191,6 +238,58 @@ export async function deletePackStoreAssets(userId: string, packId: string): Pro
   } while (cursor);
 }
 
+export async function uploadPackThumb(params: {
+  userId: string;
+  packId: string;
+  body: Uint8Array;
+}): Promise<{ created: boolean; key: string; url: string }> {
+  const { bucket, origin } = storage();
+  if (params.body.byteLength === 0 || params.body.byteLength > MAX_THUMB_BYTES) {
+    throw new Error("Invalid thumbnail size");
+  }
+  if (detectImageMimeType(params.body) !== "image/webp") {
+    throw new Error("Thumbnail must be a valid WebP image");
+  }
+  const key = packThumbKey(params.userId, params.packId);
+  const stored = await bucket.put(key, params.body, {
+    onlyIf: { etagDoesNotMatch: "*" },
+    httpMetadata: {
+      contentType: "image/webp",
+      cacheControl: mediaCacheControlForKey(key),
+    },
+  });
+  return {
+    created: Boolean(stored),
+    key,
+    url: imageUrl(key, origin),
+  };
+}
+
+export async function deletePackThumb(userId: string, packId: string): Promise<void> {
+  const { bucket } = storage();
+  await bucket.delete(packThumbKey(userId, packId));
+}
+
+export async function getPackThumbReadUrl(
+  masterUrl: string,
+  expiresIn = 3600
+): Promise<string | null> {
+  const thumbKey = packThumbKeyFromMasterUrl(masterUrl);
+  if (!thumbKey) return null;
+  const { origin, secret, fallbackOrigin } = storage();
+  if (!objectKey(masterUrl, origin)) {
+    const legacyKey =
+      process.env.NODE_ENV === "development" && fallbackOrigin
+        ? objectKey(masterUrl, fallbackOrigin)
+        : null;
+    if (!legacyKey) {
+      throw new Error("Image URL does not belong to this storage service");
+    }
+  }
+  const targetUrl = imageUrl(thumbKey, origin);
+  return signedImageUrl({ url: targetUrl, secret, method: "GET", expiresIn });
+}
+
 export async function createPresignedUploadUrl(params: {
   key: string; contentType: string; fileSize: number;
 }): Promise<{ uploadUrl: string; url: string }> {
@@ -231,6 +330,15 @@ export async function uploadBufferToR2(params: {
       cacheControl: mediaCacheControlForKey(targetKey),
     },
   });
+  if (isMaster) {
+    await maybeGeneratePackThumb({
+      images,
+      bucket,
+      masterKey: targetKey,
+      body,
+      contentType,
+    });
+  }
   return imageUrl(targetKey, origin);
 }
 

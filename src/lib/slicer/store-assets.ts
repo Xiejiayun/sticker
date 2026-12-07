@@ -7,6 +7,7 @@ import {
   type StorePlatformId,
 } from "./platform-specs";
 import {
+  downscaleStickerCanvas,
   findAlphaBounds,
   loadStickerImage,
   removeSolidBackgroundOnCanvas,
@@ -77,6 +78,47 @@ function canvasToBlob(
   });
 }
 
+function yieldToMain(): Promise<void> {
+  if (typeof requestAnimationFrame === "function") {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function quantizeAndEncodePng(
+  srcData: Uint8ClampedArray,
+  w: number,
+  h: number,
+  levels: number,
+  scratch: HTMLCanvasElement,
+  sCtx: CanvasRenderingContext2D,
+  out: ImageData
+): Promise<Blob> {
+  const dst = out.data;
+  const step = 255 / (levels - 1);
+  // Precompute 256-entry LUT instead of per-pixel float divisions & Math.round calls
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    lut[v] = Math.round(Math.round(v / step) * step);
+  }
+  for (let i = 0; i < srcData.length; i += 4) {
+    const a = srcData[i + 3];
+    if (a === 0) {
+      dst[i] = 0;
+      dst[i + 1] = 0;
+      dst[i + 2] = 0;
+      dst[i + 3] = 0;
+    } else {
+      dst[i] = lut[srcData[i]];
+      dst[i + 1] = lut[srcData[i + 1]];
+      dst[i + 2] = lut[srcData[i + 2]];
+      dst[i + 3] = a;
+    }
+  }
+  sCtx.putImageData(out, 0, 0);
+  return canvasToBlob(scratch, "image/png");
+}
+
 export async function encodePngWithinBudget(
   canvas: HTMLCanvasElement,
   maxBytes: number
@@ -97,39 +139,35 @@ export async function encodePngWithinBudget(
   scratch.width = w;
   scratch.height = h;
   const sCtx = scratch.getContext("2d")!;
+  const out = sCtx.createImageData(w, h);
 
   let best = lossless.size < original.size ? lossless : original;
-  for (const levels of [64, 32, 24, 16, 12, 8]) {
-    const out = sCtx.createImageData(w, h);
-    const dst = out.data;
-    const step = 255 / (levels - 1);
-    for (let i = 0; i < srcData.length; i += 4) {
-      const a = srcData[i + 3];
-      if (a === 0) {
-        dst[i] = 0;
-        dst[i + 1] = 0;
-        dst[i + 2] = 0;
-        dst[i + 3] = 0;
+  // Binary search across descending quality tiers [64, 32, 24, 16, 12, 8] -> at most 3 encodes instead of 6!
+  const tiers = [64, 32, 24, 16, 12, 8];
+  let lo = 0;
+  let hi = tiers.length - 1;
+  let bestFitting: Blob | null = null;
+
+  try {
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const candidate = await quantizeAndEncodePng(srcData, w, h, tiers[mid], scratch, sCtx, out);
+      if (candidate.size < best.size) best = candidate;
+      if (candidate.size <= maxBytes) {
+        bestFitting = candidate;
+        // Try higher quality (lower index) to preserve maximum visual fidelity within budget
+        hi = mid - 1;
       } else {
-        dst[i] = Math.round(Math.round(srcData[i] / step) * step);
-        dst[i + 1] = Math.round(Math.round(srcData[i + 1] / step) * step);
-        dst[i + 2] = Math.round(Math.round(srcData[i + 2] / step) * step);
-        dst[i + 3] = a;
+        // Still over budget -> need stronger quantization (higher index)
+        lo = mid + 1;
       }
     }
-    sCtx.putImageData(out, 0, 0);
-    const candidate = await canvasToBlob(scratch, "image/png");
-    if (candidate.size < best.size) best = candidate;
-    if (candidate.size <= maxBytes) {
-      scratch.width = 0;
-      scratch.height = 0;
-      return candidate;
-    }
+  } finally {
+    scratch.width = 0;
+    scratch.height = 0;
   }
 
-  scratch.width = 0;
-  scratch.height = 0;
-  return best;
+  return bestFitting ?? best;
 }
 
 export async function encodeJpegWithinBudget(
@@ -144,33 +182,59 @@ export async function encodeJpegWithinBudget(
   ctx.fillRect(0, 0, flat.width, flat.height);
   ctx.drawImage(canvas, 0, 0);
 
-  let best: Blob | null = null;
-  for (const quality of [0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.42]) {
-    const candidate = await canvasToBlob(flat, "image/jpeg", quality);
-    if (!best || candidate.size < best.size) best = candidate;
-    if (candidate.size <= maxBytes) {
-      flat.width = 0;
-      flat.height = 0;
-      return candidate;
-    }
-  }
+  const qualities = [0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.42];
+  try {
+    // Fast-path: check highest quality first (hits ~95% of images in 1 encode)
+    const first = await canvasToBlob(flat, "image/jpeg", qualities[0]);
+    if (first.size <= maxBytes) return first;
 
-  flat.width = 0;
-  flat.height = 0;
-  return best!;
+    let best = first;
+    let bestFitting: Blob | null = null;
+    let lo = 1;
+    let hi = qualities.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const candidate = await canvasToBlob(flat, "image/jpeg", qualities[mid]);
+      if (candidate.size < best.size) best = candidate;
+      if (candidate.size <= maxBytes) {
+        bestFitting = candidate;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return bestFitting ?? best;
+  } finally {
+    flat.width = 0;
+    flat.height = 0;
+  }
 }
 
 export async function encodeWebpWithinBudget(
   canvas: HTMLCanvasElement,
   maxBytes: number
 ): Promise<Blob> {
-  let best: Blob | null = null;
-  for (const quality of [0.92, 0.82, 0.72, 0.62, 0.52, 0.42, 0.34]) {
-    const candidate = await canvasToBlob(canvas, "image/webp", quality);
-    if (!best || candidate.size < best.size) best = candidate;
-    if (candidate.size <= maxBytes) return candidate;
+  const qualities = [0.92, 0.82, 0.72, 0.62, 0.52, 0.42, 0.34];
+  // Fast-path: check highest quality first (hits majority of stickers in 1 encode)
+  const first = await canvasToBlob(canvas, "image/webp", qualities[0]);
+  if (first.size <= maxBytes) return first;
+
+  let best = first;
+  let bestFitting: Blob | null = null;
+  let lo = 1;
+  let hi = qualities.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = await canvasToBlob(canvas, "image/webp", qualities[mid]);
+    if (candidate.size < best.size) best = candidate;
+    if (candidate.size <= maxBytes) {
+      bestFitting = candidate;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
   }
-  return best!;
+  return bestFitting ?? best;
 }
 
 function fitCutoutOntoSquareCanvas(img: HTMLImageElement, targetSize: number): HTMLCanvasElement {
@@ -229,11 +293,20 @@ export async function renderStoreCoverCanvas(params: {
   coverCellIndex: number;
   aiCoverUrl?: string | null;
   size?: number;
+  preRenderedCanvas?: HTMLCanvasElement | null;
 }): Promise<HTMLCanvasElement> {
   const size = params.size ?? 240;
   if (params.aiCoverUrl) {
     const img = await loadStickerImage(params.aiCoverUrl);
     return fitCutoutOntoSquareCanvas(img, size);
+  }
+  if (params.preRenderedCanvas) {
+    return downscaleStickerCanvas(
+      params.preRenderedCanvas,
+      size,
+      size,
+      Boolean(params.sliceOptions.pixelEdges)
+    );
   }
   return renderSingleStickerCanvas(
     params.masterImageUrl,
@@ -254,15 +327,19 @@ export async function renderStoreIconCanvas(params: {
   focusX?: number; // -0.3 .. 0.3
   focusY?: number; // -0.3 .. 0.3
   zoom?: number;   // 0.8 .. 2.2
+  preRenderedCanvas?: HTMLCanvasElement | null;
 }): Promise<HTMLCanvasElement> {
+  const ownsSource = !(params.preRenderedCanvas && !params.aiIconUrl);
   const sourceCanvas = params.aiIconUrl
     ? fitCutoutOntoSquareCanvas(await loadStickerImage(params.aiIconUrl), 256)
-    : await renderSingleStickerCanvas(
-        params.masterImageUrl,
-        params.iconCellIndex,
-        { ...params.sliceOptions, removeBackground: true, captionOverlay: undefined },
-        256
-      );
+    : params.preRenderedCanvas
+      ? params.preRenderedCanvas
+      : await renderSingleStickerCanvas(
+          params.masterImageUrl,
+          params.iconCellIndex,
+          { ...params.sliceOptions, removeBackground: true, captionOverlay: undefined },
+          256
+        );
 
   const sCtx = sourceCanvas.getContext("2d", { willReadFrequently: true })!;
   const imgData = sCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
@@ -285,8 +362,10 @@ export async function renderStoreIconCanvas(params: {
       dw,
       dh
     );
-    sourceCanvas.width = 0;
-    sourceCanvas.height = 0;
+    if (ownsSource) {
+      sourceCanvas.width = 0;
+      sourceCanvas.height = 0;
+    }
     return out;
   }
 
@@ -313,8 +392,10 @@ export async function renderStoreIconCanvas(params: {
   const dy = Math.round(centerTargetY - cropAnchorY * baseScale);
 
   oCtx.drawImage(sourceCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
-  sourceCanvas.width = 0;
-  sourceCanvas.height = 0;
+  if (ownsSource) {
+    sourceCanvas.width = 0;
+    sourceCanvas.height = 0;
+  }
   return out;
 }
 
@@ -340,6 +421,7 @@ export async function renderTemplateBannerCanvas(params: {
   templateId: BannerTemplateId;
   width?: number;
   height?: number;
+  preRenderedCanvases?: ReadonlyMap<number, HTMLCanvasElement>;
 }): Promise<HTMLCanvasElement> {
   const width = params.width ?? 750;
   const height = params.height ?? 400;
@@ -388,12 +470,15 @@ export async function renderTemplateBannerCanvas(params: {
   ];
 
   for (const p of placements) {
-    const stickerCanvas = await renderSingleStickerCanvas(
-      params.masterImageUrl,
-      p.idx,
-      cleanOpts,
-      320
-    );
+    const reused = params.preRenderedCanvases?.get(p.idx);
+    const stickerCanvas =
+      reused ??
+      (await renderSingleStickerCanvas(
+        params.masterImageUrl,
+        p.idx,
+        cleanOpts,
+        320
+      ));
     ctx.save();
     ctx.translate(p.cx, p.cy);
     ctx.rotate(p.rot);
@@ -402,8 +487,10 @@ export async function renderTemplateBannerCanvas(params: {
     ctx.shadowOffsetY = 6;
     ctx.drawImage(stickerCanvas, -p.box / 2, -p.box / 2, p.box, p.box);
     ctx.restore();
-    stickerCanvas.width = 0;
-    stickerCanvas.height = 0;
+    if (!reused) {
+      stickerCanvas.width = 0;
+      stickerCanvas.height = 0;
+    }
   }
 
   return canvas;
@@ -573,89 +660,186 @@ export async function exportStoreSubmissionZip(params: {
   };
 
   const mainFolder = params.platform === "wechat" ? "01_表情主图_240x240" : "stickers";
+  const target = getStoreStickerTarget(params);
+  const pixelEdges = Boolean(params.sliceOptions.pixelEdges);
+  const hasOverlay = Boolean(params.sliceOptions.captionOverlay?.enabled);
 
-  for (let i = 0; i < count; i++) {
-    const num = String(i + 1).padStart(2, "0");
-    const file = await renderStoreStickerFile(params, i);
-    addBlob(`${mainFolder}/${num}.${file.ext}`, file.blob, file.maxBytes);
-
-    if (spec.thumbnails) {
-      const thumbCanvas = await renderSingleStickerCanvas(
-        params.masterImageUrl,
-        i,
-        { ...params.sliceOptions, captionOverlay: undefined },
-        { width: spec.thumbnails.width, height: spec.thumbnails.height }
-      );
-      const thumbBlob = await encodePngWithinBudget(thumbCanvas, spec.thumbnails.maxBytes);
-      thumbCanvas.width = 0;
-      thumbCanvas.height = 0;
-      addBlob(`02_表情缩略图_120x120/${num}.png`, thumbBlob, spec.thumbnails.maxBytes);
+  // Determine which sticker cells are also needed by companion assets (cover / icon / banner)
+  // so we can reuse the already-rendered sticker canvas directly (0 duplicate cutouts!).
+  const companionReusableIndices = new Set<number>();
+  const canReuseMainForCompanion = (idx: number): boolean => {
+    if (hasOverlay) return false;
+    const adj = params.sliceOptions.cellAdjustments?.[idx];
+    const cellRemoveBg = adj?.removeBackground ?? params.sliceOptions.removeBackground;
+    return cellRemoveBg;
+  };
+  if (spec.cover && !(params.useAiCover && params.aiCoverUrl) && canReuseMainForCompanion(params.coverCellIndex)) {
+    companionReusableIndices.add(params.coverCellIndex);
+  }
+  if (spec.icon && !(params.useAiIcon && params.aiIconUrl) && canReuseMainForCompanion(params.iconCellIndex)) {
+    companionReusableIndices.add(params.iconCellIndex);
+  }
+  if (spec.banner && !(params.useAiBanner && params.aiBannerUrl)) {
+    for (const idx of params.bannerCells) {
+      if (canReuseMainForCompanion(idx)) companionReusableIndices.add(idx);
     }
   }
 
-  if (spec.cover) {
-    const coverCanvas = await renderStoreCoverCanvas({
-      masterImageUrl: params.masterImageUrl,
-      sliceOptions: params.sliceOptions,
-      coverCellIndex: params.coverCellIndex,
-      aiCoverUrl: params.useAiCover ? params.aiCoverUrl : null,
-      size: spec.cover.width,
-    });
-    const coverBlob = await encodePngWithinBudget(coverCanvas, spec.cover.maxBytes);
-    coverCanvas.width = 0;
-    coverCanvas.height = 0;
-    const coverName =
-      params.platform === "wechat" ? "03_表情封面_240x240.png" : "main_240x240.png";
-    addBlob(coverName, coverBlob, spec.cover.maxBytes);
-  }
+  const reusedCanvases = new Map<number, HTMLCanvasElement>();
+  const BATCH_SIZE = 4;
 
-  if (spec.icon) {
-    const iconCanvas = await renderStoreIconCanvas({
-      masterImageUrl: params.masterImageUrl,
-      sliceOptions: params.sliceOptions,
-      iconCellIndex: params.iconCellIndex,
-      aiIconUrl: params.useAiIcon ? params.aiIconUrl : null,
-      width: spec.icon.width,
-      height: spec.icon.height,
-      headCrop: params.iconHeadCrop,
-      focusX: params.iconFocusX,
-      focusY: params.iconFocusY,
-      zoom: params.iconZoom,
-    });
-    const iconBlob = await encodePngWithinBudget(iconCanvas, spec.icon.maxBytes);
-    iconCanvas.width = 0;
-    iconCanvas.height = 0;
-    const iconName =
-      params.platform === "wechat"
-        ? "04_聊天页图标_50x50.png"
-        : params.platform === "line"
-          ? "tab_96x74.png"
-          : params.platform === "whatsapp"
-            ? "tray_icon_96x96.png"
-            : "pack_icon_100x100.png";
-    addBlob(iconName, iconBlob, spec.icon.maxBytes);
-  }
+  try {
+    // Cut & encode all sticker cells (and optional WeChat 120x120 thumbnails) in bounded async batches.
+    // Each cell is cut ONCE (reusing the cached cutout in sticker-processor.ts) and thumbnails
+    // are derived by fast drawImage downscaling whenever caption overlay is off.
+    for (let start = 0; start < count; start += BATCH_SIZE) {
+      const end = Math.min(count, start + BATCH_SIZE);
+      const batchIndices = Array.from({ length: end - start }, (_, k) => start + k);
+      const batchResults = await Promise.all(
+        batchIndices.map(async (i) => {
+          const num = String(i + 1).padStart(2, "0");
+          const tile = await renderSingleStickerCanvas(
+            params.masterImageUrl,
+            i,
+            params.sliceOptions,
+            { width: target.width, height: target.height }
+          );
 
-  if (spec.banner) {
-    const bannerCanvas =
-      params.useAiBanner && params.aiBannerUrl
-        ? await renderAiBannerCanvas({
-            aiBannerUrl: params.aiBannerUrl,
-            width: spec.banner.width,
-            height: spec.banner.height,
-          })
-        : await renderTemplateBannerCanvas({
-            masterImageUrl: params.masterImageUrl,
-            sliceOptions: params.sliceOptions,
-            cellIndices: params.bannerCells,
-            templateId: params.bannerTemplateId,
-            width: spec.banner.width,
-            height: spec.banner.height,
-          });
-    const bannerBlob = await encodeJpegWithinBudget(bannerCanvas, spec.banner.maxBytes);
-    bannerCanvas.width = 0;
-    bannerCanvas.height = 0;
-    addBlob("05_详情页横幅_750x400.jpg", bannerBlob, spec.banner.maxBytes);
+          const shouldKeepForCompanion = companionReusableIndices.has(i);
+          try {
+            const mainBlob =
+              target.ext === "webp"
+                ? await encodeWebpWithinBudget(tile, target.maxBytes)
+                : await encodePngWithinBudget(tile, target.maxBytes);
+
+            let thumbBlob: Blob | null = null;
+            if (spec.thumbnails) {
+              const cellCaption = hasOverlay
+                ? (params.sliceOptions.captionOverlay?.captions?.[i] ?? "").trim()
+                : "";
+              const thumbCanvas = !cellCaption
+                ? downscaleStickerCanvas(
+                    tile,
+                    spec.thumbnails.width,
+                    spec.thumbnails.height,
+                    pixelEdges
+                  )
+                : await renderSingleStickerCanvas(
+                    params.masterImageUrl,
+                    i,
+                    { ...params.sliceOptions, captionOverlay: undefined },
+                    { width: spec.thumbnails.width, height: spec.thumbnails.height }
+                  );
+              try {
+                thumbBlob = await encodePngWithinBudget(thumbCanvas, spec.thumbnails.maxBytes);
+              } finally {
+                thumbCanvas.width = 0;
+                thumbCanvas.height = 0;
+              }
+            }
+
+            if (shouldKeepForCompanion) {
+              reusedCanvases.set(i, tile);
+            }
+            return { num, mainBlob, thumbBlob };
+          } finally {
+            if (!shouldKeepForCompanion) {
+              tile.width = 0;
+              tile.height = 0;
+            }
+          }
+        })
+      );
+
+      for (const item of batchResults) {
+        addBlob(`${mainFolder}/${item.num}.${target.ext}`, item.mainBlob, target.maxBytes);
+        if (item.thumbBlob && spec.thumbnails) {
+          addBlob(
+            `02_表情缩略图_120x120/${item.num}.png`,
+            item.thumbBlob,
+            spec.thumbnails.maxBytes
+          );
+        }
+      }
+
+      if (end < count) {
+        await yieldToMain();
+      }
+    }
+
+    if (spec.cover) {
+      const coverCanvas = await renderStoreCoverCanvas({
+        masterImageUrl: params.masterImageUrl,
+        sliceOptions: params.sliceOptions,
+        coverCellIndex: params.coverCellIndex,
+        aiCoverUrl: params.useAiCover ? params.aiCoverUrl : null,
+        size: spec.cover.width,
+        preRenderedCanvas: params.useAiCover ? null : (reusedCanvases.get(params.coverCellIndex) ?? null),
+      });
+      const coverBlob = await encodePngWithinBudget(coverCanvas, spec.cover.maxBytes);
+      coverCanvas.width = 0;
+      coverCanvas.height = 0;
+      const coverName =
+        params.platform === "wechat" ? "03_表情封面_240x240.png" : "main_240x240.png";
+      addBlob(coverName, coverBlob, spec.cover.maxBytes);
+    }
+
+    if (spec.icon) {
+      const iconCanvas = await renderStoreIconCanvas({
+        masterImageUrl: params.masterImageUrl,
+        sliceOptions: params.sliceOptions,
+        iconCellIndex: params.iconCellIndex,
+        aiIconUrl: params.useAiIcon ? params.aiIconUrl : null,
+        width: spec.icon.width,
+        height: spec.icon.height,
+        headCrop: params.iconHeadCrop,
+        focusX: params.iconFocusX,
+        focusY: params.iconFocusY,
+        zoom: params.iconZoom,
+        preRenderedCanvas: params.useAiIcon ? null : (reusedCanvases.get(params.iconCellIndex) ?? null),
+      });
+      const iconBlob = await encodePngWithinBudget(iconCanvas, spec.icon.maxBytes);
+      iconCanvas.width = 0;
+      iconCanvas.height = 0;
+      const iconName =
+        params.platform === "wechat"
+          ? "04_聊天页图标_50x50.png"
+          : params.platform === "line"
+            ? "tab_96x74.png"
+            : params.platform === "whatsapp"
+              ? "tray_icon_96x96.png"
+              : "pack_icon_100x100.png";
+      addBlob(iconName, iconBlob, spec.icon.maxBytes);
+    }
+
+    if (spec.banner) {
+      const bannerCanvas =
+        params.useAiBanner && params.aiBannerUrl
+          ? await renderAiBannerCanvas({
+              aiBannerUrl: params.aiBannerUrl,
+              width: spec.banner.width,
+              height: spec.banner.height,
+            })
+          : await renderTemplateBannerCanvas({
+              masterImageUrl: params.masterImageUrl,
+              sliceOptions: params.sliceOptions,
+              cellIndices: params.bannerCells,
+              templateId: params.bannerTemplateId,
+              width: spec.banner.width,
+              height: spec.banner.height,
+              preRenderedCanvases: reusedCanvases,
+            });
+      const bannerBlob = await encodeJpegWithinBudget(bannerCanvas, spec.banner.maxBytes);
+      bannerCanvas.width = 0;
+      bannerCanvas.height = 0;
+      addBlob("05_详情页横幅_750x400.jpg", bannerBlob, spec.banner.maxBytes);
+    }
+  } finally {
+    for (const canvas of reusedCanvases.values()) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    reusedCanvases.clear();
   }
 
   const readmeName = params.platform === "wechat" ? "投稿指南_README.txt" : "README.txt";

@@ -1,6 +1,7 @@
 export const MEDIA_PREFIX = "/media/";
 export const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
 export const MAX_MASTER_BYTES = 25 * 1024 * 1024;
+export const MAX_THUMB_BYTES = 256 * 1024;
 export const REFERENCE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const MASTER_TYPES = ["image/png", "image/webp", "image/jpeg", "image/svg+xml"];
 export const DEFAULT_READ_URL_TTL_SECONDS = 3600;
@@ -12,11 +13,14 @@ export type DetectedImageMimeType = "image/png" | "image/webp" | "image/jpeg";
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const REF_ID_RE = "(?:[0-9a-f]{64}|[a-f0-9-]+)";
+const PACK_USER_ID_RE = /^[A-Za-z0-9_-]+$/;
+const PACK_ID_RE = /^[a-f0-9-]+$/;
+const PACK_MASTER_KEY_RE = /^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg|svg)$/;
 const OBJECT_KEY_RE = new RegExp(
-  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|assets\\/(cover|banner|icon)\\.(png|webp|jpg|svg)))$`
+  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp|assets\\/(cover|banner|icon)\\.(png|webp|jpg|svg)))$`
 );
 const IMMUTABLE_KEY_RE = new RegExp(
-  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/master\\.(png|webp|jpg|svg))$`
+  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp))$`
 );
 
 export function detectImageMimeType(bytes: Uint8Array): DetectedImageMimeType | null {
@@ -71,6 +75,34 @@ export function buildReferenceKey(userId: string, contentType: string, sha256?: 
   const ext = extensionForMime(contentType);
   const id = sha256 && SHA256_HEX_RE.test(sha256) ? sha256 : crypto.randomUUID();
   return `refs/${userId}/${id}.${ext}`;
+}
+
+export function packThumbKey(userId: string, packId: string): string {
+  if (!PACK_USER_ID_RE.test(userId) || !PACK_ID_RE.test(packId)) {
+    throw new Error("Invalid pack thumbnail key components");
+  }
+  return `packs/${userId}/${packId}/thumb.webp`;
+}
+
+export function packThumbKeyFromMasterUrl(masterUrl: string): string | null {
+  try {
+    const parsed = new URL(masterUrl);
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash ||
+      !parsed.pathname.startsWith(MEDIA_PREFIX)
+    ) {
+      return null;
+    }
+    const key = parsed.pathname.slice(MEDIA_PREFIX.length);
+    const match = key.match(PACK_MASTER_KEY_RE);
+    if (!match) return null;
+    return `packs/${match[1]}/${match[2]}/thumb.webp`;
+  } catch {
+    return null;
+  }
 }
 
 export function isImmutableObjectKey(key: string): boolean {

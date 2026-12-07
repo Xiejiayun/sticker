@@ -28,7 +28,7 @@ import {
   normalizePackPageLimit,
   normalizePackStatusFilter,
 } from "@/lib/packs-list";
-import { deleteR2Object, getObjectReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
+import { deletePackThumb, deleteR2Object, getObjectReadUrl, getPackThumbReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
 import { enhanceSubjectDescription } from "@/lib/prompt/enhancer";
 import { buildStickerGridPrompt } from "@/lib/prompt/builder";
 import { getImageProvider } from "@/lib/ai/factory";
@@ -195,7 +195,16 @@ export async function GET(request: Request) {
 
   const packs = await Promise.all(
     pageRows.map(async (row) => {
-      const masterImageUrl = row.masterImageUrl ? await getObjectReadUrl(row.masterImageUrl) : null;
+      let masterImageUrl: string | null = null;
+      let thumbImageUrl: string | null = null;
+      if (row.masterImageUrl) {
+        [masterImageUrl, thumbImageUrl] = await Promise.all([
+          getObjectReadUrl(row.masterImageUrl),
+          typeof getPackThumbReadUrl === "function"
+            ? getPackThumbReadUrl(row.masterImageUrl)
+            : Promise.resolve(null),
+        ]);
+      }
       return {
         id: row.id,
         status: row.status,
@@ -204,6 +213,7 @@ export async function GET(request: Request) {
         themeId: row.themeId,
         userPrompt: row.userPrompt,
         masterImageUrl,
+        thumbImageUrl,
         creditsCost: row.creditsCost,
         createdAt: row.createdAt,
       };
@@ -496,7 +506,10 @@ export async function POST(request: Request) {
 
       if (uploadedMasterUrl) {
         try {
-          await deleteR2Object(uploadedMasterUrl);
+          await Promise.all([
+            deleteR2Object(uploadedMasterUrl),
+            typeof deletePackThumb === "function" ? deletePackThumb(userId, packId) : Promise.resolve(),
+          ]);
         } catch (cleanupErr) {
           console.error(`[pack:${packId}] Best-effort master cleanup failed:`, cleanupErr);
         }

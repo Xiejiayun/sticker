@@ -1,7 +1,8 @@
 import { createCopy } from "@/i18n/copy";
-import { getMessages } from "next-intl/server";
+import { pickRouteMessages } from "@/i18n/route-messages";
+import { NextIntlClientProvider } from "next-intl";
+import { getMessages, getTranslations, setRequestLocale } from "next-intl/server";
 import Link from "next/link";
-import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Sparkles, Grid3x3, Scissors, Palette, ArrowRight, ShieldCheck, MessageCircleHeart } from "lucide-react";
 import { getDefaultCaptionMode, getPresetCaption } from "@/config/captions.mjs";
 import { getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/markets";
@@ -15,7 +16,9 @@ export default async function HomePage({ params }: {
 }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  const copy = createCopy(await getMessages());
+  const allMessages = await getMessages();
+  const copy = createCopy(allMessages);
+  const clientMessages = pickRouteMessages(allMessages, "home", locale);
   const t = await getTranslations();
   const signupBonus = getAdvertisedSignupBonusCredits();
   const orderedStyles = getOrderedStylesForLocale(locale, STYLE_PRESETS);
@@ -46,7 +49,8 @@ export default async function HomePage({ params }: {
 ];
 
   return (
-    <HomeEntry>
+    <NextIntlClientProvider locale={locale} messages={clientMessages}>
+      <HomeEntry>
       {/* Split Hero Section */}
       <section className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.95fr)]">
         <div className="min-w-0 space-y-6 text-center lg:text-left">
@@ -287,5 +291,6 @@ export default async function HomePage({ params }: {
         </div>
       </section>
     </HomeEntry>
+    </NextIntlClientProvider>
   );
 }

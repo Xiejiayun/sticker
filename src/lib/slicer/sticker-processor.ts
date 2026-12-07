@@ -85,6 +85,307 @@ export interface ProcessedSticker {
   height: number;
 }
 
+export interface BoundingBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+interface CutoutCacheEntry {
+  canvas: HTMLCanvasElement;
+  bounds: BoundingBox | null;
+  nativeW: number;
+  nativeH: number;
+}
+
+export interface CutoutCacheStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  size: number;
+}
+
+const MAX_CUTOUT_CACHE_PER_IMAGE = 32;
+let cutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, CutoutCacheEntry>>();
+let cutoutCacheHits = 0;
+let cutoutCacheMisses = 0;
+let cutoutCacheEvictions = 0;
+let cutoutCacheTotalEntries = 0;
+
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+export function getCutoutCacheStats(): CutoutCacheStats {
+  return {
+    hits: cutoutCacheHits,
+    misses: cutoutCacheMisses,
+    evictions: cutoutCacheEvictions,
+    size: cutoutCacheTotalEntries,
+  };
+}
+
+export function resetCutoutCache(img?: HTMLImageElement): void {
+  if (img) {
+    const map = cutoutCacheByImage.get(img);
+    if (map) {
+      for (const entry of map.values()) {
+        releaseCanvas(entry.canvas);
+      }
+      cutoutCacheTotalEntries = Math.max(0, cutoutCacheTotalEntries - map.size);
+      map.clear();
+      cutoutCacheByImage.delete(img);
+    }
+    return;
+  }
+  cutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, CutoutCacheEntry>>();
+  cutoutCacheHits = 0;
+  cutoutCacheMisses = 0;
+  cutoutCacheEvictions = 0;
+  cutoutCacheTotalEntries = 0;
+}
+
+function getCutoutCacheKey(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  options: SliceOptions,
+  cellIndex: number,
+  cellRemoveBg: boolean,
+  cellTolerance: number,
+  zoom: number,
+  offsetX: number,
+  offsetY: number
+): string {
+  const imageId = img.currentSrc || img.src || `${img.naturalWidth}x${img.naturalHeight}`;
+  const matteMode = options.matteMode ?? "classic";
+  const protectPaleColors = Boolean(options.protectPaleColors);
+  const pixelEdges = Boolean(options.pixelEdges);
+  return [
+    imageId,
+    options.gridSize,
+    cellIndex,
+    Math.round(sx),
+    Math.round(sy),
+    Math.round(sw),
+    Math.round(sh),
+    cellRemoveBg ? 1 : 0,
+    matteMode,
+    protectPaleColors ? 1 : 0,
+    pixelEdges ? 1 : 0,
+    cellTolerance,
+    zoom,
+    offsetX,
+    offsetY,
+  ].join("|");
+}
+
+function getCachedCutout(img: HTMLImageElement, key: string): CutoutCacheEntry | null {
+  const map = cutoutCacheByImage.get(img);
+  if (!map) return null;
+  const hit = map.get(key);
+  if (!hit) return null;
+  // Refresh LRU order
+  map.delete(key);
+  map.set(key, hit);
+  cutoutCacheHits++;
+  return hit;
+}
+
+function setCachedCutout(img: HTMLImageElement, key: string, entry: CutoutCacheEntry): void {
+  let map = cutoutCacheByImage.get(img);
+  if (!map) {
+    map = new Map<string, CutoutCacheEntry>();
+    cutoutCacheByImage.set(img, map);
+  }
+  const existing = map.get(key);
+  if (existing) {
+    releaseCanvas(existing.canvas);
+    map.delete(key);
+    cutoutCacheTotalEntries = Math.max(0, cutoutCacheTotalEntries - 1);
+  }
+  while (map.size >= MAX_CUTOUT_CACHE_PER_IMAGE) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = map.get(oldestKey);
+    if (evicted) releaseCanvas(evicted.canvas);
+    map.delete(oldestKey);
+    cutoutCacheEvictions++;
+    cutoutCacheTotalEntries = Math.max(0, cutoutCacheTotalEntries - 1);
+  }
+  map.set(key, entry);
+  cutoutCacheTotalEntries++;
+}
+
+interface PreviewUrlCacheEntry {
+  url: string;
+  width: number;
+  height: number;
+}
+
+const MAX_PREVIEW_URL_CACHE_PER_IMAGE = 32;
+let previewUrlCacheByImage = new WeakMap<HTMLImageElement, Map<string, PreviewUrlCacheEntry>>();
+const previewUrlRefCount = new Map<string, number>();
+
+export function revokePreviewUrl(url: string | null | undefined): void {
+  if (!url || !url.startsWith("blob:")) return;
+  const remaining = previewUrlRefCount.get(url);
+  if (remaining !== undefined) {
+    if (remaining > 1) {
+      previewUrlRefCount.set(url, remaining - 1);
+      return;
+    }
+    previewUrlRefCount.delete(url);
+  }
+  if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors on already-revoked or synthetic URLs
+    }
+  }
+}
+
+export function revokeStickerPreviews(stickers: ReadonlyArray<{ dataUrl: string }>): void {
+  for (const sticker of stickers) {
+    revokePreviewUrl(sticker.dataUrl);
+  }
+}
+
+function retainPreviewUrl(url: string): void {
+  if (!url.startsWith("blob:")) return;
+  previewUrlRefCount.set(url, (previewUrlRefCount.get(url) ?? 0) + 1);
+}
+
+function getPreviewUrlCacheKey(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  options: SliceOptions,
+  cellIndex: number
+): string {
+  const adj = options.cellAdjustments?.[cellIndex];
+  const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
+  const cellTolerance = adj?.tolerance ?? options.tolerance;
+  const cellWhiteBorderPx = adj?.whiteBorderPx ?? options.whiteBorderPx;
+  const zoom = Math.max(0.75, Math.min(1.5, adj?.zoom ?? 1));
+  const offsetX = Math.max(-0.25, Math.min(0.25, adj?.offsetX ?? 0));
+  const offsetY = Math.max(-0.25, Math.min(0.25, adj?.offsetY ?? 0));
+  const overlay = options.captionOverlay?.enabled ? options.captionOverlay : null;
+  const caption = overlay ? (overlay.captions[cellIndex] ?? "").trim() : "";
+  return [
+    getCutoutCacheKey(
+      img,
+      sx,
+      sy,
+      sw,
+      sh,
+      options,
+      cellIndex,
+      cellRemoveBg,
+      cellTolerance,
+      zoom,
+      offsetX,
+      offsetY
+    ),
+    Boolean(options.autoCenter) ? 1 : 0,
+    cellWhiteBorderPx,
+    overlay ? `${overlay.style}:${overlay.position}:${caption}` : "",
+  ].join("||");
+}
+
+function getCachedPreviewUrl(img: HTMLImageElement, key: string): PreviewUrlCacheEntry | null {
+  const map = previewUrlCacheByImage.get(img);
+  if (!map) return null;
+  const hit = map.get(key);
+  if (!hit) return null;
+  // Refresh LRU order
+  map.delete(key);
+  map.set(key, hit);
+  return hit;
+}
+
+function setCachedPreviewUrl(img: HTMLImageElement, key: string, entry: PreviewUrlCacheEntry): void {
+  let map = previewUrlCacheByImage.get(img);
+  if (!map) {
+    map = new Map<string, PreviewUrlCacheEntry>();
+    previewUrlCacheByImage.set(img, map);
+  }
+  const existing = map.get(key);
+  if (existing) {
+    map.delete(key);
+    revokePreviewUrl(existing.url);
+  }
+  while (map.size >= MAX_PREVIEW_URL_CACHE_PER_IMAGE) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = map.get(oldestKey);
+    map.delete(oldestKey);
+    if (evicted) revokePreviewUrl(evicted.url);
+  }
+  retainPreviewUrl(entry.url);
+  map.set(key, entry);
+}
+
+export function resetPreviewUrlCache(img?: HTMLImageElement): void {
+  if (img) {
+    const map = previewUrlCacheByImage.get(img);
+    if (map) {
+      for (const entry of map.values()) {
+        revokePreviewUrl(entry.url);
+      }
+      map.clear();
+      previewUrlCacheByImage.delete(img);
+    }
+    return;
+  }
+  previewUrlCacheByImage = new WeakMap<HTMLImageElement, Map<string, PreviewUrlCacheEntry>>();
+}
+
+export async function canvasToPreviewUrl(
+  canvas: HTMLCanvasElement,
+  mimeType: "image/webp" | "image/png" | "image/jpeg" = "image/webp",
+  quality = 0.9
+): Promise<string> {
+  const canUseObjectUrl =
+    typeof canvas.toBlob === "function" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function";
+
+  if (canUseObjectUrl) {
+    const encoded = await new Promise<Blob | null>((resolve) => {
+      try {
+        canvas.toBlob((b) => resolve(b), mimeType, quality);
+      } catch {
+        resolve(null);
+      }
+    });
+    if (encoded && encoded.size > 0) {
+      return URL.createObjectURL(encoded);
+    }
+    if (mimeType !== "image/png") {
+      const pngFallback = await new Promise<Blob | null>((resolve) => {
+        try {
+          canvas.toBlob((b) => resolve(b), "image/png");
+        } catch {
+          resolve(null);
+        }
+      });
+      if (pngFallback && pngFallback.size > 0) {
+        return URL.createObjectURL(pngFallback);
+      }
+    }
+  }
+
+  return canvas.toDataURL(mimeType === "image/jpeg" ? "image/jpeg" : "image/png", quality);
+}
+
 const MAX_IMAGE_CACHE = 5;
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
 
@@ -287,7 +588,7 @@ export function findAlphaBounds(
 function findNonBgBounds(
   imageData: ImageData,
   tolerance: number
-): { minX: number; minY: number; maxX: number; maxY: number } | null {
+): BoundingBox | null {
   const { width: w, height: h, data } = imageData;
   const [bgR, bgG, bgB] = estimateBackgroundColor(data, w, h);
   const tolSq = Math.max(18, tolerance) ** 2 * 3;
@@ -296,14 +597,78 @@ function findNonBgBounds(
   let maxX = -1;
   let maxY = -1;
 
+  const isForeground = (x: number, y: number): boolean => {
+    const o = (y * w + x) * 4;
+    if (data[o + 3] < 128) return false;
+    const dr = data[o] - bgR;
+    const dg = data[o + 1] - bgG;
+    const db = data[o + 2] - bgB;
+    return dr * dr + dg * dg + db * db > tolSq;
+  };
+
+  if (w > 256 && h > 256) {
+    // Fast coarse scan (stride 2 -> 4x fewer pixels) followed by exact boundary refinement
+    const step = 2;
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        if (isForeground(x, y)) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX >= minX && maxY >= minY) {
+      // Refine top strip [max(0, minY - step + 1) .. minY - 1]
+      for (let y = Math.max(0, minY - step + 1); y < minY; y++) {
+        for (let x = 0; x < w; x++) {
+          if (isForeground(x, y)) {
+            minY = y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            break;
+          }
+        }
+      }
+      // Refine bottom strip [maxY + 1 .. min(h - 1, maxY + step - 1)]
+      for (let y = Math.min(h - 1, maxY + step - 1); y > maxY; y--) {
+        for (let x = 0; x < w; x++) {
+          if (isForeground(x, y)) {
+            maxY = y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            break;
+          }
+        }
+      }
+      // Refine left strip [max(0, minX - step + 1) .. minX - 1]
+      for (let x = Math.max(0, minX - step + 1); x < minX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+          if (isForeground(x, y)) {
+            minX = x;
+            break;
+          }
+        }
+      }
+      // Refine right strip [maxX + 1 .. min(w - 1, maxX + step - 1)]
+      for (let x = Math.min(w - 1, maxX + step - 1); x > maxX; x--) {
+        for (let y = minY; y <= maxY; y++) {
+          if (isForeground(x, y)) {
+            maxX = x;
+            break;
+          }
+        }
+      }
+      return { minX, minY, maxX, maxY };
+    }
+    // Coarse scan found nothing (e.g. 1px detail strictly on odd coords); fall through to exact scan
+  }
+
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const o = (y * w + x) * 4;
-      if (data[o + 3] < 128) continue;
-      const dr = data[o] - bgR;
-      const dg = data[o + 1] - bgG;
-      const db = data[o + 2] - bgB;
-      if (dr * dr + dg * dg + db * db > tolSq) {
+      if (isForeground(x, y)) {
         if (x < minX) minX = x;
         if (y < minY) minY = y;
         if (x > maxX) maxX = x;
@@ -662,25 +1027,19 @@ function finalizeCellCanvas(
   return drawCaptionOverlay(canvas, text, overlay.style, overlay.position);
 }
 
-function processSingleCell(
+function createCutoutEntry(
   img: HTMLImageElement,
   sx: number,
   sy: number,
   sw: number,
   sh: number,
-  targetSize: number | { width: number; height: number } | null,
   options: SliceOptions,
-  cellIndex = 0
-): HTMLCanvasElement {
-  const adj = options.cellAdjustments?.[cellIndex];
-  const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
-  const cellTolerance = adj?.tolerance ?? options.tolerance;
-  const cellWhiteBorderPx = adj?.whiteBorderPx ?? options.whiteBorderPx;
-  const zoom = Math.max(0.75, Math.min(1.5, adj?.zoom ?? 1));
-  const offsetX = Math.max(-0.25, Math.min(0.25, adj?.offsetX ?? 0));
-  const offsetY = Math.max(-0.25, Math.min(0.25, adj?.offsetY ?? 0));
+  cellTolerance: number,
+  zoom: number,
+  offsetX: number,
+  offsetY: number
+): CutoutCacheEntry {
   const hasCropAdjustment = zoom !== 1 || offsetX !== 0 || offsetY !== 0;
-
   const nativeW = Math.max(1, Math.round(sw));
   const nativeH = Math.max(1, Math.round(sh));
   const cellCanvas = document.createElement("canvas");
@@ -688,14 +1047,21 @@ function processSingleCell(
   cellCanvas.height = nativeH;
   const cellCtx = cellCanvas.getContext("2d", { willReadFrequently: true })!;
 
-  const soft = options.matteMode === 'coverage' && cellRemoveBg;
+  const soft = options.matteMode === "coverage";
   cellCtx.imageSmoothingEnabled = !options.pixelEdges;
   if (hasCropAdjustment && soft) {
-    const source = document.createElement('canvas');
-    source.width = nativeW; source.height = nativeH;
-    source.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, nativeW, nativeH);
-    removeSolidBackgroundOnCanvas(source, cellTolerance, 'coverage', sheetBackground(img));
-    cellCtx.drawImage(source, nativeW * ((1-zoom)/2 + offsetX*zoom), nativeH * ((1-zoom)/2 + offsetY*zoom), nativeW*zoom, nativeH*zoom);
+    const source = document.createElement("canvas");
+    source.width = nativeW;
+    source.height = nativeH;
+    source.getContext("2d")!.drawImage(img, sx, sy, sw, sh, 0, 0, nativeW, nativeH);
+    removeSolidBackgroundOnCanvas(source, cellTolerance, "coverage", sheetBackground(img));
+    cellCtx.drawImage(
+      source,
+      nativeW * ((1 - zoom) / 2 + offsetX * zoom),
+      nativeH * ((1 - zoom) / 2 + offsetY * zoom),
+      nativeW * zoom,
+      nativeH * zoom
+    );
     source.width = source.height = 0;
   } else if (!hasCropAdjustment) {
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
@@ -733,6 +1099,93 @@ function processSingleCell(
     }
   }
 
+  const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
+  if (soft) {
+    if (!hasCropAdjustment) recoverCoverage(imgData, cellTolerance, sheetBackground(img));
+  } else {
+    floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
+  }
+  cellCtx.putImageData(imgData, 0, 0);
+  const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
+
+  if (bounds) {
+    const bw = bounds.maxX - bounds.minX + 1;
+    const bh = bounds.maxY - bounds.minY + 1;
+    // Store the tightly cropped transparent cutout canvas to reduce memory footprint & speed up drawImage
+    if (bw < nativeW || bh < nativeH) {
+      const cropped = document.createElement("canvas");
+      cropped.width = bw;
+      cropped.height = bh;
+      const croppedCtx = cropped.getContext("2d")!;
+      croppedCtx.drawImage(cellCanvas, bounds.minX, bounds.minY, bw, bh, 0, 0, bw, bh);
+      releaseCanvas(cellCanvas);
+      return {
+        canvas: cropped,
+        bounds: { minX: 0, minY: 0, maxX: bw - 1, maxY: bh - 1 },
+        nativeW,
+        nativeH,
+      };
+    }
+  }
+
+  return { canvas: cellCanvas, bounds, nativeW, nativeH };
+}
+
+function getOrCreateCutoutEntry(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  options: SliceOptions,
+  cellIndex: number,
+  cellTolerance: number,
+  zoom: number,
+  offsetX: number,
+  offsetY: number
+): CutoutCacheEntry {
+  const key = getCutoutCacheKey(
+    img,
+    sx,
+    sy,
+    sw,
+    sh,
+    options,
+    cellIndex,
+    true,
+    cellTolerance,
+    zoom,
+    offsetX,
+    offsetY
+  );
+  const cached = getCachedCutout(img, key);
+  if (cached) return cached;
+
+  cutoutCacheMisses++;
+  const entry = createCutoutEntry(img, sx, sy, sw, sh, options, cellTolerance, zoom, offsetX, offsetY);
+  setCachedCutout(img, key, entry);
+  return entry;
+}
+
+function processSingleCell(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  targetSize: number | { width: number; height: number } | null,
+  options: SliceOptions,
+  cellIndex = 0
+): HTMLCanvasElement {
+  const adj = options.cellAdjustments?.[cellIndex];
+  const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
+  const cellTolerance = adj?.tolerance ?? options.tolerance;
+  const cellWhiteBorderPx = adj?.whiteBorderPx ?? options.whiteBorderPx;
+  const zoom = Math.max(0.75, Math.min(1.5, adj?.zoom ?? 1));
+  const offsetX = Math.max(-0.25, Math.min(0.25, adj?.offsetX ?? 0));
+  const offsetY = Math.max(-0.25, Math.min(0.25, adj?.offsetY ?? 0));
+  const hasCropAdjustment = zoom !== 1 || offsetX !== 0 || offsetY !== 0;
+
   const targetDims =
     targetSize === null
       ? null
@@ -740,8 +1193,51 @@ function processSingleCell(
         ? { width: targetSize, height: targetSize }
         : targetSize;
 
-  // Faithful lossless crop when background removal & autoCenter are off
+  // Faithful lossless crop when background removal is off
   if (!cellRemoveBg) {
+    const nativeW = Math.max(1, Math.round(sw));
+    const nativeH = Math.max(1, Math.round(sh));
+    const cellCanvas = document.createElement("canvas");
+    cellCanvas.width = nativeW;
+    cellCanvas.height = nativeH;
+    const cellCtx = cellCanvas.getContext("2d", { willReadFrequently: true })!;
+    cellCtx.imageSmoothingEnabled = !options.pixelEdges;
+
+    if (!hasCropAdjustment) {
+      cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+    } else {
+      cellCtx.fillStyle = "#FFFFFF";
+      cellCtx.fillRect(0, 0, nativeW, nativeH);
+      const cropW = nativeW / zoom;
+      const cropH = nativeH / zoom;
+      const centerX = sx + sw / 2 - offsetX * sw;
+      const centerY = sy + sh / 2 - offsetY * sh;
+      const desiredSx = centerX - cropW / 2;
+      const desiredSy = centerY - cropH / 2;
+      const clampedSx = Math.max(0, desiredSx);
+      const clampedSy = Math.max(0, desiredSy);
+      const clampedEx = Math.min(img.naturalWidth, desiredSx + cropW);
+      const clampedEy = Math.min(img.naturalHeight, desiredSy + cropH);
+      if (clampedEx > clampedSx && clampedEy > clampedSy) {
+        const dstX = ((clampedSx - desiredSx) / cropW) * nativeW;
+        const dstY = ((clampedSy - desiredSy) / cropH) * nativeH;
+        const dstW = ((clampedEx - clampedSx) / cropW) * nativeW;
+        const dstH = ((clampedEy - clampedSy) / cropH) * nativeH;
+        cellCtx.imageSmoothingQuality = "high";
+        cellCtx.drawImage(
+          img,
+          clampedSx,
+          clampedSy,
+          clampedEx - clampedSx,
+          clampedEy - clampedSy,
+          dstX,
+          dstY,
+          dstW,
+          dstH
+        );
+      }
+    }
+
     if (!options.autoCenter) {
       if (targetDims === null) return finalizeCellCanvas(cellCanvas, options, cellIndex);
       const output = document.createElement("canvas");
@@ -763,6 +1259,7 @@ function processSingleCell(
         width,
         height
       );
+      releaseCanvas(cellCanvas);
       return finalizeCellCanvas(output, options, cellIndex);
     }
 
@@ -782,7 +1279,18 @@ function processSingleCell(
       const w = Math.round(nativeW * scale);
       const h = Math.round(nativeH * scale);
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(cellCanvas, 0, 0, nativeW, nativeH, Math.floor((targetDims.width - w) / 2), Math.floor((targetDims.height - h) / 2), w, h);
+      ctx.drawImage(
+        cellCanvas,
+        0,
+        0,
+        nativeW,
+        nativeH,
+        Math.floor((targetDims.width - w) / 2),
+        Math.floor((targetDims.height - h) / 2),
+        w,
+        h
+      );
+      releaseCanvas(cellCanvas);
       return finalizeCellCanvas(output, options, cellIndex);
     }
 
@@ -807,18 +1315,27 @@ function processSingleCell(
     ctx.fillRect(0, 0, outW, outH);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
+    releaseCanvas(cellCanvas);
     return finalizeCellCanvas(output, options, cellIndex);
   }
 
-  // Step 2: Optional flood-fill background removal
-  const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
-  if (soft) {
-    if (!hasCropAdjustment) recoverCoverage(imgData, cellTolerance, sheetBackground(img));
-  } else floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
-  cellCtx.putImageData(imgData, 0, 0);
-  const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
+  // Step 2: Cached transparent cutout (skips BFS / recoverCoverage when only border, caption, or targetSize changes)
+  const cutout = getOrCreateCutoutEntry(
+    img,
+    sx,
+    sy,
+    sw,
+    sh,
+    options,
+    cellIndex,
+    cellTolerance,
+    zoom,
+    offsetX,
+    offsetY
+  );
+  const { canvas: cutoutCanvas, bounds, nativeW, nativeH } = cutout;
 
-  // Step 3: Place into output canvas
+  // Step 3: Place cached cutout into output canvas
   if (targetDims === null) {
     const bw = bounds ? bounds.maxX - bounds.minX + 1 : nativeW;
     const bh = bounds ? bounds.maxY - bounds.minY + 1 : nativeH;
@@ -835,13 +1352,14 @@ function processSingleCell(
     const dx = Math.round((outSide - bw) / 2);
     const dy = Math.round((outSide - bh) / 2);
     if (bounds) {
-      centeredCtx.drawImage(cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, bw, bh);
+      centeredCtx.drawImage(cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, bw, bh);
     } else {
-      centeredCtx.drawImage(cellCanvas, 0, 0, nativeW, nativeH, dx, dy, nativeW, nativeH);
+      centeredCtx.drawImage(cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, nativeW, nativeH);
     }
 
     const res =
       borderPx > 0 ? applyDieCutWhiteBorder(centeredCanvas, borderPx) : centeredCanvas;
+    if (res !== centeredCanvas) releaseCanvas(centeredCanvas);
     return finalizeCellCanvas(res, options, cellIndex);
   }
 
@@ -869,7 +1387,7 @@ function processSingleCell(
     const dx = Math.round((outW - dw) / 2);
     const dy = Math.round((outH - dh) / 2);
 
-    centeredCtx.drawImage(cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
+    centeredCtx.drawImage(cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh);
   } else {
     const availW = Math.max(1, outW - padding * 2);
     const availH = Math.max(1, outH - padding * 2);
@@ -878,11 +1396,12 @@ function processSingleCell(
     const dh = Math.round(nativeH * scale);
     const dx = Math.round((outW - dw) / 2);
     const dy = Math.round((outH - dh) / 2);
-    centeredCtx.drawImage(cellCanvas, 0, 0, nativeW, nativeH, dx, dy, dw, dh);
+    centeredCtx.drawImage(cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, dw, dh);
   }
 
   const res =
     scaledBorder > 0 ? applyDieCutWhiteBorder(centeredCanvas, scaledBorder) : centeredCanvas;
+  if (res !== centeredCanvas) releaseCanvas(centeredCanvas);
   return finalizeCellCanvas(res, options, cellIndex);
 }
 
@@ -950,23 +1469,51 @@ export function computeDirtyPreviewCells(
   return dirty;
 }
 
-function renderPreviewCell(
+function yieldToMain(): Promise<void> {
+  if (typeof requestAnimationFrame === "function") {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function renderPreviewCell(
   img: HTMLImageElement,
   options: SliceOptions,
   index: number
-): ProcessedSticker {
+): Promise<ProcessedSticker> {
   const cell = resolveCellRect(img, options, index);
+  const cacheKey = getPreviewUrlCacheKey(
+    img,
+    cell.x,
+    cell.y,
+    cell.width,
+    cell.height,
+    options,
+    index
+  );
+  const cached = getCachedPreviewUrl(img, cacheKey);
+  if (cached) {
+    retainPreviewUrl(cached.url);
+    return { index, dataUrl: cached.url, width: cached.width, height: cached.height };
+  }
+
   const canvas = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, 384, options, index);
   const width = canvas.width;
   const height = canvas.height;
-  const dataUrl = canvas.toDataURL("image/png");
-  canvas.width = 0;
-  canvas.height = 0;
-  return { index, dataUrl, width, height };
+  try {
+    const dataUrl = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
+    // Cache holds one ref, and the caller receives one ref (to release via revokePreviewUrl)
+    setCachedPreviewUrl(img, cacheKey, { url: dataUrl, width, height });
+    retainPreviewUrl(dataUrl);
+    return { index, dataUrl, width, height };
+  } finally {
+    releaseCanvas(canvas);
+  }
 }
 
 /**
  * Generates preview thumbnails only for the specified cell indices.
+ * Uses async WebP Blob encoding + controlled batching so the UI stays responsive.
  */
 export async function sliceStickerPreviewCells(
   masterImageUrl: string,
@@ -975,7 +1522,17 @@ export async function sliceStickerPreviewCells(
 ): Promise<ProcessedSticker[]> {
   if (cellIndices.length === 0) return [];
   const img = await loadStickerImage(masterImageUrl);
-  return cellIndices.map((index) => renderPreviewCell(img, options, index));
+  const BATCH_SIZE = 4;
+  const results: ProcessedSticker[] = [];
+  for (let start = 0; start < cellIndices.length; start += BATCH_SIZE) {
+    const batch = cellIndices.slice(start, start + BATCH_SIZE);
+    const encoded = await Promise.all(batch.map((index) => renderPreviewCell(img, options, index)));
+    results.push(...encoded);
+    if (start + BATCH_SIZE < cellIndices.length) {
+      await yieldToMain();
+    }
+  }
+  return results;
 }
 
 /**
@@ -1040,35 +1597,44 @@ export async function exportStickerPackZip(
 
   const zip = new JSZip();
   const cellCount = dims * dims;
+  const BATCH_SIZE = 4;
+  const entries: Array<{ name: string; blob: Blob }> = [];
 
-  const entries = await Promise.all(
-    Array.from({ length: cellCount }, async (_, i) => {
-      const cell = resolveCellRect(img, options, i);
-      const canvas = processSingleCell(
-        img,
-        cell.x,
-        cell.y,
-        cell.width,
-        cell.height,
-        targetSize,
-        options,
-        i
-      );
+  for (let start = 0; start < cellCount; start += BATCH_SIZE) {
+    const end = Math.min(cellCount, start + BATCH_SIZE);
+    const batchIndices = Array.from({ length: end - start }, (_, k) => start + k);
+    const batchEntries = await Promise.all(
+      batchIndices.map(async (i) => {
+        const cell = resolveCellRect(img, options, i);
+        const canvas = processSingleCell(
+          img,
+          cell.x,
+          cell.y,
+          cell.width,
+          cell.height,
+          targetSize,
+          options,
+          i
+        );
 
-      const { blob, ext } = await encodeCanvasForPreset(canvas, preset);
-      canvas.width = 0;
-      canvas.height = 0;
+        const { blob, ext } = await encodeCanvasForPreset(canvas, preset);
+        releaseCanvas(canvas);
 
-      const num = String(i + 1).padStart(2, "0");
-      // Retain letters from every script, but exclude path separators, controls,
-      // punctuation and emoji from filenames. Never cut a combining character.
-      const filenameText = (captions?.[i] ?? "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
-      const filenameCaption = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(filenameText))
-        .slice(0, 10).map(({ segment }) => segment).join("");
-      const safeCaption = filenameCaption ? `_${filenameCaption}` : "";
-      return { name: `sticker_${num}${safeCaption}.${ext}`, blob };
-    })
-  );
+        const num = String(i + 1).padStart(2, "0");
+        // Retain letters from every script, but exclude path separators, controls,
+        // punctuation and emoji from filenames. Never cut a combining character.
+        const filenameText = (captions?.[i] ?? "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
+        const filenameCaption = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(filenameText))
+          .slice(0, 10).map(({ segment }) => segment).join("");
+        const safeCaption = filenameCaption ? `_${filenameCaption}` : "";
+        return { name: `sticker_${num}${safeCaption}.${ext}`, blob };
+      })
+    );
+    entries.push(...batchEntries);
+    if (end < cellCount) {
+      await yieldToMain();
+    }
+  }
 
   for (const entry of entries) {
     zip.file(entry.name, entry.blob);
@@ -1096,8 +1662,7 @@ export async function exportStickerPackZip(
         0
       );
       const blob = await canvasToBlob(c, "image/png");
-      c.width = 0;
-      c.height = 0;
+      releaseCanvas(c);
       zip.file(spec.name, blob);
     }
   }
@@ -1126,6 +1691,35 @@ export async function renderSingleStickerCanvas(
     options,
     cellIndex
   );
+}
+
+/**
+ * Downscales or fits an already-rendered sticker/cutout canvas onto a target canvas
+ * using high-quality image smoothing (avoids repeating expensive background removal).
+ */
+export function downscaleStickerCanvas(
+  source: HTMLCanvasElement,
+  targetWidth: number,
+  targetHeight: number,
+  pixelEdges = false
+): HTMLCanvasElement {
+  const out = document.createElement("canvas");
+  out.width = targetWidth;
+  out.height = targetHeight;
+  const ctx = out.getContext("2d")!;
+  ctx.imageSmoothingEnabled = !pixelEdges;
+  ctx.imageSmoothingQuality = "high";
+  if (source.width === targetWidth && source.height === targetHeight) {
+    ctx.drawImage(source, 0, 0);
+    return out;
+  }
+  const scale = Math.min(targetWidth / source.width, targetHeight / source.height);
+  const dw = Math.round(source.width * scale);
+  const dh = Math.round(source.height * scale);
+  const dx = Math.round((targetWidth - dw) / 2);
+  const dy = Math.round((targetHeight - dh) / 2);
+  ctx.drawImage(source, 0, 0, source.width, source.height, dx, dy, dw, dh);
+  return out;
 }
 
 /**

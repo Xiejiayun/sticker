@@ -45,6 +45,8 @@ import {
   exportSingleStickerPng,
   exportStickerPackZip,
   loadStickerImage,
+  revokePreviewUrl,
+  revokeStickerPreviews,
   sliceStickerPreview,
   sliceStickerPreviewCells,
   type CaptionOverlayOptions,
@@ -124,6 +126,53 @@ function triggerDownload(blob: Blob, filename: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const THUMB_MAX_BYTES = 256 * 1024;
+const THUMB_SIZE = 480;
+const uploadedThumbPackIds = new Set<string>();
+
+async function uploadPackThumbFromImage(packId: string, img: HTMLImageElement): Promise<void> {
+  if (!packId || uploadedThumbPackIds.has(packId)) return;
+  uploadedThumbPackIds.add(packId);
+  try {
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = THUMB_SIZE;
+    canvas.height = THUMB_SIZE;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.imageSmoothingQuality = "high";
+    const scale = Math.min(THUMB_SIZE / img.naturalWidth, THUMB_SIZE / img.naturalHeight);
+    const dw = Math.round(img.naturalWidth * scale);
+    const dh = Math.round(img.naturalHeight * scale);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, THUMB_SIZE, THUMB_SIZE);
+    ctx.drawImage(img, Math.round((THUMB_SIZE - dw) / 2), Math.round((THUMB_SIZE - dh) / 2), dw, dh);
+    let blob: Blob | null = null;
+    try {
+      blob = await new Promise<Blob | null>((resolve) => {
+        try {
+          canvas.toBlob((b) => resolve(b), "image/webp", 0.78);
+        } catch {
+          resolve(null);
+        }
+      });
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    if (!blob || blob.type !== "image/webp" || blob.size === 0 || blob.size > THUMB_MAX_BYTES) {
+      return;
+    }
+    await fetch(`/api/packs/${encodeURIComponent(packId)}/thumb`, {
+      method: "POST",
+      headers: { "Content-Type": "image/webp" },
+      body: blob,
+    });
+  } catch {
+    // Non-blocking best-effort thumbnail warm-up; silently ignore any errors
+  }
 }
 
 export function PackExporter({
@@ -338,6 +387,8 @@ export function PackExporter({
   const masterImageUrl = pack?.masterImageUrl ?? null;
 
   // Derive master sheet dimensions from the shared cached image loader (no duplicate Image probe).
+  // For freshly generated packs (came from Studio initialPack), also fire-and-forget a 480x480 WebP thumb upload.
+  const hasInitialPack = Boolean(initialPackKey);
   useEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) {
       setMasterDims(null);
@@ -348,6 +399,9 @@ export function PackExporter({
       .then((img) => {
         if (!cancelled) {
           setMasterDims({ w: img.naturalWidth, h: img.naturalHeight });
+          if (hasInitialPack) {
+            void uploadPackThumbFromImage(packId, img);
+          }
         }
       })
       .catch(() => {
@@ -356,7 +410,7 @@ export function PackExporter({
     return () => {
       cancelled = true;
     };
-  }, [packStatus, masterImageUrl]);
+  }, [packStatus, masterImageUrl, packId, hasInitialPack]);
 
   const gridSize = pack?.gridSize ?? '3x3';
   const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
@@ -406,6 +460,17 @@ export function PackExporter({
     stickers: ProcessedSticker[];
   } | null>(null);
 
+  // Release any active preview object URLs when PackExporter unmounts
+  useEffect(() => {
+    return () => {
+      const current = prevPreviewRef.current;
+      if (current) {
+        revokeStickerPreviews(current.stickers);
+        prevPreviewRef.current = null;
+      }
+    };
+  }, []);
+
   // Re-slice previews whenever master image or settings change (incrementally for single-cell edits)
   useEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) return;
@@ -426,23 +491,37 @@ export function PackExporter({
     const timeout = setTimeout(async () => {
       try {
         let nextStickers: ProcessedSticker[];
+        let newlyCreated: ProcessedSticker[];
+        let replacedUrls: string[] = [];
+
         if (dirty === "all" || !prev || prev.masterImageUrl !== masterImageUrl) {
-          nextStickers = await sliceStickerPreview(masterImageUrl, sliceOptions);
+          newlyCreated = await sliceStickerPreview(masterImageUrl, sliceOptions);
+          nextStickers = newlyCreated;
+          replacedUrls = prev ? prev.stickers.map((s) => s.dataUrl) : [];
         } else {
-          const updatedCells = await sliceStickerPreviewCells(masterImageUrl, sliceOptions, dirty);
+          newlyCreated = await sliceStickerPreviewCells(masterImageUrl, sliceOptions, dirty);
           const merged = [...prev.stickers];
-          for (const item of updatedCells) {
+          for (const item of newlyCreated) {
+            const old = merged[item.index];
+            if (old) replacedUrls.push(old.dataUrl);
             merged[item.index] = item;
           }
           nextStickers = merged;
         }
-        if (!cancelled) {
-          prevPreviewRef.current = {
-            masterImageUrl,
-            options: sliceOptions,
-            stickers: nextStickers,
-          };
-          setStickers(nextStickers);
+
+        if (cancelled) {
+          revokeStickerPreviews(newlyCreated);
+          return;
+        }
+
+        prevPreviewRef.current = {
+          masterImageUrl,
+          options: sliceOptions,
+          stickers: nextStickers,
+        };
+        setStickers(nextStickers);
+        for (const oldUrl of replacedUrls) {
+          revokePreviewUrl(oldUrl);
         }
       } catch (err) {
         if (!cancelled) setError(errorCopy(copy, err, "Slicing failed. Please reload the sheet and try again."));

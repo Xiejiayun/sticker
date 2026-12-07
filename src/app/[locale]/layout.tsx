@@ -4,6 +4,7 @@ import { getMessages, getTranslations, setRequestLocale } from "next-intl/server
 import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
 import { getLocaleDirection } from "@/i18n/locales";
+import { pickRouteMessages } from "@/i18n/route-messages";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { BRAND } from "@/config/brand";
@@ -47,7 +48,7 @@ export default async function LocaleLayout({
     notFound();
   }
   setRequestLocale(locale);
-  const messages = await getMessages();
+  const messages = pickRouteMessages(await getMessages(), "layout", locale);
 
   return (
     <html lang={locale} dir={getLocaleDirection(locale)} suppressHydrationWarning>
@@ -60,7 +61,7 @@ export default async function LocaleLayout({
         />
       </head>
       <body className="min-h-screen antialiased flex flex-col" suppressHydrationWarning>
-        <NextIntlClientProvider messages={messages}>
+        <NextIntlClientProvider locale={locale} messages={messages}>
           <Navbar />
           <main className="flex-1">{children}</main>
           <Footer />

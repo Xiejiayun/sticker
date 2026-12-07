@@ -288,20 +288,34 @@ test("Better Auth disables email auth, enforces allowlist on Google OAuth & sess
   const regularCookie = extractCookieHeader(regularCallback.headers);
   assert.ok(regularCookie);
 
-  // Regular session works while open
-  const openSession = await authMod.getServerSession(new Headers({ cookie: regularCookie }));
+  // Regular session works while open, and cookieCache populates session_data cookie
+  const openGetSession = await auth.handler(
+    new Request(`${origin}/api/auth/get-session`, {
+      method: "GET",
+      headers: { cookie: regularCookie, origin },
+    })
+  );
+  assert.equal(openGetSession.status, 200);
+  const openSessionJson = await openGetSession.json();
+  assert.equal(openSessionJson?.user?.email, "regular@example.invalid");
+  const cachedSessionCookies = extractCookieHeader(openGetSession.headers);
+  const regularCookieWithCache = [regularCookie, cachedSessionCookies].filter(Boolean).join("; ");
+  assert.match(regularCookieWithCache, /session_data=/);
+
+  const openSession = await authMod.getServerSession(new Headers({ cookie: regularCookieWithCache }));
   assert.equal(openSession?.user?.email, "regular@example.invalid");
   assert.equal(await credits.getCreditBalance(openSession.user.id), 100);
 
   // 4. Re-enable default allowlist: existing regular session is immediately invalidated
+  //    even when served from Better Auth's signed session_data cookie cache
   delete process.env.AUTH_ACCESS_ALLOWLIST;
-  const blockedServerSession = await authMod.getServerSession(new Headers({ cookie: regularCookie }));
+  const blockedServerSession = await authMod.getServerSession(new Headers({ cookie: regularCookieWithCache }));
   assert.equal(blockedServerSession, null);
 
   const getSessionResponse = await auth.handler(
     new Request(`${origin}/api/auth/get-session`, {
       method: "GET",
-      headers: { cookie: regularCookie, origin },
+      headers: { cookie: regularCookieWithCache, origin },
     })
   );
   assert.equal(getSessionResponse.status, 200);

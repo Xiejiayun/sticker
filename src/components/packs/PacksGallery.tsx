@@ -3,7 +3,7 @@ import { isCaptionMode, getDefaultCaptionMode, truncateCaption } from "@/config/
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
@@ -50,8 +50,78 @@ interface PackSummary {
   themeId: string;
   userPrompt: string;
   masterImageUrl: string | null;
+  thumbImageUrl?: string | null;
   creditsCost: number;
   createdAt: string;
+}
+
+const THUMB_TARGET_SIZE = 480;
+const THUMB_WEBP_QUALITY = 0.78;
+const THUMB_MAX_BYTES = 256 * 1024;
+const MAX_CONCURRENT_THUMB_HEALS = 2;
+
+const healedOrQueuedThumbPackIds = new Set<string>();
+const pendingThumbHealQueue: Array<() => Promise<void>> = [];
+let activeThumbHeals = 0;
+
+function drainThumbHealQueue() {
+  while (activeThumbHeals < MAX_CONCURRENT_THUMB_HEALS && pendingThumbHealQueue.length > 0) {
+    const task = pendingThumbHealQueue.shift();
+    if (!task) break;
+    activeThumbHeals++;
+    task()
+      .catch(() => {})
+      .finally(() => {
+        activeThumbHeals--;
+        drainThumbHealQueue();
+      });
+  }
+}
+
+async function encodeThumbWebpFromImage(img: HTMLImageElement): Promise<Blob | null> {
+  const naturalWidth = img.naturalWidth;
+  const naturalHeight = img.naturalHeight;
+  if (!naturalWidth || !naturalHeight) return null;
+
+  const scale = Math.min(1, THUMB_TARGET_SIZE / Math.max(naturalWidth, naturalHeight));
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((result) => resolve(result), "image/webp", THUMB_WEBP_QUALITY);
+  });
+  if (!blob || blob.type !== "image/webp" || blob.size === 0 || blob.size > THUMB_MAX_BYTES) {
+    return null;
+  }
+  return blob;
+}
+
+function scheduleThumbSelfHeal(packId: string, img: HTMLImageElement) {
+  if (healedOrQueuedThumbPackIds.has(packId)) return;
+  healedOrQueuedThumbPackIds.add(packId);
+  pendingThumbHealQueue.push(async () => {
+    try {
+      const blob = await encodeThumbWebpFromImage(img);
+      if (!blob) return;
+      await fetch(`/api/packs/${encodeURIComponent(packId)}/thumb`, {
+        method: "POST",
+        headers: { "Content-Type": "image/webp" },
+        body: blob,
+      });
+    } catch {
+      // Non-blocking background optimization; ignore network/browser failures.
+    }
+  });
+  drainThumbHealQueue();
 }
 
 interface PackRemixDetail {
@@ -84,6 +154,14 @@ export function PacksGallery() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "COMPLETED" | "OTHER">("ALL");
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, true>>({});
+  const failedThumbIdsRef = useRef<Record<string, true>>({});
+
+  function markThumbFailed(packId: string) {
+    if (failedThumbIdsRef.current[packId]) return;
+    failedThumbIdsRef.current = { ...failedThumbIdsRef.current, [packId]: true };
+    setFailedThumbIds(failedThumbIdsRef.current);
+  }
 
   async function handleRemix(pack: PackSummary) {
     if (remixingId) return;
@@ -492,6 +570,8 @@ export function PacksGallery() {
                 const style = getStylePresetById(pack.styleId);
                 const styleTitle = style ? (copy(style.nameEn)) : pack.styleId;
                 const themeTitle = isCustomThemeId(pack.themeId) ? copy("Custom") : copy(getThemeDisplayName(pack.themeId, false));
+                const useThumb = Boolean(pack.thumbImageUrl && !failedThumbIds[pack.id]);
+                const imageSrc = useThumb ? pack.thumbImageUrl! : pack.masterImageUrl;
 
                 return (
                   <div key={pack.id} className="sticker-card overflow-hidden flex flex-col">
@@ -499,12 +579,29 @@ export function PacksGallery() {
                       href={`/packs/view?id=${encodeURIComponent(pack.id)}`}
                       className="relative aspect-square bg-[#FFFDF7] border-b-2 border-[#1E1B2E] flex items-center justify-center overflow-hidden"
                     >
-                      {pack.masterImageUrl ? (
+                      {imageSrc ? (
                         <img
-                          src={pack.masterImageUrl}
+                          src={imageSrc}
                           alt={copy("Your finished sticker sheet")}
+                          width={THUMB_TARGET_SIZE}
+                          height={THUMB_TARGET_SIZE}
                           loading="lazy"
                           decoding="async"
+                          onError={() => {
+                            if (useThumb && pack.masterImageUrl) {
+                              markThumbFailed(pack.id);
+                            }
+                          }}
+                          onLoad={(event) => {
+                            if (
+                              !useThumb &&
+                              failedThumbIdsRef.current[pack.id] &&
+                              pack.status === "COMPLETED" &&
+                              pack.thumbImageUrl
+                            ) {
+                              scheduleThumbSelfHeal(pack.id, event.currentTarget);
+                            }
+                          }}
                           className="h-full w-full object-cover hover:scale-[1.02] transition-transform"
                         />
                       ) : (

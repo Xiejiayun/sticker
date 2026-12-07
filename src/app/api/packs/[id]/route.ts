@@ -4,6 +4,7 @@ import { getServerSession } from "@/lib/auth";
 import { getDb, stickerPacks } from "@/db";
 import {
   deletePackStoreAssets,
+  deletePackThumb,
   deleteR2Object,
   getObjectReadUrl,
   isOwnedReferenceUrl,
@@ -129,9 +130,13 @@ export async function DELETE(
   // storage failure keeps the pack record intact for safe, idempotent retry.
   if (pack.masterImageUrl || unreferencedRefUrls.length > 0 || isR2Configured()) {
     try {
+      const r2Ready = isR2Configured();
       await Promise.all([
         pack.masterImageUrl ? deleteR2Object(pack.masterImageUrl) : Promise.resolve(),
-        isR2Configured() ? deletePackStoreAssets(session.user.id, id) : Promise.resolve(),
+        r2Ready ? deletePackStoreAssets(session.user.id, id) : Promise.resolve(),
+        r2Ready && typeof deletePackThumb === "function"
+          ? deletePackThumb(session.user.id, id)
+          : Promise.resolve(),
         ...unreferencedRefUrls.map((refUrl) => deleteR2Object(refUrl)),
       ]);
     } catch (err) {
