@@ -1,13 +1,29 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import {
+  extensionForMime,
   imageUrl,
+  mediaCacheControlForKey,
   objectKey,
   signedImageUrl,
   ownedReference,
   readReferenceImage,
   readPackMasterImage,
+  validObjectKey,
   type StoreAssetKind,
 } from "./storage/media";
+
+interface CloudflareImagesTransformBuilder {
+  transform(options: { width?: number; height?: number; fit?: "scale-down" | "contain" | "cover" | "crop" | "pad" }): CloudflareImagesTransformBuilder;
+  output(options: { format: "image/webp" | "image/jpeg" | "image/png" | "image/avif"; quality?: number }): Promise<{ response(): Response }>;
+}
+
+interface CloudflareImagesBinding {
+  input(stream: ReadableStream<Uint8Array>): CloudflareImagesTransformBuilder;
+}
+
+const PNG_TRANSCODE_THRESHOLD_BYTES = 512 * 1024;
+const MASTER_MAX_DIMENSION = 2048;
+const STORE_ASSET_MAX_DIMENSION = 1536;
 
 function storage() {
   const { env } = getCloudflareContext();
@@ -24,12 +40,53 @@ function storage() {
   if (!env.STICKER_IMAGES || !secret || !origin) {
     throw new Error("R2 storage is not configured");
   }
+  const images = (env as { IMAGES?: CloudflareImagesBinding }).IMAGES;
   return {
     bucket: env.STICKER_IMAGES,
     secret,
     origin,
+    images,
     fallbackOrigin: isDev ? env.NEXT_PUBLIC_APP_URL : undefined,
   };
+}
+
+function bytesToReadableStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
+
+async function maybeTranscodePngToWebp(params: {
+  images?: CloudflareImagesBinding;
+  body: Uint8Array;
+  contentType: string;
+  maxDim: number;
+}): Promise<{ body: Uint8Array; contentType: string; transcoded: boolean }> {
+  const { images, body, contentType, maxDim } = params;
+  if (!images || contentType !== "image/png" || body.byteLength <= PNG_TRANSCODE_THRESHOLD_BYTES) {
+    return { body, contentType, transcoded: false };
+  }
+  try {
+    const transformed = await images
+      .input(bytesToReadableStream(body))
+      .transform({ width: maxDim, fit: "scale-down" })
+      .output({ format: "image/webp", quality: 88 });
+    const res = transformed.response();
+    if (!res.ok) {
+      return { body, contentType, transcoded: false };
+    }
+    const nextBytes = new Uint8Array(await res.arrayBuffer());
+    if (nextBytes.byteLength === 0 || nextBytes.byteLength >= body.byteLength) {
+      return { body, contentType, transcoded: false };
+    }
+    return { body: nextBytes, contentType: "image/webp", transcoded: true };
+  } catch (err) {
+    console.warn("[r2] Optional IMAGES transcoding failed, keeping original PNG:", err);
+    return { body, contentType, transcoded: false };
+  }
 }
 
 export function getDevMediaStorage() {
@@ -46,13 +103,17 @@ export function isR2Configured(): boolean {
   try { storage(); return true; } catch { return false; }
 }
 
+export function buildObjectUrl(key: string): string {
+  return imageUrl(key, storage().origin);
+}
+
 export function isOwnedReferenceUrl(url: string, userId: string): boolean {
   return ownedReference(url, userId, storage().origin);
 }
 
-export async function referenceExists(url: string): Promise<boolean> {
+export async function referenceExists(urlOrKey: string): Promise<boolean> {
   const { bucket, origin } = storage();
-  const key = objectKey(url, origin);
+  const key = validObjectKey(urlOrKey) ? urlOrKey : objectKey(urlOrKey, origin);
   return Boolean(key && await bucket.head(key));
 }
 
@@ -76,7 +137,7 @@ export async function listPackStoreAssets(
   const listed = await bucket.list({ prefix });
   const assets: Partial<Record<StoreAssetKind, string>> = {};
   for (const obj of listed.objects) {
-    const match = obj.key.match(/\/assets\/(cover|banner|icon)\.(png|webp|svg)$/);
+    const match = obj.key.match(/\/assets\/(cover|banner|icon)\.(png|webp|jpg|svg)$/);
     if (!match) continue;
     const kind = match[1] as StoreAssetKind;
     const url = imageUrl(obj.key, origin);
@@ -92,21 +153,25 @@ export async function uploadPackStoreAsset(params: {
   body: Uint8Array;
   contentType: string;
 }): Promise<{ url: string; readUrl: string }> {
-  const { bucket, origin, secret } = storage();
-  const ext =
-    params.contentType === "image/webp"
-      ? "webp"
-      : params.contentType === "image/svg+xml"
-        ? "svg"
-        : "png";
+  const { bucket, origin, secret, images } = storage();
+  const prepared = await maybeTranscodePngToWebp({
+    images,
+    body: params.body,
+    contentType: params.contentType,
+    maxDim: STORE_ASSET_MAX_DIMENSION,
+  });
+  const ext = extensionForMime(prepared.contentType);
   const prefix = `packs/${params.userId}/${params.packId}/assets/${params.kind}.`;
   const existing = await bucket.list({ prefix });
   if (existing.objects.length > 0) {
     await bucket.delete(existing.objects.map((o) => o.key));
   }
   const key = `packs/${params.userId}/${params.packId}/assets/${params.kind}.${ext}`;
-  await bucket.put(key, params.body, {
-    httpMetadata: { contentType: params.contentType, cacheControl: "private, max-age=300" },
+  await bucket.put(key, prepared.body, {
+    httpMetadata: {
+      contentType: prepared.contentType,
+      cacheControl: mediaCacheControlForKey(key),
+    },
   });
   const url = imageUrl(key, origin);
   const readUrl = await signedImageUrl({ url, secret, method: "GET", expiresIn: 3600 });
@@ -140,9 +205,33 @@ export async function createPresignedUploadUrl(params: {
 export async function uploadBufferToR2(params: {
   key: string; body: Uint8Array; contentType: string;
 }): Promise<string> {
-  const { bucket, origin } = storage();
-  await bucket.put(params.key, params.body, { httpMetadata: { contentType: params.contentType, cacheControl: "private, max-age=300" } });
-  return imageUrl(params.key, origin);
+  const { bucket, origin, images } = storage();
+  let targetKey = params.key;
+  let body = params.body;
+  let contentType = params.contentType;
+
+  const isMaster = /\/master\.(png|webp|jpg|svg)$/.test(params.key);
+  if (isMaster) {
+    const prepared = await maybeTranscodePngToWebp({
+      images,
+      body,
+      contentType,
+      maxDim: MASTER_MAX_DIMENSION,
+    });
+    if (prepared.transcoded) {
+      body = prepared.body;
+      contentType = prepared.contentType;
+      targetKey = params.key.replace(/\/master\.png$/, "/master.webp");
+    }
+  }
+
+  await bucket.put(targetKey, body, {
+    httpMetadata: {
+      contentType,
+      cacheControl: mediaCacheControlForKey(targetKey),
+    },
+  });
+  return imageUrl(targetKey, origin);
 }
 
 export async function getObjectReadUrl(url: string, expiresIn = 3600): Promise<string> {

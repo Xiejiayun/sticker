@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { detectImageMimeType } from "../storage/media";
 import type {
   GenerateAssetRequest,
   GenerateGridRequest,
@@ -15,18 +16,67 @@ interface OpenAIImageGenInput {
   referenceImages: ReferenceImageInput[];
 }
 
+type OpenAIOutputFormat = "webp" | "png" | "jpeg";
+type RasterMimeType = "image/png" | "image/webp" | "image/jpeg";
+
 function decodeBase64(b64: string): Uint8Array {
   const buf = Buffer.from(b64, "base64");
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
+function normalizeRasterMime(raw?: string | null): RasterMimeType | null {
+  if (!raw) return null;
+  const normalized = raw.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normalized === "image/webp") return "image/webp";
+  if (normalized === "image/jpeg" || normalized === "image/jpg") return "image/jpeg";
+  if (normalized === "image/png") return "image/png";
+  return null;
+}
+
+function resolveImageMimeType(bytes: Uint8Array, hint?: string | null): RasterMimeType {
+  return detectImageMimeType(bytes) ?? normalizeRasterMime(hint) ?? "image/png";
+}
+
+function resolveOutputFormatConfig(): {
+  outputFormat: OpenAIOutputFormat | null;
+  outputCompression: number | null;
+} {
+  const rawFormat = process.env.AI_IMAGE_OUTPUT_FORMAT?.trim().toLowerCase();
+  if (rawFormat === "none") {
+    return { outputFormat: null, outputCompression: null };
+  }
+  const outputFormat: OpenAIOutputFormat =
+    rawFormat === "png" || rawFormat === "jpeg" || rawFormat === "webp"
+      ? rawFormat
+      : rawFormat === "jpg"
+        ? "jpeg"
+        : "webp";
+
+  if (outputFormat === "png") {
+    return { outputFormat, outputCompression: null };
+  }
+
+  const rawCompression = process.env.AI_IMAGE_OUTPUT_COMPRESSION?.trim();
+  const parsedCompression = rawCompression ? Number.parseInt(rawCompression, 10) : 88;
+  const outputCompression =
+    Number.isInteger(parsedCompression) && parsedCompression >= 1 && parsedCompression <= 100
+      ? parsedCompression
+      : 88;
+  return { outputFormat, outputCompression };
+}
+
+function isValidationRetryableStatus(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : "";
+  return msg.includes("(400)") || msg.includes("(422)");
+}
+
 function parseDataUrl(
   dataUrl: string
-): { bytes: Uint8Array; mimeType: "image/png" | "image/webp" } | null {
-  const match = dataUrl.match(/^data:(image\/(?:png|webp|jpeg));base64,(.+)$/);
+): { bytes: Uint8Array; mimeType: RasterMimeType } | null {
+  const match = dataUrl.match(/^data:(image\/(?:png|webp|jpeg|jpg));base64,(.+)$/i);
   if (!match) return null;
-  const mime = match[1] === "image/webp" ? "image/webp" : "image/png";
-  return { bytes: decodeBase64(match[2]), mimeType: mime };
+  const bytes = decodeBase64(match[2]);
+  return { bytes, mimeType: resolveImageMimeType(bytes, match[1]) };
 }
 
 async function fetchImageFromUrlOrData(
@@ -47,20 +97,21 @@ async function fetchImageFromUrlOrData(
   if (!imgRes.ok) {
     throw new Error(`Failed to fetch generated image from relay URL (${imgRes.status})`);
   }
-  const contentType = imgRes.headers.get("content-type") || "image/png";
+  const contentType = imgRes.headers.get("content-type");
   const buf = new Uint8Array(await imgRes.arrayBuffer());
 
   return {
     imageBytes: buf,
-    mimeType: contentType.includes("webp") ? "image/webp" : "image/png",
+    mimeType: resolveImageMimeType(buf, contentType),
     providerJobId,
   };
 }
 
 /**
  * OpenAI-compatible & OpenRouter multimodal image generation relay adapter.
- * Automatically requests true 4K (4096x4096) with graceful size fallback
- * and supports both `/images/generations` + `/images/edits` and `/chat/completions`.
+ * Requests WebP by default (with automatic retry fallback when relays reject
+ * `output_format`), supports 2K/4K resolution candidates, and works with both
+ * `/images/generations` + `/images/edits` and `/chat/completions`.
  */
 export class OpenAIRelayImageProvider implements ImageProvider {
   readonly name = "openai-relay";
@@ -70,11 +121,14 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     apiKey: string,
     model: string,
     size: string,
-    req: OpenAIImageGenInput
+    req: OpenAIImageGenInput,
+    outputOptions?: { outputFormat: OpenAIOutputFormat | null; outputCompression: number | null }
   ): Promise<GenerateGridResult> {
     let response: Response;
 
     const quality = process.env.AI_IMAGE_QUALITY?.trim() || "auto";
+    const outputFormat = outputOptions?.outputFormat ?? null;
+    const outputCompression = outputOptions?.outputCompression ?? null;
 
     if (req.referenceImages.length > 0) {
       const form = new FormData();
@@ -83,6 +137,12 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       form.append("size", size);
       if (quality !== "auto") {
         form.append("quality", quality);
+      }
+      if (outputFormat) {
+        form.append("output_format", outputFormat);
+        if (outputCompression !== null && (outputFormat === "webp" || outputFormat === "jpeg")) {
+          form.append("output_compression", String(outputCompression));
+        }
       }
       form.append("n", "1");
 
@@ -108,6 +168,12 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       if (quality !== "auto") {
         body.quality = quality;
       }
+      if (outputFormat) {
+        body.output_format = outputFormat;
+        if (outputCompression !== null && (outputFormat === "webp" || outputFormat === "jpeg")) {
+          body.output_compression = outputCompression;
+        }
+      }
       response = await fetch(`${apiBase}/images/generations`, {
         signal: req.signal,
         method: "POST",
@@ -125,14 +191,17 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     }
 
     const payload = (await response.json()) as {
+      output_format?: string;
       data?: Array<{ b64_json?: string; url?: string }>;
     };
 
     const item = payload.data?.[0];
     if (item?.b64_json) {
+      const imageBytes = decodeBase64(item.b64_json);
+      const hintMime = payload.output_format ? `image/${payload.output_format}` : null;
       return {
-        imageBytes: decodeBase64(item.b64_json),
-        mimeType: "image/png",
+        imageBytes,
+        mimeType: resolveImageMimeType(imageBytes, hintMime),
       };
     }
     if (item?.url) {
@@ -151,21 +220,42 @@ export class OpenAIRelayImageProvider implements ImageProvider {
   ): Promise<GenerateGridResult> {
     // Allow explicit override via AI_IMAGE_SIZE for 1:1 grid requests
     const configuredSize = sizeCandidates ? undefined : process.env.AI_IMAGE_SIZE?.trim();
+    const defaultGridCandidates =
+      req.resolution === "4K"
+        ? ["3840x3840", "4096x4096", "2048x2048", "1024x1024"]
+        : ["2048x2048", "1024x1024"];
     const candidates = configuredSize
       ? [configuredSize]
-      : sizeCandidates ?? ["3840x3840", "4096x4096", "2048x2048", "1024x1024"];
+      : sizeCandidates ?? defaultGridCandidates;
 
+    let outputOptions = resolveOutputFormatConfig();
     let lastErr: unknown;
     for (const size of candidates) {
       try {
-        return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req);
+        return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
       } catch (err) {
         req.signal?.throwIfAborted();
         lastErr = err;
-        const msg = err instanceof Error ? err.message : "";
-        // Only retry smaller size on 400/422 validation errors
-        if (!msg.includes("(400)") && !msg.includes("(422)")) {
+        // Only retry on 400/422 validation errors
+        if (!isValidationRetryableStatus(err)) {
           throw err;
+        }
+        // If output_format was sent, retry once at the same size WITHOUT output_format/output_compression
+        // before falling back to smaller dimensions (some third-party relays reject newer OpenAI params).
+        if (outputOptions.outputFormat !== null) {
+          console.warn(
+            `[openai-relay] size=${size} with output_format=${outputOptions.outputFormat} rejected, retrying without output_format...`
+          );
+          outputOptions = { outputFormat: null, outputCompression: null };
+          try {
+            return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
+          } catch (retryErr) {
+            req.signal?.throwIfAborted();
+            lastErr = retryErr;
+            if (!isValidationRetryableStatus(retryErr)) {
+              throw retryErr;
+            }
+          }
         }
         console.warn(`[openai-relay] size=${size} rejected, trying next size...`);
       }

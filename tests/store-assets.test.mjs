@@ -51,8 +51,9 @@ test("media key validation supports store assets and restricts pack master owner
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/cover.png`), true);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/banner.webp`), true);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/icon.svg`), true);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/cover.jpg`), true);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/logo.png`), false);
-  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/cover.jpg`), false);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/cover.gif`), false);
 
   assert.equal(ownedPackMaster(MASTER_URL, "user-a", ORIGIN), true);
   assert.equal(ownedPackMaster(MASTER_URL, "user-b", ORIGIN), false);
@@ -342,6 +343,7 @@ test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, a
   assert.equal(postJson.kind, "banner");
   assert.equal(postJson.remainingBalance, 45);
   assert.equal(seenReq.aspectRatio, "16:9");
+  assert.equal(seenReq.resolution, "1K");
   assert.match(seenReq.prompt, /drinking iced coffee in a sunny park/);
   assert.equal(ok.state.uploaded.length, 1);
 

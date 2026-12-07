@@ -156,7 +156,7 @@ export async function POST(
       kind: data.kind,
       prompt,
       aspectRatio: data.kind === "banner" ? "16:9" : "1:1",
-      resolution: data.kind === "banner" ? "2K" : "1K",
+      resolution: "1K",
       referenceImages: [{ image: masterBlob, role: "character" }],
     });
 

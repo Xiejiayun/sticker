@@ -111,6 +111,7 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
     "@/lib/pack-request-id": packRequestId,
     "@/lib/packs-list": packsList,
     "@/lib/r2": {
+      deleteR2Object: async () => assert.fail("not used"),
       getObjectReadUrl: async (url) => `${url}?signature=ok`,
       getReferenceImage: async () => assert.fail("not used"),
       isOwnedReferenceUrl: () => true,
@@ -191,4 +192,86 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
   // 4. Malformed cursor is rejected cleanly with 400.
   const badCursor = await packsRoute.GET(new Request("https://sticker.example/api/packs?cursor=not-valid"));
   assert.equal(badCursor.status, 400);
+});
+
+test("GET /api/packs avoids duplicate COUNT(*) query when unfiltered", async (t) => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const ddl = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema));
+  await pg.exec(ddl.join(";\n"));
+  await pg.exec(`insert into "user" (id, name, email) values ('user-a', 'User A', 'a@example.invalid');`);
+  await pg.query(
+    `insert into sticker_packs (id, user_id, status, grid_size, style_id, theme_id, caption_mode, user_prompt, slots_config, reference_keys, master_image_key, credits_cost, created_at)
+     values ('00000000-0000-4000-8000-000000000001', 'user-a', 'COMPLETED', '3x3', 'chibi-handdrawn', 'daily-essentials', 'zh', 'hello', '[]'::jsonb, '[]'::jsonb, null, 10, '2026-11-01 08:00:00.000000')`
+  );
+
+  const drizzleDb = drizzle(pg, { schema });
+  let selectCalls = 0;
+  const wrappedDb = new Proxy(drizzleDb, {
+    get(target, prop, receiver) {
+      if (prop === "select") {
+        return (...args) => {
+          selectCalls++;
+          return target.select(...args);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  const packsList = load("src/lib/packs-list.ts", {
+    "@/config/styles": styles,
+    "@/config/themes": themes,
+    "@/lib/pack-request-id": packRequestId,
+  });
+
+  const packsRoute = load("src/app/api/packs/route.ts", {
+    "@/i18n/copy": { createCopy },
+    "@/i18n/catalog.mjs": { loadMessages },
+    "@/config/captions.mjs": captions,
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
+    "@/lib/studio-request": { checkStudioMutation },
+    "@/db": { ...schema, getDb: () => wrappedDb },
+    "@/config/pricing": pricing,
+    "@/config/styles": styles,
+    "@/config/themes": themes,
+    "@/lib/credits": {
+      failPackAndRefundCredits: async () => assert.fail("not used"),
+      getCreditBalance: async () => 100,
+      holdCreditsAndCreatePack: async () => assert.fail("not used"),
+    },
+    "@/lib/pack-request-id": packRequestId,
+    "@/lib/packs-list": packsList,
+    "@/lib/r2": {
+      deleteR2Object: async () => assert.fail("not used"),
+      getObjectReadUrl: async (url) => `${url}?signature=ok`,
+      getReferenceImage: async () => assert.fail("not used"),
+      isOwnedReferenceUrl: () => true,
+      isR2Configured: () => true,
+      referenceExists: async () => true,
+      uploadBufferToR2: async () => assert.fail("not used"),
+    },
+    "@/lib/prompt/enhancer": { enhanceSubjectDescription: async (v) => v },
+    "@/lib/prompt/builder": { buildStickerGridPrompt: () => "" },
+    "@/lib/ai/factory": { getImageProvider: () => ({ generateGrid: async () => assert.fail("not used") }) },
+  });
+
+  // Unfiltered request: 1 page query + 1 total count query = 2 selects (no duplicate COUNT(*)).
+  selectCalls = 0;
+  const unfilteredRes = await packsRoute.GET(new Request("https://sticker.example/api/packs?limit=24"));
+  assert.equal(unfilteredRes.status, 200);
+  const unfilteredBody = await unfilteredRes.json();
+  assert.equal(unfilteredBody.totalCount, 1);
+  assert.equal(unfilteredBody.filteredCount, 1);
+  assert.equal(selectCalls, 2);
+
+  // Filtered request: 1 page query + 1 total count query + 1 filtered count query = 3 selects.
+  selectCalls = 0;
+  const filteredRes = await packsRoute.GET(new Request("https://sticker.example/api/packs?status=COMPLETED"));
+  assert.equal(filteredRes.status, 200);
+  const filteredBody = await filteredRes.json();
+  assert.equal(filteredBody.totalCount, 1);
+  assert.equal(filteredBody.filteredCount, 1);
+  assert.equal(selectCalls, 3);
 });

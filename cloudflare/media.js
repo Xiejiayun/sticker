@@ -1,17 +1,15 @@
-import { MEDIA_PREFIX, MAX_REFERENCE_BYTES, REFERENCE_TYPES, validObjectKey, verifyImageUrl } from "../src/lib/storage/media.ts";
+import {
+  MEDIA_PREFIX,
+  MAX_REFERENCE_BYTES,
+  REFERENCE_TYPES,
+  mediaCacheControlForKey,
+  validObjectKey,
+  verifyImageUrl,
+} from "../src/lib/storage/media.ts";
 
-function etagMatches(ifNoneMatch, etag) {
-  if (!ifNoneMatch || !etag) return false;
-  const normalizedEtag = etag.replace(/^W\//, "");
-  return ifNoneMatch.split(",").some((candidate) => {
-    const trimmed = candidate.trim();
-    return trimmed === "*" || trimmed.replace(/^W\//, "") === normalizedEtag;
-  });
-}
-
-function applyCommonHeaders(headers, etag) {
+function applyCommonHeaders(headers, etag, cacheControl) {
   headers.set("ETag", etag);
-  headers.set("Cache-Control", "private, max-age=60");
+  headers.set("Cache-Control", cacheControl);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
   headers.set("Referrer-Policy", "no-referrer");
@@ -26,6 +24,8 @@ export async function serveMedia(request, env) {
   const method = request.method === "HEAD" ? "GET" : request.method;
   if (!await verifyImageUrl(url, method, env.R2_SIGNING_SECRET)) return new Response("Invalid or expired image permission", { status: 403 });
 
+  const cacheControl = mediaCacheControlForKey(key);
+
   if (method === "PUT") {
     const size = Number(url.searchParams.get("size"));
     const contentType = url.searchParams.get("type");
@@ -33,27 +33,32 @@ export async function serveMedia(request, env) {
     if (request.headers.get("content-type") !== contentType || request.headers.get("content-length") !== String(size) || !request.body) return new Response("Upload type or size mismatch", { status: 400 });
     const stored = await env.STICKER_IMAGES.put(key, request.body, {
       onlyIf: { etagDoesNotMatch: "*" },
-      httpMetadata: { contentType, cacheControl: "private, max-age=300" },
+      httpMetadata: { contentType, cacheControl },
     });
     return new Response(null, { status: stored ? 201 : 409, headers: { "Cache-Control": "no-store" } });
   }
 
-  const ifNoneMatch = request.method === "GET" ? request.headers.get("if-none-match") : null;
-  if (ifNoneMatch) {
+  if (request.method === "HEAD") {
     const head = await env.STICKER_IMAGES.head(key);
     if (!head) return new Response("Image not found", { status: 404 });
-    if (etagMatches(ifNoneMatch, head.httpEtag)) {
-      const headers = new Headers();
-      applyCommonHeaders(headers, head.httpEtag);
-      return new Response(null, { status: 304, headers });
-    }
+    const headers = new Headers();
+    head.writeHttpMetadata(headers);
+    headers.set("Content-Length", String(head.size));
+    applyCommonHeaders(headers, head.httpEtag, cacheControl);
+    return new Response(null, { headers });
   }
 
-  const object = request.method === "HEAD" ? await env.STICKER_IMAGES.head(key) : await env.STICKER_IMAGES.get(key);
+  const object = await env.STICKER_IMAGES.get(key, { onlyIf: request.headers });
   if (!object) return new Response("Image not found", { status: 404 });
+  if (!("body" in object) || !object.body) {
+    const headers = new Headers();
+    applyCommonHeaders(headers, object.httpEtag, cacheControl);
+    return new Response(null, { status: 304, headers });
+  }
+
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("Content-Length", String(object.size));
-  applyCommonHeaders(headers, object.httpEtag);
-  return new Response(request.method === "HEAD" ? null : object.body, { headers });
+  applyCommonHeaders(headers, object.httpEtag, cacheControl);
+  return new Response(object.body, { headers });
 }

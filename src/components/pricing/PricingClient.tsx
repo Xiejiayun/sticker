@@ -11,6 +11,11 @@ import { BRAND } from "@/config/brand";
 import { DEFAULT_CREDIT_PACKAGES, formatCreditPackageSummary } from "@/config/pricing";
 import { getStylePresetById } from "@/config/styles";
 import { useSession } from "@/lib/auth-client";
+import {
+  getCachedCreditsBalance,
+  setCachedBalance,
+  subscribeCreditsBalance,
+} from "@/lib/credits-client";
 
 interface LedgerEntry {
   id: string;
@@ -108,8 +113,9 @@ export function PricingClient({
     return note;
   }
   const { data: session } = useSession();
+  const userId = session?.user?.id ?? null;
 
-  const [balance, setBalance] = useState<number | null>(null);
+  const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [activeCost3x3, setActiveCost3x3] = useState(cost3x3);
   const [activeCost4x4, setActiveCost4x4] = useState(cost4x4);
@@ -127,7 +133,8 @@ export function PricingClient({
   }, [cost3x3, cost4x4]);
 
   useEffect(() => {
-    if (!session?.user) {
+    if (!userId) {
+      setBalance(null);
       if (checkoutStatus === "success") {
         setConfirmState("unverified");
       }
@@ -135,6 +142,9 @@ export function PricingClient({
     }
 
     let cancelled = false;
+    const unsubscribe = subscribeCreditsBalance((nextBalance) => {
+      if (!cancelled) setBalance(nextBalance);
+    });
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     const verifyingOrder = checkoutStatus === "success" && Boolean(checkoutOrderId);
     if (verifyingOrder) {
@@ -159,7 +169,10 @@ export function PricingClient({
         const data = (await res.json()) as CreditsResponse;
         if (cancelled) return;
 
-        if (typeof data.balance === "number") setBalance(data.balance);
+        if (typeof data.balance === "number") {
+          setBalance(data.balance);
+          setCachedBalance(data.balance, userId);
+        }
         if (Array.isArray(data.ledger)) setLedger(data.ledger);
         if (typeof data.gridCosts?.["3x3"] === "number" && data.gridCosts["3x3"] > 0) {
           setActiveCost3x3(data.gridCosts["3x3"]);
@@ -195,9 +208,10 @@ export function PricingClient({
     loadCredits();
     return () => {
       cancelled = true;
+      unsubscribe();
       if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [session?.user, checkoutStatus, checkoutOrderId, confirmAttempt]);
+  }, [userId, checkoutStatus, checkoutOrderId, confirmAttempt]);
 
   async function handleBuy(packageId: string) {
     setError(null);

@@ -6,6 +6,12 @@ import { useLocale, useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
 import { Coins, Menu, X } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth-client";
+import {
+  fetchCreditsBalanceSummary,
+  getCachedCreditsBalance,
+  resetCreditsStore,
+  subscribeCreditsBalance,
+} from "@/lib/credits-client";
 import { LocaleSelector } from "./LocaleSwitchLink";
 import { extractLocalePrefix } from "@/i18n/locales";
 
@@ -14,27 +20,38 @@ export function Navbar() {
   const locale = useLocale();
   const pathname = usePathname();
   const { data: session } = useSession();
+  const userId = session?.user?.id ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [balance, setBalance] = useState<number | null>(null);
+  const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
 
   useEffect(() => {
-    if (!session?.user) {
+    if (!userId) {
+      resetCreditsStore();
       setBalance(null);
       return;
     }
+
     let active = true;
-    fetch("/api/credits")
-      .then((res) => (res.ok ? (res.json() as Promise<{ balance?: number }>) : null))
-      .then((data: { balance?: number } | null) => {
-        if (active && typeof data?.balance === "number") {
-          setBalance(data.balance);
-        }
-      })
-      .catch(() => {});
+    const unsubscribe = subscribeCreditsBalance((nextBalance) => {
+      if (active) setBalance(nextBalance);
+    });
+
+    const cached = getCachedCreditsBalance(userId);
+    if (cached !== null) {
+      setBalance(cached);
+    }
+
+    fetchCreditsBalanceSummary({ userId }).then((nextBalance) => {
+      if (active && typeof nextBalance === "number") {
+        setBalance(nextBalance);
+      }
+    });
+
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, [session?.user, pathname]);
+  }, [userId]);
 
   const normalizedPath = extractLocalePrefix(pathname)?.pathname ?? pathname;
 

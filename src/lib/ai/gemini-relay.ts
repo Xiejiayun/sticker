@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { detectImageMimeType } from "../storage/media";
 import type {
   GenerateAssetRequest,
   GenerateGridRequest,
@@ -10,6 +11,15 @@ import type {
 function decodeBase64(b64: string): Uint8Array {
   const buf = Buffer.from(b64, "base64");
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+function normalizeGeminiMime(raw?: string | null): "image/png" | "image/webp" | "image/jpeg" | null {
+  if (!raw) return null;
+  const normalized = raw.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normalized === "image/webp") return "image/webp";
+  if (normalized === "image/jpeg" || normalized === "image/jpg") return "image/jpeg";
+  if (normalized === "image/png") return "image/png";
+  return null;
 }
 
 /**
@@ -86,9 +96,13 @@ export class GeminiRelayImageProvider implements ImageProvider {
       throw new Error("Gemini relay did not return image inlineData");
     }
 
-    const mime = imagePart.inlineData.mimeType?.includes("webp") ? "image/webp" : "image/png";
+    const imageBytes = decodeBase64(imagePart.inlineData.data);
+    const mime =
+      detectImageMimeType(imageBytes) ??
+      normalizeGeminiMime(imagePart.inlineData.mimeType) ??
+      "image/png";
     return {
-      imageBytes: decodeBase64(imagePart.inlineData.data),
+      imageBytes,
       mimeType: mime,
     };
   }

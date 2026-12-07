@@ -10,7 +10,7 @@ export interface GenerateGridRequest {
   signal?: AbortSignal;
   prompt: string;
   aspectRatio: "1:1";
-  resolution: "4K";
+  resolution: "2K" | "4K";
   gridSize: "3x3" | "4x4";
   referenceImages: ReferenceImageInput[];
   slotsPreview?: Array<{ index: number; caption: string }>;
@@ -27,7 +27,7 @@ export interface GenerateAssetRequest {
 
 export interface GenerateGridResult {
   imageBytes: Uint8Array;
-  mimeType: "image/png" | "image/webp" | "image/svg+xml";
+  mimeType: "image/png" | "image/webp" | "image/jpeg" | "image/svg+xml";
   providerJobId?: string;
   rawMeta?: Record<string, unknown>;
 }

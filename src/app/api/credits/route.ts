@@ -12,11 +12,14 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const orderId = new URL(request.url).searchParams.get("orderId")?.trim() ?? "";
+  const params = new URL(request.url).searchParams;
+  const orderId = params.get("orderId")?.trim() ?? "";
+  const summaryParam = params.get("summary")?.trim().toLowerCase() ?? "";
+  const isSummary = summaryParam === "1" || summaryParam === "true";
 
   const [balance, ledger, order] = await Promise.all([
     getCreditBalance(session.user.id),
-    getCreditLedger(session.user.id, 30),
+    isSummary ? Promise.resolve([]) : getCreditLedger(session.user.id, 30),
     orderId && UUID_RE.test(orderId)
       ? (async () => {
           const db = getDb();

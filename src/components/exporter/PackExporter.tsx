@@ -33,6 +33,7 @@ import { getThemeDisplayName, isCustomThemeId } from "@/config/themes";
 import type { GridSize, StickerPackStatus, StickerSlotSnapshot } from "@/db/schema";
 import type { StoreAssetKind } from "@/lib/ai/types";
 import { useSession } from "@/lib/auth-client";
+import { fetchCreditsBalanceSummary } from "@/lib/credits-client";
 import {
   STORE_PLATFORM_SPECS,
   type DiscordMode,
@@ -43,6 +44,7 @@ import {
   exportSingleStickerFile,
   exportSingleStickerPng,
   exportStickerPackZip,
+  loadStickerImage,
   sliceStickerPreview,
   sliceStickerPreviewCells,
   type CaptionOverlayOptions,
@@ -72,7 +74,7 @@ const StoreAssetWorkshop = dynamic(
   }
 );
 
-interface PackDetail {
+export interface PackDetail {
   id: string;
   status: StickerPackStatus;
   gridSize: GridSize;
@@ -85,8 +87,33 @@ interface PackDetail {
   createdAt: string;
 }
 
+function isUsableInitialPack(
+  initialPack: PackDetail | null | undefined,
+  packId: string
+): initialPack is PackDetail {
+  return Boolean(
+    initialPack &&
+      initialPack.id === packId &&
+      typeof initialPack.styleId === "string" &&
+      typeof initialPack.themeId === "string" &&
+      Array.isArray(initialPack.slotsConfig)
+  );
+}
+
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
+
+function masterSheetFileExtension(masterImageUrl: string): "png" | "webp" | "jpg" | "svg" {
+  try {
+    const pathname = new URL(masterImageUrl, "https://sticker.local").pathname.toLowerCase();
+    if (pathname.endsWith(".webp")) return "webp";
+    if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) return "jpg";
+    if (pathname.endsWith(".svg")) return "svg";
+  } catch {
+    // Fall back to png if URL cannot be parsed
+  }
+  return "png";
+}
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -101,10 +128,12 @@ function triggerDownload(blob: Blob, filename: string) {
 
 export function PackExporter({
   packId,
+  initialPack,
   justCompleted = false,
   onStartNew,
 }: {
   packId: string;
+  initialPack?: PackDetail | null;
   justCompleted?: boolean;
   onStartNew?: () => void;
 }) {
@@ -113,8 +142,15 @@ export function PackExporter({
   const isZh = locale === "zh";
   const { data: session } = useSession();
 
-  const [pack, setPack] = useState<PackDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const matchingInitialPack = isUsableInitialPack(initialPack, packId) ? initialPack : null;
+  const initialPackRef = useRef<PackDetail | null>(matchingInitialPack);
+  initialPackRef.current = matchingInitialPack;
+  const initialPackKey = matchingInitialPack
+    ? `${matchingInitialPack.id}:${matchingInitialPack.status}:${matchingInitialPack.masterImageUrl ?? ""}`
+    : null;
+
+  const [pack, setPack] = useState<PackDetail | null>(() => matchingInitialPack);
+  const [loading, setLoading] = useState(() => matchingInitialPack === null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -132,7 +168,9 @@ export function PackExporter({
   const [overlayEnabled, setOverlayEnabled] = useState(false);
   const [overlayStyle, setOverlayStyle] = useState<CaptionOverlayOptions["style"]>("bold-pop");
   const [overlayPosition, setOverlayPosition] = useState<CaptionOverlayOptions["position"]>("bottom");
-  const [overlayCaptions, setOverlayCaptions] = useState<string[]>([]);
+  const [overlayCaptions, setOverlayCaptions] = useState<string[]>(() =>
+    matchingInitialPack ? matchingInitialPack.slotsConfig.map((s) => s.caption) : []
+  );
 
   // Preview
   const [previewBg, setPreviewBg] = useState<PreviewBg>("wechat");
@@ -154,13 +192,16 @@ export function PackExporter({
   const [iconFocusX, setIconFocusX] = useState(0);
   const [iconFocusY, setIconFocusY] = useState(0);
   const [iconZoom, setIconZoom] = useState(1.1);
-  const [bannerCells, setBannerCells] = useState<[number, number, number]>([0, 1, 2]);
+  const [bannerCells, setBannerCells] = useState<[number, number, number]>(() =>
+    matchingInitialPack?.gridSize === "4x4" ? [0, 4, 6] : [0, 1, 2]
+  );
   const [bannerTemplateId, setBannerTemplateId] = useState<BannerTemplateId>("sunny-pop");
   const [useAiCover, setUseAiCover] = useState(false);
   const [useAiIcon, setUseAiIcon] = useState(false);
   const [useAiBanner, setUseAiBanner] = useState(false);
   const [aiAssets, setAiAssets] = useState<Partial<Record<StoreAssetKind, string>>>({});
   const [assetCreditCost, setAssetCreditCost] = useState(5);
+  const assetsLoadedForPackRef = useRef<string | null>(null);
 
   const [stickers, setStickers] = useState<ProcessedSticker[]>([]);
   const [masterDims, setMasterDims] = useState<{ w: number; h: number } | null>(null);
@@ -182,53 +223,89 @@ export function PackExporter({
     }
   }, [justCompleted]);
 
-  // Fetch pack details (and poll if still generating)
+  // Fetch pack details (and poll ONLY while status is PENDING or PROCESSING)
   useEffect(() => {
     let active = true;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    function applyPackDetail(nextPack: PackDetail) {
+      setPack(nextPack);
+      setOverlayCaptions((prev) =>
+        prev.length > 0 ? prev : nextPack.slotsConfig.map((s) => s.caption)
+      );
+      if (nextPack.gridSize === "4x4") {
+        setBannerCells((prev) =>
+          prev[0] === 0 && prev[1] === 1 && prev[2] === 2 ? [0, 4, 6] : prev
+        );
+      }
+      setLoadError(null);
+      setLoading(false);
+    }
 
     async function fetchPack() {
       try {
         const res = await fetch(`/api/packs/${packId}`);
         if (!res.ok) {
-          throw new Error(res.status === 401 ? "Unauthorized" : res.status === 404 ? "Sticker pack not found" : "Failed to load pack");
+          throw new Error(
+            res.status === 401
+              ? "Unauthorized"
+              : res.status === 404
+                ? "Sticker pack not found"
+                : "Failed to load pack"
+          );
         }
         const data = (await res.json()) as { pack: PackDetail };
         if (!active) return;
-        setPack(data.pack);
-        setOverlayCaptions((prev) =>
-          prev.length > 0 ? prev : data.pack.slotsConfig.map((s) => s.caption)
-        );
-        if (data.pack.gridSize === "4x4") {
-          setBannerCells((prev) => (prev[0] === 0 && prev[1] === 1 && prev[2] === 2 ? [0, 4, 6] : prev));
-        }
-        setLoading(false);
+        applyPackDetail(data.pack);
 
-        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
-          if (timer) clearInterval(timer);
+        if (data.pack.status === "PENDING" || data.pack.status === "PROCESSING") {
+          timer = setTimeout(fetchPack, 2500);
         }
       } catch (err) {
         if (!active) return;
         setLoadError(errorCopy(copy, err, "Failed to load pack. Please reload and try again."));
         setLoading(false);
-        if (timer) clearInterval(timer);
       }
     }
 
-    fetchPack();
-    timer = setInterval(fetchPack, 2500);
+    const currentInitialPack = initialPackKey ? initialPackRef.current : null;
+    if (currentInitialPack) {
+      applyPackDetail(currentInitialPack);
+      if (
+        currentInitialPack.status === "PENDING" ||
+        currentInitialPack.status === "PROCESSING"
+      ) {
+        timer = setTimeout(fetchPack, 2500);
+      }
+    } else {
+      setLoading(true);
+      fetchPack();
+    }
 
     return () => {
       active = false;
-      if (timer) clearInterval(timer);
+      if (timer) clearTimeout(timer);
     };
-  }, [packId, copy]);
+  }, [packId, initialPackKey, copy]);
 
   const packThemeId = pack?.themeId ?? null;
 
-  // Load any previously generated AI store assets for this pack
+  // Reset cached store-asset state if packId changes
   useEffect(() => {
-    if (!packThemeId) return;
+    if (assetsLoadedForPackRef.current && assetsLoadedForPackRef.current !== packId) {
+      assetsLoadedForPackRef.current = null;
+      setAiAssets({});
+      setUseAiCover(false);
+      setUseAiIcon(false);
+      setUseAiBanner(false);
+    }
+  }, [packId]);
+
+  // Lazily load previously generated AI store assets only when entering Store mode,
+  // avoiding unnecessary R2 list ops in default Quick Chat mode and caching per packId.
+  useEffect(() => {
+    if (exportMode !== "store" || !packThemeId) return;
+    if (assetsLoadedForPackRef.current === packId) return;
     let active = true;
     async function fetchAssets() {
       try {
@@ -239,6 +316,7 @@ export function PackExporter({
           creditCost?: number;
         };
         if (!active) return;
+        assetsLoadedForPackRef.current = packId;
         if (typeof data.creditCost === "number") setAssetCreditCost(data.creditCost);
         if (data.assets) {
           setAiAssets(data.assets);
@@ -254,25 +332,27 @@ export function PackExporter({
     return () => {
       active = false;
     };
-  }, [packId, packThemeId]);
+  }, [exportMode, packId, packThemeId]);
 
   const packStatus = pack?.status ?? null;
   const masterImageUrl = pack?.masterImageUrl ?? null;
 
+  // Derive master sheet dimensions from the shared cached image loader (no duplicate Image probe).
   useEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) {
       setMasterDims(null);
       return;
     }
     let cancelled = false;
-    const probe = new Image();
-    if (!masterImageUrl.startsWith("data:") && !masterImageUrl.startsWith("blob:")) {
-      probe.crossOrigin = "anonymous";
-    }
-    probe.onload = () => {
-      if (!cancelled) setMasterDims({ w: probe.naturalWidth, h: probe.naturalHeight });
-    };
-    probe.src = masterImageUrl;
+    loadStickerImage(masterImageUrl)
+      .then((img) => {
+        if (!cancelled) {
+          setMasterDims({ w: img.naturalWidth, h: img.naturalHeight });
+        }
+      })
+      .catch(() => {
+        // Slicing effect handles user-facing load errors
+      });
     return () => {
       cancelled = true;
     };
@@ -673,7 +753,7 @@ export function PackExporter({
           {pack.masterImageUrl && (
             <a
               href={pack.masterImageUrl}
-              download={`${BRAND.downloadPrefix}_sheet_${pack.id.slice(0, 6)}.png`}
+              download={`${BRAND.downloadPrefix}_sheet_${pack.id.slice(0, 6)}.${masterSheetFileExtension(pack.masterImageUrl)}`}
               target="_blank"
               rel="noreferrer"
               className="sticker-btn inline-flex items-center gap-2 bg-white px-4 py-2 text-xs font-extrabold"
@@ -1270,6 +1350,9 @@ export function PackExporter({
                     if (kind === "cover") setUseAiCover(true);
                     else if (kind === "icon") setUseAiIcon(true);
                     else setUseAiBanner(true);
+                    if (session?.user?.id) {
+                      void fetchCreditsBalanceSummary({ userId: session.user.id, force: true });
+                    }
                   }}
                 />
 

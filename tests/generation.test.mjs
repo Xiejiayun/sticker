@@ -103,7 +103,7 @@ function fixture(generate, options = {}) {
     "@/lib/studio-request": { checkStudioMutation },
     "@/lib/pack-request-id": { derivePackIdFromRequest, UUID_RE },
     "@/lib/packs-list": packsListMod.exports,
-    "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "userId", status: "status", gridSize: "gridSize", styleId: "styleId", themeId: "themeId", userPrompt: "userPrompt", creditsCost: "creditsCost", createdAt: "createdAt", masterImageUrl: "masterImageUrl", errorMessage: "errorMessage" } },
+    "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "userId", status: "status", gridSize: "gridSize", styleId: "styleId", themeId: "themeId", captionMode: "captionMode", userPrompt: "userPrompt", slotsConfig: "slotsConfig", referenceImages: "referenceImages", creditsCost: "creditsCost", createdAt: "createdAt", masterImageUrl: "masterImageUrl", errorMessage: "errorMessage" } },
     "@/config/pricing": { getGridCreditCost: () => 15 },
     "@/config/styles": { getStylePresetById: () => ({}) },
     "@/config/themes": {
@@ -171,8 +171,9 @@ function fixture(generate, options = {}) {
       isR2Configured: () => true, isOwnedReferenceUrl: (url, userId) => ownedReference(url, userId, "https://sticker.example"),
       referenceExists: async () => options.referenceMissing !== true,
       getReferenceImage: options.getRef ?? (async () => new Blob(["fixture"], { type: "image/jpeg" })),
-      uploadBufferToR2: async () => "https://sticker.example/media/packs/user-a/1234/master.png",
+      uploadBufferToR2: options.uploadBufferToR2 ?? (async ({ key }) => `https://sticker.example/media/${key}`),
       getObjectReadUrl: async url => `${url}?signature=test-only`,
+      deleteR2Object: options.deleteR2Object ?? (async () => {}),
     },
     "@/lib/prompt/enhancer": { enhanceSubjectDescription: options.enhance ?? (async value => value) },
     "@/lib/prompt/builder": {
@@ -645,4 +646,35 @@ test("POST /api/packs returns 202 when clientRequestId matches an in-flight pack
   assert.equal(body.pack.status, "PROCESSING");
   assert.equal(state.holds, 0);
   assert.equal(state.balance, 100);
+});
+
+test("POST /api/packs stores WebP and JPEG masters with matching extension and Content-Type, defaulting to 2K resolution", async () => {
+  const uploads = [];
+  const resolutions = [];
+  const { post } = fixture(
+    async (req) => {
+      resolutions.push(req.resolution);
+      return uploads.length === 0
+        ? { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/webp" }
+        : { imageBytes: new Uint8Array([4, 5, 6]), mimeType: "image/jpeg" };
+    },
+    {
+      uploadBufferToR2: async (params) => {
+        uploads.push(params);
+        return `https://sticker.example/media/${params.key}`;
+      },
+    }
+  );
+
+  const webpRes = await post(request());
+  assert.equal(webpRes.status, 201);
+  assert.match(uploads[0].key, /^packs\/user-a\/[0-9a-f-]+\/master\.webp$/);
+  assert.equal(uploads[0].contentType, "image/webp");
+
+  const jpegRes = await post(request());
+  assert.equal(jpegRes.status, 201);
+  assert.match(uploads[1].key, /^packs\/user-a\/[0-9a-f-]+\/master\.jpg$/);
+  assert.equal(uploads[1].contentType, "image/jpeg");
+
+  assert.deepEqual(resolutions, ["2K", "2K"]);
 });

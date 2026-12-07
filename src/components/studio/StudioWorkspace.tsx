@@ -58,7 +58,14 @@ import {
 import type { ThemePlanTone } from "@/lib/prompt/theme-planner";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 import { useSession } from "@/lib/auth-client";
+import {
+  fetchCreditsBalanceSummary,
+  getCachedCreditsBalance,
+  setCachedBalance,
+  subscribeCreditsBalance,
+} from "@/lib/credits-client";
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
+import type { PackDetail } from "../exporter/PackExporter";
 import {
   filterDraftReferencesForUser,
   isDraftOwnedByDifferentUser,
@@ -90,6 +97,9 @@ interface UploadedReference {
   mimeType: string;
   role: "character" | "pet" | "outfit" | "prop";
   uploading: boolean;
+  blob?: Blob;
+  sha256?: string;
+  isLocalPreview?: boolean;
 }
 
 interface ActivePackJob {
@@ -98,6 +108,33 @@ interface ActivePackJob {
   masterImageUrl: string | null;
   errorMessage: string | null;
   gridSize: GridSize;
+  styleId?: string;
+  themeId?: string;
+  userPrompt?: string;
+  slotsConfig?: StickerSlotSnapshot[];
+  createdAt?: string;
+}
+
+function toInitialPackDetail(job: ActivePackJob): PackDetail | undefined {
+  if (
+    typeof job.styleId === "string" &&
+    typeof job.themeId === "string" &&
+    Array.isArray(job.slotsConfig)
+  ) {
+    return {
+      id: job.id,
+      status: job.status,
+      gridSize: job.gridSize,
+      styleId: job.styleId,
+      themeId: job.themeId,
+      userPrompt: job.userPrompt ?? "",
+      slotsConfig: job.slotsConfig,
+      masterImageUrl: job.masterImageUrl,
+      errorMessage: job.errorMessage,
+      createdAt: job.createdAt ?? new Date().toISOString(),
+    };
+  }
+  return undefined;
 }
 
 const PENDING_GENERATION_STORAGE_KEY = "stickerjam_pending_generation_v1";
@@ -228,30 +265,58 @@ const CUSTOM_IDEA_CHIPS = [
   { zh: "🏃 健身自律与明天再练", en: "🏃 Gym motivation & skipping workout" },
 ];
 
-async function compressImageToJpeg(file: File, maxDim = 1536): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-  const width = Math.max(1, Math.round(bitmap.width * scale));
-  const height = Math.max(1, Math.round(bitmap.height * scale));
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable");
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("Image compression failed"))),
-      "image/jpeg",
-      0.88
-    );
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
   });
-  return blob;
+}
+
+async function compressReferenceImage(
+  file: File,
+  maxDim = 1024
+): Promise<{ blob: Blob; mimeType: "image/webp" | "image/jpeg" }> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+
+    const webpBlob = await canvasToBlob(canvas, "image/webp", 0.80);
+    if (webpBlob && webpBlob.type === "image/webp") {
+      return { blob: webpBlob, mimeType: "image/webp" };
+    }
+
+    const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.82);
+    if (!jpegBlob) throw new Error("Image compression failed");
+    return { blob: jpegBlob, mimeType: "image/jpeg" };
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function computeBlobSha256Hex(blob: Blob): Promise<string | undefined> {
+  try {
+    if (typeof crypto === "undefined" || !crypto.subtle?.digest) {
+      return undefined;
+    }
+    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return undefined;
+  }
 }
 
 export function StudioWorkspace({
@@ -272,6 +337,7 @@ export function StudioWorkspace({
   const isZh = locale === "zh";
   const market = useMemo(() => getMarketProfile(locale), [locale]);
   const { data: session, isPending: sessionLoading } = useSession();
+  const userId = session?.user?.id ?? null;
 
   const validInitialStyle =
     STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ??
@@ -309,7 +375,7 @@ export function StudioWorkspace({
   const [showRemixBanner, setShowRemixBanner] = useState(isRemix);
 
   const [references, setReferences] = useState<UploadedReference[]>([]);
-  const [balance, setBalance] = useState<number | null>(null);
+  const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
   const [submitting, setSubmitting] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -320,10 +386,13 @@ export function StudioWorkspace({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
+  const removedRefIdsRef = useRef<Set<string>>(new Set());
 
   function revokePreviewUrl(url: string) {
-    URL.revokeObjectURL(url);
-    objectUrlsRef.current.delete(url);
+    if (objectUrlsRef.current.has(url)) {
+      URL.revokeObjectURL(url);
+      objectUrlsRef.current.delete(url);
+    }
   }
 
   useEffect(() => {
@@ -517,27 +586,34 @@ export function StudioWorkspace({
     return () => clearInterval(timer);
   }, [isGenerating]);
 
-  // Fetch credit balance and recover any unfinished/lost-response generation request
+  // Fetch credit balance (via shared dedup store) and recover any unfinished/lost-response generation request
   useEffect(() => {
-    if (!session?.user) {
+    if (!userId) {
       setBalance(null);
       return;
     }
     let cancelled = false;
     setGuestUploadNotice(false);
-    const refreshBalance = () => {
-      fetch("/api/credits")
-        .then((res) => (res.ok ? (res.json() as Promise<{ balance?: number }>) : null))
-        .then((data: { balance?: number } | null) => {
-          if (!cancelled && typeof data?.balance === "number") {
-            setBalance(data.balance);
-          }
-        })
-        .catch(() => {});
-    };
-    refreshBalance();
 
-    const pending = readPendingGeneration(session.user.id);
+    const unsubscribe = subscribeCreditsBalance((nextBalance) => {
+      if (!cancelled) setBalance(nextBalance);
+    });
+
+    const cached = getCachedCreditsBalance(userId);
+    if (cached !== null) {
+      setBalance(cached);
+    }
+
+    const refreshBalance = (force = false) => {
+      fetchCreditsBalanceSummary({ userId, force }).then((nextBalance) => {
+        if (!cancelled && typeof nextBalance === "number") {
+          setBalance(nextBalance);
+        }
+      });
+    };
+    refreshBalance(false);
+
+    const pending = readPendingGeneration(userId);
     if (pending) {
       fetch(`/api/packs/${encodeURIComponent(pending.packId)}`)
         .then((res) => (res.ok ? (res.json() as Promise<{ pack?: ActivePackJob }>) : null))
@@ -547,7 +623,7 @@ export function StudioWorkspace({
           setRecoveredNotice(true);
           if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
             clearPendingGeneration();
-            refreshBalance();
+            refreshBalance(true);
           }
         })
         .catch(() => {});
@@ -555,8 +631,9 @@ export function StudioWorkspace({
 
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [session?.user]);
+  }, [userId]);
 
   // Poll active generation job
   useEffect(() => {
@@ -572,12 +649,9 @@ export function StudioWorkspace({
         setActiveJob(data.pack);
         if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
           clearPendingGeneration();
-          fetch("/api/credits")
-            .then((r) => (r.ok ? (r.json() as Promise<{ balance?: number }>) : null))
-            .then((c: { balance?: number } | null) => {
-              if (typeof c?.balance === "number") setBalance(c.balance);
-            })
-            .catch(() => {});
+          fetchCreditsBalanceSummary({ userId, force: true }).then((nextBalance) => {
+            if (typeof nextBalance === "number") setBalance(nextBalance);
+          });
         }
       } catch {
         // Ignore transient network errors while polling
@@ -585,7 +659,7 @@ export function StudioWorkspace({
     }, 2000);
 
     return () => clearInterval(timer);
-  }, [activeJob]);
+  }, [activeJob, userId]);
 
   function handleSelectTheme(nextThemeId: string) {
     setThemeId(nextThemeId);
@@ -947,84 +1021,90 @@ export function StudioWorkspace({
 
     setGuestUploadNotice(false);
     const remaining = 4 - references.length;
-    const selected = Array.from(files).slice(0, remaining);
-
-    for (const file of selected) {
-      if (!file.type.startsWith("image/")) continue;
-      const tempId = crypto.randomUUID();
-      const previewUrl = URL.createObjectURL(file);
-      objectUrlsRef.current.add(previewUrl);
-
-      setReferences((prev) => [
-        ...prev,
-        {
-          id: tempId,
-          previewUrl,
-          url: "",
-          mimeType: "image/jpeg",
-          role: prev.length === 0 ? "character" : "outfit",
-          uploading: true,
-        },
-      ]);
-
-      try {
-        const blob = await compressImageToJpeg(file);
-        const presignRes = await fetch("/api/uploads/presign", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contentType: "image/jpeg",
-            fileSize: blob.size,
-          }),
-        });
-
-        if (presignRes.status === 401) {
-          setGuestUploadNotice(true);
-          throw new DisplayError("Please sign in before uploading photos");
-        }
-
-        if (!presignRes.ok) {
-          const failure = await presignRes.json().catch(() => null) as { error?: string } | null;
-          throw new Error(failure?.error ?? "Failed to initialize upload");
-        }
-
-        const presign = (await presignRes.json()) as {
-          mode: "r2";
-          uploadUrl?: string;
-          url?: string;
-        };
-
-        if (presign.mode === "r2" && presign.uploadUrl && presign.url) {
-          const putRes = await fetch(presign.uploadUrl, {
-            method: "PUT",
-            headers: { "Content-Type": "image/jpeg" },
-            body: blob,
-          });
-          if (!putRes.ok) {
-            throw new DisplayError("Failed to upload reference image");
-          }
-        } else {
-          throw new DisplayError("Image storage is not configured");
-        }
-
-        setReferences((prev) =>
-          prev.map((item) =>
-            item.id === tempId ? { ...item, url: presign.url!, uploading: false } : item
-          )
-        );
-      } catch (err) {
-        revokePreviewUrl(previewUrl);
-        setError(errorCopy(copy, err, "Failed to upload reference image"));
-        setReferences((prev) => prev.filter((item) => item.id !== tempId));
-      }
-    }
+    const selected = Array.from(files)
+      .filter((file) => file.type.startsWith("image/"))
+      .slice(0, remaining);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    if (selected.length === 0) return;
+
+    const existingCount = references.length;
+    const placeholders = selected.map((file, idx) => {
+      const tempId = crypto.randomUUID();
+      const previewUrl = URL.createObjectURL(file);
+      objectUrlsRef.current.add(previewUrl);
+      return {
+        file,
+        tempId,
+        previewUrl,
+        role: (existingCount === 0 && idx === 0 ? "character" : "outfit") as UploadedReference["role"],
+      };
+    });
+
+    setReferences((prev) => [
+      ...prev,
+      ...placeholders.map(({ tempId, previewUrl, role }) => ({
+        id: tempId,
+        previewUrl,
+        url: "",
+        mimeType: "image/webp",
+        role,
+        uploading: true,
+        isLocalPreview: true,
+      })),
+    ]);
+
+    await Promise.all(
+      placeholders.map(async ({ file, tempId, previewUrl }) => {
+        try {
+          const { blob, mimeType } = await compressReferenceImage(file, 1024);
+          const sha256 = await computeBlobSha256Hex(blob);
+
+          if (removedRefIdsRef.current.has(tempId)) {
+            removedRefIdsRef.current.delete(tempId);
+            revokePreviewUrl(previewUrl);
+            return;
+          }
+
+          const compressedPreviewUrl = URL.createObjectURL(blob);
+          objectUrlsRef.current.add(compressedPreviewUrl);
+
+          setReferences((prev) => {
+            const exists = prev.some((item) => item.id === tempId);
+            if (!exists) {
+              revokePreviewUrl(compressedPreviewUrl);
+              return prev;
+            }
+            return prev.map((item) =>
+              item.id === tempId
+                ? {
+                    ...item,
+                    previewUrl: compressedPreviewUrl,
+                    mimeType,
+                    blob,
+                    sha256,
+                    uploading: false,
+                    isLocalPreview: true,
+                  }
+                : item
+            );
+          });
+
+          revokePreviewUrl(previewUrl);
+        } catch (err) {
+          removedRefIdsRef.current.delete(tempId);
+          revokePreviewUrl(previewUrl);
+          setError(errorCopy(copy, err, "Failed to prepare reference image"));
+          setReferences((prev) => prev.filter((item) => item.id !== tempId));
+        }
+      })
+    );
   }
 
   function removeReference(id: string) {
+    removedRefIdsRef.current.add(id);
     const removed = references.find((r) => r.id === id);
     if (removed) revokePreviewUrl(removed.previewUrl);
     setReferences((prev) => prev.filter((r) => r.id !== id));
@@ -1032,6 +1112,93 @@ export function StudioWorkspace({
 
   function updateReferenceRole(id: string, role: UploadedReference["role"]) {
     setReferences((prev) => prev.map((r) => (r.id === id ? { ...r, role } : r)));
+  }
+
+  async function uploadPendingReference(ref: UploadedReference): Promise<{
+    id: string;
+    url: string;
+    previewUrl: string;
+    mimeType: string;
+    role: UploadedReference["role"];
+    replacedLocalPreview: boolean;
+  }> {
+    if (ref.url) {
+      return {
+        id: ref.id,
+        url: ref.url,
+        previewUrl: ref.previewUrl,
+        mimeType: ref.mimeType,
+        role: ref.role,
+        replacedLocalPreview: false,
+      };
+    }
+
+    if (!ref.blob) {
+      throw new DisplayError("Failed to upload reference image");
+    }
+
+    const presignRes = await fetch("/api/uploads/presign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contentType: ref.mimeType,
+        fileSize: ref.blob.size,
+        ...(ref.sha256 ? { sha256: ref.sha256 } : {}),
+      }),
+    });
+
+    if (presignRes.status === 401) {
+      setGuestUploadNotice(true);
+      throw new DisplayError("Please sign in before uploading photos");
+    }
+
+    if (!presignRes.ok) {
+      const failure = (await presignRes.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(failure?.error ?? "Failed to initialize upload");
+    }
+
+    const presign = (await presignRes.json()) as {
+      mode?: "r2";
+      alreadyExists?: boolean;
+      uploadUrl?: string | null;
+      method?: string;
+      headers?: Record<string, string>;
+      objectUrl?: string;
+      url?: string;
+      previewUrl?: string | null;
+    };
+
+    const objectUrl = presign.objectUrl ?? presign.url;
+    if (!objectUrl) {
+      throw new DisplayError("Image storage is not configured");
+    }
+
+    const skipPut = presign.alreadyExists === true || !presign.uploadUrl;
+    if (!skipPut) {
+      const putRes = await fetch(presign.uploadUrl!, {
+        method: presign.method ?? "PUT",
+        headers: {
+          "Content-Type": ref.mimeType,
+          ...(presign.headers ?? {}),
+        },
+        body: ref.blob,
+      });
+      if (!putRes.ok) {
+        throw new DisplayError("Failed to upload reference image");
+      }
+    }
+
+    const nextPreviewUrl = presign.previewUrl || ref.previewUrl;
+    const replacedLocalPreview = Boolean(presign.previewUrl && presign.previewUrl !== ref.previewUrl);
+
+    return {
+      id: ref.id,
+      url: objectUrl,
+      previewUrl: nextPreviewUrl,
+      mimeType: ref.mimeType,
+      role: ref.role,
+      replacedLocalPreview,
+    };
   }
 
   const anyUploading = useMemo(() => references.some((r) => r.uploading), [references]);
@@ -1073,6 +1240,11 @@ export function StudioWorkspace({
     [references]
   );
 
+  const completedInitialPack = useMemo(
+    () => (activeJob?.status === "COMPLETED" ? toInitialPackDetail(activeJob) : undefined),
+    [activeJob]
+  );
+
   async function handleGenerate() {
     setError(null);
 
@@ -1106,7 +1278,91 @@ export function StudioWorkspace({
 
     let clientRequestId = "";
     let expectedPackId = "";
+    let packPostStarted = false;
     try {
+      // Lazily upload any local references in parallel right before creating the pack
+      // so selecting/removing photos or abandoning Studio leaks 0 R2 objects.
+      const pendingRefs = references.filter((ref) => !ref.url);
+      let refPayload: Array<{
+        url: string;
+        role: UploadedReference["role"];
+        mimeType: string;
+      }>;
+
+      if (pendingRefs.length > 0) {
+        const pendingIds = new Set(pendingRefs.map((ref) => ref.id));
+        setReferences((prev) =>
+          prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: true } : item))
+        );
+
+        try {
+          const settled = await Promise.allSettled(
+            references.map((ref) => uploadPendingReference(ref))
+          );
+          const succeededById = new Map<
+            string,
+            Awaited<ReturnType<typeof uploadPendingReference>>
+          >();
+          let firstError: unknown = null;
+
+          for (const entry of settled) {
+            if (entry.status === "fulfilled") {
+              succeededById.set(entry.value.id, entry.value);
+            } else if (firstError === null) {
+              firstError = entry.reason;
+            }
+          }
+
+          // Cache every succeeded reference's persisted objectUrl & previewUrl back into state
+          // immediately so retries don't re-upload refs that already succeeded.
+          setReferences((prev) =>
+            prev.map((item) => {
+              const uploaded = succeededById.get(item.id);
+              if (uploaded) {
+                if (uploaded.replacedLocalPreview) {
+                  revokePreviewUrl(item.previewUrl);
+                }
+                return {
+                  ...item,
+                  url: uploaded.url,
+                  previewUrl: uploaded.previewUrl,
+                  uploading: false,
+                  blob: undefined,
+                  isLocalPreview: uploaded.replacedLocalPreview ? false : item.isLocalPreview,
+                };
+              }
+              return pendingIds.has(item.id) ? { ...item, uploading: false } : item;
+            })
+          );
+
+          if (firstError !== null) {
+            setError(errorCopy(copy, firstError, "Failed to upload reference image"));
+            return;
+          }
+
+          refPayload = references.map((ref) => {
+            const uploaded = succeededById.get(ref.id)!;
+            return {
+              url: uploaded.url,
+              role: uploaded.role,
+              mimeType: uploaded.mimeType,
+            };
+          });
+        } catch (uploadErr) {
+          setReferences((prev) =>
+            prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: false } : item))
+          );
+          setError(errorCopy(copy, uploadErr, "Failed to upload reference image"));
+          return;
+        }
+      } else {
+        refPayload = references.map((r) => ({
+          url: r.url,
+          role: r.role,
+          mimeType: r.mimeType,
+        }));
+      }
+
       const existingPending = readPendingGeneration(session.user.id);
       if (existingPending) {
         clientRequestId = existingPending.clientRequestId;
@@ -1123,12 +1379,6 @@ export function StudioWorkspace({
         });
       }
 
-      const refPayload = references.map((r) => ({
-        url: r.url,
-        role: r.role,
-        mimeType: r.mimeType,
-      }));
-
       const payloadSlots = visibleSlots.map((s) => {
         const cleanCustom = s.customPose?.trim() ? sanitizeCustomAction(s.customPose) : "";
         return {
@@ -1142,6 +1392,7 @@ export function StudioWorkspace({
         };
       });
 
+      packPostStarted = true;
       const res = await fetch("/api/packs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1167,7 +1418,10 @@ export function StudioWorkspace({
         code?: string;
       };
 
-      if (typeof data.remainingBalance === "number") setBalance(data.remainingBalance);
+      if (typeof data.remainingBalance === "number") {
+        setBalance(data.remainingBalance);
+        setCachedBalance(data.remainingBalance, session.user.id);
+      }
       if (data.deduplicated) setRecoveredNotice(true);
       if (data.pack) {
         setActiveJob(data.pack);
@@ -1203,7 +1457,7 @@ export function StudioWorkspace({
       // Connection dropped before receiving the response: immediately probe the server
       // for the derived packId so a completed or in-flight pack is recovered instead of re-charged.
       let recovered = false;
-      if (expectedPackId) {
+      if (packPostStarted && expectedPackId) {
         try {
           const probe = await fetch(`/api/packs/${encodeURIComponent(expectedPackId)}`);
           if (probe.ok) {
@@ -1215,12 +1469,11 @@ export function StudioWorkspace({
               if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
                 clearPendingGeneration();
               }
-              fetch("/api/credits")
-                .then((r) => (r.ok ? (r.json() as Promise<{ balance?: number }>) : null))
-                .then((c) => {
-                  if (typeof c?.balance === "number") setBalance(c.balance);
-                })
-                .catch(() => {});
+              fetchCreditsBalanceSummary({ userId: session.user.id, force: true }).then(
+                (nextBalance) => {
+                  if (typeof nextBalance === "number") setBalance(nextBalance);
+                }
+              );
             }
           }
         } catch {
@@ -1241,6 +1494,7 @@ export function StudioWorkspace({
     return (
       <PackExporter
         packId={activeJob.id}
+        initialPack={completedInitialPack}
         justCompleted
         onStartNew={() => {
           clearPendingGeneration();

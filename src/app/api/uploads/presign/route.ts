@@ -2,18 +2,41 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
 import { checkStudioMutation } from "@/lib/studio-request";
-import { createPresignedUploadUrl, isR2Configured } from "@/lib/r2";
+import {
+  buildObjectUrl,
+  createPresignedUploadUrl,
+  getObjectReadUrl,
+  isR2Configured,
+  referenceExists,
+} from "@/lib/r2";
 
-const PresignSchema = z.object({
-  contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
-  fileSize: z.number().int().positive().max(10 * 1024 * 1024), // max 10MB
-});
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // max 10MB
 
-const EXT_MAP: Record<string, string> = {
+const EXT_MAP: Record<"image/jpeg" | "image/png" | "image/webp", string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
 };
+
+const PresignSchema = z
+  .object({
+    contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    fileSize: z.number().int().positive().max(MAX_UPLOAD_BYTES).optional(),
+    size: z.number().int().positive().max(MAX_UPLOAD_BYTES).optional(),
+    sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+  })
+  .refine(
+    (data) => typeof data.fileSize === "number" || typeof data.size === "number",
+    { message: "fileSize is required", path: ["fileSize"] }
+  )
+  .transform((data) => ({
+    contentType: data.contentType,
+    fileSize: data.fileSize ?? data.size!,
+    sha256: data.sha256,
+  }));
 
 export async function POST(request: Request) {
   const session = await getServerSession(request.headers);
@@ -36,17 +59,41 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Image storage is not configured" }, { status: 503 });
   }
 
-  const ext = EXT_MAP[parsed.data.contentType] ?? "jpg";
-  const key = `refs/${session.user.id}/${crypto.randomUUID()}.${ext}`;
+  const { contentType, fileSize, sha256 } = parsed.data;
+  const ext = EXT_MAP[contentType] ?? "jpg";
+  const key = `refs/${session.user.id}/${sha256 ?? crypto.randomUUID()}.${ext}`;
+
+  if (sha256) {
+    const objectUrl = buildObjectUrl(key);
+    if (await referenceExists(objectUrl)) {
+      const previewUrl = await getObjectReadUrl(objectUrl);
+      return NextResponse.json({
+        mode: "r2",
+        alreadyExists: true,
+        url: objectUrl,
+        objectUrl,
+        previewUrl,
+        uploadUrl: null,
+        method: "PUT",
+        headers: {},
+      });
+    }
+  }
+
   const signed = await createPresignedUploadUrl({
     key,
-    contentType: parsed.data.contentType,
-    fileSize: parsed.data.fileSize,
+    contentType,
+    fileSize,
   });
 
   return NextResponse.json({
     mode: "r2",
+    alreadyExists: false,
     uploadUrl: signed.uploadUrl,
     url: signed.url,
+    objectUrl: signed.url,
+    previewUrl: null,
+    method: "PUT",
+    headers: { "Content-Type": contentType },
   });
 }

@@ -9,8 +9,17 @@ import {
   filterDraftReferencesForUser,
   isDraftOwnedByDifferentUser,
   readStudioDraft,
+  sanitizeDraftReferences,
   writeStudioDraft,
 } from "../src/lib/studio-draft.ts";
+import {
+  fetchCreditsBalanceSummary,
+  getCachedCreditsBalance,
+  invalidateCreditsCache,
+  resetCreditsStore,
+  setCachedBalance,
+  subscribeCreditsBalance,
+} from "../src/lib/credits-client.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
 
@@ -126,4 +135,101 @@ test("POST /api/uploads/preview signs only existing references owned by the curr
   assert.equal(ok.status, 200);
   const data = await ok.json();
   assert.deepEqual(data.items, [{ url: REF_A1, previewUrl: `${REF_A1}?signature=fresh-preview` }]);
+});
+
+test("studio-draft ignores unsaved local blob/empty references while preserving persisted SHA-256 and UUID WebP refs", () => {
+  const storage = memoryStorage();
+  const shaRef = `${ORIGIN}/media/refs/user-a/${"a".repeat(64)}.webp`;
+  const cleaned = sanitizeDraftReferences([
+    { url: "", mimeType: "image/webp", role: "character" },
+    { url: "blob:https://sticker.example/local-only", mimeType: "image/webp", role: "pet" },
+    { url: `${shaRef}?expires=9999&signature=sig`, mimeType: "image/webp", role: "character" },
+    { url: REF_A1, mimeType: "image/jpeg", role: "outfit" },
+  ]);
+  assert.deepEqual(cleaned, [
+    { url: shaRef, mimeType: "image/webp", role: "character" },
+    { url: REF_A1, mimeType: "image/jpeg", role: "outfit" },
+  ]);
+
+  writeStudioDraft(
+    {
+      ownerUserId: "user-a",
+      userPrompt: "lazy ref test",
+      styleId: "chibi-handdrawn",
+      themeId: "daily-essentials",
+      gridSize: "3x3",
+      captionMode: "en",
+      slots: [],
+      references: [
+        { url: "", mimeType: "image/webp", role: "character" },
+        { url: "blob:https://sticker.example/abc", mimeType: "image/webp", role: "prop" },
+        { url: shaRef, mimeType: "image/webp", role: "character" },
+      ],
+    },
+    storage
+  );
+
+  const restored = filterDraftReferencesForUser(readStudioDraft(storage), "user-a");
+  assert.deepEqual(restored, [{ url: shaRef, mimeType: "image/webp", role: "character" }]);
+});
+
+test("credits-client coalesces in-flight summary fetches, caches within TTL, and broadcasts updates", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+
+  resetCreditsStore();
+  let calls = 0;
+  let requestedUrls = [];
+  let resolveFetch = null;
+  globalThis.fetch = async (input) => {
+    calls++;
+    requestedUrls.push(String(input));
+    const balance = await new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+    return Response.json({ balance, ledger: [] });
+  };
+
+  const seen = [];
+  const unsubscribe = subscribeCreditsBalance((val) => seen.push(val));
+
+  // Two simultaneous callers share a single GET /api/credits?summary=1 request.
+  const p1 = fetchCreditsBalanceSummary({ userId: "user-a" });
+  const p2 = fetchCreditsBalanceSummary({ userId: "user-a" });
+  assert.equal(calls, 1);
+  assert.deepEqual(requestedUrls, ["/api/credits?summary=1"]);
+
+  resolveFetch(120);
+  const [b1, b2] = await Promise.all([p1, p2]);
+  assert.equal(b1, 120);
+  assert.equal(b2, 120);
+  assert.equal(getCachedCreditsBalance("user-a"), 120);
+
+  // Subsequent read within TTL serves cache without fetching again.
+  const b3 = await fetchCreditsBalanceSummary({ userId: "user-a" });
+  assert.equal(b3, 120);
+  assert.equal(calls, 1);
+
+  // Explicit balance update (e.g. after generation or full PricingClient fetch) notifies subscribers immediately.
+  setCachedBalance(110, "user-a");
+  assert.equal(getCachedCreditsBalance("user-a"), 110);
+  assert.deepEqual(seen, [120, 110]);
+
+  // Invalidating or forcing triggers a fresh summary fetch.
+  invalidateCreditsCache();
+  globalThis.fetch = async (input) => {
+    calls++;
+    requestedUrls.push(String(input));
+    return Response.json({ balance: 95, ledger: [] });
+  };
+  const b4 = await fetchCreditsBalanceSummary({ userId: "user-a" });
+  assert.equal(b4, 95);
+  assert.equal(calls, 2);
+
+  // Switching users resets prior user's cached balance.
+  assert.equal(getCachedCreditsBalance("user-b"), null);
+  unsubscribe();
 });

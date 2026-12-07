@@ -28,11 +28,41 @@ import {
   normalizePackPageLimit,
   normalizePackStatusFilter,
 } from "@/lib/packs-list";
-import { getObjectReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
+import { deleteR2Object, getObjectReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
 import { enhanceSubjectDescription } from "@/lib/prompt/enhancer";
 import { buildStickerGridPrompt } from "@/lib/prompt/builder";
 import { getImageProvider } from "@/lib/ai/factory";
-import type { ReferenceImageInput } from "@/lib/ai/types";
+import type { GenerateGridRequest, GenerateGridResult, ReferenceImageInput } from "@/lib/ai/types";
+
+function resolveGridResolution(): GenerateGridRequest["resolution"] {
+  const configured = process.env.AI_IMAGE_RESOLUTION?.trim().toUpperCase();
+  if (configured === "4K") return "4K";
+  return "2K";
+}
+
+function extensionForMasterMime(mimeType: GenerateGridResult["mimeType"]): "webp" | "svg" | "jpg" | "png" {
+  switch (mimeType) {
+    case "image/webp":
+      return "webp";
+    case "image/jpeg":
+      return "jpg";
+    case "image/svg+xml":
+      return "svg";
+    default:
+      return "png";
+  }
+}
+
+async function signReferenceImages<T extends { url: string }>(
+  references: T[] | null | undefined
+): Promise<Array<T & { previewUrl: string }>> {
+  return Promise.all(
+    (references ?? []).map(async (ref) => ({
+      ...ref,
+      previewUrl: await getObjectReadUrl(ref.url),
+    }))
+  );
+}
 
 const CreatePackSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
@@ -123,32 +153,38 @@ export async function GET(request: Request) {
   }
 
   const db = getDb();
+  const isUnfiltered = statusFilter === "ALL" && !searchQuery;
+  const pageQuery = db
+    .select({
+      id: stickerPacks.id,
+      status: stickerPacks.status,
+      gridSize: stickerPacks.gridSize,
+      styleId: stickerPacks.styleId,
+      themeId: stickerPacks.themeId,
+      userPrompt: stickerPacks.userPrompt,
+      creditsCost: stickerPacks.creditsCost,
+      createdAt: stickerPacks.createdAt,
+      createdAtCursor: sql<string>`to_char(${stickerPacks.createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
+      masterImageUrl: stickerPacks.masterImageUrl,
+    })
+    .from(stickerPacks)
+    .where(and(...pageClauses))
+    .orderBy(desc(stickerPacks.createdAt), desc(stickerPacks.id))
+    .limit(limit + 1);
+  const totalCountQuery = db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(stickerPacks)
+    .where(eq(stickerPacks.userId, session.user.id));
+
   const [rows, totalRows, filteredRows] = await Promise.all([
-    db
-      .select({
-        id: stickerPacks.id,
-        status: stickerPacks.status,
-        gridSize: stickerPacks.gridSize,
-        styleId: stickerPacks.styleId,
-        themeId: stickerPacks.themeId,
-        userPrompt: stickerPacks.userPrompt,
-        creditsCost: stickerPacks.creditsCost,
-        createdAt: stickerPacks.createdAt,
-        createdAtCursor: sql<string>`to_char(${stickerPacks.createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
-        masterImageUrl: stickerPacks.masterImageUrl,
-      })
-      .from(stickerPacks)
-      .where(and(...pageClauses))
-      .orderBy(desc(stickerPacks.createdAt), desc(stickerPacks.id))
-      .limit(limit + 1),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(stickerPacks)
-      .where(eq(stickerPacks.userId, session.user.id)),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(stickerPacks)
-      .where(and(...filterClauses)),
+    pageQuery,
+    totalCountQuery,
+    isUnfiltered
+      ? Promise.resolve(null)
+      : db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(stickerPacks)
+          .where(and(...filterClauses)),
   ]);
 
   const hasMore = rows.length > limit;
@@ -174,12 +210,17 @@ export async function GET(request: Request) {
     })
   );
 
+  const totalCount = Number(totalRows[0]?.count ?? packs.length);
+  const filteredCount = filteredRows === null
+    ? totalCount
+    : Number(filteredRows[0]?.count ?? packs.length);
+
   return NextResponse.json({
     packs,
     nextCursor,
     hasMore,
-    totalCount: Number(totalRows[0]?.count ?? packs.length),
-    filteredCount: Number(filteredRows[0]?.count ?? packs.length),
+    totalCount,
+    filteredCount,
   });
 }
 
@@ -243,6 +284,7 @@ export async function POST(request: Request) {
     ? await derivePackIdFromRequest(userId, data.clientRequestId)
     : crypto.randomUUID();
   const db = getDb();
+  const trimmedPrompt = data.userPrompt.trim();
 
   async function findExistingOwnedPack() {
     const rows = await db
@@ -250,9 +292,16 @@ export async function POST(request: Request) {
         id: stickerPacks.id,
         status: stickerPacks.status,
         gridSize: stickerPacks.gridSize,
+        styleId: stickerPacks.styleId,
+        themeId: stickerPacks.themeId,
+        captionMode: stickerPacks.captionMode,
+        userPrompt: stickerPacks.userPrompt,
+        slotsConfig: stickerPacks.slotsConfig,
+        referenceImages: stickerPacks.referenceImages,
         masterImageUrl: stickerPacks.masterImageUrl,
         errorMessage: stickerPacks.errorMessage,
         creditsCost: stickerPacks.creditsCost,
+        createdAt: stickerPacks.createdAt,
       })
       .from(stickerPacks)
       .where(and(eq(stickerPacks.id, packId), eq(stickerPacks.userId, userId)))
@@ -263,12 +312,19 @@ export async function POST(request: Request) {
   async function buildDeduplicatedResponse(
     existing: NonNullable<Awaited<ReturnType<typeof findExistingOwnedPack>>>
   ) {
-    const [remainingBalance, readUrl] = await Promise.all([
+    const [remainingBalance, readUrl, signedRefs] = await Promise.all([
       getCreditBalance(userId),
       existing.masterImageUrl ? getObjectReadUrl(existing.masterImageUrl) : Promise.resolve(null),
+      signReferenceImages(existing.referenceImages),
     ]);
     const httpStatus =
       existing.status === "PENDING" || existing.status === "PROCESSING" ? 202 : 200;
+    const createdAtIso =
+      existing.createdAt instanceof Date
+        ? existing.createdAt.toISOString()
+        : typeof existing.createdAt === "string"
+          ? existing.createdAt
+          : new Date().toISOString();
     return NextResponse.json(
       {
         packId: existing.id,
@@ -285,6 +341,14 @@ export async function POST(request: Request) {
           masterImageUrl: readUrl,
           errorMessage: existing.errorMessage,
           gridSize: existing.gridSize,
+          styleId: existing.styleId ?? data.styleId,
+          themeId: existing.themeId ?? data.themeId,
+          captionMode: existing.captionMode ?? data.captionMode,
+          userPrompt: existing.userPrompt ?? trimmedPrompt,
+          slotsConfig: existing.slotsConfig ?? slotsConfig,
+          referenceImages: signedRefs,
+          creditsCost: existing.creditsCost,
+          createdAt: createdAtIso,
         },
       },
       { status: httpStatus }
@@ -299,6 +363,7 @@ export async function POST(request: Request) {
   }
 
   // 1. Atomically hold credits, insert PENDING pack, and record HOLD ledger entry.
+  const createdAt = new Date();
   let remainingBalance: number | null;
   try {
     remainingBalance = await holdCreditsAndCreatePack({
@@ -308,7 +373,7 @@ export async function POST(request: Request) {
       styleId: data.styleId,
       themeId: data.themeId,
       captionMode: data.captionMode,
-      userPrompt: data.userPrompt.trim(),
+      userPrompt: trimmedPrompt,
       slotsConfig,
       referenceImages: data.references,
       creditsCost,
@@ -340,6 +405,7 @@ export async function POST(request: Request) {
   // after a response on Workers, even while the image provider is still working.
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5 * 60 * 1000)]);
   return await (async () => {
+    let uploadedMasterUrl: string | null = null;
     try {
       await db
         .update(stickerPacks)
@@ -369,21 +435,25 @@ export async function POST(request: Request) {
         signal,
         prompt: finalPrompt,
         aspectRatio: "1:1",
-        resolution: "4K",
+        resolution: resolveGridResolution(),
         gridSize: data.gridSize,
         referenceImages: resolvedRefs,
         slotsPreview: slotsConfig.map((s) => ({ index: s.index, caption: s.caption })),
       });
 
       signal.throwIfAborted();
-      const ext = result.mimeType === "image/webp" ? "webp" : result.mimeType === "image/svg+xml" ? "svg" : "png";
+      const ext = extensionForMasterMime(result.mimeType);
       const masterImageUrl = await uploadBufferToR2({
         key: `packs/${userId}/${packId}/master.${ext}`,
         body: result.imageBytes,
         contentType: result.mimeType,
       });
+      uploadedMasterUrl = masterImageUrl;
 
-      const readUrl = await getObjectReadUrl(masterImageUrl);
+      const [readUrl, signedRefs] = await Promise.all([
+        getObjectReadUrl(masterImageUrl),
+        signReferenceImages(data.references),
+      ]);
       await db
         .update(stickerPacks)
         .set({
@@ -394,15 +464,43 @@ export async function POST(request: Request) {
         })
         .where(eq(stickerPacks.id, packId));
 
-      return NextResponse.json({
-        packId, status: "COMPLETED", creditsCost, remainingBalance,
-        pack: { id: packId, status: "COMPLETED", masterImageUrl: readUrl, errorMessage: null, gridSize: data.gridSize },
-      }, { status: 201 });
+      return NextResponse.json(
+        {
+          packId,
+          status: "COMPLETED",
+          creditsCost,
+          remainingBalance,
+          pack: {
+            id: packId,
+            status: "COMPLETED",
+            masterImageUrl: readUrl,
+            errorMessage: null,
+            gridSize: data.gridSize,
+            styleId: data.styleId,
+            themeId: data.themeId,
+            captionMode: data.captionMode,
+            userPrompt: trimmedPrompt,
+            slotsConfig,
+            referenceImages: signedRefs,
+            creditsCost,
+            createdAt: createdAt.toISOString(),
+          },
+        },
+        { status: 201 }
+      );
     } catch (err) {
       const message = signal.aborted
         ? "Generation timed out or the connection was closed. Please try again."
         : err instanceof Error ? err.message : "Generation failed";
       console.error(`[pack:${packId}] Generation failed:`, err);
+
+      if (uploadedMasterUrl) {
+        try {
+          await deleteR2Object(uploadedMasterUrl);
+        } catch (cleanupErr) {
+          console.error(`[pack:${packId}] Best-effort master cleanup failed:`, cleanupErr);
+        }
+      }
 
       const { balance: refundedBalance } = await failPackAndRefundCredits({
         packId,
@@ -412,10 +510,31 @@ export async function POST(request: Request) {
         refundNote: `Auto refund for failed pack ${packId}`,
       });
 
-      return NextResponse.json({
-        packId, status: "FAILED", creditsCost, remainingBalance: refundedBalance, error: message,
-        pack: { id: packId, status: "FAILED", masterImageUrl: null, errorMessage: message, gridSize: data.gridSize },
-      }, { status: signal.aborted ? 504 : 502 });
+      return NextResponse.json(
+        {
+          packId,
+          status: "FAILED",
+          creditsCost,
+          remainingBalance: refundedBalance,
+          error: message,
+          pack: {
+            id: packId,
+            status: "FAILED",
+            masterImageUrl: null,
+            errorMessage: message,
+            gridSize: data.gridSize,
+            styleId: data.styleId,
+            themeId: data.themeId,
+            captionMode: data.captionMode,
+            userPrompt: trimmedPrompt,
+            slotsConfig,
+            referenceImages: [],
+            creditsCost,
+            createdAt: createdAt.toISOString(),
+          },
+        },
+        { status: signal.aborted ? 504 : 502 }
+      );
     }
   })();
 }

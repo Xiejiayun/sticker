@@ -18,6 +18,7 @@
     "test:export-ui": "node --test tests/export-ui.browser.mjs",
     "test:verification-ui": "node --test tests/verification-prompt.browser.mjs",
     "verify:deployment": "node scripts/verify-deployment.mjs",
+    "audit:r2": "node scripts/audit-r2-storage.mjs",
     "cf:types": "wrangler types cloudflare-env.d.ts --env-interface CloudflareEnv --include-main-module=false",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
