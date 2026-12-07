@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import { encodeLosslessPng } from "./png-encoder";
 import type { GridSize } from "@/db/schema";
+import { normalizeStickerOrder } from "./order";
 import {
   STORE_PLATFORM_SPECS,
   type DiscordMode,
@@ -658,10 +659,12 @@ export async function exportStoreSubmissionZip(params: {
   aiCoverUrl?: string | null;
   aiIconUrl?: string | null;
   aiBannerUrl?: string | null;
+  cellOrder?: readonly number[];
 }): Promise<StoreExportResult> {
   const spec = STORE_PLATFORM_SPECS[params.platform];
   const dims = params.gridSize === "4x4" ? 4 : 3;
   const count = dims * dims;
+  const orderedCells = normalizeStickerOrder(params.cellOrder, count);
   const discordMode = params.discordMode ?? "emoji";
 
   const zip = new JSZip();
@@ -715,18 +718,19 @@ export async function exportStoreSubmissionZip(params: {
     // are derived by fast drawImage downscaling whenever caption overlay is off.
     for (let start = 0; start < count; start += BATCH_SIZE) {
       const end = Math.min(count, start + BATCH_SIZE);
-      const batchIndices = Array.from({ length: end - start }, (_, k) => start + k);
+      const batchPositions = Array.from({ length: end - start }, (_, k) => start + k);
       const batchResults = await Promise.all(
-        batchIndices.map(async (i) => {
-          const num = String(i + 1).padStart(2, "0");
+        batchPositions.map(async (exportPos) => {
+          const cellIndex = orderedCells[exportPos];
+          const num = String(exportPos + 1).padStart(2, "0");
           const tile = await renderSingleStickerCanvas(
             params.masterImageUrl,
-            i,
+            cellIndex,
             params.sliceOptions,
             { width: target.width, height: target.height }
           );
 
-          const shouldKeepForCompanion = companionReusableIndices.has(i);
+          const shouldKeepForCompanion = companionReusableIndices.has(cellIndex);
           try {
             const mainBlob =
               target.ext === "webp"
@@ -736,7 +740,7 @@ export async function exportStoreSubmissionZip(params: {
             let thumbBlob: Blob | null = null;
             if (spec.thumbnails) {
               const cellCaption = hasOverlay
-                ? (params.sliceOptions.captionOverlay?.captions?.[i] ?? "").trim()
+                ? (params.sliceOptions.captionOverlay?.captions?.[cellIndex] ?? "").trim()
                 : "";
               const thumbCanvas = !cellCaption
                 ? downscaleStickerCanvas(
@@ -747,7 +751,7 @@ export async function exportStoreSubmissionZip(params: {
                   )
                 : await renderSingleStickerCanvas(
                     params.masterImageUrl,
-                    i,
+                    cellIndex,
                     { ...params.sliceOptions, captionOverlay: undefined },
                     { width: spec.thumbnails.width, height: spec.thumbnails.height }
                   );
@@ -760,7 +764,7 @@ export async function exportStoreSubmissionZip(params: {
             }
 
             if (shouldKeepForCompanion) {
-              reusedCanvases.set(i, tile);
+              reusedCanvases.set(cellIndex, tile);
             }
             return { num, mainBlob, thumbBlob };
           } finally {

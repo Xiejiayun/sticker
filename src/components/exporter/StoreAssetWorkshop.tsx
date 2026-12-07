@@ -37,6 +37,7 @@ import {
   renderTemplateBannerCanvas,
   type BannerTemplateId,
 } from "@/lib/slicer/store-assets";
+import { displayPositionOfCell } from "@/lib/slicer/order";
 
 const CHECKER_BG: React.CSSProperties = {
   backgroundImage:
@@ -63,6 +64,7 @@ interface StoreAssetWorkshopProps {
   sliceOptions: SliceOptions;
   stickerCount: number;
   stickers: ProcessedSticker[];
+  stickerOrder?: readonly number[];
   isZh: boolean;
   isSignedIn: boolean;
   assetCreditCost: number;
@@ -108,6 +110,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     sliceOptions,
     stickerCount,
     stickers,
+    stickerOrder,
     isZh,
     isSignedIn,
     assetCreditCost,
@@ -135,6 +138,16 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   } = props;
 
   const spec = STORE_PLATFORM_SPECS[platform];
+  const orderedStickers = (() => {
+    if (!stickerOrder || stickerOrder.length !== stickers.length) return stickers;
+    const byIndex = new Map(stickers.map((s) => [s.index, s]));
+    const arranged = stickerOrder
+      .map((cellIndex) => byIndex.get(cellIndex))
+      .filter((item): item is ProcessedSticker => Boolean(item));
+    return arranged.length === stickers.length ? arranged : stickers;
+  })();
+  const displayNumberForCell = (cellIndex: number) =>
+    (stickerOrder ? displayPositionOfCell(stickerOrder, cellIndex) : cellIndex) + 1;
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [iconPreviewUrl, setIconPreviewUrl] = useState<string | null>(null);
   const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
@@ -514,7 +527,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                 {!useAiCover ? (
                   <div className="flex flex-1 gap-1.5 overflow-x-auto py-1">
-                    {stickers.map((s) => (
+                    {orderedStickers.map((s, pos) => (
                       <button
                         key={s.index}
                         type="button"
@@ -524,9 +537,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             ? "border-[#E04848] ring-2 ring-[#E04848]/30"
                             : "border-[#1E1B2E]/20"
                         }`}
-                        title={`#${s.index + 1}`}
+                        title={`#${pos + 1}`}
                       >
-                        <img src={s.dataUrl} alt={`#${s.index + 1}`} className="h-full w-full object-contain" />
+                        <img src={s.dataUrl} alt={`#${pos + 1}`} className="h-full w-full object-contain" />
                       </button>
                     ))}
                   </div>
@@ -662,7 +675,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     </div>
 
                     <div className="flex gap-1 overflow-x-auto pb-0.5">
-                      {stickers.map((s) => (
+                      {orderedStickers.map((s, pos) => (
                         <button
                           key={s.index}
                           type="button"
@@ -673,7 +686,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               : "border-[#1E1B2E]/20"
                           }`}
                         >
-                          <img src={s.dataUrl} alt={`#${s.index + 1}`} className="h-full w-full object-contain" />
+                          <img src={s.dataUrl} alt={`#${pos + 1}`} className="h-full w-full object-contain" />
                         </button>
                       ))}
                     </div>
@@ -826,7 +839,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
                           }`}
                         >
-                          {copy("#{value0}", { value0: bannerCells[slotPos] + 1 })}
+                          {copy("#{value0}", { value0: displayNumberForCell(bannerCells[slotPos]) })}
                         </button>
                       ))}
                     </div>
@@ -834,7 +847,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                   {editingBannerSlot !== null && (
                     <div className="flex gap-1 overflow-x-auto rounded-lg border border-[#1E1B2E]/15 bg-white p-1.5">
-                      {stickers.map((s) => (
+                      {orderedStickers.map((s, pos) => (
                         <button
                           key={s.index}
                           type="button"
@@ -854,7 +867,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               : "border-[#1E1B2E]/20"
                           }`}
                         >
-                          <img src={s.dataUrl} alt={`#${s.index + 1}`} className="h-full w-full object-contain" />
+                          <img src={s.dataUrl} alt={`#${pos + 1}`} className="h-full w-full object-contain" />
                         </button>
                       ))}
                     </div>

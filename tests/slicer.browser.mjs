@@ -331,6 +331,63 @@ async function run() {
     }
     assert(grayUnguarded === 0, `Expected unguarded soft matte to clear near-white gray pixels at tolerance 32, got ${grayUnguarded}`);
   });
+  await test('custom cellOrder renumbers chat ZIP and WeChat store ZIP files without mixing source cells or captions', async () => {
+    const sheet = canvas(300), paint = sheet.getContext('2d');
+    const cellColors = [
+      [220, 40, 40], [40, 180, 60], [40, 90, 220],
+      [230, 180, 30], [180, 50, 200], [40, 200, 200],
+      [240, 110, 40], [120, 80, 50], [90, 90, 110],
+    ];
+    for (let i = 0; i < 9; i++) {
+      const col = i % 3, row = Math.floor(i / 3);
+      paint.fillStyle = '#ffffff';
+      paint.fillRect(col * 100, row * 100, 100, 100);
+      const [r, g, b] = cellColors[i];
+      paint.fillStyle = `rgb(${r},${g},${b})`;
+      paint.fillRect(col * 100 + 20, row * 100 + 20, 60, 60);
+    }
+    const url = sheet.toDataURL('image/png');
+    // Move cell 8 to #1 and cell 2 to #2
+    const customOrder = [8, 2, 0, 1, 3, 4, 5, 6, 7];
+    const captions = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'];
+    const opts = { gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0, smartSeam: false };
+
+    const chatBlob = await exportStickerPackZip(url, opts, 'original', captions, customOrder);
+    const chatZip = await JSZip.loadAsync(await chatBlob.arrayBuffer());
+    const firstChatEntry = chatZip.file('sticker_01_c8.png');
+    const secondChatEntry = chatZip.file('sticker_02_c2.png');
+    const thirdChatEntry = chatZip.file('sticker_03_c0.png');
+    assert(firstChatEntry && secondChatEntry && thirdChatEntry, 'Reordered chat ZIP must match moved captions and numbering');
+    const decodeCenterRgb = async (entry) => {
+      const img = await decode(await entry.async('blob'));
+      const d = pixels(img);
+      const o = (Math.floor(img.height / 2) * img.width + Math.floor(img.width / 2)) * 4;
+      return [d[o], d[o + 1], d[o + 2]];
+    };
+    const rgb1 = await decodeCenterRgb(firstChatEntry);
+    const rgb2 = await decodeCenterRgb(secondChatEntry);
+    assert(rgb1[0] === 90 && rgb1[1] === 90 && rgb1[2] === 110, `Expected cell 8 color in sticker_01, got ${rgb1}`);
+    assert(rgb2[0] === 40 && rgb2[1] === 90 && rgb2[2] === 220, `Expected cell 2 color in sticker_02, got ${rgb2}`);
+
+    const storeRes = await exportStoreSubmissionZip({
+      packId: '11111111-2222-4333-8444-555555555555',
+      masterImageUrl: url,
+      gridSize: '3x3',
+      sliceOptions: { ...opts, removeBackground: true, matteMode: 'coverage' },
+      platform: 'wechat',
+      coverCellIndex: 0, iconCellIndex: 0, iconHeadCrop: false, iconFocusX: 0, iconFocusY: 0, iconZoom: 1,
+      bannerCells: [0, 1, 2], bannerTemplateId: 'sunny-pop',
+      useAiCover: false, useAiIcon: false, useAiBanner: false,
+      cellOrder: customOrder,
+    });
+    const storeZip = await JSZip.loadAsync(await storeRes.blob.arrayBuffer());
+    const wechatMain01 = await decodeCenterRgb(storeZip.file('01_表情主图_240x240/01.png'));
+    const wechatThumb01 = await decodeCenterRgb(storeZip.file('02_表情缩略图_120x120/01.png'));
+    const wechatMain02 = await decodeCenterRgb(storeZip.file('01_表情主图_240x240/02.png'));
+    assert(Math.abs(wechatMain01[0] - 90) <= 2 && Math.abs(wechatMain01[2] - 110) <= 2, `Expected cell 8 in WeChat main 01, got ${wechatMain01}`);
+    assert(Math.abs(wechatThumb01[0] - 90) <= 2 && Math.abs(wechatThumb01[2] - 110) <= 2, `Expected cell 8 in WeChat thumb 01, got ${wechatThumb01}`);
+    assert(Math.abs(wechatMain02[0] - 40) <= 2 && Math.abs(wechatMain02[2] - 220) <= 2, `Expected cell 2 in WeChat main 02, got ${wechatMain02}`);
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as matte from "../src/lib/slicer/matte.ts";
+import * as order from "../src/lib/slicer/order.ts";
 import * as direction from "../src/lib/slicer/text-direction.ts";
 import * as grid from "../src/lib/slicer/grid.ts";
 import * as platformSpecs from "../src/lib/slicer/platform-specs.ts";
@@ -366,6 +367,7 @@ function createMockBrowserEnv(options = {}) {
       jszip: jszipDep,
       "./grid": grid,
       "./matte": matte,
+      "./order": order,
       "./text-direction": direction,
     },
     globals
@@ -375,6 +377,7 @@ function createMockBrowserEnv(options = {}) {
     "../src/lib/slicer/store-assets.ts",
     {
       jszip: jszipDep,
+      "./order": order,
       "./png-encoder": pngEncoder,
       "./platform-specs": platformSpecs,
       "./sticker-processor": processor,

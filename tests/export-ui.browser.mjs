@@ -9,20 +9,25 @@ assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].inclu
 const id = '11111111-2222-4333-8444-555555555555';
 const user = { id:'quality-fixture', name:'Quality Tester', email:'quality@example.invalid' };
 
-async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector' } = {}) {
+async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector', distinctCells = false } = {}) {
   const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
   suite.after(() => browser.close());
   const page = await browser.newPage({ locale:'en-US', serviceWorkers:'block' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   suite.after(() => assert.deepEqual(errors, []));
-  const master = await page.evaluate(({ dims, cellSize, styleId }) => {
+  const master = await page.evaluate(({ dims, cellSize, styleId, distinctCells }) => {
     const sheet = document.createElement('canvas');
     sheet.width = sheet.height = dims*cellSize;
     const paint = sheet.getContext('2d');
     paint.fillStyle='white'; paint.fillRect(0,0,sheet.width,sheet.height);
     for (let index=0; index<dims*dims; index++) {
       const col=index%dims*cellSize, row=Math.floor(index/dims)*cellSize;
+      if (distinctCells) {
+        paint.fillStyle=`rgb(${(index + 1) * 20}, ${(index + 1) * 15}, ${240 - index * 20})`;
+        paint.fillRect(col+20,row+20,cellSize-40,cellSize-40);
+        continue;
+      }
       paint.fillStyle='rgb(0,0,0)'; paint.fillRect(col+31,row+20,39,60);
       paint.fillStyle='#7f7f7f'; paint.fillRect(col+30,row+20,1,60);
       if (styleId === '3d-blindbox') {
@@ -36,7 +41,7 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
       }
     }
     return sheet.toDataURL().split(',')[1];
-  },{ dims, cellSize, styleId });
+  },{ dims, cellSize, styleId, distinctCells });
   const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId:'daily-essentials', styleId, userPrompt:'fixture',
     masterImageUrl:new URL('/media/fixture.png',origin).href, errorMessage:null, createdAt:'2026-11-29T00:00:00Z',
     slotsConfig:Array.from({length:dims*dims},(_,index) => ({ index,pose:'jump in place',caption:'' })) };
@@ -242,4 +247,55 @@ test('studio: dropped POST response recovers completed pack by derived ID withou
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(requests.length, 1);
   assert.match(requests[0].clientRequestId, UUID_RE);
+});
+
+test('exporter: dragging stickers reorders cards, chat ZIP, WeChat bundle, and resets cleanly', async suite => {
+  const page = await browserFixture(suite, undefined, { dims: 3, cellSize: 100, distinctCells: true });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-0').waitFor();
+
+  // Initially position 0 holds cell 0, position 2 holds cell 2
+  assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '0');
+  assert.equal(await page.getByTestId('sticker-card-2').getAttribute('data-sticker-cell'), '2');
+
+  // Drag sticker from position 2 onto position 0
+  await page.getByTestId('sticker-card-2').dragTo(page.getByTestId('sticker-card-0'));
+
+  // Position 0 is now cell 2, position 1 is cell 0, position 2 is cell 1
+  assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '2');
+  assert.equal(await page.getByTestId('sticker-card-1').getAttribute('data-sticker-cell'), '0');
+  assert.equal(await page.getByTestId('sticker-card-2').getAttribute('data-sticker-cell'), '1');
+
+  // Keyboard / button reorder: move position 1 (cell 0) back to position 0
+  await page.getByTestId('sticker-card-1').getByRole('button', { name: 'Move sticker earlier' }).click();
+  assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '0');
+  assert.equal(await page.getByTestId('sticker-card-1').getAttribute('data-sticker-cell'), '2');
+
+  // Expand viewport so row 1 and row 3 are both visible during dragTo, then drag position 8 (cell 8) to position 0 (red=180)
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await page.getByTestId('sticker-card-8').dragTo(page.getByTestId('sticker-card-0'));
+  assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '8');
+
+  const chatZip = await JSZip.loadAsync(
+    await download(page, page.getByRole('button', { name: /Download native PNG ZIP/ }))
+  );
+  const firstPng = await chatZip.file('sticker_01.png').async('nodebuffer');
+  const firstRed = (await inspectFile(page, firstPng, 'image/png')).frames[0].red;
+  assert.equal(firstRed, 180, 'sticker_01.png in chat ZIP must contain dragged cell 8 (red=180)');
+
+  // Verify Store Pack WeChat bundle exports cell 8 as 01.png (both main and thumbnail)
+  await page.getByRole('button', { name: 'Store Pack', exact: true }).click();
+  await page.getByRole('button', { name: /WeChat Sticker Store/ }).click();
+  const wechatZip = await JSZip.loadAsync(
+    await download(page, page.getByRole('button', { name: /Export WeChat Sticker Store Bundle/ }))
+  );
+  const wechatMain01 = await wechatZip.file('01_表情主图_240x240/01.png').async('nodebuffer');
+  const wechatThumb01 = await wechatZip.file('02_表情缩略图_120x120/01.png').async('nodebuffer');
+  assert.equal((await inspectFile(page, wechatMain01, 'image/png')).frames[0].red, 180);
+  assert.equal((await inspectFile(page, wechatThumb01, 'image/png')).frames[0].red, 180);
+
+  // Reset order restores natural 0..8 order
+  await page.getByRole('button', { name: 'Reset order' }).click();
+  assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '0');
+  assert.equal(await page.getByTestId('sticker-card-8').getAttribute('data-sticker-cell'), '8');
 });

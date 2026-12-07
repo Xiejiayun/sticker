@@ -13,13 +13,17 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
+  GripVertical,
   Image as ImageIcon,
   Layers,
   Loader2,
   MessageCircle,
   Plus,
+  RotateCcw,
   Scissors,
   Share2,
   SlidersHorizontal,
@@ -62,6 +66,13 @@ import {
   type BannerTemplateId,
   type StoreExportResult,
 } from "@/lib/slicer/store-assets";
+import {
+  defaultStickerOrder,
+  displayPositionOfCell,
+  isDefaultStickerOrder,
+  moveStickerInOrder,
+  normalizeStickerOrder,
+} from "@/lib/slicer/order";
 import { StickerPolishModal, type PreviewBg } from "./StickerPolishModal";
 
 const StoreAssetWorkshop = dynamic(
@@ -253,6 +264,20 @@ export function PackExporter({
   const assetsLoadedForPackRef = useRef<string | null>(null);
 
   const [stickers, setStickers] = useState<ProcessedSticker[]>([]);
+  const [stickerOrder, setStickerOrder] = useState<number[]>(() =>
+    defaultStickerOrder(matchingInitialPack?.gridSize === "4x4" ? 16 : 9)
+  );
+  const [draggingPos, setDraggingPos] = useState<number | null>(null);
+  const [dragOverPos, setDragOverPos] = useState<number | null>(null);
+  const draggingPosRef = useRef<number | null>(null);
+  const pointerDragRef = useRef<{
+    pointerId: number;
+    fromPos: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
   const [masterDims, setMasterDims] = useState<{ w: number; h: number } | null>(null);
   const [slicing, setSlicing] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
@@ -339,7 +364,7 @@ export function PackExporter({
 
   const packThemeId = pack?.themeId ?? null;
 
-  // Reset cached store-asset state if packId changes
+  // Reset cached store-asset state and sticker order if packId changes
   useEffect(() => {
     if (assetsLoadedForPackRef.current && assetsLoadedForPackRef.current !== packId) {
       assetsLoadedForPackRef.current = null;
@@ -349,6 +374,25 @@ export function PackExporter({
       setUseAiBanner(false);
     }
   }, [packId]);
+
+  const packGridCount = (pack?.gridSize ?? "3x3") === "4x4" ? 16 : 9;
+  useEffect(() => {
+    setStickerOrder((prev) =>
+      prev.length === packGridCount ? normalizeStickerOrder(prev, packGridCount) : defaultStickerOrder(packGridCount)
+    );
+  }, [packId, packGridCount]);
+
+  // Reset custom order whenever switching to a different pack
+  const prevPackIdRef = useRef(packId);
+  useEffect(() => {
+    if (prevPackIdRef.current !== packId) {
+      prevPackIdRef.current = packId;
+      setStickerOrder(defaultStickerOrder(packGridCount));
+      setDraggingPos(null);
+      setDragOverPos(null);
+      draggingPosRef.current = null;
+    }
+  }, [packId, packGridCount]);
 
   // Lazily load previously generated AI store assets only when entering Store mode,
   // avoiding unnecessary R2 list ops in default Quick Chat mode and caching per packId.
@@ -433,11 +477,12 @@ export function PackExporter({
   }), [gridSize, softMatte, protectPaleColors, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
     autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, overlayCaptions]);
 
-  // Clear stale store-compliance results whenever slice or companion settings change
+  // Clear stale store-compliance results whenever slice, order, or companion settings change
   useEffect(() => {
     setLastStoreResult(null);
   }, [
     sliceOptions,
+    stickerOrder,
     storePlatform,
     discordMode,
     coverCellIndex,
@@ -578,6 +623,8 @@ export function PackExporter({
         ? overlayCaptions
         : pack.slotsConfig.map((s) => s.caption);
 
+      const effectiveOrder = normalizeStickerOrder(stickerOrder, packGridCount);
+
       if (exportMode === "store") {
         const result = await exportStoreSubmissionZip({
           packId: pack.id,
@@ -600,6 +647,7 @@ export function PackExporter({
           aiCoverUrl: aiAssets.cover,
           aiIconUrl: aiAssets.icon,
           aiBannerUrl: aiAssets.banner,
+          cellOrder: effectiveOrder,
         });
         setLastStoreResult(result);
         if (result.allWithinLimits) {
@@ -610,7 +658,8 @@ export function PackExporter({
           pack.masterImageUrl,
           sliceOptions,
           "original",
-          captionsForNames
+          captionsForNames,
+          effectiveOrder
         );
         triggerDownload(
           zipBlob,
@@ -648,7 +697,8 @@ export function PackExporter({
         ? await exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original')
         : await renderDownload(index);
       const suffix = native ? 'original' : getSingleExportPreset();
-      triggerDownload(blob, `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}_${suffix}.${ext}`);
+      const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
+      triggerDownload(blob, `${BRAND.downloadPrefix}_${String(exportNumber).padStart(2, "0")}_${suffix}.${ext}`);
       setDownloadedKey(key);
       setTimeout(() => {
         setDownloadedKey((prev) => (prev === key ? null : prev));
@@ -696,9 +746,10 @@ export function PackExporter({
         getSingleExportPreset()
       );
       const mimeType = ext === "webp" ? "image/webp" : "image/png";
+      const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       const file = new File(
         [blob],
-        `${BRAND.downloadPrefix}_${String(index + 1).padStart(2, "0")}.${ext}`,
+        `${BRAND.downloadPrefix}_${String(exportNumber).padStart(2, "0")}.${ext}`,
         { type: mimeType }
       );
       if (navigator.canShare && !navigator.canShare({ files: [file] })) {
@@ -748,6 +799,38 @@ export function PackExporter({
   const themeDisplayName = isCustomThemeId(pack.themeId) ? copy("Custom") : copy(getThemeDisplayName(pack.themeId, false));
   const totalCount = pack.gridSize === "4x4" ? 16 : 9;
   const gridSide = pack.gridSize === '4x4' ? 4 : 3;
+  const effectiveStickerOrder = normalizeStickerOrder(stickerOrder, totalCount);
+  const hasCustomOrder = !isDefaultStickerOrder(effectiveStickerOrder);
+  const orderedStickers = (() => {
+    if (stickers.length === 0) return [];
+    const byIndex = new Map(stickers.map((s) => [s.index, s]));
+    const arranged = effectiveStickerOrder
+      .map((cellIndex) => byIndex.get(cellIndex))
+      .filter((item): item is ProcessedSticker => Boolean(item));
+    return arranged.length === stickers.length ? arranged : stickers;
+  })();
+
+  function reorderSticker(fromPos: number, toPos: number) {
+    if (fromPos === toPos) return;
+    setStickerOrder((prev) => moveStickerInOrder(normalizeStickerOrder(prev, totalCount), fromPos, toPos));
+  }
+
+  function clearDragState() {
+    draggingPosRef.current = null;
+    pointerDragRef.current = null;
+    setDraggingPos(null);
+    setDragOverPos(null);
+  }
+
+  function findDropPositionAtPoint(clientX: number, clientY: number): number | null {
+    if (typeof document === "undefined" || typeof document.elementFromPoint !== "function") return null;
+    const target = document.elementFromPoint(clientX, clientY);
+    const card = target?.closest<HTMLElement>("[data-sticker-position]");
+    if (!card) return null;
+    const parsed = Number.parseInt(card.dataset.stickerPosition ?? "", 10);
+    return Number.isInteger(parsed) && parsed >= 0 && parsed < totalCount ? parsed : null;
+  }
+
   const storeTarget = getStoreStickerTarget({ platform: storePlatform, discordMode });
   const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
     : copy("Native PNG");
@@ -1111,7 +1194,7 @@ export function PackExporter({
                   <span className="flex items-center gap-1.5">
                     <MessageCircle className="h-4 w-4 text-[#0F766E]" />
                     <span>
-                      {copy("Chat Preview · Sticker #{value0}", { value0: selectedChatIndex + 1 })}
+                      {copy("Chat Preview · Sticker #{value0}", { value0: displayPositionOfCell(effectiveStickerOrder, selectedChatIndex) + 1 })}
                     </span>
                   </span>
                   <button
@@ -1150,14 +1233,26 @@ export function PackExporter({
               </div>
             )}
 
-            {/* Status Hint */}
-            <div className="flex items-center justify-between text-xs font-bold text-[#645E78]">
+            {/* Status Hint & Reorder Reset */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#645E78]">
               <span>
                 {slicing
                   ? copy("Slicing stickers...")
-                  : copy("{value0} stickers · Click any image to polish crop or text", { value0: stickers.length })}
+                  : copy("{value0} stickers · Drag to reorder · Click to polish", { value0: stickers.length })}
               </span>
-              {slicing && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF6B6B]" />}
+              <div className="flex items-center gap-2">
+                {hasCustomOrder && (
+                  <button
+                    type="button"
+                    onClick={() => setStickerOrder(defaultStickerOrder(totalCount))}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>{copy("Reset order")}</span>
+                  </button>
+                )}
+                {slicing && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF6B6B]" />}
+              </div>
             </div>
 
             {/* Sliced Stickers Grid */}
@@ -1174,31 +1269,123 @@ export function PackExporter({
                       className="aspect-square animate-pulse rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFF3C4]/40"
                     />
                   ))
-                : stickers.map((sticker) => {
+                : orderedStickers.map((sticker, displayPos) => {
                     const isDownloading = downloadingKey === singleKey(sticker.index, false);
                     const isDownloaded = downloadedKey === singleKey(sticker.index, false);
                     const isCopied = copiedIndex === sticker.index;
                     const isAdjusted = Boolean(cellAdjustments[sticker.index]);
                     const isChatSelected =
                       previewBg === "chat" && selectedChatIndex === sticker.index;
+                    const isDragging = draggingPos === displayPos;
+                    const isDragTarget =
+                      dragOverPos === displayPos && draggingPos !== null && draggingPos !== displayPos;
 
                     return (
                       <div
                         key={sticker.index}
                         dir={locale === "ar" ? "rtl" : "ltr"}
-                        className={`group flex flex-col overflow-hidden rounded-2xl border-2 bg-white transition-transform hover:-translate-y-0.5 ${
-                          isChatSelected
-                            ? "border-[#E04848] shadow-[3px_3px_0px_#E04848]"
-                            : "border-[#1E1B2E]"
+                        data-testid={`sticker-card-${displayPos}`}
+                        data-sticker-cell={sticker.index}
+                        data-sticker-position={displayPos}
+                        draggable={!slicing && !exportingZip}
+                        onDragStart={(e) => {
+                          if (slicing || exportingZip) {
+                            e.preventDefault();
+                            return;
+                          }
+                          draggingPosRef.current = displayPos;
+                          setDraggingPos(displayPos);
+                          setDragOverPos(displayPos);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", String(displayPos));
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          if (dragOverPos !== displayPos) {
+                            setDragOverPos(displayPos);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const rawFrom =
+                            draggingPosRef.current ??
+                            Number.parseInt(e.dataTransfer.getData("text/plain"), 10);
+                          if (Number.isInteger(rawFrom) && rawFrom >= 0 && rawFrom < totalCount) {
+                            reorderSticker(rawFrom, displayPos);
+                          }
+                          clearDragState();
+                        }}
+                        onDragEnd={() => {
+                          clearDragState();
+                        }}
+                        className={`group flex flex-col overflow-hidden rounded-2xl border-2 bg-white transition-all ${
+                          isDragging
+                            ? "opacity-50 scale-[0.98] border-[#1E1B2E] border-dashed"
+                            : isDragTarget
+                              ? "border-[#0F766E] ring-2 ring-[#0F766E]/35 -translate-y-0.5 shadow-[3px_3px_0px_#0F766E]"
+                              : isChatSelected
+                                ? "border-[#E04848] shadow-[3px_3px_0px_#E04848] hover:-translate-y-0.5"
+                                : "border-[#1E1B2E] hover:-translate-y-0.5"
                         }`}
                       >
                         <button
                           type="button"
+                          onPointerDown={(e) => {
+                            if (e.pointerType !== "touch" || slicing || exportingZip) return;
+                            pointerDragRef.current = {
+                              pointerId: e.pointerId,
+                              fromPos: displayPos,
+                              startX: e.clientX,
+                              startY: e.clientY,
+                              active: false,
+                            };
+                          }}
+                          onPointerMove={(e) => {
+                            const drag = pointerDragRef.current;
+                            if (!drag || drag.pointerId !== e.pointerId) return;
+                            if (!drag.active) {
+                              if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 8) {
+                                return;
+                              }
+                              drag.active = true;
+                              draggingPosRef.current = drag.fromPos;
+                              setDraggingPos(drag.fromPos);
+                              try {
+                                e.currentTarget.setPointerCapture(e.pointerId);
+                              } catch {
+                                // Ignore pointer capture errors on synthetic events
+                              }
+                            }
+                            const over = findDropPositionAtPoint(e.clientX, e.clientY);
+                            if (over !== null && over !== dragOverPos) {
+                              setDragOverPos(over);
+                            }
+                          }}
+                          onPointerUp={(e) => {
+                            const drag = pointerDragRef.current;
+                            if (!drag || drag.pointerId !== e.pointerId) return;
+                            if (drag.active) {
+                              const over = findDropPositionAtPoint(e.clientX, e.clientY);
+                              if (over !== null && over !== drag.fromPos) {
+                                reorderSticker(drag.fromPos, over);
+                              }
+                              suppressNextClickRef.current = true;
+                            }
+                            clearDragState();
+                          }}
+                          onPointerCancel={() => {
+                            if (pointerDragRef.current) clearDragState();
+                          }}
                           onClick={() => {
+                            if (suppressNextClickRef.current) {
+                              suppressNextClickRef.current = false;
+                              return;
+                            }
                             setSelectedChatIndex(sticker.index);
                             setPolishIndex(sticker.index);
                           }}
-                          className="relative aspect-square w-full p-2 cursor-pointer"
+                          className="relative aspect-square w-full p-2 cursor-grab active:cursor-grabbing"
                           style={
                             previewBg === "chat"
                               ? { backgroundColor: chatDark ? "#171923" : "#EDEDED" }
@@ -1208,11 +1395,16 @@ export function PackExporter({
                         >
                           <img
                             src={sticker.dataUrl}
-                            alt={copy("Sticker {value0}", { value0: sticker.index + 1 })}
-                            className="h-full w-full object-contain"
+                            alt={copy("Sticker {value0}", { value0: displayPos + 1 })}
+                            draggable={false}
+                            className="h-full w-full object-contain pointer-events-none select-none"
                           />
-                          <span className="absolute start-2 top-2 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
-                            #{sticker.index + 1}
+                          <span
+                            className="absolute start-2 top-2 inline-flex items-center gap-0.5 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E]"
+                            title={copy("Drag to reorder")}
+                          >
+                            <GripVertical className="h-2.5 w-2.5 text-[#645E78]" aria-hidden="true" />
+                            <span>#{displayPos + 1}</span>
                           </span>
                           {isAdjusted && (
                             <span
@@ -1228,6 +1420,29 @@ export function PackExporter({
                         </button>
 
                         <div className="flex items-center justify-between gap-1 border-t border-[#1E1B2E]/15 bg-[#FFFDF7] px-1.5 py-1.5">
+                          <div className="flex shrink-0 items-center">
+                            <button
+                              type="button"
+                              onClick={() => reorderSticker(displayPos, displayPos - 1)}
+                              disabled={slicing || exportingZip || displayPos === 0}
+                              className="flex h-6 w-5 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                              title={copy("Move sticker earlier")}
+                              aria-label={copy("Move sticker earlier")}
+                            >
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => reorderSticker(displayPos, displayPos + 1)}
+                              disabled={slicing || exportingZip || displayPos === orderedStickers.length - 1}
+                              className="flex h-6 w-5 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                              title={copy("Move sticker later")}
+                              aria-label={copy("Move sticker later")}
+                            >
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
                           <button
                             type="button"
                             onClick={() => handleCopySticker(sticker.index)}
@@ -1371,6 +1586,7 @@ export function PackExporter({
                   sliceOptions={sliceOptions}
                   stickerCount={totalCount}
                   stickers={stickers}
+                  stickerOrder={effectiveStickerOrder}
                   isZh={isZh}
                   isSignedIn={Boolean(session?.user)}
                   assetCreditCost={assetCreditCost}
@@ -1507,6 +1723,9 @@ export function PackExporter({
         <StickerPolishModal
           isZh={isZh}
           stickerIndex={polishIndex}
+          displayPosition={
+            polishIndex !== null ? displayPositionOfCell(effectiveStickerOrder, polishIndex) : undefined
+          }
           totalCount={totalCount}
           masterImageUrl={pack.masterImageUrl}
           gridSize={pack.gridSize}
@@ -1528,6 +1747,20 @@ export function PackExporter({
           onSelectIndex={(idx) => {
             setPolishIndex(idx);
             setSelectedChatIndex(idx);
+          }}
+          onPrevious={() => {
+            if (polishIndex === null) return;
+            const curPos = displayPositionOfCell(effectiveStickerOrder, polishIndex);
+            const prevCell = effectiveStickerOrder[(curPos - 1 + totalCount) % totalCount];
+            setPolishIndex(prevCell);
+            setSelectedChatIndex(prevCell);
+          }}
+          onNext={() => {
+            if (polishIndex === null) return;
+            const curPos = displayPositionOfCell(effectiveStickerOrder, polishIndex);
+            const nextCell = effectiveStickerOrder[(curPos + 1) % totalCount];
+            setPolishIndex(nextCell);
+            setSelectedChatIndex(nextCell);
           }}
           onChangePreviewBg={setPreviewBg}
           onToggleChatDark={() => setChatDark((d) => !d)}
