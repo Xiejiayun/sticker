@@ -262,6 +262,75 @@ async function run() {
     });
     assert(Object.keys(zip.files).length === 9, 'No directories or unexpected entries may be created');
   });
+  await test('soft matte eliminates dark-mode white halos on curved anti-aliased & compressed WeChat exports', async () => {
+    const sheet = canvas(1536), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 1536, 1536);
+    // Cell 0: crisp curved cat-like silhouette with dark outline + thin whisker marks + white inner belly
+    const tmp = canvas(512), t = tmp.getContext('2d');
+    t.fillStyle = '#ffffff'; t.fillRect(0, 0, 512, 512);
+    t.fillStyle = '#f59e3d';
+    t.beginPath(); t.ellipse(256, 270, 175, 165, 0, 0, Math.PI * 2); t.fill();
+    t.lineWidth = 10; t.strokeStyle = '#080608'; t.stroke();
+    t.beginPath(); t.moveTo(115, 180); t.lineTo(135, 85); t.lineTo(205, 130); t.closePath(); t.fill(); t.stroke();
+    t.fillStyle = '#ffffff';
+    t.beginPath(); t.arc(256, 310, 38, 0, Math.PI * 2); t.fill(); t.stroke();
+    t.lineWidth = 5; t.lineCap = 'round';
+    t.beginPath(); t.moveTo(45, 200); t.lineTo(75, 215); t.stroke();
+    paint.drawImage(tmp, 0, 0);
+
+    // Test both lossless PNG and lossy WebP/JPEG (matching real AI provider outputs)
+    for (const url of [sheet.toDataURL('image/png'), sheet.toDataURL('image/jpeg', 0.9)]) {
+      const opts = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, autoCenter: true, matteMode: 'coverage' };
+      const wechat = await renderStoreStickerFile({ masterImageUrl: url, sliceOptions: opts, platform: 'wechat' }, 0);
+      const decoded = await decode(wechat.blob);
+      assert(decoded.width === 240 && decoded.height === 240, 'WeChat export must be 240x240');
+
+      // Composite onto WeChat dark-mode background (#1f2025) and verify zero bright white halo fringe pixels
+      const comp = canvas(240, 240), cc = comp.getContext('2d');
+      cc.fillStyle = '#1f2025'; cc.fillRect(0, 0, 240, 240);
+      cc.drawImage(decoded, 0, 0);
+      const raw = pixels(decoded), cmp = pixels(comp);
+      let brightFringe = 0, semiTransparent = 0;
+      for (let y = 1; y < 239; y++) {
+        for (let x = 1; x < 239; x++) {
+          const idx = y * 240 + x, o = idx * 4;
+          const a = raw[o + 3];
+          if (a === 0) continue;
+          if (a < 250) semiTransparent++;
+          const touchesBg = raw[(idx - 1) * 4 + 3] === 0 || raw[(idx + 1) * 4 + 3] === 0 || raw[(idx - 240) * 4 + 3] === 0 || raw[(idx + 240) * 4 + 3] === 0;
+          if (!touchesBg) continue;
+          const luma = 0.299 * cmp[o] + 0.587 * cmp[o + 1] + 0.114 * cmp[o + 2];
+          if (luma > 60) brightFringe++;
+        }
+      }
+      assert(semiTransparent > 400, `Expected smooth anti-aliased edge coverage, got only ${semiTransparent} semi-transparent pixels`);
+      assert(brightFringe <= 3, `Visible bright white halo on WeChat dark background: ${brightFringe} boundary pixels with luma > 60`);
+    }
+  });
+  await test('soft matte with protectPaleColors keeps pale gray & cream surfaces intact while removing white paper', async () => {
+    const sheet = canvas(300), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 300, 300);
+    paint.fillStyle = 'rgb(0,0,0)'; paint.fillRect(31, 20, 39, 60);
+    paint.fillStyle = '#7f7f7f'; paint.fillRect(30, 20, 1, 60);
+    paint.fillStyle = 'rgb(249,230,219)'; paint.fillRect(20, 35, 15, 20);
+    paint.fillStyle = 'rgb(236,236,236)'; paint.fillRect(35, 65, 30, 15);
+    const url = sheet.toDataURL('image/png');
+    const base = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' };
+    const guarded = pixels(await decode(await exportSingleStickerPng(url, 0, { ...base, protectPaleColors: true }, 'original')));
+    let creamGuarded = 0, grayGuarded = 0;
+    for (let o = 0; o < guarded.length; o += 4) {
+      if (guarded[o] === 249 && guarded[o + 1] === 230 && guarded[o + 2] === 219 && guarded[o + 3] === 255) creamGuarded++;
+      if (guarded[o] === 236 && guarded[o + 1] === 236 && guarded[o + 2] === 236 && guarded[o + 3] === 255) grayGuarded++;
+    }
+    assert(creamGuarded === 15 * 20, `Expected all 300 cream pixels preserved under soft matte + protectPaleColors, got ${creamGuarded}`);
+    assert(grayGuarded === 30 * 15, `Expected all 450 light gray pixels preserved under soft matte + protectPaleColors, got ${grayGuarded}`);
+    const unguarded = pixels(await decode(await exportSingleStickerPng(url, 0, { ...base, protectPaleColors: false }, 'original')));
+    let grayUnguarded = 0;
+    for (let o = 0; o < unguarded.length; o += 4) {
+      if (unguarded[o] === 236 && unguarded[o + 1] === 236 && unguarded[o + 2] === 236 && unguarded[o + 3] === 255) grayUnguarded++;
+    }
+    assert(grayUnguarded === 0, `Expected unguarded soft matte to clear near-white gray pixels at tolerance 32, got ${grayUnguarded}`);
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }
