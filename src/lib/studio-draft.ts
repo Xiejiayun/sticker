@@ -11,6 +11,13 @@ export interface SavedDraftReference {
   role: DraftReferenceRole;
 }
 
+export interface SavedLockedAnchor {
+  url: string;
+  mimeType: string;
+  styleId: string;
+  sourceLookId?: string;
+}
+
 export interface StudioDraft {
   ownerUserId?: string | null;
   userPrompt: string;
@@ -23,6 +30,10 @@ export interface StudioDraft {
   slots: StickerSlotSnapshot[];
   editedIndices?: number[];
   references?: SavedDraftReference[];
+  lockedAnchor?: SavedLockedAnchor;
+  rebateLookId?: string;
+  rebateAmount?: number;
+  workflowStep?: 1 | 2;
 }
 
 const VALID_ROLES = new Set<DraftReferenceRole>(["character", "pet", "outfit", "prop"]);
@@ -96,6 +107,36 @@ export function readStudioDraft(
   }
 }
 
+export function sanitizeDraftLockedAnchor(
+  anchor: unknown
+): SavedLockedAnchor | undefined {
+  if (!anchor || typeof anchor !== "object") return undefined;
+  const candidate = anchor as Record<string, unknown>;
+  if (typeof candidate.url !== "string" || !candidate.url) return undefined;
+  if (typeof candidate.styleId !== "string" || !candidate.styleId) return undefined;
+  let canonicalUrl = "";
+  try {
+    const parsed = new URL(candidate.url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    parsed.search = "";
+    parsed.hash = "";
+    canonicalUrl = parsed.href;
+  } catch {
+    return undefined;
+  }
+  return {
+    url: canonicalUrl,
+    mimeType:
+      typeof candidate.mimeType === "string" && candidate.mimeType
+        ? candidate.mimeType
+        : "image/webp",
+    styleId: candidate.styleId,
+    ...(typeof candidate.sourceLookId === "string" && candidate.sourceLookId
+      ? { sourceLookId: candidate.sourceLookId }
+      : {}),
+  };
+}
+
 export function writeStudioDraft(
   draft: StudioDraft,
   storage?: Pick<Storage, "setItem">
@@ -104,6 +145,7 @@ export function writeStudioDraft(
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
     if (!target) return;
     const cleanRefs = sanitizeDraftReferences(draft.references);
+    const cleanAnchor = sanitizeDraftLockedAnchor(draft.lockedAnchor);
     const payload: StudioDraft = {
       ownerUserId: draft.ownerUserId ?? null,
       userPrompt: draft.userPrompt,
@@ -116,6 +158,10 @@ export function writeStudioDraft(
       slots: draft.slots,
       editedIndices: draft.editedIndices,
       references: cleanRefs.length > 0 ? cleanRefs : undefined,
+      lockedAnchor: cleanAnchor,
+      rebateLookId: typeof draft.rebateLookId === "string" && draft.rebateLookId ? draft.rebateLookId : undefined,
+      rebateAmount: typeof draft.rebateAmount === "number" && draft.rebateAmount > 0 ? draft.rebateAmount : undefined,
+      workflowStep: draft.workflowStep === 2 ? 2 : draft.workflowStep === 1 ? 1 : undefined,
     };
     target.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -140,4 +186,15 @@ export function filterDraftReferencesForUser(
   return sanitizeDraftReferences(draft.references).filter((ref) =>
     isReferenceUrlForUser(ref.url, currentUserId)
   );
+}
+
+export function filterDraftLockedAnchorForUser(
+  draft: Partial<StudioDraft> | null,
+  currentUserId: string | null | undefined
+): SavedLockedAnchor | null {
+  if (!draft || !currentUserId) return null;
+  if (draft.ownerUserId && draft.ownerUserId !== currentUserId) return null;
+  const clean = sanitizeDraftLockedAnchor(draft.lockedAnchor);
+  if (!clean) return null;
+  return isReferenceUrlForUser(clean.url, currentUserId) ? clean : null;
 }

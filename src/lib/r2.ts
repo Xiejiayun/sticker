@@ -9,7 +9,9 @@ import {
   packThumbKey,
   packThumbKeyFromMasterUrl,
   signedImageUrl,
+  ownedLookSheet,
   ownedReference,
+  readLookSheetImage,
   readReferenceImage,
   readPackMasterImage,
   validObjectKey,
@@ -27,6 +29,7 @@ interface CloudflareImagesBinding {
 
 const PNG_TRANSCODE_THRESHOLD_BYTES = 512 * 1024;
 const MASTER_MAX_DIMENSION = 2048;
+const LOOK_SHEET_MAX_DIMENSION = 1024;
 const STORE_ASSET_MAX_DIMENSION = 1536;
 const THUMB_MAX_DIMENSION = 480;
 const THUMB_WEBP_QUALITY = 78;
@@ -158,6 +161,10 @@ export function isOwnedReferenceUrl(url: string, userId: string): boolean {
   return ownedReference(url, userId, storage().origin);
 }
 
+export function isOwnedLookSheetUrl(url: string, userId: string): boolean {
+  return ownedLookSheet(url, userId, storage().origin);
+}
+
 export async function referenceExists(urlOrKey: string): Promise<boolean> {
   const { bucket, origin } = storage();
   const key = validObjectKey(urlOrKey) ? urlOrKey : objectKey(urlOrKey, origin);
@@ -167,6 +174,11 @@ export async function referenceExists(urlOrKey: string): Promise<boolean> {
 export async function getReferenceImage(url: string, userId: string): Promise<Blob> {
   const { bucket, origin } = storage();
   return readReferenceImage(bucket, url, userId, origin);
+}
+
+export async function getLookSheetImage(url: string, userId: string): Promise<Blob> {
+  const { bucket, origin } = storage();
+  return readLookSheetImage(bucket, url, userId, origin);
 }
 
 export async function getPackMasterImage(url: string, userId: string): Promise<Blob> {
@@ -310,17 +322,20 @@ export async function uploadBufferToR2(params: {
   let contentType = params.contentType;
 
   const isMaster = /\/master\.(png|webp|jpg|svg)$/.test(params.key);
-  if (isMaster) {
+  const isLookSheet = /^looks\/[A-Za-z0-9_-]+\/[a-f0-9-]+\/sheet\.(png|webp|jpg|svg)$/.test(params.key);
+  if (isMaster || isLookSheet) {
     const prepared = await maybeTranscodePngToWebp({
       images,
       body,
       contentType,
-      maxDim: MASTER_MAX_DIMENSION,
+      maxDim: isMaster ? MASTER_MAX_DIMENSION : LOOK_SHEET_MAX_DIMENSION,
     });
     if (prepared.transcoded) {
       body = prepared.body;
       contentType = prepared.contentType;
-      targetKey = params.key.replace(/\/master\.png$/, "/master.webp");
+      targetKey = isMaster
+        ? params.key.replace(/\/master\.png$/, "/master.webp")
+        : params.key.replace(/\/sheet\.png$/, "/sheet.webp");
     }
   }
 

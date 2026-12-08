@@ -11,11 +11,13 @@ export interface BuildPromptInput {
   captionFontId?: CaptionFontId;
   subjectDescription: string;
   slots: StickerSlotSnapshot[];
-  referenceRoles: Array<"character" | "pet" | "outfit" | "prop">;
+  referenceRoles: Array<"character_anchor" | "character" | "pet" | "outfit" | "prop">;
   transparentBackground?: boolean;
 }
 
-const ROLE_LABELS: Record<"character" | "pet" | "outfit" | "prop", string> = {
+const ROLE_LABELS: Record<"character_anchor" | "character" | "pet" | "outfit" | "prop", string> = {
+  character_anchor:
+    "APPROVED FINAL CHARACTER DESIGN SHEET in the exact target art style (HIGHEST PRIORITY: strictly lock and reproduce this exact character's face, eyes, head-to-body proportions, hair/fur, lineart thickness, shading texture, outfit, accessories, and color palette across ALL cells while only changing poses and facial expressions)",
   character: "main character face, hair, and identity",
   pet: "main pet species, fur markings, and appearance",
   outfit: "character clothing and accessories",

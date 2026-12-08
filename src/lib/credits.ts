@@ -337,6 +337,166 @@ export async function holdCreditsAndCreatePack(
   return row ? Number(row.balance) : null;
 }
 
+export interface CreateHeldPackWithRebateInput extends CreateHeldPackInput {
+  rebateLookId?: string;
+}
+
+export interface HeldPackWithRebateResult {
+  balance: number;
+  creditsCost: number;
+  rebateApplied: number;
+}
+
+/**
+ * Atomically verifies an optional lookbook rebate (via existing credit_ledger
+ * records with zero schema migrations), deducts the net credits, creates the
+ * PENDING pack, records the HOLD entry, and marks the lookbook rebate redeemed
+ * in one serialized SQL statement.
+ *
+ * If the resulting pack later transitions to FAILED, the rebate automatically
+ * becomes eligible again on retry because failed packs do not block redemption.
+ */
+export async function holdCreditsAndCreatePackWithRebate(
+  input: CreateHeldPackWithRebateInput
+): Promise<HeldPackWithRebateResult | null> {
+  if (!input.rebateLookId || !UUID_RE.test(input.rebateLookId)) {
+    const balance = await holdCreditsAndCreatePack(input);
+    return balance === null
+      ? null
+      : { balance, creditsCost: input.creditsCost, rebateApplied: 0 };
+  }
+
+  await ensureWalletWithSignupBonus(input.userId);
+  const db = getDb();
+  const lookRefId = `look:${input.rebateLookId}`;
+  const rebateRefId = `look-rebate:${input.rebateLookId}`;
+
+  const result = await db.execute<{
+    balance: number;
+    net_cost: number;
+    rebate_applied: number;
+  }>(sql`
+    with locked_wallet as (
+      select user_id, balance
+      from ${creditWallets}
+      where ${creditWallets.userId} = ${input.userId}
+      for update
+    ),
+    rebate_calc as (
+      select
+        lw.user_id,
+        lw.balance,
+        coalesce(
+          (
+            select least(abs(cl.delta), greatest(${input.creditsCost}::integer - 1, 0))
+            from ${creditLedger} cl
+            where cl.user_id = lw.user_id
+              and cl.type = 'HOLD'
+              and cl.ref_id = ${lookRefId}
+              and cl.delta < 0
+              and not exists (
+                select 1 from ${creditLedger} rf
+                where rf.user_id = lw.user_id
+                  and rf.type = 'REFUND'
+                  and rf.ref_id = ${lookRefId}
+              )
+              and not exists (
+                select 1 from ${creditLedger} rb
+                left join ${stickerPacks} sp
+                  on sp.id::text = rb.note
+                 and sp.user_id = rb.user_id
+                where rb.user_id = lw.user_id
+                  and rb.type = 'ADJUSTMENT'
+                  and rb.ref_id = ${rebateRefId}
+                  and coalesce(sp.status, 'COMPLETED') <> 'FAILED'
+              )
+            order by cl.created_at desc
+            limit 1
+          ),
+          0
+        )::integer as rebate_applied
+      from locked_wallet lw
+    ),
+    held as (
+      update ${creditWallets} cw
+      set balance = cw.balance - (${input.creditsCost}::integer - rc.rebate_applied),
+          updated_at = now()
+      from rebate_calc rc
+      where cw.user_id = rc.user_id
+        and cw.balance >= (${input.creditsCost}::integer - rc.rebate_applied)
+      returning
+        cw.user_id,
+        cw.balance,
+        (${input.creditsCost}::integer - rc.rebate_applied)::integer as net_cost,
+        rc.rebate_applied
+    ),
+    created_pack as (
+      insert into ${stickerPacks} (
+        id,
+        user_id,
+        status,
+        grid_size,
+        style_id,
+        theme_id,
+        caption_mode,
+        user_prompt,
+        slots_config,
+        reference_keys,
+        credits_cost
+      )
+      select
+        ${input.packId}::uuid,
+        held.user_id,
+        'PENDING',
+        ${input.gridSize},
+        ${input.styleId},
+        ${input.themeId},
+        ${input.captionMode},
+        ${input.userPrompt},
+        ${JSON.stringify(input.slotsConfig)}::jsonb,
+        ${JSON.stringify(input.referenceImages)}::jsonb,
+        held.net_cost
+      from held
+      returning id
+    ),
+    recorded_hold as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select
+        held.user_id,
+        -held.net_cost,
+        'HOLD',
+        created_pack.id::text,
+        case
+          when held.rebate_applied > 0 then ${input.holdNote} || ' (lookbook rebate -' || held.rebate_applied::text || ')'
+          else ${input.holdNote}
+        end
+      from held
+      join created_pack on true
+    ),
+    recorded_rebate as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select
+        held.user_id,
+        0,
+        'ADJUSTMENT',
+        ${rebateRefId},
+        created_pack.id::text
+      from held
+      join created_pack on true
+      where held.rebate_applied > 0
+    )
+    select balance, net_cost, rebate_applied from held
+  `);
+
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    balance: Number(row.balance),
+    creditsCost: Number(row.net_cost),
+    rebateApplied: Number(row.rebate_applied),
+  };
+}
+
 /**
  * Atomically transitions an active pack (PENDING/PROCESSING) to FAILED,
  * refunds credits to the wallet, and writes a single REFUND ledger entry.

@@ -250,9 +250,12 @@ const ROUTE_REACHABILITY = {
     clientFiles: [
       "src/components/studio/StudioFromQuery.tsx",
       "src/components/studio/StudioWorkspace.tsx",
+      "src/components/studio/CharacterLookbookPanel.tsx",
+      "src/components/studio/GenerationProgressCard.tsx",
       "src/components/studio/StickerSlotPreview.tsx",
       "src/components/studio/SlotActionPickerModal.tsx",
       "src/components/studio/GenerationComplete.tsx",
+      "src/lib/prompt/look-builder.ts",
       // StudioWorkspace dynamically mounts PackExporter when generation completes:
       "src/components/exporter/PackExporter.tsx",
       "src/components/exporter/StickerPolishModal.tsx",

@@ -19,6 +19,7 @@ import {
   failPackAndRefundCredits,
   getCreditBalance,
   holdCreditsAndCreatePack,
+  holdCreditsAndCreatePackWithRebate,
 } from "@/lib/credits";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import {
@@ -94,12 +95,17 @@ const CreatePackSchema = z.object({
     .array(
       z.object({
         url: z.string().url().max(2048),
-        role: z.enum(["character", "pet", "outfit", "prop"]),
+        role: z.enum(["character_anchor", "character", "pet", "outfit", "prop"]),
         mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
       })
     )
-    .max(4)
+    .max(5)
+    .refine(
+      (refs) => refs.filter((r) => r.role === "character_anchor").length <= 1,
+      "At most one character anchor is allowed"
+    )
     .default([]),
+  rebateLookId: z.string().regex(UUID_RE).optional(),
 });
 
 export async function GET(request: Request) {
@@ -290,7 +296,9 @@ export async function POST(request: Request) {
     poseVariant: data.poseVariant,
   });
 
-  const creditsCost = getGridCreditCost(data.gridSize);
+  const baseCreditsCost = getGridCreditCost(data.gridSize);
+  let effectiveCreditsCost = baseCreditsCost;
+  let rebateApplied = 0;
   const userId = session.user.id;
   const packId = data.clientRequestId
     ? await derivePackIdFromRequest(userId, data.clientRequestId)
@@ -374,23 +382,45 @@ export async function POST(request: Request) {
     }
   }
 
-  // 1. Atomically hold credits, insert PENDING pack, and record HOLD ledger entry.
+  // 1. Atomically hold credits (applying any eligible lookbook rebate), insert PENDING pack, and record HOLD ledger entry.
   const createdAt = new Date();
   let remainingBalance: number | null;
   try {
-    remainingBalance = await holdCreditsAndCreatePack({
-      packId,
-      userId,
-      gridSize: data.gridSize,
-      styleId: data.styleId,
-      themeId: data.themeId,
-      captionMode: data.captionMode,
-      userPrompt: trimmedPrompt,
-      slotsConfig,
-      referenceImages: data.references,
-      creditsCost,
-      holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
-    });
+    if (data.rebateLookId && typeof holdCreditsAndCreatePackWithRebate === "function") {
+      const held = await holdCreditsAndCreatePackWithRebate({
+        packId,
+        userId,
+        gridSize: data.gridSize,
+        styleId: data.styleId,
+        themeId: data.themeId,
+        captionMode: data.captionMode,
+        userPrompt: trimmedPrompt,
+        slotsConfig,
+        referenceImages: data.references,
+        creditsCost: baseCreditsCost,
+        holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
+        rebateLookId: data.rebateLookId,
+      });
+      remainingBalance = held ? held.balance : null;
+      if (held) {
+        effectiveCreditsCost = held.creditsCost;
+        rebateApplied = held.rebateApplied;
+      }
+    } else {
+      remainingBalance = await holdCreditsAndCreatePack({
+        packId,
+        userId,
+        gridSize: data.gridSize,
+        styleId: data.styleId,
+        themeId: data.themeId,
+        captionMode: data.captionMode,
+        userPrompt: trimmedPrompt,
+        slotsConfig,
+        referenceImages: data.references,
+        creditsCost: baseCreditsCost,
+        holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
+      });
+    }
   } catch (err) {
     // Handle concurrent duplicate POST with the same clientRequestId cleanly without double-charging.
     if (data.clientRequestId) {
@@ -484,7 +514,8 @@ export async function POST(request: Request) {
         {
           packId,
           status: "COMPLETED",
-          creditsCost,
+          creditsCost: effectiveCreditsCost,
+          rebateApplied,
           remainingBalance,
           pack: {
             id: packId,
@@ -498,7 +529,7 @@ export async function POST(request: Request) {
             userPrompt: trimmedPrompt,
             slotsConfig,
             referenceImages: signedRefs,
-            creditsCost,
+            creditsCost: effectiveCreditsCost,
             createdAt: createdAt.toISOString(),
           },
         },
@@ -524,7 +555,7 @@ export async function POST(request: Request) {
       const { balance: refundedBalance } = await failPackAndRefundCredits({
         packId,
         userId,
-        creditsCost,
+        creditsCost: effectiveCreditsCost,
         errorMessage: message,
         refundNote: `Auto refund for failed pack ${packId}`,
       });
@@ -533,7 +564,8 @@ export async function POST(request: Request) {
         {
           packId,
           status: "FAILED",
-          creditsCost,
+          creditsCost: effectiveCreditsCost,
+          rebateApplied: 0,
           remainingBalance: refundedBalance,
           error: message,
           pack: {
@@ -548,7 +580,7 @@ export async function POST(request: Request) {
             userPrompt: trimmedPrompt,
             slotsConfig,
             referenceImages: [],
-            creditsCost,
+            creditsCost: effectiveCreditsCost,
             createdAt: createdAt.toISOString(),
           },
         },

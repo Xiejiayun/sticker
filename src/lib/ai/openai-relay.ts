@@ -4,6 +4,7 @@ import type {
   GenerateAssetRequest,
   GenerateGridRequest,
   GenerateGridResult,
+  GenerateLookRequest,
   ImageBackgroundMode,
   ImageProvider,
   ReferenceImageInput,
@@ -473,5 +474,17 @@ export class OpenAIRelayImageProvider implements ImageProvider {
             ? "transparent"
             : null;
     return this.executeGeneration({ ...req, referenceImages: rasterRefs, background }, sizeCandidates);
+  }
+
+  async generateLook(req: GenerateLookRequest): Promise<GenerateGridResult> {
+    const rasterRefs = req.referenceImages.filter(
+      (ref) => ref.image.type && ref.image.type !== "image/svg+xml"
+    );
+    const background: ImageBackgroundMode | null =
+      req.background !== undefined ? req.background : null;
+    return this.executeGeneration(
+      { ...req, referenceImages: rasterRefs, background },
+      ["1024x1024"]
+    );
   }
 }

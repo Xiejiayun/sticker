@@ -22,6 +22,7 @@ interface StickerSlotPreviewProps {
   style: StylePreset;
   resolvedFont: CaptionFontPreset;
   primaryReferenceUrl?: string;
+  lockedAnchorUrl?: string;
   darkBg: boolean;
 }
 
@@ -155,6 +156,7 @@ export function StickerSlotPreview({
   style,
   resolvedFont,
   primaryReferenceUrl,
+  lockedAnchorUrl,
   darkBg,
 }: StickerSlotPreviewProps) {
   const copy = useCopy();
@@ -220,19 +222,22 @@ export function StickerSlotPreview({
               }}
             >
               <img
-                src={primaryReferenceUrl || style.previewImage}
-                alt={copy("Style preview")}
+                src={lockedAnchorUrl || primaryReferenceUrl || style.previewImage}
+                alt={lockedAnchorUrl ? copy("Locked character look") : copy("Style preview")}
                 width={74}
                 height={74}
                 loading="lazy"
                 decoding="async"
                 className="h-full w-full object-cover"
                 style={{
-                  filter: treatment.imageFilter,
-                  imageRendering: treatment.surfaceKind === "pixel" ? "pixelated" : undefined,
+                  filter: lockedAnchorUrl ? undefined : treatment.imageFilter,
+                  imageRendering:
+                    !lockedAnchorUrl && treatment.surfaceKind === "pixel"
+                      ? "pixelated"
+                      : undefined,
                 }}
               />
-              {treatment.surfaceKind === "jelly" && (
+              {!lockedAnchorUrl && treatment.surfaceKind === "jelly" && (
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/10 to-white/45"
@@ -240,8 +245,15 @@ export function StickerSlotPreview({
               )}
             </div>
 
-            {/* When user uploaded a reference photo, show the selected art style thumbnail as a corner swatch */}
-            {primaryReferenceUrl && (
+            {/* When a real character look is locked, show a verified badge; otherwise show style corner swatch on raw photo */}
+            {lockedAnchorUrl ? (
+              <span
+                className="absolute -bottom-1 -start-2 flex h-5 w-5 items-center justify-center rounded-full border border-[#1E1B2E] bg-[#0F766E] text-[10px] font-black text-white shadow-xs"
+                title={copy("Locked character look")}
+              >
+                ✓
+              </span>
+            ) : primaryReferenceUrl ? (
               <div
                 className="absolute -bottom-1 -start-2 h-6 w-6 overflow-hidden rounded-md border border-[#1E1B2E] bg-white shadow-xs"
                 title={copy(style.nameEn)}
@@ -256,7 +268,7 @@ export function StickerSlotPreview({
                   className="h-full w-full object-cover"
                 />
               </div>
-            )}
+            ) : null}
 
             {/* Slot mood / action cue badge */}
             <span

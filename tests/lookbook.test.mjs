@@ -1,0 +1,399 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { compileFunction } from "node:vm";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import ts from "typescript";
+import * as schema from "../src/db/schema.ts";
+import * as pricing from "../src/config/pricing.ts";
+import * as styles from "../src/config/styles.ts";
+import * as accessControl from "../src/lib/access-control.ts";
+import * as packRequestId from "../src/lib/pack-request-id.ts";
+import * as media from "../src/lib/storage/media.ts";
+import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import {
+  filterDraftLockedAnchorForUser,
+  readStudioDraft,
+  writeStudioDraft,
+} from "../src/lib/studio-draft.ts";
+
+const require = createRequire(import.meta.url);
+const { generateDrizzleJson, generateMigration } = require("drizzle-kit/api");
+
+function loadTs(relPath, mocks = {}) {
+  const source = fs.readFileSync(new URL(`../${relPath}`, import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const mod = { exports: {} };
+  compileFunction(outputText, ["require", "module", "exports"])((id) => {
+    if (id in mocks) return mocks[id];
+    if (id.startsWith("@/")) throw new Error(`Unmocked import ${id} in ${relPath}`);
+    return require(id);
+  }, mod, mod.exports);
+  return mod.exports;
+}
+
+const lookBuilder = loadTs("src/lib/prompt/look-builder.ts", {
+  "@/config/styles": styles,
+});
+
+const gridBuilder = loadTs("src/lib/prompt/builder.ts", {
+  "@/config/captions.mjs": await import("../src/config/captions.mjs"),
+  "@/config/fonts": await import("../src/config/fonts.ts"),
+  "@/config/markets": loadTs("src/config/markets.ts", {
+    "@/config/captions.mjs": await import("../src/config/captions.mjs"),
+  }),
+  "@/config/styles": styles,
+});
+
+test("look-builder picks 4 diverse compare styles and builds prompts for all 3 lookbook modes", () => {
+  const compared = lookBuilder.pickDefaultCompareStyleIds("pixel-retro", [
+    "chibi-handdrawn",
+    "3d-blindbox",
+  ]);
+  assert.equal(compared.length, 4);
+  assert.equal(compared[0], "pixel-retro");
+  assert.equal(new Set(compared).size, 4);
+
+  const stylePrompt = lookBuilder.buildCharacterLookPrompt({
+    mode: "style_grid_2x2",
+    styleId: "chibi-handdrawn",
+    candidateStyleIds: ["chibi-handdrawn", "3d-blindbox", "watercolor-cute", "doodle-meme"],
+    subjectDescription: "A chubby orange tabby cat with a red scarf",
+    referenceRoles: ["pet"],
+  });
+  assert.match(stylePrompt, /2 rows and 2 columns/);
+  assert.match(stylePrompt, /Pure #FFFFFF|#FFFFFF/i);
+  assert.match(stylePrompt, /Chibi Hand-Drawn/);
+  assert.match(stylePrompt, /3D Blind Box/);
+  assert.match(stylePrompt, /Soft Watercolor/);
+  assert.match(stylePrompt, /Meme Doodle/);
+  assert.match(stylePrompt, /Reference Image 1: Use as original pet/);
+
+  const variantPrompt = lookBuilder.buildCharacterLookPrompt({
+    mode: "variant_grid_2x2",
+    styleId: "3d-blindbox",
+    subjectDescription: "A chubby orange tabby cat",
+    referenceRoles: [],
+  });
+  assert.match(variantPrompt, /SAME locked art style/);
+  assert.match(variantPrompt, /QUADRANT DESIGN VARIATIONS/);
+
+  const refinePrompt = lookBuilder.buildCharacterLookPrompt({
+    mode: "single_refine",
+    styleId: "3d-blindbox",
+    subjectDescription: "A chubby orange tabby cat",
+    referenceRoles: ["character_anchor", "pet"],
+    quickTweakIds: ["bigger-eyes", "bolder-outlines"],
+    tweakInstruction: "Change scarf to mint green",
+  });
+  assert.match(refinePrompt, /NOT a grid/);
+  assert.match(refinePrompt, /Reference Image 1: Use as BASE CHARACTER LOOK TO MODIFY/);
+  assert.match(refinePrompt, /Change scarf to mint green/);
+  assert.match(refinePrompt, /eyes noticeably larger/);
+});
+
+test("buildStickerGridPrompt gives character_anchor highest-priority visual lock instructions", () => {
+  const prompt = gridBuilder.buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "en",
+    subjectDescription: "Orange tabby cat",
+    slots: [{ index: 0, pose: "waving hello", caption: "Hi!" }],
+    referenceRoles: ["character_anchor", "pet"],
+  });
+  assert.match(prompt, /Reference Image 1: Use as APPROVED FINAL CHARACTER DESIGN SHEET/);
+  assert.match(prompt, /HIGHEST PRIORITY/);
+  assert.match(prompt, /Reference Image 2: Use as main pet/);
+});
+
+test("R2 look sheet keys are valid, immutable, and owner-scoped", () => {
+  const origin = "https://sticker.example.com";
+  const key = media.lookSheetKey("user-a", "11111111-2222-4333-8444-555555555555", "webp");
+  assert.equal(key, "looks/user-a/11111111-2222-4333-8444-555555555555/sheet.webp");
+  assert.equal(media.validObjectKey(key), true);
+  assert.equal(media.isImmutableObjectKey(key), true);
+  assert.equal(media.mediaCacheControlForKey(key), "private, max-age=3600, immutable");
+
+  const url = media.imageUrl(key, origin);
+  assert.equal(media.ownedLookSheet(url, "user-a", origin), true);
+  assert.equal(media.ownedLookSheet(url, "user-b", origin), false);
+  assert.equal(media.ownedLookSheet(`${url}?signature=abc`, "user-a", origin), false);
+});
+
+test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and restored if pack fails", async (t) => {
+  const prevBonus = process.env.CREDITS_SIGNUP_BONUS;
+  const prevVip = process.env.CREDITS_VIP_EMAILS;
+  process.env.CREDITS_SIGNUP_BONUS = "30";
+  process.env.CREDITS_VIP_EMAILS = "";
+  t.after(() => {
+    if (prevBonus === undefined) delete process.env.CREDITS_SIGNUP_BONUS;
+    else process.env.CREDITS_SIGNUP_BONUS = prevBonus;
+    if (prevVip === undefined) delete process.env.CREDITS_VIP_EMAILS;
+    else process.env.CREDITS_VIP_EMAILS = prevVip;
+  });
+
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const ddl = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema));
+  await pg.exec(ddl.join(";\n"));
+  await pg.exec(`
+    insert into "user" (id, name, email) values
+      ('alice', 'Alice', 'alice@example.invalid'),
+      ('bob', 'Bob', 'bob@example.invalid');
+  `);
+
+  const db = { ...schema, getDb: () => drizzle(pg, { schema }) };
+  const credits = loadTs("src/lib/credits.ts", {
+    "@/db": db,
+    "@/config/pricing": pricing,
+    "@/lib/access-control": accessControl,
+  });
+
+  const look1 = "11111111-2222-4333-8444-555555555551";
+  const lookFailed = "11111111-2222-4333-8444-555555555552";
+  const pack1 = "22222222-3333-4444-8555-666666666661";
+  const pack2 = "22222222-3333-4444-8555-666666666662";
+  const pack3 = "22222222-3333-4444-8555-666666666663";
+  const packBob = "22222222-3333-4444-8555-666666666664";
+
+  // Alice pays 2 credits for look1 (30 -> 28)
+  const afterLook = await credits.holdCredits("alice", 2, `look:${look1}`, "Character lookbook 4-style test");
+  assert.equal(afterLook, 28);
+
+  // Alice also has a failed/refunded lookFailed (28 -> 26 -> 28)
+  await credits.holdCredits("alice", 2, `look:${lookFailed}`, "Character lookbook failed test");
+  await credits.addCredits("alice", 2, "REFUND", `look:${lookFailed}`, "Auto refund failed look");
+  assert.equal(await credits.getCreditBalance("alice"), 28);
+
+  const basePack = {
+    userId: "alice",
+    gridSize: "3x3",
+    styleId: "chibi-handdrawn",
+    themeId: "daily-essentials",
+    captionMode: "en",
+    userPrompt: "orange cat",
+    slotsConfig: [{ index: 0, pose: "wave", caption: "Hi" }],
+    referenceImages: [],
+    creditsCost: 10,
+    holdNote: "Generate 3x3 sticker pack (chibi-handdrawn)",
+  };
+
+  // 1. Refunded lookFailed must NOT grant a rebate (full 10 credits charged: 28 -> 18)
+  const resFailedLook = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack,
+    packId: pack1,
+    rebateLookId: lookFailed,
+  });
+  assert.deepEqual(resFailedLook, { balance: 18, creditsCost: 10, rebateApplied: 0 });
+
+  // 2. Valid paid look1 grants 2-credit rebate (only 8 credits charged: 18 -> 10)
+  const resRebated = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack,
+    packId: pack2,
+    rebateLookId: look1,
+  });
+  assert.deepEqual(resRebated, { balance: 10, creditsCost: 8, rebateApplied: 2 });
+
+  // 3. If pack2 fails, 8 credits are refunded (10 -> 18) AND look1 rebate becomes eligible again!
+  const failed = await credits.failPackAndRefundCredits({
+    packId: pack2,
+    userId: "alice",
+    creditsCost: 8,
+    errorMessage: "Provider timeout",
+    refundNote: `Auto refund for failed pack ${pack2}`,
+  });
+  assert.deepEqual(failed, { refunded: true, balance: 18 });
+
+  // 4. Retry pack3 with look1 gets the 2-credit rebate again (18 -> 10)
+  const resRetry = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack,
+    packId: pack3,
+    rebateLookId: look1,
+  });
+  assert.deepEqual(resRetry, { balance: 10, creditsCost: 8, rebateApplied: 2 });
+
+  // Mark pack3 COMPLETED
+  await pg.exec(`update sticker_packs set status = 'COMPLETED' where id = '${pack3}';`);
+
+  // 5. Subsequent pack using already-redeemed look1 receives 0 rebate (full 10 credits: 10 -> 0)
+  const pack4 = "22222222-3333-4444-8555-666666666665";
+  const resSecondUse = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack,
+    packId: pack4,
+    rebateLookId: look1,
+  });
+  assert.deepEqual(resSecondUse, { balance: 0, creditsCost: 10, rebateApplied: 0 });
+
+  // 6. Ledger sum strictly equals final wallet balance!
+  const ledger = await credits.getCreditLedger("alice", 50);
+  assert.equal(ledger.reduce((sum, r) => sum + r.delta, 0), 0);
+
+  // 7. Bob cannot claim Alice's look1 rebate (full 10 credits charged: 30 -> 20)
+  const resBob = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack,
+    userId: "bob",
+    packId: packBob,
+    rebateLookId: look1,
+  });
+  assert.deepEqual(resBob, { balance: 20, creditsCost: 10, rebateApplied: 0 });
+});
+
+test("POST /api/characters/explore validates input, charges 2 cr, uploads look sheet, and auto-refunds on failure", async () => {
+  const origin = "https://sticker.example";
+  const refUrl = `${origin}/media/refs/user-a/1234.jpg`;
+  const state = {
+    balance: 20,
+    holds: [],
+    refunds: [],
+    uploads: [],
+    shouldFailProvider: false,
+    lastGenerateReq: null,
+  };
+
+  const route = loadTs("src/app/api/characters/explore/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    zod: require("zod"),
+    "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
+    "@/lib/studio-request": { checkStudioMutation },
+    "@/config/pricing": { getLookExploreCreditCost: () => 2 },
+    "@/config/styles": styles,
+    "@/lib/credits": {
+      getCreditBalance: async () => state.balance,
+      holdCredits: async (userId, cost, refId, note) => {
+        if (state.balance < cost) return null;
+        state.balance -= cost;
+        state.holds.push({ userId, cost, refId, note });
+        return state.balance;
+      },
+      addCredits: async (userId, amount, type, refId, note) => {
+        state.balance += amount;
+        state.refunds.push({ userId, amount, type, refId, note });
+        return state.balance;
+      },
+    },
+    "@/lib/pack-request-id": packRequestId,
+    "@/lib/r2": {
+      isR2Configured: () => true,
+      isOwnedReferenceUrl: (url, uid) => media.ownedReference(url, uid, origin),
+      isOwnedLookSheetUrl: (url, uid) => media.ownedLookSheet(url, uid, origin),
+      referenceExists: async () => true,
+      getReferenceImage: async () => new Blob(["ref"], { type: "image/jpeg" }),
+      getLookSheetImage: async () => new Blob(["sheet"], { type: "image/webp" }),
+      uploadBufferToR2: async ({ key, body, contentType }) => {
+        state.uploads.push({ key, size: body.byteLength, contentType });
+        return `${origin}/media/${key}`;
+      },
+      getObjectReadUrl: async (url) => `${url}?signature=signed`,
+    },
+    "@/lib/storage/media": media,
+    "@/lib/prompt/enhancer": { enhanceSubjectDescription: async (s) => s },
+    "@/lib/prompt/look-builder": lookBuilder,
+    "@/lib/ai/factory": {
+      getImageProvider: () => ({
+        name: "mock",
+        generateLook: async (req) => {
+          state.lastGenerateReq = req;
+          if (state.shouldFailProvider) throw new Error("Simulated AI error");
+          return {
+            imageBytes: new Uint8Array([1, 2, 3, 4]),
+            mimeType: "image/webp",
+          };
+        },
+      }),
+    },
+  });
+
+  const makeReq = (body) =>
+    new Request(`${origin}/api/characters/explore`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  // 1. Reject empty subject + no refs
+  const emptyRes = await route.POST(makeReq({ mode: "style_grid_2x2", styleId: "chibi-handdrawn" }));
+  assert.equal(emptyRes.status, 400);
+
+  // 2. Reject single_refine without baseLookUrl
+  const noBaseRes = await route.POST(
+    makeReq({ mode: "single_refine", styleId: "chibi-handdrawn", userPrompt: "cat" })
+  );
+  assert.equal(noBaseRes.status, 400);
+
+  // 3. Happy path 2x2 style compare
+  const okRes = await route.POST(
+    makeReq({
+      mode: "style_grid_2x2",
+      styleId: "chibi-handdrawn",
+      candidateStyleIds: ["chibi-handdrawn", "3d-blindbox", "watercolor-cute", "doodle-meme"],
+      userPrompt: "Orange cat wearing glasses",
+      references: [{ url: refUrl, role: "pet", mimeType: "image/jpeg" }],
+    })
+  );
+  assert.equal(okRes.status, 201);
+  const okJson = await okRes.json();
+  assert.equal(okJson.creditsCost, 2);
+  assert.equal(okJson.rebateEligible, true);
+  assert.equal(okJson.rebateAmount, 2);
+  assert.equal(okJson.remainingBalance, 18);
+  assert.match(okJson.sheetImageUrl, /\/media\/looks\/user-a\/[0-9a-f-]+\/sheet\.webp\?signature=signed$/);
+  assert.equal(state.lastGenerateReq.resolution, "1K");
+  assert.equal(state.lastGenerateReq.aspectRatio, "1:1");
+  assert.equal(state.uploads.length, 1);
+
+  // 4. Provider failure auto-refunds credits cleanly
+  state.shouldFailProvider = true;
+  const failRes = await route.POST(
+    makeReq({
+      mode: "variant_grid_2x2",
+      styleId: "3d-blindbox",
+      userPrompt: "Orange cat",
+    })
+  );
+  assert.equal(failRes.status, 502);
+  const failJson = await failRes.json();
+  assert.equal(failJson.remainingBalance, 18);
+  assert.equal(state.refunds.length, 1);
+  assert.equal(state.refunds[0].amount, 2);
+});
+
+test("studio draft persists lockedAnchor & rebateLookId safely with per-user isolation", () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+  };
+
+  writeStudioDraft(
+    {
+      ownerUserId: "user-a",
+      userPrompt: "Tabby cat",
+      styleId: "3d-blindbox",
+      themeId: "daily-essentials",
+      gridSize: "3x3",
+      captionMode: "en",
+      slots: [],
+      lockedAnchor: {
+        url: "https://sticker.example/media/refs/user-a/anchor.webp?signature=temp",
+        mimeType: "image/webp",
+        styleId: "3d-blindbox",
+        sourceLookId: "11111111-2222-4333-8444-555555555551",
+      },
+      rebateLookId: "11111111-2222-4333-8444-555555555551",
+      rebateAmount: 2,
+    },
+    storage
+  );
+
+  const read = readStudioDraft(storage);
+  assert.equal(read?.lockedAnchor?.url, "https://sticker.example/media/refs/user-a/anchor.webp");
+  assert.equal(read?.rebateLookId, "11111111-2222-4333-8444-555555555551");
+  assert.equal(read?.rebateAmount, 2);
+
+  assert.ok(filterDraftLockedAnchorForUser(read, "user-a"));
+  assert.equal(filterDraftLockedAnchorForUser(read, "user-b"), null);
+});

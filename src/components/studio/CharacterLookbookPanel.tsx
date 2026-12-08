@@ -1,0 +1,831 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Coins,
+  Eye,
+  History,
+  Loader2,
+  SlidersHorizontal,
+  Sparkles,
+  Wand2,
+} from "lucide-react";
+import { useCopy } from "@/i18n/useCopy";
+import { errorCopy } from "@/i18n/errors";
+import {
+  STYLE_PRESETS,
+  getStylePresetById,
+  type StylePreset,
+} from "@/config/styles";
+import {
+  LOOK_QUICK_TWEAKS,
+  LOOK_VARIANT_RECIPES,
+  pickDefaultCompareStyleIds,
+} from "@/lib/prompt/look-builder";
+import type { LookExploreMode } from "@/lib/ai/types";
+import { GenerationProgressCard } from "./GenerationProgressCard";
+
+export interface LookCandidateItem {
+  cellIndex: number;
+  previewUrl: string;
+  blob: Blob;
+  mimeType: "image/webp" | "image/png" | "image/jpeg";
+  styleId: string;
+  label: string;
+  hint?: string;
+}
+
+export interface LookHistoryEntry {
+  lookId: string;
+  mode: LookExploreMode;
+  styleId: string;
+  candidateStyleIds: string[];
+  sheetImageUrl: string;
+  canonicalSheetUrl: string;
+  candidates: LookCandidateItem[];
+  tweakSummary?: string;
+  createdAt: number;
+}
+
+export interface LockedCharacterAnchor {
+  url: string;
+  previewUrl: string;
+  mimeType: string;
+  styleId: string;
+  sourceLookId?: string;
+}
+
+interface CharacterLookbookPanelProps {
+  isAuthenticated: boolean;
+  balance: number | null;
+  lookExploreCost: number;
+  styleId: string;
+  recommendedStyleIds: readonly string[];
+  orderedStyles: readonly StylePreset[];
+  userPrompt: string;
+  hasReferences: boolean;
+  anyUploading: boolean;
+  lockedAnchor: LockedCharacterAnchor | null;
+  rebateLookId: string | null;
+  rebateAmount: number;
+  history: LookHistoryEntry[];
+  activeLookIndex: number;
+  onSelectHistoryIndex: (index: number) => void;
+  onStyleChange: (styleId: string) => void;
+  onGenerateLook: (params: {
+    mode: LookExploreMode;
+    styleId: string;
+    candidateStyleIds?: string[];
+    baseCandidate?: LookCandidateItem;
+    quickTweaks?: string[];
+    tweakInstruction?: string;
+  }) => Promise<void>;
+  onLockCandidate: (candidate: LookCandidateItem, lookId: string) => Promise<void>;
+  onUnlockAnchor: () => void;
+  onProceedToStep2: () => void;
+  onSkipToStep2: () => void;
+  exploring: boolean;
+  exploringMode: LookExploreMode;
+  exploreElapsedSec: number;
+  locking: boolean;
+  lookError: string | null;
+}
+
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Failed to load look preview image"));
+    img.src = src;
+  });
+}
+
+/**
+ * Losslessly slices a 2x2 look sheet (or converts a 1x1 single refined look)
+ * into square candidate preview cards + uploadable raster Blobs on the client.
+ */
+export async function sliceLookSheetToCells(params: {
+  sheetImageUrl: string;
+  mode: LookExploreMode;
+  styleId: string;
+  candidateStyleIds: string[];
+  copy: (text: string) => string;
+}): Promise<LookCandidateItem[]> {
+  const img = await loadImageElement(params.sheetImageUrl);
+  const naturalW = img.naturalWidth || 1024;
+  const naturalH = img.naturalHeight || 1024;
+
+  const isSingle = params.mode === "single_refine";
+  const dims = isSingle ? 1 : 2;
+  const cellW = naturalW / dims;
+  const cellH = naturalH / dims;
+  const outSize = isSingle ? Math.min(1024, Math.max(512, naturalW)) : 512;
+
+  const results: LookCandidateItem[] = [];
+  for (let idx = 0; idx < dims * dims; idx++) {
+    const row = Math.floor(idx / dims);
+    const col = idx % dims;
+    const canvas = document.createElement("canvas");
+    canvas.width = outSize;
+    canvas.height = outSize;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, outSize, outSize);
+    ctx.drawImage(
+      img,
+      col * cellW,
+      row * cellH,
+      cellW,
+      cellH,
+      0,
+      0,
+      outSize,
+      outSize
+    );
+
+    let blob = await canvasToBlob(canvas, "image/webp", 0.9);
+    let mimeType: "image/webp" | "image/png" | "image/jpeg" = "image/webp";
+    if (!blob || blob.type !== "image/webp") {
+      blob = await canvasToBlob(canvas, "image/png", 1.0);
+      mimeType = "image/png";
+    }
+    if (!blob) throw new Error("Failed to extract look preview cell");
+
+    const previewUrl = URL.createObjectURL(blob);
+    const cellStyleId =
+      params.mode === "style_grid_2x2"
+        ? params.candidateStyleIds[idx] ?? params.styleId
+        : params.styleId;
+    const stylePreset = getStylePresetById(cellStyleId);
+    const recipe = LOOK_VARIANT_RECIPES[idx];
+
+    const label =
+      params.mode === "style_grid_2x2"
+        ? stylePreset
+          ? params.copy(stylePreset.nameEn)
+          : cellStyleId
+        : params.mode === "variant_grid_2x2"
+          ? recipe
+            ? params.copy(recipe.labelEn)
+            : `#${idx + 1}`
+          : params.copy("Refined Look");
+
+    const hint =
+      params.mode === "variant_grid_2x2" && recipe
+        ? params.copy(recipe.hintEn)
+        : stylePreset
+          ? params.copy(stylePreset.taglineEn)
+          : undefined;
+
+    results.push({
+      cellIndex: idx,
+      previewUrl,
+      blob,
+      mimeType,
+      styleId: cellStyleId,
+      label,
+      hint,
+    });
+  }
+
+  return results;
+}
+
+export function CharacterLookbookPanel({
+  isAuthenticated,
+  balance,
+  lookExploreCost,
+  styleId,
+  recommendedStyleIds,
+  orderedStyles,
+  userPrompt,
+  hasReferences,
+  anyUploading,
+  lockedAnchor,
+  rebateLookId,
+  rebateAmount,
+  history,
+  activeLookIndex,
+  onSelectHistoryIndex,
+  onStyleChange,
+  onGenerateLook,
+  onLockCandidate,
+  onUnlockAnchor,
+  onProceedToStep2,
+  onSkipToStep2,
+  exploring,
+  exploringMode,
+  exploreElapsedSec,
+  locking,
+  lookError,
+}: CharacterLookbookPanelProps) {
+  const copy = useCopy();
+
+  const [exploreTab, setExploreTab] = useState<"style_grid_2x2" | "variant_grid_2x2">(
+    "style_grid_2x2"
+  );
+  const [compareStyleIds, setCompareStyleIds] = useState<string[]>(() =>
+    pickDefaultCompareStyleIds(styleId, recommendedStyleIds)
+  );
+  const [showComparePicker, setShowComparePicker] = useState(false);
+  const [selectedCellIndex, setSelectedCellIndex] = useState<number>(0);
+  const [showRefinePanel, setShowRefinePanel] = useState(false);
+  const [selectedTweaks, setSelectedTweaks] = useState<string[]>([]);
+  const [tweakInstruction, setTweakInstruction] = useState("");
+
+  // Keep compareSlot 0 synced when user selects a primary style and hasn't manually pinned it out
+  useEffect(() => {
+    setCompareStyleIds((prev) => {
+      if (prev.includes(styleId)) return prev;
+      return [styleId, ...prev.slice(0, 3)];
+    });
+  }, [styleId]);
+
+  const activeEntry = history[activeLookIndex] ?? null;
+  const activeCandidates = activeEntry?.candidates ?? [];
+  const selectedCandidate =
+    activeCandidates.find((c) => c.cellIndex === selectedCellIndex) ??
+    activeCandidates[0] ??
+    null;
+
+  useEffect(() => {
+    setSelectedCellIndex(0);
+    setShowRefinePanel(false);
+  }, [activeEntry?.lookId]);
+
+  const activeStyle = useMemo(
+    () => getStylePresetById(styleId) ?? STYLE_PRESETS[0],
+    [styleId]
+  );
+
+  const canRunLook = Boolean(userPrompt.trim() || hasReferences);
+  const insufficientLookCredits =
+    isAuthenticated && balance !== null && balance < lookExploreCost;
+
+  function toggleCompareStyle(targetStyleId: string) {
+    setCompareStyleIds((prev) => {
+      if (prev.includes(targetStyleId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== targetStyleId);
+      }
+      if (prev.length < 4) {
+        return [...prev, targetStyleId];
+      }
+      return [...prev.slice(0, 3), targetStyleId];
+    });
+  }
+
+  function toggleQuickTweak(id: string) {
+    setSelectedTweaks((prev) =>
+      prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : prev.length >= 6
+          ? prev
+          : [...prev, id]
+    );
+  }
+
+  async function handleRunExplore() {
+    const resolvedCompare =
+      compareStyleIds.length === 4
+        ? compareStyleIds
+        : pickDefaultCompareStyleIds(
+            compareStyleIds[0] ?? styleId,
+            [...compareStyleIds.slice(1), ...recommendedStyleIds]
+          );
+    await onGenerateLook({
+      mode: exploreTab,
+      styleId,
+      ...(exploreTab === "style_grid_2x2"
+        ? { candidateStyleIds: resolvedCompare }
+        : {}),
+    });
+  }
+
+  async function handleRunRefine() {
+    if (!selectedCandidate) return;
+    await onGenerateLook({
+      mode: "single_refine",
+      styleId: selectedCandidate.styleId,
+      baseCandidate: selectedCandidate,
+      quickTweaks: selectedTweaks,
+      tweakInstruction: tweakInstruction.trim(),
+    });
+    setSelectedTweaks([]);
+    setTweakInstruction("");
+    setShowRefinePanel(false);
+  }
+
+  return (
+    <section
+      className="sticker-card p-6 space-y-5 bg-gradient-to-b from-[#FFFDF7] to-[#FFF9EC]"
+      data-testid="character-lookbook-panel"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#B8F2E6] text-xs font-black">
+              ★
+            </span>
+            <h2 className="text-lg font-black text-[#1E1B2E]">
+              {copy("Character Lookbook — Preview & Lock First")}
+            </h2>
+            <span className="rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
+              {copy("{value0} cr · Auto-rebated on pack", { value0: lookExploreCost })}
+            </span>
+          </div>
+          <p className="text-xs font-medium text-[#645E78]">
+            {copy("See how your character actually looks before spending full pack credits. Your first look cost is automatically deducted from the full pack.")}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onSkipToStep2}
+          data-testid="skip-lookbook-btn"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+        >
+          <span>{copy("Skip Lookbook · Direct Generate")}</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* Already Locked Anchor Banner */}
+      {lockedAnchor && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-[#0F766E] bg-[#E8FAF8] p-4"
+          data-testid="locked-anchor-summary"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white shadow-[2px_2px_0px_#1E1B2E]">
+              <img
+                src={lockedAnchor.previewUrl}
+                alt={copy("Locked character look")}
+                className="h-full w-full object-cover"
+              />
+              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-[#1E1B2E] bg-[#0F766E] text-white">
+                <Check className="h-3 w-3" />
+              </span>
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-black text-[#0F766E]">
+                  {copy("Character Look Locked")}
+                </span>
+                <span className="rounded-full border border-[#1E1B2E]/20 bg-white px-2 py-0.5 text-[11px] font-extrabold text-[#1E1B2E]">
+                  {copy(
+                    getStylePresetById(lockedAnchor.styleId)?.nameEn ??
+                      activeStyle.nameEn
+                  )}
+                </span>
+                {rebateLookId && rebateAmount > 0 && (
+                  <span className="rounded-full bg-[#FFF3C4] border border-[#1E1B2E]/25 px-2 py-0.5 text-[11px] font-black text-[#1E1B2E]">
+                    {copy("-{value0} cr rebate ready", { value0: rebateAmount })}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs font-medium text-[#0F766E]/85">
+                {copy("This exact look will anchor all expressions in your sticker pack for maximum consistency.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onUnlockAnchor}
+              className="rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-1.5 text-xs font-bold text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer"
+            >
+              {copy("Clear Lock")}
+            </button>
+            <button
+              type="button"
+              onClick={onProceedToStep2}
+              className="sticker-btn inline-flex items-center gap-1.5 bg-[#0F766E] px-4 py-2 text-xs font-black text-white cursor-pointer"
+            >
+              <span>{copy("Next: Direct Expressions")}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mode Switcher + Trigger Controls */}
+      <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-4 space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setExploreTab("style_grid_2x2")}
+            data-testid="look-mode-style-compare"
+            className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
+              exploreTab === "style_grid_2x2"
+                ? "sticker-panel-active bg-[#FFF3C4]/65"
+                : "bg-[#FFFDF7] hover:bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-black text-[#1E1B2E]">
+                {copy("4-Style Compare (2×2)")}
+              </span>
+              <span className="rounded-full bg-[#1E1B2E] px-2 py-0.5 text-[10px] font-black text-white">
+                {copy("4 looks / 1 run")}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] font-medium text-[#645E78]">
+              {copy("Not sure which art style fits best? Preview your character in 4 styles side by side.")}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExploreTab("variant_grid_2x2")}
+            data-testid="look-mode-variant-takes"
+            className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
+              exploreTab === "variant_grid_2x2"
+                ? "sticker-panel-active bg-[#FFF3C4]/65"
+                : "bg-[#FFFDF7] hover:bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-black text-[#1E1B2E]">
+                {copy("4 Design Takes (2×2)")}
+              </span>
+              <span className="rounded-full bg-[#0F766E] px-2 py-0.5 text-[10px] font-black text-white">
+                {copy(activeStyle.nameEn)}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] font-medium text-[#645E78]">
+              {copy("Already love this style? Compare 4 proportion & likeness variations and lock the best face.")}
+            </p>
+          </button>
+        </div>
+
+        {/* 4-Style Compare Pills */}
+        {exploreTab === "style_grid_2x2" && (
+          <div className="space-y-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FAF8F3] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#1E1B2E]">
+                {copy("Comparing 4 styles ({value0}/4):", { value0: compareStyleIds.length })}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowComparePicker((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>{showComparePicker ? copy("Done") : copy("Customize 4 Styles")}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {compareStyleIds.map((sid, i) => {
+                const preset = getStylePresetById(sid);
+                if (!preset) return null;
+                return (
+                  <span
+                    key={sid}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#1E1B2E]"
+                  >
+                    <span className="text-[10px] text-[#645E78]">#{i + 1}</span>
+                    <span>{preset.badgeEmoji}</span>
+                    <span>{copy(preset.nameEn)}</span>
+                  </span>
+                );
+              })}
+            </div>
+
+            {showComparePicker && (
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[#1E1B2E]/10">
+                {orderedStyles.map((preset) => {
+                  const chosen = compareStyleIds.includes(preset.id);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => toggleCompareStyle(preset.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                        chosen
+                          ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E]"
+                          : "border border-[#1E1B2E]/15 bg-white text-[#645E78] hover:border-[#1E1B2E]"
+                      }`}
+                    >
+                      {preset.badgeEmoji} {copy(preset.nameEn)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Action Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-[11px] font-semibold text-[#645E78]">
+            {rebateLookId
+              ? copy("Rebate already earned (-{value0} cr on your next pack). Additional looks cost {value1} cr.", {
+                  value0: rebateAmount,
+                  value1: lookExploreCost,
+                })
+              : copy("Your first look preview ({value0} cr) is 100% rebated when you generate your sticker pack.", {
+                  value0: lookExploreCost,
+                })}
+          </div>
+
+          {!isAuthenticated ? (
+            <Link
+              href="/auth"
+              className="sticker-btn inline-flex items-center gap-1.5 bg-[#E04848] px-5 py-2 text-xs font-black text-white"
+            >
+              <Eye className="h-4 w-4" />
+              <span>{copy("Sign In to Preview Look")}</span>
+            </Link>
+          ) : insufficientLookCredits ? (
+            <Link
+              href="/pricing"
+              className="sticker-btn inline-flex items-center gap-1.5 bg-[#FFF3C4] px-5 py-2 text-xs font-black text-[#1E1B2E]"
+            >
+              <Coins className="h-4 w-4 text-[#FB5607]" />
+              <span>
+                {copy("Low Credits ({value0}/{value1}) · Top Up", {
+                  value0: balance,
+                  value1: lookExploreCost,
+                })}
+              </span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={handleRunExplore}
+              disabled={exploring || locking || anyUploading || !canRunLook}
+              data-testid="generate-look-btn"
+              className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-55"
+            >
+              {exploring ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{copy("Generating ({value0}s)...", { value0: exploreElapsedSec })}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  <span>
+                    {exploreTab === "style_grid_2x2"
+                      ? copy("Preview 4 Styles ({value0} Credits)", { value0: lookExploreCost })
+                      : copy("Preview 4 Looks ({value0} Credits)", { value0: lookExploreCost })}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Look Error */}
+      {lookError && (
+        <div className="flex items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-xs sm:text-sm font-bold text-[#C93636]">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{errorCopy(copy, lookError, "Look preview generation failed")}</span>
+        </div>
+      )}
+
+      {/* Live Look Generation Progress */}
+      {exploring && (
+        <GenerationProgressCard
+          variant="look"
+          elapsedSec={exploreElapsedSec}
+          lookMode={exploringMode}
+        />
+      )}
+
+      {/* Interactive Candidate Review Stage */}
+      {activeEntry && activeCandidates.length > 0 && !exploring && (
+        <div
+          className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 sm:p-5 space-y-4 shadow-[4px_4px_0px_#1E1B2E]"
+          data-testid="look-review-stage"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-[#1E1B2E]">
+                {activeEntry.mode === "single_refine"
+                  ? copy("Review Your Refined Look")
+                  : copy("Pick Your Favorite Look (Click to Select)")}
+              </h3>
+              <p className="text-xs font-medium text-[#645E78]">
+                {copy("Lock the winner as your visual anchor, or refine it with one click before spending full pack credits.")}
+              </p>
+            </div>
+
+            {/* Look History Switcher */}
+            {history.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#645E78]">
+                  <History className="h-3.5 w-3.5" />
+                  <span>{copy("History:")}</span>
+                </span>
+                {history.map((entry, idx) => (
+                  <button
+                    key={entry.lookId}
+                    type="button"
+                    onClick={() => onSelectHistoryIndex(idx)}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold cursor-pointer ${
+                      idx === activeLookIndex
+                        ? "bg-[#1E1B2E] text-white"
+                        : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
+                    }`}
+                  >
+                    #{idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Candidate Cards */}
+          <div
+            className={`grid gap-3 ${
+              activeCandidates.length === 1
+                ? "max-w-xs mx-auto grid-cols-1"
+                : "grid-cols-2 sm:grid-cols-4"
+            }`}
+          >
+            {activeCandidates.map((cand) => {
+              const selected = selectedCandidate?.cellIndex === cand.cellIndex;
+              return (
+                <button
+                  key={`${activeEntry.lookId}-${cand.cellIndex}`}
+                  type="button"
+                  data-testid={`look-candidate-${cand.cellIndex}`}
+                  onClick={() => {
+                    setSelectedCellIndex(cand.cellIndex);
+                    if (activeEntry.mode === "style_grid_2x2") {
+                      onStyleChange(cand.styleId);
+                    }
+                  }}
+                  className={`sticker-panel group overflow-hidden text-left transition-all cursor-pointer ${
+                    selected
+                      ? "sticker-panel-active -translate-y-0.5 ring-2 ring-[#E04848]"
+                      : "bg-[#FFFDF7] hover:bg-white"
+                  }`}
+                >
+                  <div className="relative aspect-square w-full overflow-hidden border-b border-[#1E1B2E]/15 bg-white">
+                    <img
+                      src={cand.previewUrl}
+                      alt={cand.label}
+                      className="h-full w-full object-contain p-1 transition-transform duration-200 group-hover:scale-105"
+                    />
+                    {selected && (
+                      <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#E04848] px-2 py-0.5 text-[10px] font-black text-white shadow-[1.5px_1.5px_0px_#1E1B2E]">
+                        <Check className="h-3 w-3" />
+                        {copy("Selected")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-2.5">
+                    <div className="truncate text-xs font-black text-[#1E1B2E]">
+                      {cand.label}
+                    </div>
+                    {cand.hint && (
+                      <div className="mt-0.5 line-clamp-1 text-[10px] font-medium text-[#645E78]">
+                        {cand.hint}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Primary Actions for Selected Candidate */}
+          {selectedCandidate && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E1B2E]/10 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowRefinePanel((v) => !v)}
+                data-testid="toggle-refine-look-btn"
+                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-[#FB5607]" />
+                <span>
+                  {copy("Refine Selected Look ({value0} Credits)", {
+                    value0: lookExploreCost,
+                  })}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={locking}
+                data-testid="lock-look-btn"
+                onClick={() =>
+                  onLockCandidate(selectedCandidate, activeEntry.lookId)
+                }
+                className="sticker-btn inline-flex items-center gap-2 bg-[#0F766E] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
+              >
+                {locking ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>{copy("Locking Character Look...")}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>{copy("Lock This Look & Continue")}</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Inline Targeted Refinement Panel */}
+          {showRefinePanel && selectedCandidate && (
+            <div
+              className="rounded-xl border-2 border-[#FB5607]/35 bg-[#FFF9EC] p-4 space-y-3"
+              data-testid="look-refine-panel"
+            >
+              <div className="text-xs font-black text-[#1E1B2E]">
+                {copy("Quick Adjustments (optional — click to combine):")}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {LOOK_QUICK_TWEAKS.map((tweak) => {
+                  const active = selectedTweaks.includes(tweak.id);
+                  return (
+                    <button
+                      key={tweak.id}
+                      type="button"
+                      onClick={() => toggleQuickTweak(tweak.id)}
+                      className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition-colors cursor-pointer ${
+                        active
+                          ? "border-2 border-[#1E1B2E] bg-[#FB5607] text-white"
+                          : "border border-[#1E1B2E]/20 bg-white text-[#1E1B2E] hover:bg-[#FFF3C4]"
+                      }`}
+                    >
+                      {copy(tweak.labelEn)}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  dir="auto"
+                  maxLength={300}
+                  value={tweakInstruction}
+                  onChange={(e) => setTweakInstruction(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleRunRefine();
+                    }
+                  }}
+                  placeholder={copy(
+                    "Or describe exact tweak, e.g., remove glasses, change scarf to mint green, keep everything else..."
+                  )}
+                  className="flex-1 rounded-xl border-2 border-[#1E1B2E]/20 bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B2E] outline-none focus:border-[#1E1B2E]"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    exploring ||
+                    insufficientLookCredits ||
+                    (selectedTweaks.length === 0 && !tweakInstruction.trim())
+                  }
+                  onClick={handleRunRefine}
+                  data-testid="submit-refine-look-btn"
+                  className="sticker-btn inline-flex shrink-0 items-center justify-center gap-1.5 bg-[#FB5607] px-4 py-2 text-xs font-black text-white cursor-pointer disabled:opacity-55"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>
+                    {copy("Apply Tweak ({value0} cr)", {
+                      value0: lookExploreCost,
+                    })}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

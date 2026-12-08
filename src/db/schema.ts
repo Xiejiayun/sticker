@@ -150,7 +150,7 @@ export interface StickerSlotSnapshot {
 
 export interface ReferenceImageRecord {
   url: string;
-  role: "character" | "pet" | "outfit" | "prop";
+  role: "character_anchor" | "character" | "pet" | "outfit" | "prop";
   mimeType: string;
 }
 

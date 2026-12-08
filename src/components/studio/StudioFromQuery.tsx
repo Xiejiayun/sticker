@@ -3,7 +3,11 @@
 import { useSearchParams } from "next/navigation";
 import { StudioWorkspace } from "./StudioWorkspace";
 
-export function StudioFromQuery(props: { cost3x3: number; cost4x4: number }) {
+export function StudioFromQuery(props: {
+  cost3x3: number;
+  cost4x4: number;
+  lookExploreCost: number;
+}) {
   const query = useSearchParams();
   const style = query.get("style") ?? undefined;
   const theme = query.get("theme") ?? undefined;

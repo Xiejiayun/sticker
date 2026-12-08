@@ -100,12 +100,14 @@ export function PricingClient({
       const pack = DEFAULT_CREDIT_PACKAGES.find(value => value.id === purchase[1]);
       return `${copy("Purchase")} · ${pack ? copy(pack.nameEn) : purchase[1]}`;
     }
-    const generation = note.match(/^Generate (3x3|4x4) sticker pack \(([^)]+)\)$/);
+    const generation = note.match(/^Generate (3x3|4x4) sticker pack \(([^)]+)\)(?: \(lookbook rebate -(\d+)\))?$/);
     if (generation) {
       const style = getStylePresetById(generation[2]);
-      return `${copy("Pack Generation")} · ${generation[1]} · ${style ? copy(style.nameEn) : generation[2]}`;
+      const baseLabel = `${copy("Pack Generation")} · ${generation[1]} · ${style ? copy(style.nameEn) : generation[2]}`;
+      return generation[3] ? `${baseLabel} (-${generation[3]})` : baseLabel;
     }
-    const refund = note.match(/^Auto refund for failed pack ([\w-]+)$/);
+    if (note.startsWith("Character lookbook ")) return copy("Pack Generation");
+    const refund = note.match(/^Auto refund for failed (?:pack|character look) ([\w-]+)$/);
     if (refund) return `${copy("Auto Refund")} · ${refund[1]}`;
     if (/^Generate store (cover|icon|banner) \([\w-]+\) for pack [\w-]+$/.test(note)) return copy("Store assets");
     if (/^Auto refund for failed store (cover|icon|banner) generation$/.test(note)) return `${copy("Auto Refund")} · ${copy("Store assets")}`;
@@ -475,7 +477,9 @@ export function PricingClient({
         <section className="sticker-card p-6 space-y-4">
           <h2 className="text-lg font-black">{copy("Recent Credit History")}</h2>
           <div className="divide-y divide-[#1E1B2E]/10">
-            {ledger.map((item) => {
+            {ledger
+              .filter((item) => !(item.type === "ADJUSTMENT" && item.delta === 0))
+              .map((item) => {
               const meta = LEDGER_LABELS[item.type];
               return (
                 <div key={item.id} className="flex items-center justify-between py-2.5 text-xs">

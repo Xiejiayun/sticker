@@ -1,10 +1,11 @@
 export type StoreAssetKind = "cover" | "banner" | "icon";
 export type ImageBackgroundMode = "transparent" | "opaque";
+export type LookExploreMode = "style_grid_2x2" | "variant_grid_2x2" | "single_refine";
 
 export interface ReferenceImageInput {
   // Loaded from private storage for this request; only stable URLs are persisted.
   image: Blob;
-  role: "character" | "pet" | "outfit" | "prop";
+  role: "character_anchor" | "character" | "pet" | "outfit" | "prop";
 }
 
 export interface GenerateGridRequest {
@@ -28,6 +29,17 @@ export interface GenerateAssetRequest {
   background?: ImageBackgroundMode;
 }
 
+export interface GenerateLookRequest {
+  signal?: AbortSignal;
+  mode: LookExploreMode;
+  prompt: string;
+  aspectRatio: "1:1";
+  resolution: "1K";
+  referenceImages: ReferenceImageInput[];
+  candidateLabels?: string[];
+  background?: ImageBackgroundMode;
+}
+
 export interface GenerateGridResult {
   imageBytes: Uint8Array;
   mimeType: "image/png" | "image/webp" | "image/jpeg" | "image/svg+xml";
@@ -40,4 +52,5 @@ export interface ImageProvider {
   readonly nativeTransparentBackground?: boolean;
   generateGrid(req: GenerateGridRequest): Promise<GenerateGridResult>;
   generateAsset(req: GenerateAssetRequest): Promise<GenerateGridResult>;
+  generateLook(req: GenerateLookRequest): Promise<GenerateGridResult>;
 }
