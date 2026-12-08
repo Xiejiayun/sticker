@@ -548,3 +548,131 @@ export async function failPackAndRefundCredits(params: {
   }
   return { refunded: false, balance: await readWalletBalance(params.userId) };
 }
+
+export type AdjustUserCreditsResult =
+  | {
+      ok: true;
+      changed: boolean;
+      oldBalance: number;
+      newBalance: number;
+      delta: number;
+    }
+  | {
+      ok: false;
+      error: "USER_NOT_FOUND" | "INVALID_AMOUNT" | "INSUFFICIENT_BALANCE";
+      currentBalance?: number;
+    };
+
+/**
+ * Atomically adjusts a user's credit balance (by relative delta or absolute target)
+ * and writes the matching ADJUSTMENT ledger row in a single SQL statement.
+ * Rejects adjustments that would leave a negative balance and is idempotent per refId.
+ */
+export async function adjustUserCredits(params: {
+  userId: string;
+  mode: "delta" | "set";
+  amount: number;
+  refId: string;
+  note: string;
+}): Promise<AdjustUserCreditsResult> {
+  if (!Number.isSafeInteger(params.amount)) {
+    return { ok: false, error: "INVALID_AMOUNT" };
+  }
+  if (params.mode === "delta" && params.amount === 0) {
+    return { ok: false, error: "INVALID_AMOUNT" };
+  }
+  if (params.mode === "set" && params.amount < 0) {
+    return { ok: false, error: "INVALID_AMOUNT" };
+  }
+
+  const db = getDb();
+  const existingUser = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(eq(user.id, params.userId))
+    .limit(1);
+  if (existingUser.length === 0) {
+    return { ok: false, error: "USER_NOT_FOUND" };
+  }
+
+  await ensureWalletWithSignupBonus(params.userId);
+  const truncatedNote = params.note.trim().slice(0, 500);
+
+  const result = await db.execute<{
+    old_balance: number;
+    new_balance: number;
+    applied_delta: number;
+    applied: boolean;
+    insufficient: boolean;
+    no_change: boolean;
+  }>(sql`
+    with locked as (
+      select user_id, balance
+      from ${creditWallets}
+      where ${creditWallets.userId} = ${params.userId}
+      for update
+    ),
+    calc as (
+      select
+        user_id,
+        balance as old_balance,
+        case
+          when ${params.mode}::text = 'set' then ${params.amount}::integer
+          else balance + ${params.amount}::integer
+        end as target_balance,
+        case
+          when ${params.mode}::text = 'set' then (${params.amount}::integer - balance)
+          else ${params.amount}::integer
+        end as planned_delta
+      from locked
+    ),
+    updated as (
+      update ${creditWallets} cw
+      set balance = calc.target_balance, updated_at = now()
+      from calc
+      where cw.user_id = calc.user_id
+        and calc.target_balance >= 0
+        and calc.planned_delta <> 0
+        and not exists (
+          select 1 from ${creditLedger} cl
+          where cl.user_id = calc.user_id
+            and cl.type = 'ADJUSTMENT'
+            and cl.ref_id = ${params.refId}
+        )
+      returning cw.user_id, calc.old_balance, cw.balance as new_balance, calc.planned_delta as delta
+    ),
+    recorded as (
+      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+      select user_id, delta, 'ADJUSTMENT', ${params.refId}, ${truncatedNote}
+      from updated
+    )
+    select
+      calc.old_balance,
+      coalesce(updated.new_balance, calc.old_balance) as new_balance,
+      coalesce(updated.delta, 0) as applied_delta,
+      (updated.user_id is not null) as applied,
+      (calc.target_balance < 0) as insufficient,
+      (calc.planned_delta = 0) as no_change
+    from calc
+    left join updated on updated.user_id = calc.user_id
+  `);
+
+  const row = result.rows[0];
+  if (!row) {
+    return { ok: false, error: "USER_NOT_FOUND" };
+  }
+  if (row.insufficient) {
+    return {
+      ok: false,
+      error: "INSUFFICIENT_BALANCE",
+      currentBalance: Number(row.old_balance),
+    };
+  }
+  return {
+    ok: true,
+    changed: Boolean(row.applied),
+    oldBalance: Number(row.old_balance),
+    newBalance: Number(row.new_balance),
+    delta: Number(row.applied_delta),
+  };
+}

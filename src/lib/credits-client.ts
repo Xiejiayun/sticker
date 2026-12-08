@@ -9,6 +9,7 @@ export interface CreditsBalanceSnapshot {
 const DEFAULT_TTL_MS = 15_000;
 
 let cachedBalance: number | null = null;
+let cachedIsAdmin = false;
 let cachedUserId: string | null = null;
 let cachedAt = 0;
 let inFlightUserId: string | null = null;
@@ -16,11 +17,22 @@ let inFlightRequest: Promise<number | null> | null = null;
 let cacheEpoch = 0;
 
 const listeners = new Set<(balance: number | null) => void>();
+const adminListeners = new Set<(isAdmin: boolean) => void>();
 
 function notifyListeners(balance: number | null) {
   for (const listener of listeners) {
     try {
       listener(balance);
+    } catch {
+      // Never let one subscriber break others
+    }
+  }
+}
+
+function notifyAdminListeners(isAdmin: boolean) {
+  for (const listener of adminListeners) {
+    try {
+      listener(isAdmin);
     } catch {
       // Never let one subscriber break others
     }
@@ -34,12 +46,28 @@ export function getCachedCreditsBalance(userId?: string | null): number | null {
   return cachedBalance;
 }
 
+export function getCachedIsAdmin(userId?: string | null): boolean {
+  if (userId && cachedUserId && cachedUserId !== userId) {
+    return false;
+  }
+  return cachedIsAdmin;
+}
+
 export function subscribeCreditsBalance(
   listener: (balance: number | null) => void
 ): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function subscribeIsAdmin(
+  listener: (isAdmin: boolean) => void
+): () => void {
+  adminListeners.add(listener);
+  return () => {
+    adminListeners.delete(listener);
   };
 }
 
@@ -72,11 +100,13 @@ export function invalidateCreditsCache(): void {
 export function resetCreditsStore(): void {
   cacheEpoch++;
   cachedBalance = null;
+  cachedIsAdmin = false;
   cachedUserId = null;
   cachedAt = 0;
   inFlightRequest = null;
   inFlightUserId = null;
   notifyListeners(null);
+  notifyAdminListeners(false);
 }
 
 export async function fetchCreditsBalanceSummary(options?: {
@@ -111,17 +141,22 @@ export async function fetchCreditsBalanceSummary(options?: {
   const request = fetch("/api/credits?summary=1")
     .then(async (res) => {
       if (!res.ok) return null;
-      const data = (await res.json()) as { balance?: unknown };
-      return typeof data?.balance === "number" ? data.balance : null;
+      const data = (await res.json()) as { balance?: unknown; isAdmin?: unknown };
+      return {
+        balance: typeof data?.balance === "number" ? data.balance : null,
+        isAdmin: data?.isAdmin === true,
+      };
     })
-    .then((balance) => {
-      if (cacheEpoch === requestEpoch && typeof balance === "number") {
-        cachedBalance = balance;
+    .then((summary) => {
+      if (cacheEpoch === requestEpoch && summary && typeof summary.balance === "number") {
+        cachedBalance = summary.balance;
+        cachedIsAdmin = summary.isAdmin;
         cachedUserId = userId;
         cachedAt = Date.now();
-        notifyListeners(balance);
+        notifyListeners(summary.balance);
+        notifyAdminListeners(summary.isAdmin);
       }
-      return balance;
+      return summary?.balance ?? null;
     })
     .catch(() => null)
     .finally(() => {
