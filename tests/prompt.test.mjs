@@ -324,8 +324,14 @@ test("prompts forbid scene backdrops and inner white separator halos, and keep c
   });
   assert.match(coloredPrompt, /inner white separator halos/);
   assert.match(coloredPrompt, /do NOT paint opaque scene backdrops/);
+  assert.match(coloredPrompt, /no soft blur, feathering, or gray outer shading/);
+  assert.match(coloredPrompt, /do NOT overlap the character/);
+  assert.match(coloredPrompt, /flat 2D comic text/);
   assert.match(coloredPrompt, /vibrant, saturated colored fill/);
+  assert.match(coloredPrompt, /thin-to-medium crisp dark/);
   assert.match(coloredPrompt, /avoid pure pitch-black solid fill/);
+  assert.match(coloredPrompt, /thick bloated black outlines/);
+  assert.match(coloredPrompt, /gray outer shadows/);
 
   const monoPrompt = buildStickerGridPrompt({
     styleId: "monochrome-manga",
@@ -337,7 +343,13 @@ test("prompts forbid scene backdrops and inner white separator halos, and keep c
   });
   assert.match(monoPrompt, /inner white separator halos/);
   assert.match(monoPrompt, /do NOT paint opaque scene backdrops/);
+  assert.match(monoPrompt, /no soft blur, feathering, or gray outer shading/);
+  assert.match(monoPrompt, /do NOT overlap the character/);
+  assert.match(monoPrompt, /flat 2D comic text/);
   assert.match(monoPrompt, /medium-light gray fill/);
+  assert.match(monoPrompt, /thin-to-medium crisp dark/);
+  assert.match(monoPrompt, /thick bloated black outlines/);
+  assert.match(monoPrompt, /gray outer shadows/);
   assert.doesNotMatch(monoPrompt, /vibrant, saturated colored fill/);
 });
 

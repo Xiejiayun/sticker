@@ -645,6 +645,104 @@ async function run() {
       assert(brightRimHalo === 0, `${fmt}: left ${brightRimHalo} bright white halo pixels on dark glyph inner rim`);
     }
   });
+  await test('soft matte clears overlapped dark-outlined caption counter-holes without damaging character eyes, side-eyes, teeth, or clouds', async () => {
+    const sheet = canvas(1536, 1536), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 1536, 1536);
+
+    // Main character head (radius 98 with #111111 contour and #f8c8a0 skin)
+    paint.fillStyle = '#111111';
+    paint.beginPath(); paint.arc(256, 175, 98, 0, Math.PI * 2); paint.fill();
+    paint.fillStyle = '#f8c8a0';
+    paint.beginPath(); paint.arc(256, 175, 92, 0, Math.PI * 2); paint.fill();
+
+    // Front white eyes
+    paint.fillStyle = '#111111';
+    paint.fillRect(212, 146, 28, 28);
+    paint.fillRect(272, 146, 28, 28);
+    paint.fillStyle = '#ffffff';
+    paint.fillRect(216, 150, 20, 20);
+    paint.fillRect(276, 150, 20, 20);
+
+    // Side-of-head white eye close to outer edge (must stay opaque white)
+    paint.fillStyle = '#111111';
+    paint.fillRect(330, 164, 18, 22);
+    paint.fillStyle = '#ffffff';
+    paint.fillRect(333, 167, 12, 16);
+
+    // White teeth inside red mouth (must stay opaque white)
+    paint.fillStyle = '#111111';
+    paint.fillRect(226, 206, 60, 24);
+    paint.fillStyle = '#cc4455';
+    paint.fillRect(229, 209, 54, 18);
+    paint.fillStyle = '#ffffff';
+    paint.fillRect(236, 211, 40, 10);
+
+    // Brown torso touching both head and the overlapped caption below
+    paint.fillStyle = '#111111';
+    paint.fillRect(190, 260, 132, 95);
+    paint.fillStyle = '#8b5a2b';
+    paint.fillRect(195, 265, 122, 85);
+
+    // Overlapped cyan caption '口' with dark ink outline fused to bottom of torso
+    paint.fillStyle = '#111111';
+    paint.fillRect(210, 340, 92, 92);
+    paint.fillStyle = '#38c8f4';
+    paint.fillRect(220, 350, 72, 72);
+    paint.fillStyle = '#111111';
+    paint.fillRect(232, 362, 48, 48);
+    paint.fillStyle = '#ffffff';
+    paint.fillRect(238, 368, 36, 36);
+
+    // Detached white cloud with thin blue outline (must stay opaque white)
+    paint.fillStyle = '#2596e8';
+    paint.beginPath(); paint.arc(415, 210, 34, 0, Math.PI * 2); paint.fill();
+    paint.fillStyle = '#ffffff';
+    paint.beginPath(); paint.arc(415, 210, 28, 0, Math.PI * 2); paint.fill();
+
+    const opts = { gridSize: '3x3', removeBackground: true, tolerance: 28, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' };
+    const decoded = await decode(await exportSingleStickerPng(sheet.toDataURL('image/png'), 0, opts, 'original'));
+    const raw = pixels(decoded);
+    const w = decoded.width, h = decoded.height;
+    const alphaAt = (x, y) => raw[(y * w + x) * 4 + 3];
+    const bboxOf = (match) => {
+      let minX = w, maxX = -1, minY = h, maxY = -1, hits = 0;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const o = (y * w + x) * 4;
+          if (!match(raw[o], raw[o + 1], raw[o + 2], raw[o + 3])) continue;
+          hits++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      return { hits, minX, maxX, minY, maxY, cx: Math.round((minX + maxX) / 2), cy: Math.round((minY + maxY) / 2) };
+    };
+
+    const cyanBox = bboxOf((r, g, b, a) => a === 255 && r < 100 && g > 170 && b > 215);
+    assert(cyanBox.hits > 1500, `Expected cyan caption glyph '口' to remain solid, got ${cyanBox.hits}`);
+    assert(alphaAt(cyanBox.cx, cyanBox.cy) === 0, `Expected overlapped caption counter-hole center (${cyanBox.cx},${cyanBox.cy}) to be cleared, got alpha=${alphaAt(cyanBox.cx, cyanBox.cy)}`);
+
+    const cloudBox = bboxOf((r, g, b, a) => a === 255 && r < 80 && g > 110 && g < 185 && b > 200);
+    assert(cloudBox.hits > 500, `Expected detached cloud outline to remain solid, got ${cloudBox.hits}`);
+    assert(alphaAt(cloudBox.cx, cloudBox.cy) === 255, `Expected detached white cloud to stay opaque, got alpha=${alphaAt(cloudBox.cx, cloudBox.cy)}`);
+
+    const headBox = bboxOf((r, g, b, a) => a === 255 && r > 225 && g > 180 && g < 220 && b > 140 && b < 180);
+    let headWhite = 0, sideEyeWhite = 0;
+    const sideSplitX = headBox.minX + Math.round((headBox.maxX - headBox.minX) * 0.85);
+    for (let y = headBox.minY; y <= headBox.maxY; y++) {
+      for (let x = headBox.minX; x <= headBox.maxX; x++) {
+        const o = (y * w + x) * 4;
+        if (raw[o + 3] === 255 && raw[o] > 240 && raw[o + 1] > 240 && raw[o + 2] > 240) {
+          headWhite++;
+          if (x >= sideSplitX) sideEyeWhite++;
+        }
+      }
+    }
+    assert(headWhite >= 1250, `Expected front eyes, side-eye, and teeth to stay opaque white (>=1250 px), got ${headWhite}`);
+    assert(sideEyeWhite >= 150, `Expected side-of-head white eye near contour to stay opaque (>=150 px), got ${sideEyeWhite}`);
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }

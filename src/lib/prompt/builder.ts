@@ -37,6 +37,7 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     `- Solid pure #FFFFFF white background across the entire canvas.`,
     `- No white sticker outlines, die-cut rims, inner white separator halos around hair/hands/props, backing shapes, glow or drop shadows. Dark contours intrinsic to the selected art style are allowed.`,
     `- Render ONLY the isolated character, small handheld props, minimal floating mood accents, and optional caption directly on the pure #FFFFFF background—do NOT paint opaque scene backdrops, sky/room patches, colored blobs, or vignette shapes behind the character.`,
+    `- Render crisp, flat 2D outer edges directly against the pure #FFFFFF background with no soft blur, feathering, or gray outer shading, and keep raised hands, arms, and props cleanly separated from the head and ears so white background is not trapped in closed loops.`,
     `- NO visible grid lines, frames, dividing boxes, cell numbers, watermarks or sheet titles.`,
     `- Divide the full canvas into equal cells with no extra outer sheet margin. Place exactly one complete expression in each cell.`,
     `- Keep the character, props, motion marks and any caption inside the central 80% of each cell, leaving the same 10% clear safety margin on each side. Nothing may touch an edge or cross into a neighboring cell.`,
@@ -64,11 +65,11 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
   } else {
     const monochrome = style.id === "monochrome-manga";
     const captionColorGuidance = monochrome
-      ? "Style the lettering with a crisp medium-light gray fill and clean dark ink outline (avoid pure pitch-black solid fill and avoid white outer halos) so every character stays legible on both light and dark chat backgrounds"
-      : "Style the lettering with a vibrant, saturated colored fill and a clean dark outline (avoid pure pitch-black solid fill and avoid white outer halos) so every character stays legible on both light and dark chat backgrounds";
+      ? "Style the lettering as crisp flat 2D comic text with a medium-light gray fill and a thin-to-medium crisp dark ink outline matching the character's lineart weight (avoid pure pitch-black solid fill, thick bloated black outlines, glossy 3D bevels, soft blur, gray outer shadows, and white outer halos) so every character stays sharp and legible on both light and dark chat backgrounds"
+      : "Style the lettering as crisp flat 2D comic text with a vibrant, saturated colored fill and a thin-to-medium crisp dark outline matching the character's lineart weight (avoid pure pitch-black solid fill, thick bloated black outlines, glossy 3D bevels, soft blur, gray outer shadows, and white outer halos) so every character stays sharp and legible on both light and dark chat backgrounds";
     const resolvedFont = resolveEffectiveCaptionFont(input.captionFontId, style.id);
     lines.push(
-      `- Include bold, highly legible ${CAPTION_LANGUAGE_NAMES[input.captionMode]} lettering next to or below each character, matching the exact text specified for each cell below. Preserve user-supplied spelling, punctuation and script; do not translate or transliterate it. ${captionColorGuidance}, and keep all lettering inside the cell safety margin.`
+      `- Include bold, highly legible ${CAPTION_LANGUAGE_NAMES[input.captionMode]} lettering cleanly separated below or beside each character with clear white space (do NOT overlap the character or fuse adjacent characters into a dark blob), matching the exact text specified for each cell below. Preserve user-supplied spelling, punctuation and script; do not translate or transliterate it. ${captionColorGuidance}, keep crisp spacing between characters, and keep all lettering inside the cell safety margin.`
     );
     lines.push(`- Lettering style: ${resolvedFont.promptSnippet}.`);
     if (input.captionMode === "ar") {

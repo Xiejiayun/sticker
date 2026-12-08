@@ -42,8 +42,8 @@ const knightOffsets: ReadonlyArray<readonly [number, number, number]> = [
 ];
 
 /**
- * Clears enclosed background counter-holes inside detached dark/colored caption glyphs
- * (e.g. 宵/口/目/起/O/A) while strictly protecting the main character's eyes, teeth, and clothing.
+ * Clears enclosed background counter-holes inside both detached caption glyphs and dark-ink-outlined
+ * overlapped caption glyphs (e.g. 宵/口/目/起/O/A) while strictly protecting eyes, teeth, white clouds, and clothing.
  */
 function clearEnclosedStrokeHoles(
   data: Uint8ClampedArray,
@@ -85,7 +85,7 @@ function clearEnclosedStrokeHoles(
     }
   }
 
-  if (compArea.length <= 1) return;
+  if (compArea.length === 0) return;
 
   const holeBgLimit = paper
     ? Math.min(bgLimit, Math.max(8, borderNoise + 6))
@@ -96,12 +96,14 @@ function clearEnclosedStrokeHoles(
     : Math.min(holeBgLimit, Math.max(18, borderNoise + 14));
   const strictCoreSq = 3 * strictCoreLimit * strictCoreLimit;
   const maxHolePixels = Math.max(4, Math.floor(count * 0.015));
+  const maxMainHolePixels = Math.max(12, Math.floor(count * 0.008));
   const maxDetachedCompArea = Math.floor(Math.min(maxCompArea * 0.45, count * 0.18));
   const maxWall = Math.max(6, Math.round(Math.min(width, height) * 0.065));
   const rimContrastSq = 3 * 65 * 65;
   const strongWallSq = 3 * 75 * 75;
   // Legible text strokes on white stay <= 175 luma; bright pastel/yellow specular highlights (>190 luma) are excluded.
   const maxStrokeLuma = 175;
+  const maxDarkInkLuma = 85;
 
   const colorDistSq = (offset: number) => {
     const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
@@ -128,16 +130,16 @@ function clearEnclosedStrokeHoles(
   const holeVisited = new Uint8Array(count);
   for (let p = 0; p < count; p++) {
     if (layer[p] !== 0 || holeVisited[p]) continue;
-    const ownerComp = fgComp[p];
-    if (ownerComp === maxCompId || compArea[ownerComp] > maxDetachedCompArea) continue;
     if (colorDistSq(p * 4) > holeBgSq) continue;
+    const ownerComp = fgComp[p];
+    const isDetached = ownerComp !== maxCompId && compArea[ownerComp] <= maxDetachedCompArea;
 
     let head = 0, tail = 0;
     holeVisited[p] = 1;
     queue[tail++] = p;
     let hasStrictCore = false;
     let minX = width, maxX = -1, minY = height, maxY = -1;
-    let rimCount = 0, rimContrastCount = 0;
+    let rimCount = 0, rimContrastCount = 0, rimDarkInkCount = 0;
 
     while (head < tail) {
       const cur = queue[head++], col = cur % width, row = (cur - col) / width;
@@ -161,22 +163,24 @@ function clearEnclosedStrokeHoles(
           holeVisited[np] = 1;
           queue[tail++] = np;
         } else {
-          // Step up to 2px outward so 1px anti-aliased inner fringe does not mask solid dark/colored strokes.
+          // Step up to 2px outward from the rim (up to 3px total) so 2px anti-aliased inner fringes do not mask solid dark/colored strokes.
           let peakRimSq = nd2;
           let minRimLuma = lumaAt(no);
-          const nx = (np % width) + dx, ny = Math.floor(np / width) + dy;
-          if (nx >= 0 && ny >= 0 && nx < width && ny < height) {
+          const baseX = np % width, baseY = (np - baseX) / width;
+          for (let step = 1; step <= 2; step++) {
+            const nx = baseX + dx * step, ny = baseY + dy * step;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) break;
             const np2 = ny * width + nx;
-            if (layer[np2] === 0) {
-              const no2 = np2 * 4;
-              const nd2_2 = colorDistSq(no2);
-              const luma2 = lumaAt(no2);
-              if (nd2_2 > peakRimSq) peakRimSq = nd2_2;
-              if (luma2 < minRimLuma) minRimLuma = luma2;
-            }
+            if (layer[np2] !== 0) break;
+            const no2 = np2 * 4;
+            const nd2_2 = colorDistSq(no2);
+            const luma2 = lumaAt(no2);
+            if (nd2_2 > peakRimSq) peakRimSq = nd2_2;
+            if (luma2 < minRimLuma) minRimLuma = luma2;
           }
           rimCount++;
           if (peakRimSq >= rimContrastSq && minRimLuma <= maxStrokeLuma) rimContrastCount++;
+          if (peakRimSq >= strongWallSq && minRimLuma <= maxDarkInkLuma) rimDarkInkCount++;
         }
       };
       if (col) checkN(cur - 1, -1, 0);
@@ -185,8 +189,7 @@ function clearEnclosedStrokeHoles(
       if (cur < count - width) checkN(cur + width, 0, 1);
     }
 
-    if (!hasStrictCore || tail > maxHolePixels || rimCount === 0) continue;
-    if (rimContrastCount / rimCount < 0.7) continue;
+    if (!hasStrictCore || rimCount === 0) continue;
 
     const cx = Math.round((minX + maxX) / 2);
     const cy = Math.round((minY + maxY) / 2);
@@ -194,21 +197,44 @@ function clearEnclosedStrokeHoles(
     const wR = castWall(maxX, cy, 1, 0);
     const wU = castWall(cx, minY, 0, -1);
     const wD = castWall(cx, maxY, 0, 1);
-    const hOk =
-      wL.dist <= maxWall &&
-      wR.dist <= maxWall &&
-      wL.peakSq >= strongWallSq &&
-      wR.peakSq >= strongWallSq &&
-      wL.minLuma <= maxStrokeLuma &&
-      wR.minLuma <= maxStrokeLuma;
-    const vOk =
-      wU.dist <= maxWall &&
-      wD.dist <= maxWall &&
-      wU.peakSq >= strongWallSq &&
-      wD.peakSq >= strongWallSq &&
-      wU.minLuma <= maxStrokeLuma &&
-      wD.minLuma <= maxStrokeLuma;
-    if (!hOk && !vOk) continue;
+
+    if (isDetached) {
+      if (tail > maxHolePixels || tail / compArea[ownerComp] > 0.55) continue;
+      if (rimContrastCount / rimCount < 0.7) continue;
+      const hOk =
+        wL.dist <= maxWall &&
+        wR.dist <= maxWall &&
+        wL.peakSq >= strongWallSq &&
+        wR.peakSq >= strongWallSq &&
+        wL.minLuma <= maxStrokeLuma &&
+        wR.minLuma <= maxStrokeLuma;
+      const vOk =
+        wU.dist <= maxWall &&
+        wD.dist <= maxWall &&
+        wU.peakSq >= strongWallSq &&
+        wD.peakSq >= strongWallSq &&
+        wU.minLuma <= maxStrokeLuma &&
+        wD.minLuma <= maxStrokeLuma;
+      if (!hOk && !vOk) continue;
+    } else {
+      if (tail < 12 || tail > maxMainHolePixels || (maxX - minX) < 2 || (maxY - minY) < 2) continue;
+      if (rimDarkInkCount / rimCount < 0.75) continue;
+      const hOk =
+        wL.dist <= maxWall &&
+        wR.dist <= maxWall &&
+        wL.peakSq >= strongWallSq &&
+        wR.peakSq >= strongWallSq &&
+        wL.minLuma <= maxDarkInkLuma &&
+        wR.minLuma <= maxDarkInkLuma;
+      const vOk =
+        wU.dist <= maxWall &&
+        wD.dist <= maxWall &&
+        wU.peakSq >= strongWallSq &&
+        wD.peakSq >= strongWallSq &&
+        wU.minLuma <= maxDarkInkLuma &&
+        wD.minLuma <= maxDarkInkLuma;
+      if (!hOk && !vOk) continue;
+    }
 
     for (let i = 0; i < tail; i++) {
       layer[queue[i]] = 1;
@@ -324,7 +350,7 @@ export function recoverCoverage(
   }
 
   // Collect 1px outer-shell AA candidates (flood-filled edge pixels above background noise) before zeroing layer=1.
-  const outerNoiseSq = tolerance === 0 ? Infinity : 3 * (borderNoise + 2.5) ** 2;
+  const outerNoiseSq = tolerance === 0 ? Infinity : 3 * (borderNoise + 3.5) ** 2;
   const outerShell: number[] = [];
   if (tolerance > 0) {
     const outerMark = new Uint8Array(count);
@@ -544,32 +570,6 @@ export function recoverCoverage(
     }
   }
 
-  // Monotonicity guard: inner band pixels (layer >= 3) stay opaque if all adjacent outer-layer pixels are opaque.
-  for (let index = layer2End; index < tail; index++) {
-    if (solvedAlpha[index] >= 0.98) continue;
-    const pixel = queue[index], curLayer = layer[pixel];
-    const col = pixel % width, row = (pixel - col) / width;
-    let minOuterAlpha = 1;
-    for (let d = 0; d < 8; d++) {
-      const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      const np = ny * width + nx;
-      if (layer[np] === curLayer - 1) {
-        const nb = bandIndex[np];
-        const na = nb >= 0 ? solvedAlpha[nb] : 1;
-        if (na < minOuterAlpha) minOuterAlpha = na;
-      }
-    }
-    if (minOuterAlpha >= 0.88) {
-      const offset = pixel * 4;
-      data[offset] = origR[index];
-      data[offset + 1] = origG[index];
-      data[offset + 2] = origB[index];
-      data[offset + 3] = 255;
-      solvedAlpha[index] = 1;
-    }
-  }
-
   // Thin-tip propagation pass for unsolved layer=2 pixels (e.g. 1-2px hair strands or whiskers).
   let remaining = unsolvedLayer2;
   for (let iter = 0; iter < 2 && remaining.length > 0; iter++) {
@@ -651,6 +651,32 @@ export function recoverCoverage(
     }
   }
 
+  // Monotonicity guard: inner band pixels (layer >= 3) stay opaque if all adjacent outer-layer pixels are opaque.
+  for (let index = layer2End; index < tail; index++) {
+    if (solvedAlpha[index] >= 0.98) continue;
+    const pixel = queue[index], curLayer = layer[pixel];
+    const col = pixel % width, row = (pixel - col) / width;
+    let minOuterAlpha = 1;
+    for (let d = 0; d < 8; d++) {
+      const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const np = ny * width + nx;
+      if (layer[np] === curLayer - 1) {
+        const nb = bandIndex[np];
+        const na = nb >= 0 ? solvedAlpha[nb] : 1;
+        if (na < minOuterAlpha) minOuterAlpha = na;
+      }
+    }
+    if (minOuterAlpha >= 0.88) {
+      const offset = pixel * 4;
+      data[offset] = origR[index];
+      data[offset + 1] = origG[index];
+      data[offset + 2] = origB[index];
+      data[offset + 3] = 255;
+      solvedAlpha[index] = 1;
+    }
+  }
+
   // Outer-shell AA recovery: rescue genuine low-alpha anti-aliased fringe pixels that flood fill crossed.
   for (let i = 0; i < outerShell.length; i++) {
     const pixel = outerShell[i], offset = pixel * 4;
@@ -668,7 +694,7 @@ export function recoverCoverage(
     if (!hasLiveNeighbor) continue;
     const r = outerOrigR[i], g = outerOrigG[i], b = outerOrigB[i];
     solvePixel(pixel, r, g, b, 1, true);
-    if (outFound && outAlpha >= 0.03 && outAlpha < 0.65) {
+    if (outFound && outAlpha >= 0.05 && outAlpha < 0.65) {
       writeDecontaminated(offset, r, g, b, outBestR, outBestG, outBestB, outAlpha, 0.5);
     }
   }
