@@ -172,6 +172,9 @@ export function PacksGallery() {
     let nextSlots: StickerSlotSnapshot[] | undefined;
     let editedIndices: number[] = [];
     let references: SavedDraftReference[] = [];
+    let lockedAnchor:
+      | { url: string; mimeType: string; styleId: string }
+      | undefined;
 
     try {
       const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`);
@@ -261,8 +264,21 @@ export function PacksGallery() {
           }
 
           if (Array.isArray(detail.referenceImages)) {
+            const anchorRef = detail.referenceImages.find(
+              (ref) => ref?.role === "character_anchor" && Boolean(ref?.url)
+            );
+            if (anchorRef?.url) {
+              lockedAnchor = {
+                url: anchorRef.url,
+                mimeType: anchorRef.mimeType,
+                styleId: pack.styleId,
+              };
+            }
             references = detail.referenceImages
-              .filter((ref) => Boolean(ref?.url))
+              .filter(
+                (ref): ref is ReferenceImageRecord & { role: SavedDraftReference["role"] } =>
+                  Boolean(ref?.url) && ref.role !== "character_anchor"
+              )
               .map((ref) => ({
                 url: ref.url,
                 mimeType: ref.mimeType,
@@ -288,6 +304,8 @@ export function PacksGallery() {
       slots: nextSlots ?? buildDefaultSlots(pack.themeId, "4x4", captionMode, nextVariant),
       editedIndices,
       references,
+      lockedAnchor,
+      workflowStep: 2,
     });
 
     router.push(

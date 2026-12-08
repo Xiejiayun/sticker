@@ -347,3 +347,126 @@ test('studio: caption font picker and per-slot rough style previews update live 
   assert.equal(requests.length, 1);
   assert.equal(requests[0].captionFontId, 'pixel-arcade');
 });
+
+test('studio: character lookbook previews 4 styles, refines, locks anchor, applies rebate, and submits character_anchor', async suite => {
+  const exploreRequests = [];
+  const packRequests = [];
+  const lookId1 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1';
+  const lookId2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2';
+  const anchorUrl = new URL(`/media/refs/${user.id}/anchor-fixture.webp`, origin).href;
+
+  const page = await browserFixture(suite, (route, pack) => {
+    const body = route.request().postDataJSON();
+    packRequests.push(body);
+    return route.fulfill({
+      status: 201,
+      json: {
+        pack: { ...pack, gridSize: body.gridSize, themeId: body.themeId, creditsCost: 8 },
+        creditsCost: 8,
+        rebateApplied: 2,
+        remainingBalance: 88,
+      },
+    });
+  });
+
+  // Build a crisp 2x2 PNG sheet and 1x1 refined PNG on a canvas
+  const lookSheetPng = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    const colors = ['#FFB703', '#FF8FAB', '#8ECAE6', '#2EC4B6'];
+    colors.forEach((color, idx) => {
+      const col = idx % 2, row = Math.floor(idx / 2);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(col * 128, row * 128, 128, 128);
+      ctx.fillStyle = color;
+      ctx.fillRect(col * 128 + 24, row * 128 + 24, 80, 80);
+    });
+    return c.toDataURL('image/png').split(',')[1];
+  });
+
+  await page.route('**/*', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === 'POST' && url.pathname === '/api/characters/explore') {
+      const body = req.postDataJSON();
+      exploreRequests.push(body);
+      const isRefine = body.mode === 'single_refine';
+      const id = isRefine ? lookId2 : lookId1;
+      return route.fulfill({
+        status: 201,
+        json: {
+          lookId: id,
+          mode: body.mode,
+          styleId: body.styleId,
+          candidateStyleIds: body.candidateStyleIds ?? [body.styleId],
+          sheetImageUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href,
+          canonicalSheetUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href,
+          mimeType: 'image/png',
+          creditsCost: 2,
+          rebateEligible: true,
+          rebateAmount: 2,
+          remainingBalance: isRefine ? 96 : 98,
+        },
+      });
+    }
+    if (req.method() === 'GET' && url.pathname.startsWith(`/media/looks/${user.id}/`)) {
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from(lookSheetPng, 'base64') });
+    }
+    if (req.method() === 'POST' && url.pathname === '/api/uploads/presign') {
+      return route.fulfill({
+        json: {
+          mode: 'r2',
+          uploadUrl: new URL('/media/fixture-anchor-put', origin).href,
+          url: anchorUrl,
+          objectUrl: anchorUrl,
+          previewUrl: `${anchorUrl}?signature=fixture`,
+        },
+      });
+    }
+    if (req.method() === 'PUT' && url.pathname === '/media/fixture-anchor-put') {
+      return route.fulfill({ status: 201, body: '' });
+    }
+    if (req.method() === 'GET' && url.pathname === `/media/refs/${user.id}/anchor-fixture.webp`) {
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from(lookSheetPng, 'base64') });
+    }
+    return route.fallback();
+  });
+
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('character-lookbook-panel').waitFor();
+  await page.locator('#studio-prompt').fill('Orange tabby cat with knit scarf');
+
+  // 1. Run 4-style look preview (2 credits)
+  await page.getByTestId('generate-look-btn').click();
+  await page.getByTestId('look-review-stage').waitFor();
+  await page.getByTestId('look-candidate-0').waitFor();
+  await page.getByTestId('look-candidate-3').waitFor();
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(exploreRequests[0].mode, 'style_grid_2x2');
+  assert.equal(exploreRequests[0].candidateStyleIds.length, 4);
+
+  // 2. Select candidate #1 and refine with a quick tweak + instruction
+  await page.getByTestId('look-candidate-1').click();
+  await page.getByTestId('toggle-refine-look-btn').click();
+  await page.getByTestId('look-refine-panel').waitFor();
+  await page.getByRole('button', { name: 'Bigger eyes', exact: true }).click();
+  await page.getByTestId('submit-refine-look-btn').click();
+  await page.getByText('Review Your Refined Look').waitFor();
+  assert.equal(exploreRequests.length, 2);
+  assert.equal(exploreRequests[1].mode, 'single_refine');
+  assert.equal(exploreRequests[1].baseLookUrl, anchorUrl);
+  assert.deepEqual(exploreRequests[1].quickTweaks, ['bigger-eyes']);
+
+  // 3. Lock refined look & verify rebate price + locked anchor banner + pack payload
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByTestId('locked-anchor-summary').waitFor();
+  await page.getByRole('button', { name: /Generate HD Pack \(8 Credits\)/ }).waitFor();
+  await page.getByRole('button', { name: /Generate HD Pack \(8 Credits\)/ }).click();
+  await page.getByTestId('generation-complete').waitFor();
+
+  assert.equal(packRequests.length, 1);
+  assert.equal(packRequests[0].rebateLookId, lookId1);
+  assert.equal(packRequests[0].references[0].role, 'character_anchor');
+  assert.equal(packRequests[0].references[0].url, anchorUrl);
+});

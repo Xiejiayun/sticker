@@ -16,11 +16,12 @@ const REF_ID_RE = "(?:[0-9a-f]{64}|[a-f0-9-]+)";
 const PACK_USER_ID_RE = /^[A-Za-z0-9_-]+$/;
 const PACK_ID_RE = /^[a-f0-9-]+$/;
 const PACK_MASTER_KEY_RE = /^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg|svg)$/;
+const LOOK_SHEET_KEY_RE = /^looks\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/sheet\.(png|webp|jpg|svg)$/;
 const OBJECT_KEY_RE = new RegExp(
-  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp|assets\\/(cover|banner|icon)\\.(png|webp|jpg|svg)))$`
+  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp|assets\\/(cover|banner|icon)\\.(png|webp|jpg|svg)))$`
 );
 const IMMUTABLE_KEY_RE = new RegExp(
-  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp))$`
+  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp))$`
 );
 
 export function detectImageMimeType(bytes: Uint8Array): DetectedImageMimeType | null {
@@ -140,6 +141,24 @@ export function ownedPackMaster(url: string, userId: string, origin: string): bo
   return Boolean(key && key.startsWith(`packs/${userId}/`) && /\/master\.(png|webp|jpg|svg)$/.test(key));
 }
 
+export function ownedLookSheet(url: string, userId: string, origin: string): boolean {
+  const key = objectKey(url, origin);
+  if (!key) return false;
+  const match = key.match(LOOK_SHEET_KEY_RE);
+  return Boolean(match && match[1] === userId);
+}
+
+export function lookSheetKey(
+  userId: string,
+  lookId: string,
+  ext: "png" | "webp" | "jpg" | "svg"
+): string {
+  if (!PACK_USER_ID_RE.test(userId) || !PACK_ID_RE.test(lookId)) {
+    throw new Error("Invalid look sheet key components");
+  }
+  return `looks/${userId}/${lookId}/sheet.${ext}`;
+}
+
 export async function readReferenceImage(
   bucket: Pick<R2Bucket, "get">, url: string, userId: string, origin: string
 ): Promise<Blob> {
@@ -168,6 +187,21 @@ export async function readPackMasterImage(
   if (object.size <= 0 || object.size > MAX_MASTER_BYTES || !MASTER_TYPES.includes(contentType)) {
     await object.body.cancel();
     throw new Error("Pack master image has an unsupported type or size");
+  }
+  return (await object.blob()).slice(0, object.size, contentType);
+}
+
+export async function readLookSheetImage(
+  bucket: Pick<R2Bucket, "get">, url: string, userId: string, origin: string
+): Promise<Blob> {
+  const key = objectKey(url, origin);
+  if (!key || !ownedLookSheet(url, userId, origin)) throw new Error("Look image does not belong to this user");
+  const object = await bucket.get(key);
+  if (!object) throw new Error("Look image is no longer available");
+  const contentType = object.httpMetadata?.contentType ?? "";
+  if (object.size <= 0 || object.size > MAX_MASTER_BYTES || !MASTER_TYPES.includes(contentType)) {
+    await object.body.cancel();
+    throw new Error("Look image has an unsupported type or size");
   }
   return (await object.blob()).slice(0, object.size, contentType);
 }

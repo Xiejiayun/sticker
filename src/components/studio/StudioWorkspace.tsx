@@ -37,6 +37,8 @@ import {
   Image as ImageIcon,
   ShieldCheck,
   Type,
+  CheckCircle2,
+  Eye,
 } from "lucide-react";
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById, type StyleCategory } from "@/config/styles";
 import {
@@ -75,17 +77,27 @@ import {
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
 import type { PackDetail } from "../exporter/PackExporter";
 import {
+  filterDraftLockedAnchorForUser,
   filterDraftReferencesForUser,
   isDraftOwnedByDifferentUser,
   readStudioDraft,
   writeStudioDraft,
   type SavedDraftReference,
 } from "@/lib/studio-draft";
+import type { LookExploreMode } from "@/lib/ai/types";
 import {
   SlotActionPickerModal,
   type ActionPickerSelection,
 } from "./SlotActionPickerModal";
 import { StickerSlotPreview } from "./StickerSlotPreview";
+import {
+  CharacterLookbookPanel,
+  sliceLookSheetToCells,
+  type LockedCharacterAnchor,
+  type LookCandidateItem,
+  type LookHistoryEntry,
+} from "./CharacterLookbookPanel";
+import { GenerationProgressCard } from "./GenerationProgressCard";
 import {
   buildStickerTextOutlineShadow,
   getStyleVisualTreatment,
@@ -338,12 +350,14 @@ export function StudioWorkspace({
   isRemix = false,
   cost3x3,
   cost4x4,
+  lookExploreCost = 2,
 }: {
   initialStyleId?: string;
   initialThemeId?: string;
   isRemix?: boolean;
   cost3x3: number;
   cost4x4: number;
+  lookExploreCost?: number;
 }) {
   const copy = useCopy();
   const locale = useLocale();
@@ -399,7 +413,21 @@ export function StudioWorkspace({
   const [activeJob, setActiveJob] = useState<ActivePackJob | null>(null);
   const [recoveredNotice, setRecoveredNotice] = useState(false);
 
+  // Character Lookbook & Anchor Lock state
+  const [lockedAnchor, setLockedAnchor] = useState<LockedCharacterAnchor | null>(null);
+  const [rebateLookId, setRebateLookId] = useState<string | null>(null);
+  const [rebateAmount, setRebateAmount] = useState<number>(0);
+  const [lookHistory, setLookHistory] = useState<LookHistoryEntry[]>([]);
+  const [activeLookIndex, setActiveLookIndex] = useState(0);
+  const [exploringLook, setExploringLook] = useState(false);
+  const [exploringMode, setExploringMode] = useState<LookExploreMode>("style_grid_2x2");
+  const [exploreElapsedSec, setExploreElapsedSec] = useState(0);
+  const [lockingLook, setLockingLook] = useState(false);
+  const [lookError, setLookError] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lookbookSectionRef = useRef<HTMLDivElement | null>(null);
+  const expressionsSectionRef = useRef<HTMLElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const removedRefIdsRef = useRef<Set<string>>(new Set());
 
@@ -474,12 +502,27 @@ export function StudioWorkspace({
       }
 
       const ownedRefs = filterDraftReferencesForUser(parsed, currentUserId);
-      if (ownedRefs.length > 0) {
+      const ownedAnchor = filterDraftLockedAnchorForUser(parsed, currentUserId);
+      if (typeof parsed.rebateLookId === "string" && parsed.rebateLookId) {
+        setRebateLookId(parsed.rebateLookId);
+        setRebateAmount(
+          typeof parsed.rebateAmount === "number" && parsed.rebateAmount > 0
+            ? parsed.rebateAmount
+            : lookExploreCost
+        );
+      }
+      const urlsToSign = Array.from(
+        new Set([
+          ...ownedRefs.map((r) => r.url),
+          ...(ownedAnchor ? [ownedAnchor.url] : []),
+        ])
+      );
+      if (urlsToSign.length > 0) {
         setRefsRestoring(true);
         fetch("/api/uploads/preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ urls: ownedRefs.map((r) => r.url) }),
+          body: JSON.stringify({ urls: urlsToSign }),
         })
           .then((res) =>
             res.ok
@@ -502,9 +545,23 @@ export function StudioWorkspace({
                 uploading: false,
               }));
             setReferences(restored);
+            if (ownedAnchor && previewMap.has(ownedAnchor.url)) {
+              setLockedAnchor({
+                url: ownedAnchor.url,
+                previewUrl: previewMap.get(ownedAnchor.url)!,
+                mimeType: ownedAnchor.mimeType,
+                styleId: ownedAnchor.styleId,
+                sourceLookId: ownedAnchor.sourceLookId,
+              });
+            } else {
+              setLockedAnchor(null);
+            }
           })
           .catch(() => {
-            if (!cancelled) setReferences([]);
+            if (!cancelled) {
+              setReferences([]);
+              setLockedAnchor(null);
+            }
           })
           .finally(() => {
             if (!cancelled) {
@@ -514,12 +571,16 @@ export function StudioWorkspace({
           });
       } else {
         setReferences([]);
+        setLockedAnchor(null);
         setRefsRestoring(false);
         setDraftHydrated(true);
       }
     } else {
       if (isDraftOwnedByDifferentUser(parsed, currentUserId)) {
         setReferences([]);
+        setLockedAnchor(null);
+        setRebateLookId(null);
+        setRebateAmount(0);
       }
       setRefsRestoring(false);
       setDraftHydrated(true);
@@ -528,7 +589,7 @@ export function StudioWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale]);
+  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, lookExploreCost]);
 
   // Persist draft in sessionStorage so language switching or auth redirects never lose work
   useEffect(() => {
@@ -552,6 +613,16 @@ export function StudioWorkspace({
       slots,
       editedIndices,
       references: persistableReferences.length > 0 ? persistableReferences : undefined,
+      lockedAnchor: lockedAnchor
+        ? {
+            url: lockedAnchor.url,
+            mimeType: lockedAnchor.mimeType,
+            styleId: lockedAnchor.styleId,
+            sourceLookId: lockedAnchor.sourceLookId,
+          }
+        : undefined,
+      rebateLookId: rebateLookId ?? undefined,
+      rebateAmount: rebateLookId && rebateAmount > 0 ? rebateAmount : undefined,
     });
   }, [
     draftHydrated,
@@ -568,6 +639,9 @@ export function StudioWorkspace({
     slots,
     editedIndices,
     references,
+    lockedAnchor,
+    rebateLookId,
+    rebateAmount,
   ]);
 
   const activeSlotCount = gridSize === "4x4" ? 16 : 9;
@@ -577,7 +651,15 @@ export function StudioWorkspace({
     [slots, activeSlotCount]
   );
 
-  const currentCost = gridSize === "4x4" ? cost4x4 : cost3x3;
+  const baseCost = gridSize === "4x4" ? cost4x4 : cost3x3;
+  const activeRebate = useMemo(() => {
+    if (!rebateLookId) return 0;
+    const amount = rebateAmount > 0 ? rebateAmount : lookExploreCost;
+    return Math.min(amount, Math.max(baseCost - 1, 0));
+  }, [rebateLookId, rebateAmount, lookExploreCost, baseCost]);
+  const currentCost = baseCost - activeRebate;
+  const net3x3Cost = cost3x3 - (rebateLookId ? Math.min(rebateAmount || lookExploreCost, Math.max(cost3x3 - 1, 0)) : 0);
+  const net4x4Cost = cost4x4 - (rebateLookId ? Math.min(rebateAmount || lookExploreCost, Math.max(cost4x4 - 1, 0)) : 0);
   const isGenerating =
     submitting || activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
   const hasInsufficientCredits =
@@ -585,14 +667,14 @@ export function StudioWorkspace({
 
   // Warn before accidentally closing/refreshing tab while AI generation is active
   useEffect(() => {
-    if (!isGenerating) return;
+    if (!isGenerating && !exploringLook) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isGenerating]);
+  }, [isGenerating, exploringLook]);
 
   useEffect(() => {
     if (!isGenerating) {
@@ -605,6 +687,18 @@ export function StudioWorkspace({
     }, 1000);
     return () => clearInterval(timer);
   }, [isGenerating]);
+
+  useEffect(() => {
+    if (!exploringLook) {
+      setExploreElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setExploreElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [exploringLook]);
 
   // Fetch credit balance (via shared dedup store) and recover any unfinished/lost-response generation request
   useEffect(() => {
@@ -1366,6 +1460,317 @@ export function StudioWorkspace({
     [activeJob]
   );
 
+  async function uploadLookBlobAsReference(
+    blob: Blob,
+    mimeType: "image/webp" | "image/png" | "image/jpeg"
+  ): Promise<{ url: string; previewUrl: string; mimeType: string }> {
+    const sha256 = await computeBlobSha256Hex(blob);
+    const presignRes = await fetch("/api/uploads/presign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contentType: mimeType,
+        fileSize: blob.size,
+        ...(sha256 ? { sha256 } : {}),
+      }),
+    });
+
+    if (presignRes.status === 401) {
+      setGuestUploadNotice(true);
+      throw new DisplayError("Please sign in before uploading photos");
+    }
+
+    if (!presignRes.ok) {
+      const failure = (await presignRes.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(failure?.error ?? "Failed to initialize upload");
+    }
+
+    const presign = (await presignRes.json()) as {
+      alreadyExists?: boolean;
+      uploadUrl?: string | null;
+      method?: string;
+      headers?: Record<string, string>;
+      objectUrl?: string;
+      url?: string;
+      previewUrl?: string | null;
+    };
+
+    const objectUrl = presign.objectUrl ?? presign.url;
+    if (!objectUrl) {
+      throw new DisplayError("Image storage is not configured");
+    }
+
+    const skipPut = presign.alreadyExists === true || !presign.uploadUrl;
+    if (!skipPut) {
+      const putRes = await fetch(presign.uploadUrl!, {
+        method: presign.method ?? "PUT",
+        headers: {
+          "Content-Type": mimeType,
+          ...(presign.headers ?? {}),
+        },
+        body: blob,
+      });
+      if (!putRes.ok && putRes.status !== 409) {
+        throw new DisplayError("Failed to upload reference image");
+      }
+    }
+
+    const localPreview = URL.createObjectURL(blob);
+    objectUrlsRef.current.add(localPreview);
+    return {
+      url: objectUrl,
+      previewUrl: presign.previewUrl || localPreview,
+      mimeType,
+    };
+  }
+
+  async function ensureUploadedReferences(): Promise<
+    Array<{
+      url: string;
+      role: UploadedReference["role"];
+      mimeType: string;
+    }>
+  > {
+    const pendingRefs = references.filter((ref) => !ref.url);
+    if (pendingRefs.length === 0) {
+      return references.map((r) => ({
+        url: r.url,
+        role: r.role,
+        mimeType: r.mimeType,
+      }));
+    }
+
+    const pendingIds = new Set(pendingRefs.map((ref) => ref.id));
+    setReferences((prev) =>
+      prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: true } : item))
+    );
+
+    try {
+      const settled = await Promise.allSettled(
+        references.map((ref) => uploadPendingReference(ref))
+      );
+      const succeededById = new Map<
+        string,
+        Awaited<ReturnType<typeof uploadPendingReference>>
+      >();
+      let firstError: unknown = null;
+
+      for (const entry of settled) {
+        if (entry.status === "fulfilled") {
+          succeededById.set(entry.value.id, entry.value);
+        } else if (firstError === null) {
+          firstError = entry.reason;
+        }
+      }
+
+      setReferences((prev) =>
+        prev.map((item) => {
+          const uploaded = succeededById.get(item.id);
+          if (uploaded) {
+            if (uploaded.replacedLocalPreview) {
+              revokePreviewUrl(item.previewUrl);
+            }
+            return {
+              ...item,
+              url: uploaded.url,
+              previewUrl: uploaded.previewUrl,
+              uploading: false,
+              blob: undefined,
+              isLocalPreview: uploaded.replacedLocalPreview ? false : item.isLocalPreview,
+            };
+          }
+          return pendingIds.has(item.id) ? { ...item, uploading: false } : item;
+        })
+      );
+
+      if (firstError !== null) {
+        throw firstError;
+      }
+
+      return references.map((ref) => {
+        const uploaded = succeededById.get(ref.id)!;
+        return {
+          url: uploaded.url,
+          role: uploaded.role,
+          mimeType: uploaded.mimeType,
+        };
+      });
+    } catch (uploadErr) {
+      setReferences((prev) =>
+        prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: false } : item))
+      );
+      throw uploadErr;
+    }
+  }
+
+  async function handleGenerateLook(params: {
+    mode: LookExploreMode;
+    styleId: string;
+    candidateStyleIds?: string[];
+    baseCandidate?: LookCandidateItem;
+    quickTweaks?: string[];
+    tweakInstruction?: string;
+  }) {
+    setLookError(null);
+    setError(null);
+
+    if (!session?.user) {
+      setLookError(copy("Please sign in to generate (your draft is saved)"));
+      return;
+    }
+
+    if (!userPrompt.trim() && references.length === 0 && !params.baseCandidate) {
+      setLookError(
+        copy("Please enter a character description or upload at least 1 reference photo")
+      );
+      return;
+    }
+
+    if (anyUploading) {
+      setLookError(copy("Reference photos are still uploading..."));
+      return;
+    }
+
+    setExploringLook(true);
+    setExploringMode(params.mode);
+    try {
+      const refPayload = await ensureUploadedReferences();
+      let baseLookUrl: string | undefined;
+      if (params.mode === "single_refine" && params.baseCandidate) {
+        const uploadedBase = await uploadLookBlobAsReference(
+          params.baseCandidate.blob,
+          params.baseCandidate.mimeType
+        );
+        baseLookUrl = uploadedBase.url;
+      }
+
+      const res = await fetch("/api/characters/explore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientRequestId: crypto.randomUUID(),
+          mode: params.mode,
+          styleId: params.styleId,
+          ...(params.candidateStyleIds ? { candidateStyleIds: params.candidateStyleIds } : {}),
+          userPrompt: userPrompt.trim(),
+          references: refPayload,
+          ...(baseLookUrl ? { baseLookUrl } : {}),
+          ...(params.quickTweaks?.length ? { quickTweaks: params.quickTweaks } : {}),
+          ...(params.tweakInstruction ? { tweakInstruction: params.tweakInstruction } : {}),
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        lookId?: string;
+        mode?: LookExploreMode;
+        styleId?: string;
+        candidateStyleIds?: string[];
+        sheetImageUrl?: string;
+        canonicalSheetUrl?: string;
+        rebateEligible?: boolean;
+        rebateAmount?: number;
+        remainingBalance?: number;
+        error?: string;
+        code?: string;
+      };
+
+      if (typeof data.remainingBalance === "number") {
+        setBalance(data.remainingBalance);
+        setCachedBalance(data.remainingBalance, session.user.id);
+      }
+
+      if (!res.ok || !data.lookId || !data.sheetImageUrl) {
+        if (data.code === "INSUFFICIENT_CREDITS") {
+          setLookError(
+            copy("Not enough credits (needs {value0}). Please top up on Pricing.", {
+              value0: lookExploreCost,
+            })
+          );
+        } else {
+          setLookError(errorCopy(copy, data.error, "Look preview generation failed"));
+        }
+        return;
+      }
+
+      const mode = data.mode ?? params.mode;
+      const effectiveStyleId = data.styleId ?? params.styleId;
+      const candidateStyleIds =
+        data.candidateStyleIds ?? params.candidateStyleIds ?? [effectiveStyleId];
+
+      const candidates = await sliceLookSheetToCells({
+        sheetImageUrl: data.sheetImageUrl,
+        mode,
+        styleId: effectiveStyleId,
+        candidateStyleIds,
+        copy,
+      });
+      for (const item of candidates) {
+        objectUrlsRef.current.add(item.previewUrl);
+      }
+
+      const entry: LookHistoryEntry = {
+        lookId: data.lookId,
+        mode,
+        styleId: effectiveStyleId,
+        candidateStyleIds,
+        sheetImageUrl: data.sheetImageUrl,
+        canonicalSheetUrl: data.canonicalSheetUrl ?? data.sheetImageUrl,
+        candidates,
+        tweakSummary: params.tweakInstruction || undefined,
+        createdAt: Date.now(),
+      };
+
+      setLookHistory((prev) => {
+        const next = [...prev, entry];
+        setActiveLookIndex(next.length - 1);
+        return next;
+      });
+
+      if (!rebateLookId && data.rebateEligible) {
+        setRebateLookId(data.lookId);
+        setRebateAmount(data.rebateAmount ?? lookExploreCost);
+      }
+    } catch (err) {
+      setLookError(errorCopy(copy, err, "Look preview generation failed"));
+    } finally {
+      setExploringLook(false);
+    }
+  }
+
+  async function handleLockLookCandidate(
+    candidate: LookCandidateItem,
+    sourceLookId: string
+  ) {
+    setLookError(null);
+    setLockingLook(true);
+    try {
+      const uploaded = await uploadLookBlobAsReference(
+        candidate.blob,
+        candidate.mimeType
+      );
+      setLockedAnchor({
+        url: uploaded.url,
+        previewUrl: candidate.previewUrl,
+        mimeType: uploaded.mimeType,
+        styleId: candidate.styleId,
+        sourceLookId,
+      });
+      setStyleId(candidate.styleId);
+      if (!rebateLookId) {
+        setRebateLookId(sourceLookId);
+        setRebateAmount(lookExploreCost);
+      }
+      expressionsSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    } catch (err) {
+      setLookError(errorCopy(copy, err, "Failed to upload reference image"));
+    } finally {
+      setLockingLook(false);
+    }
+  }
+
   async function handleGenerate() {
     setError(null);
 
@@ -1374,7 +1779,7 @@ export function StudioWorkspace({
       return;
     }
 
-    if (!userPrompt.trim() && references.length === 0) {
+    if (!userPrompt.trim() && references.length === 0 && !lockedAnchor) {
       setError(
         copy("Please enter a character description or upload at least 1 reference photo")
       );
@@ -1401,88 +1806,34 @@ export function StudioWorkspace({
     let expectedPackId = "";
     let packPostStarted = false;
     try {
-      // Safety fallback: upload any reference that somehow still lacks a canonical URL
-      // (under eager upload, handleFileSelect has already populated ref.url).
-      const pendingRefs = references.filter((ref) => !ref.url);
-      let refPayload: Array<{
+      let userRefPayload: Array<{
         url: string;
         role: UploadedReference["role"];
         mimeType: string;
       }>;
-
-      if (pendingRefs.length > 0) {
-        const pendingIds = new Set(pendingRefs.map((ref) => ref.id));
-        setReferences((prev) =>
-          prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: true } : item))
-        );
-
-        try {
-          const settled = await Promise.allSettled(
-            references.map((ref) => uploadPendingReference(ref))
-          );
-          const succeededById = new Map<
-            string,
-            Awaited<ReturnType<typeof uploadPendingReference>>
-          >();
-          let firstError: unknown = null;
-
-          for (const entry of settled) {
-            if (entry.status === "fulfilled") {
-              succeededById.set(entry.value.id, entry.value);
-            } else if (firstError === null) {
-              firstError = entry.reason;
-            }
-          }
-
-          // Cache every succeeded reference's persisted objectUrl & previewUrl back into state
-          // immediately so retries don't re-upload refs that already succeeded.
-          setReferences((prev) =>
-            prev.map((item) => {
-              const uploaded = succeededById.get(item.id);
-              if (uploaded) {
-                if (uploaded.replacedLocalPreview) {
-                  revokePreviewUrl(item.previewUrl);
-                }
-                return {
-                  ...item,
-                  url: uploaded.url,
-                  previewUrl: uploaded.previewUrl,
-                  uploading: false,
-                  blob: undefined,
-                  isLocalPreview: uploaded.replacedLocalPreview ? false : item.isLocalPreview,
-                };
-              }
-              return pendingIds.has(item.id) ? { ...item, uploading: false } : item;
-            })
-          );
-
-          if (firstError !== null) {
-            setError(errorCopy(copy, firstError, "Failed to upload reference image"));
-            return;
-          }
-
-          refPayload = references.map((ref) => {
-            const uploaded = succeededById.get(ref.id)!;
-            return {
-              url: uploaded.url,
-              role: uploaded.role,
-              mimeType: uploaded.mimeType,
-            };
-          });
-        } catch (uploadErr) {
-          setReferences((prev) =>
-            prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: false } : item))
-          );
-          setError(errorCopy(copy, uploadErr, "Failed to upload reference image"));
-          return;
-        }
-      } else {
-        refPayload = references.map((r) => ({
-          url: r.url,
-          role: r.role,
-          mimeType: r.mimeType,
-        }));
+      try {
+        userRefPayload = await ensureUploadedReferences();
+      } catch (uploadErr) {
+        setError(errorCopy(copy, uploadErr, "Failed to upload reference image"));
+        return;
       }
+
+      const refPayload: Array<{
+        url: string;
+        role: "character_anchor" | UploadedReference["role"];
+        mimeType: string;
+      }> = [
+        ...(lockedAnchor
+          ? [
+              {
+                url: lockedAnchor.url,
+                role: "character_anchor" as const,
+                mimeType: lockedAnchor.mimeType,
+              },
+            ]
+          : []),
+        ...userRefPayload,
+      ];
 
       const existingPending = readPendingGeneration(session.user.id);
       if (existingPending) {
@@ -1528,6 +1879,7 @@ export function StudioWorkspace({
           userPrompt: userPrompt.trim(),
           slots: payloadSlots,
           references: refPayload,
+          ...(rebateLookId ? { rebateLookId } : {}),
         }),
       });
 
@@ -1535,6 +1887,7 @@ export function StudioWorkspace({
         pack?: ActivePackJob;
         packId?: string;
         deduplicated?: boolean;
+        rebateApplied?: number;
         remainingBalance?: number;
         error?: string;
         code?: string;
@@ -1547,7 +1900,13 @@ export function StudioWorkspace({
       if (data.deduplicated) setRecoveredNotice(true);
       if (data.pack) {
         setActiveJob(data.pack);
-        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+        if (data.pack.status === "COMPLETED") {
+          clearPendingGeneration();
+          if (rebateLookId && (data.rebateApplied ?? 0) > 0) {
+            setRebateLookId(null);
+            setRebateAmount(0);
+          }
+        } else if (data.pack.status === "FAILED") {
           clearPendingGeneration();
         }
       }
@@ -1637,7 +1996,7 @@ export function StudioWorkspace({
             {copy("Sticker Pack Studio")}
           </h1>
           <p className="text-sm font-medium text-[#645E78]">
-            {copy("Upload reference photos or describe your character → Pick a curated style & theme → Generate an HD 1:1 sticker sheet")}
+            {copy("Preview & lock your character look first (auto-rebated) → Direct expressions → Generate HD sheet")}
           </p>
         </div>
 
@@ -1661,6 +2020,83 @@ export function StudioWorkspace({
           </Link>
         )}
       </div>
+
+      {/* 3-Stage Interactive Progress Stepper */}
+      <nav
+        aria-label={copy("Creation progress")}
+        data-testid="studio-workflow-stepper"
+        className="grid grid-cols-3 gap-2 rounded-2xl border-2 border-[#1E1B2E]/15 bg-[#FFFDF7] p-2"
+      >
+        <button
+          type="button"
+          onClick={() =>
+            lookbookSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-extrabold transition-colors cursor-pointer ${
+            lockedAnchor
+              ? "bg-[#E8FAF8] text-[#0F766E] border border-[#0F766E]/35"
+              : "bg-[#FFF3C4] text-[#1E1B2E] border border-[#1E1B2E]/25"
+          }`}
+        >
+          {lockedAnchor ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0F766E]" />
+          ) : (
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1E1B2E] text-[10px] font-black text-white">
+              1
+            </span>
+          )}
+          <div className="min-w-0">
+            <div className="truncate">{copy("1. Look & Lock")}</div>
+            <div className="truncate text-[10px] font-semibold opacity-80">
+              {lockedAnchor
+                ? copy("Look locked")
+                : copy("Optional · {value0} cr rebated", { value0: lookExploreCost })}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            expressionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          className="flex items-center gap-2 rounded-xl border border-[#1E1B2E]/12 bg-white px-3 py-2 text-left text-xs font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4]/50 transition-colors cursor-pointer"
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#8ECAE6] border border-[#1E1B2E] text-[10px] font-black text-[#1E1B2E]">
+            2
+          </span>
+          <div className="min-w-0">
+            <div className="truncate">{copy("2. Expressions")}</div>
+            <div className="truncate text-[10px] font-semibold text-[#645E78]">
+              {`${gridSize} · ${copy("{value0} credits", { value0: currentCost })}`}
+            </div>
+          </div>
+        </button>
+
+        <div
+          className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-extrabold ${
+            isGenerating
+              ? "border border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
+              : "border border-[#1E1B2E]/10 bg-[#FAF8F3] text-[#645E78]"
+          }`}
+        >
+          {isGenerating ? (
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#E04848]" />
+          ) : (
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#1E1B2E]/25 bg-white text-[10px] font-black">
+              3
+            </span>
+          )}
+          <div className="min-w-0">
+            <div className="truncate">{copy("3. Slice & Export")}</div>
+            <div className="truncate text-[10px] font-semibold opacity-80">
+              {isGenerating
+                ? copy("Generating ({value0}s)...", { value0: elapsedSec })
+                : copy("Free PNG & ZIP")}
+            </div>
+          </div>
+        </div>
+      </nav>
 
       {/* Remix Banner */}
       {showRemixBanner && (
@@ -1937,15 +2373,69 @@ export function StudioWorkspace({
         </div>
       </section>
 
+      {/* Step 2.5 / Checkpoint: Character Lookbook & Anchor Lock */}
+      <div ref={lookbookSectionRef} className="scroll-mt-20">
+        <CharacterLookbookPanel
+          isAuthenticated={Boolean(session?.user)}
+          balance={balance}
+          lookExploreCost={lookExploreCost}
+          styleId={styleId}
+          recommendedStyleIds={market.recommendedStyleIds}
+          orderedStyles={orderedStyles}
+          userPrompt={userPrompt}
+          hasReferences={references.length > 0}
+          anyUploading={anyUploading}
+          lockedAnchor={lockedAnchor}
+          rebateLookId={rebateLookId}
+          rebateAmount={rebateAmount}
+          history={lookHistory}
+          activeLookIndex={activeLookIndex}
+          onSelectHistoryIndex={setActiveLookIndex}
+          onStyleChange={(nextStyle) => setStyleId(nextStyle)}
+          onGenerateLook={handleGenerateLook}
+          onLockCandidate={handleLockLookCandidate}
+          onUnlockAnchor={() => setLockedAnchor(null)}
+          onProceedToStep2={() =>
+            expressionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          onSkipToStep2={() =>
+            expressionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          exploring={exploringLook}
+          exploringMode={exploringMode}
+          exploreElapsedSec={exploreElapsedSec}
+          locking={lockingLook}
+          lookError={lookError}
+        />
+      </div>
+
       {/* Step 3: Grid Layout & Caption Mode */}
-      <section className="sticker-card p-6 space-y-5">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
-            3
-          </span>
-          <h2 className="text-lg font-black">
-            {copy("Grid Layout & Caption Mode")}
-          </h2>
+      <section ref={expressionsSectionRef} className="sticker-card p-6 space-y-5 scroll-mt-20">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
+              3
+            </span>
+            <h2 className="text-lg font-black">
+              {copy("Grid Layout & Caption Mode")}
+            </h2>
+          </div>
+
+          {lockedAnchor && (
+            <div className="flex items-center gap-2 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-3 py-1 text-[11px] font-extrabold text-[#0F766E]">
+              <img
+                src={lockedAnchor.previewUrl}
+                alt={copy("Locked character look")}
+                className="h-5 w-5 rounded-full border border-[#1E1B2E] bg-white object-cover"
+              />
+              <span>{copy("Character Look Locked")}</span>
+              {activeRebate > 0 && (
+                <span className="rounded-full bg-[#FFF3C4] px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E]">
+                  -{activeRebate} {copy("credits")}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid gap-6 md:grid-cols-2">
@@ -1967,7 +2457,18 @@ export function StudioWorkspace({
                   <div>
                     <div className="text-sm font-black">3 × 3 (9 {copy("pcs")})</div>
                     <div className="text-[11px] font-bold text-[#645E78]">
-                      {cost3x3} {copy("credits")}
+                      {net3x3Cost < cost3x3 ? (
+                        <>
+                          <span className="line-through opacity-60 me-1">{cost3x3}</span>
+                          <span className="text-[#0F766E] font-black">
+                            {net3x3Cost} {copy("credits")}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          {cost3x3} {copy("credits")}
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1985,7 +2486,18 @@ export function StudioWorkspace({
                   <div>
                     <div className="text-sm font-black">4 × 4 (16 {copy("pcs")})</div>
                     <div className="text-[11px] font-bold text-[#645E78]">
-                      {cost4x4} {copy("credits")}
+                      {net4x4Cost < cost4x4 ? (
+                        <>
+                          <span className="line-through opacity-60 me-1">{cost4x4}</span>
+                          <span className="text-[#0F766E] font-black">
+                            {net4x4Cost} {copy("credits")}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          {cost4x4} {copy("credits")}
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2447,7 +2959,9 @@ export function StudioWorkspace({
               </span>
             )}
             <span>
-              {copy("Rough style & font preview — final stickers are freshly drawn by AI")}
+              {lockedAnchor
+                ? copy("Showing your locked character look — final expressions are freshly drawn by AI")
+                : copy("Rough style & font preview — final stickers are freshly drawn by AI")}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -2576,6 +3090,7 @@ export function StudioWorkspace({
                   style={activeStyle}
                   resolvedFont={resolvedCaptionFont}
                   primaryReferenceUrl={primaryReferenceUrl}
+                  lockedAnchorUrl={lockedAnchor?.previewUrl}
                   darkBg={slotPreviewDark}
                 />
 
@@ -2636,28 +3151,13 @@ export function StudioWorkspace({
 
       {/* Active Generation Result / Progress Card */}
       {submitting && (
-        <section className="sticker-card space-y-3 bg-[#FFFDF7] p-6" aria-live="polite">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Loader2 className="h-6 w-6 shrink-0 animate-spin text-[#E04848]" />
-              <div>
-                <h3 className="text-lg font-black">
-                  {elapsedSec < 8
-                    ? copy("Preparing references and HD prompt...")
-                    : elapsedSec < 35
-                      ? copy("Generating your HD sticker sheet...")
-                      : copy("Refining details and saving full-resolution sheet...")}
-                </h3>
-                <p className="text-sm text-[#645E78]">
-                  {copy("Keep this page open; the exporter will open automatically once finished.")}
-                </p>
-              </div>
-            </div>
-            <span className="shrink-0 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-3 py-1 text-xs font-black text-[#1E1B2E] tabular-nums">
-              {copy("{value0}s", { value0: elapsedSec })}
-            </span>
-          </div>
-        </section>
+        <GenerationProgressCard
+          variant="pack"
+          elapsedSec={elapsedSec}
+          gridSize={gridSize}
+          lockedAnchorPreviewUrl={lockedAnchor?.previewUrl}
+          styleName={copy(activeStyle.nameEn)}
+        />
       )}
       {activeJob && (
         <section className="sticker-card bg-[#FFFDF7] p-6 space-y-4">
@@ -2693,50 +3193,81 @@ export function StudioWorkspace({
 
       {/* Sticky Bottom Generate Bar */}
       <div className="fixed bottom-4 left-0 right-0 z-30 px-4">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 rounded-full border-2 border-[#1E1B2E] bg-white px-5 py-3 shadow-[4px_4px_0px_#1E1B2E]">
-          <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E]">
-            <ImageIcon className="h-4 w-4 text-[#E04848]" />
-            <span>
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 rounded-full border-2 border-[#1E1B2E] bg-white px-4 sm:px-5 py-2.5 sm:py-3 shadow-[4px_4px_0px_#1E1B2E]">
+          <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
+            {lockedAnchor ? (
+              <img
+                src={lockedAnchor.previewUrl}
+                alt={copy("Locked character look")}
+                className="h-7 w-7 shrink-0 rounded-full border border-[#0F766E] bg-white object-cover"
+              />
+            ) : (
+              <ImageIcon className="h-4 w-4 shrink-0 text-[#E04848]" />
+            )}
+            <span className="truncate">
               {`${copy("HD 1:1")} · ${gridSize} · ${
                 copy("{value0} credits", { value0: currentCost })
               }`}
             </span>
+            {activeRebate > 0 && (
+              <span className="shrink-0 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
+                {copy("-{value0} cr rebate", { value0: activeRebate })}
+              </span>
+            )}
           </div>
 
-          {hasInsufficientCredits && !isGenerating ? (
-            <Link
-              href="/pricing"
-              className="sticker-btn ml-auto flex items-center gap-2 bg-[#FFF3C4] px-6 py-2.5 text-sm font-black text-[#1E1B2E]"
-            >
-              <Coins className="h-4 w-4 text-[#FB5607]" />
-              <span>
-                {copy("Low Credits ({value0}/{value1}) · Top Up", { value0: balance, value1: currentCost })}
-              </span>
-            </Link>
-          ) : (
-            <button
-              type="button"
-              onClick={handleGenerate}
-              disabled={isGenerating || anyUploading}
-              className="sticker-btn ml-auto flex items-center gap-2 bg-[#E04848] px-7 py-2.5 text-sm font-black text-white cursor-pointer disabled:opacity-60"
-            >
-              {isGenerating ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>
-                    {copy("Generating ({value0}s)...", { value0: elapsedSec })}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  <span>
-                    {copy("Generate HD Pack ({value0} Credits)", { value0: currentCost })}
-                  </span>
-                </>
-              )}
-            </button>
-          )}
+          <div className="ml-auto flex items-center gap-2">
+            {!lockedAnchor && !isGenerating && (
+              <button
+                type="button"
+                onClick={() =>
+                  lookbookSectionRef.current?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center",
+                  })
+                }
+                className="hidden md:inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5 text-[#0F766E]" />
+                <span>{copy("Preview Look ({value0} cr)", { value0: lookExploreCost })}</span>
+              </button>
+            )}
+
+            {hasInsufficientCredits && !isGenerating ? (
+              <Link
+                href="/pricing"
+                className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-[#1E1B2E]"
+              >
+                <Coins className="h-4 w-4 text-[#FB5607]" />
+                <span>
+                  {copy("Low Credits ({value0}/{value1}) · Top Up", { value0: balance, value1: currentCost })}
+                </span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={handleGenerate}
+                disabled={isGenerating || exploringLook || anyUploading}
+                className="sticker-btn flex items-center gap-2 bg-[#E04848] px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>
+                      {copy("Generating ({value0}s)...", { value0: elapsedSec })}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {copy("Generate HD Pack ({value0} Credits)", { value0: currentCost })}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

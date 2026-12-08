@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
-import { getGridCreditCost } from "@/config/pricing";
+import { getGridCreditCost, getLookExploreCreditCost } from "@/config/pricing";
 import { creditLedger, getDb, paymentOrders } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { getCreditBalance, getCreditLedger } from "@/lib/credits";
@@ -71,6 +71,8 @@ export async function GET(request: Request) {
       "3x3": getGridCreditCost("3x3"),
       "4x4": getGridCreditCost("4x4"),
     },
+    lookExploreCost:
+      typeof getLookExploreCreditCost === "function" ? getLookExploreCreditCost() : 2,
     ...(order ? { order } : {}),
   });
 }

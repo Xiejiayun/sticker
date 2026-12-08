@@ -1,4 +1,10 @@
-import type { GenerateAssetRequest, GenerateGridRequest, GenerateGridResult, ImageProvider } from "./types";
+import type {
+  GenerateAssetRequest,
+  GenerateGridRequest,
+  GenerateGridResult,
+  GenerateLookRequest,
+  ImageProvider,
+} from "./types";
 
 const PALETTE = [
   "#FF8FAB",
@@ -221,6 +227,91 @@ export class MockImageProvider implements ImageProvider {
       mimeType: "image/svg+xml",
       providerJobId: `mock-asset-${req.kind}-${Date.now()}`,
       rawMeta: { provider: "mock", kind: req.kind },
+    };
+  }
+
+  async generateLook(req: GenerateLookRequest): Promise<GenerateGridResult> {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+
+    if (req.mode === "single_refine") {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+        <rect width="1024" height="1024" fill="#FFFFFF"/>
+        <g transform="translate(512, 540)">
+          <ellipse cx="0" cy="240" rx="175" ry="96" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="22"/>
+          <ellipse cx="0" cy="182" rx="130" ry="38" fill="#E04848" stroke="#1E1B2E" stroke-width="18"/>
+          <circle cx="-170" cy="-190" r="82" fill="#FFB703" stroke="#1E1B2E" stroke-width="22"/>
+          <circle cx="170" cy="-190" r="82" fill="#FFB703" stroke="#1E1B2E" stroke-width="22"/>
+          <circle cy="-24" r="240" fill="#FFB703" stroke="#1E1B2E" stroke-width="24"/>
+          <ellipse cx="-106" cy="14" rx="34" ry="18" fill="#FF6B6B" opacity="0.62"/>
+          <ellipse cx="106" cy="14" rx="34" ry="18" fill="#FF6B6B" opacity="0.62"/>
+          <circle cx="-86" cy="-42" r="26" fill="#1E1B2E"/>
+          <circle cx="86" cy="-42" r="26" fill="#1E1B2E"/>
+          <circle cx="-78" cy="-50" r="9" fill="#FFFFFF"/>
+          <circle cx="94" cy="-50" r="9" fill="#FFFFFF"/>
+          <path d="M -52 38 Q 0 92 52 38" fill="none" stroke="#1E1B2E" stroke-width="20" stroke-linecap="round"/>
+          <path d="M 225 -170 L 242 -130 L 282 -113 L 242 -96 L 225 -56 L 208 -96 L 168 -113 L 208 -130 Z" fill="#2EC4B6" stroke="#1E1B2E" stroke-width="10"/>
+        </g>
+      </svg>`;
+      return {
+        imageBytes: new TextEncoder().encode(svg),
+        mimeType: "image/svg+xml",
+        providerJobId: `mock-look-refine-${Date.now()}`,
+        rawMeta: { provider: "mock", mode: req.mode },
+      };
+    }
+
+    const size = 1024;
+    const cell = 512;
+    const lookSpecs = [
+      { body: "#FFB703", outfit: "#E04848", strokeW: 14, earScale: 1.0, headR: 122, accessory: "scarf" },
+      { body: "#FF8FAB", outfit: "#2EC4B6", strokeW: 11, earScale: 1.12, headR: 132, accessory: "sparkle" },
+      { body: "#8ECAE6", outfit: "#FB5607", strokeW: 13, earScale: 0.94, headR: 118, accessory: "glasses" },
+      { body: "#FFD166", outfit: "#8338EC", strokeW: 17, earScale: 1.05, headR: 126, accessory: "bow" },
+    ];
+
+    const cells = lookSpecs.map((spec, idx) => {
+      const row = Math.floor(idx / 2);
+      const col = idx % 2;
+      const cx = col * cell + cell / 2;
+      const cy = row * cell + cell / 2 + 12;
+      const earR = (spec.headR * 0.34 * spec.earScale).toFixed(1);
+      const earX = (spec.headR * 0.7).toFixed(1);
+      const earY = (-spec.headR * 0.78).toFixed(1);
+      const acc =
+        spec.accessory === "glasses"
+          ? `<circle cx="-42" cy="-14" r="24" fill="none" stroke="#1E1B2E" stroke-width="8"/><circle cx="42" cy="-14" r="24" fill="none" stroke="#1E1B2E" stroke-width="8"/><line x1="-18" y1="-14" x2="18" y2="-14" stroke="#1E1B2E" stroke-width="8"/>`
+          : spec.accessory === "bow"
+            ? `<polygon points="-28,-126 0,-112 -28,-98" fill="${spec.outfit}" stroke="#1E1B2E" stroke-width="7"/><polygon points="28,-126 0,-112 28,-98" fill="${spec.outfit}" stroke="#1E1B2E" stroke-width="7"/><circle cx="0" cy="-112" r="9" fill="#FFF3C4" stroke="#1E1B2E" stroke-width="6"/>`
+            : spec.accessory === "sparkle"
+              ? `<path d="M 118 -86 L 128 -64 L 150 -54 L 128 -44 L 118 -22 L 108 -44 L 86 -54 L 108 -64 Z" fill="#FFD166" stroke="#1E1B2E" stroke-width="6"/>`
+              : `<ellipse cx="0" cy="108" rx="74" ry="20" fill="${spec.outfit}" stroke="#1E1B2E" stroke-width="10"/>`;
+
+      return `<g transform="translate(${cx}, ${cy})">
+        <ellipse cx="0" cy="136" rx="92" ry="52" fill="${spec.outfit}" stroke="#1E1B2E" stroke-width="${spec.strokeW}"/>
+        <circle cx="-${earX}" cy="${earY}" r="${earR}" fill="${spec.body}" stroke="#1E1B2E" stroke-width="${spec.strokeW}"/>
+        <circle cx="${earX}" cy="${earY}" r="${earR}" fill="${spec.body}" stroke="#1E1B2E" stroke-width="${spec.strokeW}"/>
+        <circle cy="-8" r="${spec.headR}" fill="${spec.body}" stroke="#1E1B2E" stroke-width="${spec.strokeW}"/>
+        <ellipse cx="-52" cy="12" rx="18" ry="10" fill="#FF6B6B" opacity="0.58"/>
+        <ellipse cx="52" cy="12" rx="18" ry="10" fill="#FF6B6B" opacity="0.58"/>
+        <circle cx="-42" cy="-14" r="13" fill="#1E1B2E"/>
+        <circle cx="42" cy="-14" r="13" fill="#1E1B2E"/>
+        <circle cx="-38" cy="-18" r="4.5" fill="#FFFFFF"/>
+        <circle cx="46" cy="-18" r="4.5" fill="#FFFFFF"/>
+        <path d="M -26 24 Q 0 50 26 24" fill="none" stroke="#1E1B2E" stroke-width="11" stroke-linecap="round"/>
+        ${acc}
+      </g>`;
+    });
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+      <rect width="100%" height="100%" fill="#FFFFFF"/>
+      ${cells.join("\n")}
+    </svg>`;
+
+    return {
+      imageBytes: new TextEncoder().encode(svg),
+      mimeType: "image/svg+xml",
+      providerJobId: `mock-look-${req.mode}-${Date.now()}`,
+      rawMeta: { provider: "mock", mode: req.mode },
     };
   }
 }

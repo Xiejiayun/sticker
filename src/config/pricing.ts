@@ -38,6 +38,11 @@ export function getStoreAssetCreditCost(): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 5;
 }
 
+export function getLookExploreCreditCost(): number {
+  const parsed = Number(process.env.CREDITS_COST_LOOK_EXPLORE ?? "2");
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 2;
+}
+
 export const DEFAULT_CREDIT_PACKAGES: CreditPackageConfig[] = [
   {
     id: "pack-starter",

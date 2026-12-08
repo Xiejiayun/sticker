@@ -4,6 +4,7 @@ import type {
   GenerateAssetRequest,
   GenerateGridRequest,
   GenerateGridResult,
+  GenerateLookRequest,
   ImageProvider,
   ReferenceImageInput,
 } from "./types";
@@ -112,6 +113,10 @@ export class GeminiRelayImageProvider implements ImageProvider {
   }
 
   async generateAsset(req: GenerateAssetRequest): Promise<GenerateGridResult> {
+    return this.generateWithConfig(req);
+  }
+
+  async generateLook(req: GenerateLookRequest): Promise<GenerateGridResult> {
     return this.generateWithConfig(req);
   }
 }
