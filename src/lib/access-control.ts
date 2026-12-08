@@ -3,6 +3,10 @@ export const DEFAULT_ALLOWLIST_EMAILS = [
   "furnace2026@gmail.com",
 ] as const;
 
+export const DEFAULT_ADMIN_EMAILS = [
+  "furnace2026@gmail.com",
+] as const;
+
 export const DEFAULT_VIP_CREDIT_EMAILS = [
   "furnace09@gmail.com",
   "furnace2026@gmail.com",
@@ -93,4 +97,25 @@ export function getSignupBonusCreditsForEmail(
     return getVipSignupBonusCredits();
   }
   return defaultBonus;
+}
+
+/**
+ * Returns the active admin email allowlist.
+ * Defaults strictly to DEFAULT_ADMIN_EMAILS ("furnace2026@gmail.com").
+ * Wildcards or disabled tokens never open admin access — they yield an empty set.
+ */
+export function getAdminEmails(): Set<string> {
+  const raw = process.env.ADMIN_EMAILS?.trim();
+  if (!raw) {
+    return new Set(DEFAULT_ADMIN_EMAILS);
+  }
+  if (DISABLED_TOKENS.has(raw.toLowerCase())) {
+    return new Set();
+  }
+  return new Set(parseEmailList(raw).filter((entry) => entry.includes("@")));
+}
+
+export function isAdminEmail(email: string | null | undefined): boolean {
+  const normalized = normalizeEmail(email);
+  return normalized.length > 0 && getAdminEmails().has(normalized);
 }

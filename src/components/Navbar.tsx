@@ -4,13 +4,15 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
-import { Coins, Menu, X } from "lucide-react";
+import { Coins, Menu, Shield, X } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth-client";
 import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
+  getCachedIsAdmin,
   resetCreditsStore,
   subscribeCreditsBalance,
+  subscribeIsAdmin,
 } from "@/lib/credits-client";
 import { LocaleSelector } from "./LocaleSwitchLink";
 import { extractLocalePrefix } from "@/i18n/locales";
@@ -23,11 +25,13 @@ export function Navbar() {
   const userId = session?.user?.id ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
   const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => getCachedIsAdmin(userId));
 
   useEffect(() => {
     if (!userId) {
       resetCreditsStore();
       setBalance(null);
+      setIsAdmin(false);
       return;
     }
 
@@ -35,21 +39,29 @@ export function Navbar() {
     const unsubscribe = subscribeCreditsBalance((nextBalance) => {
       if (active) setBalance(nextBalance);
     });
+    const unsubscribeAdmin = subscribeIsAdmin((nextIsAdmin) => {
+      if (active) setIsAdmin(nextIsAdmin);
+    });
 
     const cached = getCachedCreditsBalance(userId);
     if (cached !== null) {
       setBalance(cached);
     }
+    setIsAdmin(getCachedIsAdmin(userId));
 
     fetchCreditsBalanceSummary({ userId }).then((nextBalance) => {
       if (active && typeof nextBalance === "number") {
         setBalance(nextBalance);
+      }
+      if (active) {
+        setIsAdmin(getCachedIsAdmin(userId));
       }
     });
 
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeAdmin();
     };
   }, [userId]);
 
@@ -59,6 +71,9 @@ export function Navbar() {
     { href: "/studio", label: t("nav.studio") },
     { href: "/packs", label: t("nav.packs") },
     { href: "/pricing", label: t("nav.pricing") },
+    ...(isAdmin
+      ? [{ href: "/admin", label: locale.startsWith("zh") ? "管理后台" : "Admin", isAdminLink: true }]
+      : []),
   ];
 
   function isActive(href: string) {
@@ -85,12 +100,13 @@ export function Navbar() {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`rounded-full border-2 px-3.5 py-1 transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-full border-2 px-3.5 py-1 transition-colors ${
                   active
                     ? "border-[#1E1B2E] bg-[#FFF3C4] font-extrabold text-[#1E1B2E]"
                     : "border-transparent hover:text-[#FF6B6B]"
                 }`}
               >
+                {"isAdminLink" in item && item.isAdminLink && <Shield className="h-3.5 w-3.5 text-[#E04848]" />}
                 {item.label}
               </Link>
             );

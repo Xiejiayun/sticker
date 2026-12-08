@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { getGridCreditCost, getLookExploreCreditCost } from "@/config/pricing";
 import { creditLedger, getDb, paymentOrders } from "@/db";
-import { getServerSession } from "@/lib/auth";
+import { getServerSession, isAdminEmail } from "@/lib/auth";
 import { getCreditBalance, getCreditLedger } from "@/lib/credits";
 import { UUID_RE } from "@/lib/pack-request-id";
 
@@ -73,6 +73,7 @@ export async function GET(request: Request) {
     },
     lookExploreCost:
       typeof getLookExploreCreditCost === "function" ? getLookExploreCreditCost() : 2,
+    isAdmin: typeof isAdminEmail === "function" ? isAdminEmail(session.user.email) : false,
     ...(order ? { order } : {}),
   });
 }

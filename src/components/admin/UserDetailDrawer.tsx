@@ -1,0 +1,606 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  Coins,
+  LogOut,
+  RotateCcw,
+  Shield,
+  Trash2,
+  X,
+} from "lucide-react";
+import { setCachedBalance } from "@/lib/credits-client";
+import {
+  ADMIN_TEXT,
+  formatDateTime,
+  formatMoney,
+  type AdminLang,
+  type AdminUserDetailData,
+} from "./admin-i18n";
+
+export function UserDetailDrawer({
+  lang,
+  userId,
+  adminEmail,
+  onClose,
+  onDataChanged,
+  onNotify,
+  onFailRefundPack,
+  onDeletePack,
+}: {
+  lang: AdminLang;
+  userId: string;
+  adminEmail: string;
+  onClose: () => void;
+  onDataChanged: () => void;
+  onNotify: (msg: string, tone?: "success" | "error") => void;
+  onFailRefundPack: (packId: string) => Promise<void>;
+  onDeletePack: (packId: string) => Promise<void>;
+}) {
+  const t = ADMIN_TEXT[lang];
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<AdminUserDetailData | null>(null);
+
+  const [mode, setMode] = useState<"delta" | "set">("delta");
+  const [amountInput, setAmountInput] = useState("");
+  const [reason, setReason] = useState("");
+  const [submittingAdjust, setSubmittingAdjust] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const loadDetail = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as AdminUserDetailData;
+      setDetail(json);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.messages.requestFailed);
+    } finally {
+      setLoading(false);
+    }
+  }, [t.messages.requestFailed, userId]);
+
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
+
+  const currentBalance = detail?.wallet?.balance ?? 0;
+  const parsedAmount =
+    amountInput.trim() !== "" && /^-?\d+$/.test(amountInput.trim())
+      ? Number(amountInput.trim())
+      : null;
+  const previewNewBalance =
+    parsedAmount === null
+      ? null
+      : mode === "set"
+        ? parsedAmount
+        : currentBalance + parsedAmount;
+
+  async function handleAdjustSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (parsedAmount === null || !reason.trim()) return;
+    setSubmittingAdjust(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(userId)}/credits`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode,
+            amount: parsedAmount,
+            reason: reason.trim(),
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        ok?: boolean;
+        changed?: boolean;
+        oldBalance?: number;
+        newBalance?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        onNotify(json.error || t.messages.requestFailed, "error");
+        return;
+      }
+      if (json.changed) {
+        onNotify(
+          t.messages.adjustSuccess(json.oldBalance ?? 0, json.newBalance ?? 0),
+          "success"
+        );
+      } else {
+        onNotify(t.messages.adjustNoChange, "success");
+      }
+      if (
+        detail &&
+        detail.user.email.toLowerCase() === adminEmail.toLowerCase() &&
+        typeof json.newBalance === "number"
+      ) {
+        setCachedBalance(json.newBalance, detail.user.id);
+      }
+      setAmountInput("");
+      setReason("");
+      await loadDetail();
+      onDataChanged();
+    } catch {
+      onNotify(t.messages.requestFailed, "error");
+    } finally {
+      setSubmittingAdjust(false);
+    }
+  }
+
+  async function handleRevokeSession(sessionId?: string) {
+    const confirmMsg = sessionId
+      ? t.drawer.confirmRevokeOne
+      : t.drawer.confirmRevokeAll;
+    if (!window.confirm(confirmMsg)) return;
+
+    setBusyAction(sessionId ?? "revoke-all");
+    try {
+      const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(userId)}/sessions${qs}`,
+        { method: "DELETE" }
+      );
+      const json = (await res.json()) as {
+        ok?: boolean;
+        revokedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        onNotify(json.error || t.messages.requestFailed, "error");
+        return;
+      }
+      onNotify(t.messages.revokeSuccess(json.revokedCount ?? 0), "success");
+      await loadDetail();
+      onDataChanged();
+    } catch {
+      onNotify(t.messages.requestFailed, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/45"
+      onClick={onClose}
+    >
+      <div
+        className="flex h-full w-full max-w-2xl flex-col border-l-2 border-[#1E1B2E] bg-[#FFFDF7] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b-2 border-[#1E1B2E] bg-white px-5 py-4">
+          <h2 className="text-base font-black text-[#1E1B2E]">{t.drawer.title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.drawer.close}
+            className="cursor-pointer rounded-full border-2 border-[#1E1B2E] bg-white p-1.5 hover:bg-[#FFF3C4]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {loading ? (
+            <div className="py-16 text-center text-sm font-bold text-[#1E1B2E]/60">
+              {t.loading}
+            </div>
+          ) : error || !detail ? (
+            <div className="rounded-xl border-2 border-[#E04848] bg-rose-50 p-4 text-xs font-bold text-[#B91C1C]">
+              {error || t.messages.requestFailed}
+            </div>
+          ) : (
+            <>
+              {/* Profile Summary */}
+              <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    {detail.user.image ? (
+                      <img
+                        src={detail.user.image}
+                        alt=""
+                        className="h-11 w-11 rounded-full border-2 border-[#1E1B2E]"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] text-base font-black">
+                        {(detail.user.name || detail.user.email).slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-black text-[#1E1B2E]">
+                          {detail.user.name}
+                        </span>
+                        {detail.user.isAdmin && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-black text-[#B91C1C]">
+                            <Shield className="h-2.5 w-2.5" />
+                            ADMIN
+                          </span>
+                        )}
+                        {detail.user.isVip && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800">
+                            VIP
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-xs text-[#1E1B2E]/80">
+                        {detail.user.email}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-3 py-1.5 text-right">
+                    <div className="text-[10px] font-bold text-[#1E1B2E]/70">
+                      {t.drawer.creditBalance}
+                    </div>
+                    <div className="text-lg font-black tabular-nums text-[#1E1B2E]">
+                      {currentBalance.toLocaleString()} cr
+                    </div>
+                  </div>
+                </div>
+
+                <dl className="mt-3 grid grid-cols-1 gap-2 border-t border-[#1E1B2E]/10 pt-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <dt className="font-bold text-[#1E1B2E]/60">{t.drawer.userId}</dt>
+                    <dd className="mt-0.5 font-mono text-[11px] break-all">
+                      {detail.user.id}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-bold text-[#1E1B2E]/60">
+                      {t.drawer.registeredAt}
+                    </dt>
+                    <dd className="mt-0.5 font-semibold">
+                      {formatDateTime(detail.user.createdAt, lang)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-bold text-[#1E1B2E]/60">
+                      {t.drawer.providers}
+                    </dt>
+                    <dd className="mt-0.5 font-semibold uppercase">
+                      {detail.accounts.map((a) => a.providerId).join(", ") || "—"}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* Adjust Credits Form */}
+              <form
+                onSubmit={handleAdjustSubmit}
+                className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 space-y-3"
+              >
+                <div className="flex items-center gap-2 text-xs font-black text-[#1E1B2E]">
+                  <Coins className="h-4 w-4 text-[#FB5607]" />
+                  <span>{t.drawer.adjustCreditsTitle}</span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMode("delta")}
+                    className={`cursor-pointer rounded-full border-2 px-3 py-1 text-xs font-extrabold ${
+                      mode === "delta"
+                        ? "border-[#1E1B2E] bg-[#1E1B2E] text-white"
+                        : "border-[#1E1B2E]/30 bg-white text-[#1E1B2E]"
+                    }`}
+                  >
+                    {t.drawer.modeDelta}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode("set")}
+                    className={`cursor-pointer rounded-full border-2 px-3 py-1 text-xs font-extrabold ${
+                      mode === "set"
+                        ? "border-[#1E1B2E] bg-[#1E1B2E] text-white"
+                        : "border-[#1E1B2E]/30 bg-white text-[#1E1B2E]"
+                    }`}
+                  >
+                    {t.drawer.modeSet}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="number"
+                    step={1}
+                    value={amountInput}
+                    onChange={(e) => setAmountInput(e.target.value)}
+                    placeholder={t.drawer.amountPlaceholder}
+                    className="rounded-xl border-2 border-[#1E1B2E] bg-[#FFFDF7] px-3 py-2 text-xs font-bold text-[#1E1B2E]"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder={t.drawer.reasonPlaceholder}
+                    maxLength={300}
+                    className="rounded-xl border-2 border-[#1E1B2E] bg-[#FFFDF7] px-3 py-2 text-xs font-medium text-[#1E1B2E]"
+                    required
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-bold tabular-nums ${
+                      previewNewBalance !== null && previewNewBalance < 0
+                        ? "text-[#B91C1C]"
+                        : "text-[#1E1B2E]/70"
+                    }`}
+                  >
+                    {previewNewBalance !== null
+                      ? t.drawer.previewBalance(currentBalance, previewNewBalance)
+                      : " "}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={
+                      submittingAdjust ||
+                      parsedAmount === null ||
+                      !reason.trim() ||
+                      (previewNewBalance !== null && previewNewBalance < 0) ||
+                      (mode === "delta" && parsedAmount === 0)
+                    }
+                    className="cursor-pointer rounded-full border-2 border-[#1E1B2E] bg-[#E04848] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-[#c83c3c] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {t.drawer.submitAdjust}
+                  </button>
+                </div>
+              </form>
+
+              {/* Sessions */}
+              <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-black text-[#1E1B2E]">
+                    {t.drawer.sessionsTitle} ({detail.sessions.length})
+                  </h3>
+                  {detail.sessions.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyAction === "revoke-all"}
+                      onClick={() => handleRevokeSession()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#E04848] bg-rose-50 px-3 py-1 text-[11px] font-extrabold text-[#B91C1C] hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <LogOut className="h-3 w-3" />
+                      {t.drawer.revokeAll}
+                    </button>
+                  )}
+                </div>
+
+                {detail.sessions.length === 0 ? (
+                  <p className="text-xs text-[#1E1B2E]/60">{t.noData}</p>
+                ) : (
+                  <div className="space-y-2">
+                    {detail.sessions.map((s) => {
+                      const isCurrent = s.id === detail.currentAdminSessionId;
+                      return (
+                        <div
+                          key={s.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/15 bg-[#FFFDF7] p-3 text-xs"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                                  s.isActive
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-neutral-200 text-neutral-600"
+                                }`}
+                              >
+                                {s.isActive ? t.drawer.active : t.drawer.expired}
+                              </span>
+                              {isCurrent && (
+                                <span className="rounded-full bg-[#FFF3C4] px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
+                                  {t.drawer.currentSession}
+                                </span>
+                              )}
+                              <span className="font-mono font-bold text-[#1E1B2E]">
+                                {t.drawer.ip}: {s.ipAddress || "—"}
+                              </span>
+                            </div>
+                            <div
+                              className="text-[11px] text-[#1E1B2E]/75"
+                              title={s.userAgent ?? undefined}
+                            >
+                              {t.drawer.device}: {s.deviceSummary}
+                            </div>
+                            <div className="text-[10px] text-[#1E1B2E]/55">
+                              {t.drawer.created}: {formatDateTime(s.createdAt, lang)} ·{" "}
+                              {t.drawer.expires}: {formatDateTime(s.expiresAt, lang)}
+                            </div>
+                          </div>
+
+                          {!isCurrent && (
+                            <button
+                              type="button"
+                              disabled={busyAction === s.id}
+                              onClick={() => handleRevokeSession(s.id)}
+                              className="cursor-pointer rounded-full border border-[#1E1B2E] bg-white px-2.5 py-1 text-[11px] font-bold hover:bg-rose-50 hover:text-[#B91C1C] disabled:opacity-50"
+                            >
+                              {t.drawer.revokeOne}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Packs */}
+              <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 space-y-2.5">
+                <h3 className="text-xs font-black text-[#1E1B2E]">
+                  {t.drawer.packsTitle} ({detail.packs.length})
+                </h3>
+                {detail.packs.length === 0 ? (
+                  <p className="text-xs text-[#1E1B2E]/60">{t.noData}</p>
+                ) : (
+                  <div className="space-y-2">
+                    {detail.packs.map((p) => {
+                      const isActive =
+                        p.status === "PENDING" || p.status === "PROCESSING";
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/15 bg-[#FFFDF7] p-2.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {p.masterImageUrl ? (
+                              <img
+                                src={p.masterImageUrl}
+                                alt=""
+                                className="h-10 w-10 shrink-0 rounded-lg border border-[#1E1B2E] object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-[#1E1B2E]/30 text-[10px] font-bold text-[#1E1B2E]/40">
+                                {p.gridSize}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 font-bold">
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-black ${
+                                    p.status === "COMPLETED"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : p.status === "FAILED"
+                                        ? "bg-rose-100 text-rose-800"
+                                        : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {p.status}
+                                </span>
+                                <span className="truncate">
+                                  {p.gridSize} · {p.styleId}
+                                </span>
+                                <span className="tabular-nums text-[#1E1B2E]/65">
+                                  ({p.creditsCost}c)
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-[#1E1B2E]/55">
+                                {formatDateTime(p.createdAt, lang)}
+                              </div>
+                              {p.errorMessage && (
+                                <div className="truncate text-[10px] font-semibold text-[#B91C1C]">
+                                  {p.errorMessage}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div>
+                            {isActive ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onFailRefundPack(p.id);
+                                  await loadDetail();
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-1 text-[11px] font-extrabold"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                {t.packs.failAndRefund}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(t.packs.confirmDelete)) return;
+                                  await onDeletePack(p.id);
+                                  await loadDetail();
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#E04848] bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-[#B91C1C]"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                {t.packs.deletePack}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Ledger */}
+              <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 space-y-2.5">
+                <h3 className="text-xs font-black text-[#1E1B2E]">
+                  {t.drawer.ledgerTitle} ({detail.ledger.length})
+                </h3>
+                {detail.ledger.length === 0 ? (
+                  <p className="text-xs text-[#1E1B2E]/60">{t.noData}</p>
+                ) : (
+                  <div className="divide-y divide-[#1E1B2E]/10 text-xs">
+                    {detail.ledger.map((l) => (
+                      <div key={l.id} className="flex items-start justify-between gap-3 py-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E]">
+                              {l.type}
+                            </span>
+                            <span className="text-[10px] text-[#1E1B2E]/55">
+                              {formatDateTime(l.createdAt, lang)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#1E1B2E]/80 break-words">
+                            {l.note || "—"}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 font-black tabular-nums ${
+                            l.delta >= 0 ? "text-emerald-700" : "text-[#E04848]"
+                          }`}
+                        >
+                          {l.delta > 0 ? `+${l.delta}` : l.delta}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Orders */}
+              {detail.orders.length > 0 && (
+                <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 space-y-2">
+                  <h3 className="text-xs font-black text-[#1E1B2E]">
+                    {t.drawer.ordersTitle} ({detail.orders.length})
+                  </h3>
+                  <div className="divide-y divide-[#1E1B2E]/10 text-xs">
+                    {detail.orders.map((o) => (
+                      <div key={o.id} className="flex items-center justify-between gap-2 py-2">
+                        <div>
+                          <div className="font-bold">
+                            {o.packageId} · {o.status}
+                          </div>
+                          <div className="text-[10px] text-[#1E1B2E]/55">
+                            {formatDateTime(o.createdAt, lang)}
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <div className="font-extrabold">
+                            {formatMoney(o.amountCents, o.currency)}
+                          </div>
+                          <div className="text-[10px] text-[#1E1B2E]/60">
+                            +{o.creditsGranted} cr
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

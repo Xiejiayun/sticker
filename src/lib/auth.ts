@@ -7,8 +7,11 @@ import * as schema from "@/db/schema";
 import {
   ACCESS_NOT_ALLOWED_CODE,
   ACCESS_NOT_ALLOWED_MESSAGE,
+  isAdminEmail,
   isEmailAllowed,
 } from "@/lib/access-control";
+
+export { isAdminEmail };
 import { ensureWalletWithSignupBonus } from "@/lib/credits";
 import { checkTurnstile, type TurnstileAction } from "@/lib/turnstile";
 
@@ -45,6 +48,11 @@ function createAuth() {
       cookieCache: {
         enabled: true,
         maxAge: 300,
+      },
+    },
+    advanced: {
+      ipAddress: {
+        ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
       },
     },
     hooks: {
@@ -118,11 +126,17 @@ export function getAuth() {
   return cachedAuth;
 }
 
-export async function getServerSession(headers: Headers) {
+export async function getServerSession(
+  headers: Headers,
+  options?: { disableCookieCache?: boolean }
+) {
   if (!process.env.DATABASE_URL) {
     return null;
   }
-  const session = await getAuth().api.getSession({ headers });
+  const session = await getAuth().api.getSession({
+    headers,
+    ...(options?.disableCookieCache ? { query: { disableCookieCache: true } } : {}),
+  });
   if (session?.user && !isEmailAllowed(session.user.email)) {
     return null;
   }
