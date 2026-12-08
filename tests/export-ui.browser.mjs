@@ -142,7 +142,11 @@ test('store cards identify the small file and offer native detail without changi
   await page.getByRole('button',{name:'Store Pack',exact:true}).click();
   await page.getByRole('button',{name:'512×512 WEBP',exact:true}).first().waitFor();
   await page.getByRole('button',{name:/WeChat Sticker Store/}).click();
-  const platform=await download(page,page.getByRole('button',{name:'240×240 PNG',exact:true}).first(),/_wechat\.png$/);
+  const wechatDownloadBtn = page.getByRole('button',{name:'240×240 PNG',exact:true}).first();
+  const wechatBtnBox = await wechatDownloadBtn.boundingBox();
+  assert.ok(wechatBtnBox && wechatBtnBox.height <= 36 && wechatBtnBox.width >= 90,
+    `240×240 PNG button should stay compact on a single line, got ${JSON.stringify(wechatBtnBox)}`);
+  const platform=await download(page,wechatDownloadBtn,/_wechat\.png$/);
   assert.deepEqual([platform.readUInt32BE(16),platform.readUInt32BE(20)],[240,240]);
   const native=await download(page,page.getByRole('button',{name:'Save native PNG instead'}).first(),/_original\.png$/);
   const softEdgeCount=await page.evaluate(async bytes => {
