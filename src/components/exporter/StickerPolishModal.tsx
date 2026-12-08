@@ -385,40 +385,40 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               <button
                 type="button"
                 onClick={() => onCopySticker(stickerIndex)}
-                className={`sticker-btn flex flex-1 items-center justify-center gap-1.5 py-2 text-xs font-black cursor-pointer ${
+                className={`sticker-btn flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 py-2 text-xs font-black cursor-pointer ${
                   copied ? "bg-[#0F766E] text-white" : "bg-white text-[#1E1B2E]"
                 }`}
               >
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? (copy("Copied")) : (copy("Copy"))}</span>
+                {copied ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
+                <span className="truncate">{copied ? (copy("Copied")) : (copy("Copy"))}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onDownloadSingle(stickerIndex)}
                 disabled={downloading}
-                className={`sticker-btn flex flex-1 items-center justify-center gap-1.5 py-2 text-xs font-black cursor-pointer ${
+                className={`sticker-btn flex min-w-0 flex-[1.35] items-center justify-center gap-1.5 whitespace-nowrap px-2.5 py-2 text-xs font-black tabular-nums cursor-pointer ${
                   downloaded ? "bg-[#0F766E] text-white" : "bg-[#FF6B6B] text-white"
                 }`}
               >
                 {downloading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 ) : downloaded ? (
-                  <Check className="h-3.5 w-3.5" />
+                  <Check className="h-3.5 w-3.5 shrink-0" />
                 ) : (
-                  <Download className="h-3.5 w-3.5" />
+                  <Download className="h-3.5 w-3.5 shrink-0" />
                 )}
-                <span>{downloaded ? (copy("Saved")) : downloadLabel}</span>
+                <span className="truncate">{downloaded ? (copy("Saved")) : downloadLabel}</span>
               </button>
 
               {canShare && (
                 <button
                   type="button"
                   onClick={() => onShareSticker(stickerIndex)}
-                  className="sticker-btn flex h-9 w-9 items-center justify-center bg-white cursor-pointer"
+                  className="sticker-btn flex h-9 w-9 shrink-0 items-center justify-center bg-white cursor-pointer"
                   aria-label={copy("Share")}
                 >
-                  <Share2 className="h-3.5 w-3.5" />
+                  <Share2 className="h-3.5 w-3.5 shrink-0" />
                 </button>
               )}
             </div>
