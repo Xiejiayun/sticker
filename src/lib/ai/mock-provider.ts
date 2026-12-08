@@ -3,8 +3,16 @@ import type {
   GenerateGridRequest,
   GenerateGridResult,
   GenerateLookRequest,
+  ImageBackgroundMode,
   ImageProvider,
 } from "./types";
+
+export function isMockTransparentEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const background = (env.AI_IMAGE_BACKGROUND || "").trim().toLowerCase();
+  return !background || background === "transparent";
+}
 
 const PALETTE = [
   "#FF8FAB",
@@ -42,12 +50,23 @@ function escapeXml(text: string): string {
 }
 
 /**
- * Local zero-cost mock provider that generates a crisp pure-white-background
- * 3x3 or 4x4 sticker sheet (SVG) so the full generation -> slicing -> cutout
- * -> white border -> ZIP export pipeline can be tested without API keys.
+ * Local zero-cost mock provider that generates a crisp transparent-background
+ * (or pure-white when opaque is requested) 3x3 or 4x4 sticker sheet (SVG) so
+ * the full generation -> slicing -> cutout -> white border -> ZIP export
+ * pipeline can be tested without API keys.
  */
 export class MockImageProvider implements ImageProvider {
   readonly name = "mock";
+
+  get nativeTransparentBackground(): boolean {
+    return isMockTransparentEnabled();
+  }
+
+  private shouldUseTransparentBackground(background?: ImageBackgroundMode): boolean {
+    if (background === "transparent") return true;
+    if (background === "opaque") return false;
+    return this.nativeTransparentBackground;
+  }
 
   async generateGrid(req: GenerateGridRequest): Promise<GenerateGridResult> {
     // Simulate a brief realistic async delay
@@ -133,8 +152,11 @@ export class MockImageProvider implements ImageProvider {
       }
     }
 
+    const bgRect = this.shouldUseTransparentBackground(req.background)
+      ? ""
+      : `<rect width="100%" height="100%" fill="#FFFFFF" />`;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-      <rect width="100%" height="100%" fill="#FFFFFF" />
+      ${bgRect}
       ${cells.join("\n")}
     </svg>`;
 
@@ -191,8 +213,11 @@ export class MockImageProvider implements ImageProvider {
         <path d="M 965 150 L 976 178 L 1004 189 L 976 200 L 965 228 L 954 200 L 926 189 L 954 178 Z" fill="#FFD166" stroke="#1E1B2E" stroke-width="6"/>
       </svg>`;
     } else if (req.kind === "icon") {
+      const bgRect = this.shouldUseTransparentBackground(req.background)
+        ? ""
+        : `<rect width="1024" height="1024" fill="#FFFFFF"/>`;
       svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-        <rect width="1024" height="1024" fill="#FFFFFF"/>
+        ${bgRect}
         <g transform="translate(512, 540)">
           <circle cx="-210" cy="-240" r="95" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="26"/>
           <circle cx="210" cy="-240" r="95" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="26"/>
@@ -207,8 +232,11 @@ export class MockImageProvider implements ImageProvider {
         </g>
       </svg>`;
     } else {
+      const bgRect = this.shouldUseTransparentBackground(req.background)
+        ? ""
+        : `<rect width="1024" height="1024" fill="#FFFFFF"/>`;
       svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-        <rect width="1024" height="1024" fill="#FFFFFF"/>
+        ${bgRect}
         <g transform="translate(512, 520)">
           <ellipse cx="0" cy="245" rx="185" ry="90" fill="#B8F2E6" stroke="#1E1B2E" stroke-width="22"/>
           <circle cx="-170" cy="-190" r="76" fill="#FFB703" stroke="#1E1B2E" stroke-width="22"/>
@@ -233,9 +261,13 @@ export class MockImageProvider implements ImageProvider {
   async generateLook(req: GenerateLookRequest): Promise<GenerateGridResult> {
     await new Promise((resolve) => setTimeout(resolve, 650));
 
+    const lookBgRect = this.shouldUseTransparentBackground(req.background)
+      ? ""
+      : `<rect width="1024" height="1024" fill="#FFFFFF"/>`;
+
     if (req.mode === "single_refine") {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-        <rect width="1024" height="1024" fill="#FFFFFF"/>
+        ${lookBgRect}
         <g transform="translate(512, 540)">
           <ellipse cx="0" cy="240" rx="175" ry="96" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="22"/>
           <ellipse cx="0" cy="182" rx="130" ry="38" fill="#E04848" stroke="#1E1B2E" stroke-width="18"/>
@@ -303,7 +335,7 @@ export class MockImageProvider implements ImageProvider {
     });
 
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-      <rect width="100%" height="100%" fill="#FFFFFF"/>
+      ${lookBgRect}
       ${cells.join("\n")}
     </svg>`;
 

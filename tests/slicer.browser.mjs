@@ -876,6 +876,58 @@ async function run() {
       assert(alphaAtOrig(370, 340) === 255, `${fmt}: outer white right sleeve was damaged (alpha=${alphaAtOrig(370, 340)})`);
     }
   });
+  await test('native transparent sheet preserves alpha through autoCenter, crop adjustments, and classic cutout', async () => {
+    const sheet = canvas(900), ctx = sheet.getContext('2d');
+    // Leave background completely transparent (alpha=0) and paint an off-center sticker with a white belly in cell 0
+    ctx.fillStyle = '#FF6B6B';
+    ctx.fillRect(60, 70, 120, 120);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(90, 100, 60, 60);
+    const url = sheet.toDataURL('image/png');
+
+    // 1. Default exporter mode (removeBackground=false, autoCenter=true) resizing to WeChat 240x240 MUST keep transparent corners!
+    const centered = await decode(await exportSingleStickerPng(
+      url,
+      0,
+      { gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0, smartSeam: false, autoCenter: true },
+      'wechat'
+    ));
+    const centeredPx = pixels(centered);
+    assert(centered.width === 240 && centered.height === 240, `Expected 240x240, got ${centered.width}x${centered.height}`);
+    assert(centeredPx[3] === 0, `Top-left corner should stay transparent (got alpha=${centeredPx[3]})`);
+    assert(centeredPx[centeredPx.length - 1] === 0, `Bottom-right corner should stay transparent (got alpha=${centeredPx[centeredPx.length - 1]})`);
+    const midOff = (120 * 240 + 120) * 4;
+    assert(centeredPx[midOff] === 255 && centeredPx[midOff + 1] === 255 && centeredPx[midOff + 2] === 255 && centeredPx[midOff + 3] === 255,
+      'White subject interior should remain centered and opaque');
+
+    // 2. Per-cell zoom/offset adjustment with removeBackground=false MUST keep transparent borders (no white fill)
+    const zoomed = await decode(await exportSingleStickerPng(
+      url,
+      0,
+      {
+        gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0, smartSeam: false, autoCenter: false,
+        cellAdjustments: { 0: { zoom: 0.85, offsetX: 0.08, offsetY: -0.05 } },
+      },
+      'original'
+    ));
+    const zoomedPx = pixels(zoomed);
+    assert(zoomedPx[3] === 0, `Zoomed cell corner should stay transparent (got alpha=${zoomedPx[3]})`);
+
+    // 3. Classic cutout mode on a native-alpha sheet MUST protect white foreground pixels touching transparent background
+    const whiteEdgeSheet = canvas(900), wCtx = whiteEdgeSheet.getContext('2d');
+    wCtx.fillStyle = '#FFFFFF';
+    wCtx.fillRect(90, 90, 120, 120);
+    const classicOut = await decode(await exportSingleStickerPng(
+      whiteEdgeSheet.toDataURL('image/png'),
+      0,
+      { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'classic' },
+      'wechat'
+    ));
+    const classicPx = pixels(classicOut);
+    const cMid = (120 * 240 + 120) * 4;
+    assert(classicPx[3] === 0, 'Classic mode outer corner should remain transparent');
+    assert(classicPx[cMid + 3] === 255 && classicPx[cMid] === 255, 'Classic mode must not erase pure white foreground on native-alpha sheet');
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }

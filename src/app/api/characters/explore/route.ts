@@ -234,6 +234,8 @@ export async function POST(request: Request) {
       ...userRefBlobs,
     ];
 
+    const provider = getImageProvider();
+    const transparentBackground = Boolean(provider.nativeTransparentBackground);
     const finalPrompt = buildCharacterLookPrompt({
       mode: data.mode,
       styleId: primaryStyle.id,
@@ -242,9 +244,9 @@ export async function POST(request: Request) {
       referenceRoles: allRefs.map((r) => r.role),
       quickTweakIds: data.quickTweaks,
       tweakInstruction: data.tweakInstruction,
+      transparentBackground,
     });
 
-    const provider = getImageProvider();
     const result = await provider.generateLook({
       signal,
       mode: data.mode,
@@ -253,6 +255,7 @@ export async function POST(request: Request) {
       resolution: "1K",
       referenceImages: allRefs,
       candidateLabels: candidateStyleIds,
+      ...(transparentBackground ? { background: "transparent" as const } : {}),
     });
 
     signal.throwIfAborted();

@@ -94,6 +94,28 @@ test("look-builder picks 4 diverse compare styles and builds prompts for all 3 l
   assert.match(refinePrompt, /Reference Image 1: Use as BASE CHARACTER LOOK TO MODIFY/);
   assert.match(refinePrompt, /Change scarf to mint green/);
   assert.match(refinePrompt, /eyes noticeably larger/);
+
+  const transparentStylePrompt = lookBuilder.buildCharacterLookPrompt({
+    mode: "style_grid_2x2",
+    styleId: "chibi-handdrawn",
+    subjectDescription: "A chubby orange tabby cat",
+    referenceRoles: [],
+    transparentBackground: true,
+  });
+  assert.match(transparentStylePrompt, /True transparent background \(RGBA alpha=0\)/);
+  assert.match(transparentStylePrompt, /do NOT draw a fake checkerboard pattern/);
+  assert.doesNotMatch(transparentStylePrompt, /Solid pure #FFFFFF white background/);
+
+  const transparentRefinePrompt = lookBuilder.buildCharacterLookPrompt({
+    mode: "single_refine",
+    styleId: "3d-blindbox",
+    subjectDescription: "A chubby orange tabby cat",
+    referenceRoles: ["character_anchor"],
+    transparentBackground: true,
+  });
+  assert.match(transparentRefinePrompt, /True transparent background \(RGBA alpha=0\)/);
+  assert.match(transparentRefinePrompt, /balanced transparent breathing room/);
+  assert.doesNotMatch(transparentRefinePrompt, /#FFFFFF/);
 });
 
 test("buildStickerGridPrompt gives character_anchor highest-priority visual lock instructions", () => {
@@ -295,6 +317,7 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
     "@/lib/ai/factory": {
       getImageProvider: () => ({
         name: "mock",
+        nativeTransparentBackground: true,
         generateLook: async (req) => {
           state.lastGenerateReq = req;
           if (state.shouldFailProvider) throw new Error("Simulated AI error");
@@ -343,6 +366,8 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
   assert.match(okJson.sheetImageUrl, /\/media\/looks\/user-a\/[0-9a-f-]+\/sheet\.webp\?signature=signed$/);
   assert.equal(state.lastGenerateReq.resolution, "1K");
   assert.equal(state.lastGenerateReq.aspectRatio, "1:1");
+  assert.equal(state.lastGenerateReq.background, "transparent");
+  assert.match(state.lastGenerateReq.prompt, /True transparent background \(RGBA alpha=0\)/);
   assert.equal(state.uploads.length, 1);
 
   // 4. Provider failure auto-refunds credits cleanly

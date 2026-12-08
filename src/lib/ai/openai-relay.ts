@@ -23,7 +23,7 @@ export function isOpenAIImagesTransparentEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
   const background = (env.AI_IMAGE_BACKGROUND || "").trim().toLowerCase();
-  if (background !== "transparent") return false;
+  if (background && background !== "transparent") return false;
   const provider = (env.AI_IMAGE_PROVIDER || "").trim().toLowerCase();
   const model = (env.AI_IMAGE_MODEL || "google/gemini-3-pro-image-preview").trim();
   const usesImagesApi = provider === "openai" || /^gpt-image/i.test(model);
@@ -481,7 +481,11 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       (ref) => ref.image.type && ref.image.type !== "image/svg+xml"
     );
     const background: ImageBackgroundMode | null =
-      req.background !== undefined ? req.background : null;
+      req.background !== undefined
+        ? req.background
+        : this.nativeTransparentBackground
+          ? "transparent"
+          : null;
     return this.executeGeneration(
       { ...req, referenceImages: rasterRefs, background },
       ["1024x1024"]

@@ -44,6 +44,7 @@ function configure(t, provider = "openai", overrides = {}) {
     AI_IMAGE_PROVIDER: provider, AI_IMAGE_API_BASE: "https://relay.example/v1",
     AI_IMAGE_API_KEY: "test-key-only", AI_IMAGE_MODEL: "gpt-image-test",
     AI_IMAGE_SIZE: "1024x1024", AI_IMAGE_QUALITY: "auto",
+    AI_IMAGE_BACKGROUND: undefined,
     AI_IMAGE_OUTPUT_FORMAT: undefined, AI_IMAGE_OUTPUT_COMPRESSION: undefined,
     ...overrides,
   };
@@ -144,12 +145,13 @@ test("Gemini sends every reference inline without fetching or silently omitting 
   assert.equal(calls, 1);
 });
 
-test("text-only OpenAI generation still uses the generations endpoint", async t => {
+test("text-only OpenAI generation still uses the generations endpoint and defaults to transparent background", async t => {
   configure(t);
   t.mock.method(globalThis, "fetch", async (target, options) => {
     assert.equal(target, "https://relay.example/v1/images/generations");
     const body = JSON.parse(options.body);
     assert.equal(body.prompt, request.prompt);
+    assert.equal(body.background, "transparent");
     assert.equal(body.output_format, "webp");
     assert.equal(body.output_compression, 88);
     return Response.json({ data: [{ b64_json: Buffer.from(bytes).toString("base64") }] });
@@ -162,7 +164,7 @@ const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
 
 test("OpenAI relay retries once at the same size without output_format when rejected with 400/422, and uses 2K size candidates by default", async t => {
-  configure(t, "openai", { AI_IMAGE_SIZE: undefined });
+  configure(t, "openai", { AI_IMAGE_SIZE: undefined, AI_IMAGE_BACKGROUND: "opaque" });
   const seen = [];
   t.mock.method(globalThis, "fetch", async (target, options) => {
     assert.equal(target, "https://relay.example/v1/images/generations");
@@ -189,7 +191,7 @@ test("OpenAI relay retries once at the same size without output_format when reje
 });
 
 test("OpenAI relay honors AI_IMAGE_OUTPUT_FORMAT=none, 4K vs 2K size candidates, and magic-byte sniffing across b64/data/URL", async t => {
-  configure(t, "openai", { AI_IMAGE_SIZE: undefined, AI_IMAGE_OUTPUT_FORMAT: "none" });
+  configure(t, "openai", { AI_IMAGE_SIZE: undefined, AI_IMAGE_OUTPUT_FORMAT: "none", AI_IMAGE_BACKGROUND: "opaque" });
   const sizes4K = [];
   t.mock.method(globalThis, "fetch", async (target, options) => {
     if (target === "https://cdn.example/out.bin") {
@@ -215,7 +217,7 @@ test("OpenAI relay honors AI_IMAGE_OUTPUT_FORMAT=none, 4K vs 2K size candidates,
 });
 
 test("OpenAI edits sends output_format/output_compression in FormData and sniffs real bytes on data URLs", async t => {
-  configure(t, "openai", { AI_IMAGE_OUTPUT_FORMAT: "jpeg", AI_IMAGE_OUTPUT_COMPRESSION: "82" });
+  configure(t, "openai", { AI_IMAGE_OUTPUT_FORMAT: "jpeg", AI_IMAGE_OUTPUT_COMPRESSION: "82", AI_IMAGE_BACKGROUND: "opaque" });
   t.mock.method(globalThis, "fetch", async (target, options) => {
     assert.equal(target, "https://relay.example/v1/images/edits");
     const form = await new Request(target, options).formData();

@@ -730,7 +730,7 @@ test("POST /api/packs forwards valid captionFontId to prompt builder and rejects
   assert.deepEqual(seenFontIds, ["handwritten"]);
 });
 
-test("OpenAIRelayImageProvider sends background=transparent when enabled, coerces jpeg to webp, and falls back on 400", async () => {
+test("OpenAIRelayImageProvider defaults to background=transparent on native models, supports opaque opt-out, coerces jpeg to webp, and falls back on 400", async () => {
   const mediaMod = await import("../src/lib/storage/media.ts");
   const relaySrc = fs.readFileSync(new URL("../src/lib/ai/openai-relay.ts", import.meta.url), "utf8");
   const relayCompiled = ts.transpileModule(relaySrc, {
@@ -744,9 +744,9 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
   }, relayMod, relayMod.exports);
   const { OpenAIRelayImageProvider, isOpenAIImagesTransparentEnabled } = relayMod.exports;
 
+  // Defaults to transparent when AI_IMAGE_BACKGROUND is unset on OpenAI /images/* models
   assert.equal(
     isOpenAIImagesTransparentEnabled({
-      AI_IMAGE_BACKGROUND: "transparent",
       AI_IMAGE_PROVIDER: "openai",
       AI_IMAGE_MODEL: "gpt-image-1",
     }),
@@ -754,11 +754,27 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
   );
   assert.equal(
     isOpenAIImagesTransparentEnabled({
-      AI_IMAGE_BACKGROUND: "transparent",
       AI_IMAGE_PROVIDER: "openai-relay",
       AI_IMAGE_MODEL: "gpt-image-1.5",
     }),
     true
+  );
+  // Explicit opaque / non-transparent setting disables transparent background
+  assert.equal(
+    isOpenAIImagesTransparentEnabled({
+      AI_IMAGE_BACKGROUND: "opaque",
+      AI_IMAGE_PROVIDER: "openai",
+      AI_IMAGE_MODEL: "gpt-image-1",
+    }),
+    false
+  );
+  // Non-native-alpha models (Gemini via OpenRouter, DALL-E) stay opaque even by default
+  assert.equal(
+    isOpenAIImagesTransparentEnabled({
+      AI_IMAGE_PROVIDER: "openai-relay",
+      AI_IMAGE_MODEL: "google/gemini-3-pro-image-preview",
+    }),
+    false
   );
   assert.equal(
     isOpenAIImagesTransparentEnabled({
@@ -770,7 +786,6 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
   );
   assert.equal(
     isOpenAIImagesTransparentEnabled({
-      AI_IMAGE_BACKGROUND: "transparent",
       AI_IMAGE_PROVIDER: "openai",
       AI_IMAGE_MODEL: "dall-e-3",
     }),
@@ -793,7 +808,7 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
     process.env.AI_IMAGE_API_BASE = "https://mock-openai.local/v1";
     process.env.AI_IMAGE_API_KEY = "test-key";
     process.env.AI_IMAGE_MODEL = "gpt-image-1";
-    process.env.AI_IMAGE_BACKGROUND = "transparent";
+    delete process.env.AI_IMAGE_BACKGROUND;
     process.env.AI_IMAGE_OUTPUT_FORMAT = "jpeg";
     process.env.AI_IMAGE_SIZE = "1024x1024";
 
@@ -803,7 +818,7 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
     globalThis.fetch = async (url, init) => {
       const parsedBody = typeof init?.body === "string" ? JSON.parse(init.body) : null;
       calls.push({ url: String(url), body: parsedBody });
-      // Reject the first request that includes background to verify automatic 400 fallback
+      // Reject the second request that includes background to verify automatic 400 fallback
       if (calls.length === 2 && parsedBody?.background === "transparent") {
         return new Response("Unknown parameter: background", { status: 400 });
       }
@@ -813,7 +828,7 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
     const provider = new OpenAIRelayImageProvider();
     assert.equal(provider.nativeTransparentBackground, true);
 
-    // 1. Grid generation sends background="transparent" and coerces jpeg -> webp
+    // 1. Grid generation sends background="transparent" by default and coerces jpeg -> webp
     await provider.generateGrid({
       prompt: "sticker grid",
       aspectRatio: "1:1",
@@ -847,11 +862,129 @@ test("OpenAIRelayImageProvider sends background=transparent when enabled, coerce
       referenceImages: [],
     });
     assert.equal(calls[3].body.background, undefined);
+
+    // 4. Character lookbook requests background="transparent" by default
+    await provider.generateLook({
+      mode: "style_grid_2x2",
+      prompt: "character lookbook",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    });
+    assert.equal(calls[4].body.background, "transparent");
+    assert.equal(calls[4].body.output_format, "webp");
   } finally {
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+  }
+});
+
+test("MockImageProvider defaults to transparent SVG for grids, covers/icons, and looks while keeping banners opaque", async () => {
+  const mockSrc = fs.readFileSync(new URL("../src/lib/ai/mock-provider.ts", import.meta.url), "utf8");
+  const mockCompiled = ts.transpileModule(mockSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mockMod = { exports: {} };
+  compileFunction(mockCompiled, ["require", "module", "exports"])(() => {
+    throw new Error("Unexpected mock-provider dependency");
+  }, mockMod, mockMod.exports);
+  const { MockImageProvider, isMockTransparentEnabled } = mockMod.exports;
+
+  assert.equal(isMockTransparentEnabled({}), true);
+  assert.equal(isMockTransparentEnabled({ AI_IMAGE_BACKGROUND: "transparent" }), true);
+  assert.equal(isMockTransparentEnabled({ AI_IMAGE_BACKGROUND: "opaque" }), false);
+
+  const savedBg = process.env.AI_IMAGE_BACKGROUND;
+  const origSetTimeout = globalThis.setTimeout;
+  try {
+    delete process.env.AI_IMAGE_BACKGROUND;
+    globalThis.setTimeout = (fn, _ms, ...args) => origSetTimeout(fn, 0, ...args);
+
+    const provider = new MockImageProvider();
+    assert.equal(provider.nativeTransparentBackground, true);
+
+    const decode = (res) => new TextDecoder().decode(res.imageBytes);
+
+    const gridSvg = decode(await provider.generateGrid({
+      prompt: "cute cat",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    }));
+    assert.doesNotMatch(gridSvg, /<rect[^>]*fill="#FFFFFF"/i);
+
+    const opaqueGridSvg = decode(await provider.generateGrid({
+      prompt: "cute cat",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+      background: "opaque",
+    }));
+    assert.match(opaqueGridSvg, /<rect[^>]*fill="#FFFFFF"/i);
+
+    const coverSvg = decode(await provider.generateAsset({
+      kind: "cover",
+      prompt: "cover",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    }));
+    assert.doesNotMatch(coverSvg, /<rect[^>]*fill="#FFFFFF"/i);
+
+    const iconSvg = decode(await provider.generateAsset({
+      kind: "icon",
+      prompt: "icon",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    }));
+    assert.doesNotMatch(iconSvg, /<rect[^>]*fill="#FFFFFF"/i);
+
+    const bannerSvg = decode(await provider.generateAsset({
+      kind: "banner",
+      prompt: "banner",
+      aspectRatio: "16:9",
+      resolution: "1K",
+      referenceImages: [],
+    }));
+    assert.match(bannerSvg, /fill="url\(#sky\)"/);
+
+    const lookSvg = decode(await provider.generateLook({
+      mode: "style_grid_2x2",
+      prompt: "look",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    }));
+    assert.doesNotMatch(lookSvg, /<rect[^>]*fill="#FFFFFF"/i);
+
+    const refineSvg = decode(await provider.generateLook({
+      mode: "single_refine",
+      prompt: "refine",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    }));
+    assert.doesNotMatch(refineSvg, /<rect[^>]*fill="#FFFFFF"/i);
+
+    process.env.AI_IMAGE_BACKGROUND = "opaque";
+    assert.equal(provider.nativeTransparentBackground, false);
+    const envOpaqueLookSvg = decode(await provider.generateLook({
+      mode: "single_refine",
+      prompt: "refine",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    }));
+    assert.match(envOpaqueLookSvg, /<rect[^>]*fill="#FFFFFF"/i);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    if (savedBg === undefined) delete process.env.AI_IMAGE_BACKGROUND;
+    else process.env.AI_IMAGE_BACKGROUND = savedBg;
   }
 });

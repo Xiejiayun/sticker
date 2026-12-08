@@ -147,8 +147,6 @@ export async function sliceLookSheetToCells(params: {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas 2D context unavailable");
 
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(0, 0, outSize, outSize);
     ctx.drawImage(
       img,
       col * cellW,
