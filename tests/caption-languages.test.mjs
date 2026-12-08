@@ -5,6 +5,7 @@ import test from "node:test";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as captions from "../src/config/captions.mjs";
+import * as fonts from "../src/config/fonts.ts";
 import * as markets from "../src/config/markets.ts";
 import * as styles from "../src/config/styles.ts";
 import * as themes from "../src/config/themes.ts";
@@ -28,6 +29,7 @@ function load(path, mocks) {
 
 const { buildStickerGridPrompt } = load("src/lib/prompt/builder.ts", {
   "@/config/captions.mjs": captions,
+  "@/config/fonts": fonts,
   "@/config/markets": markets,
   "@/config/styles": styles,
 });

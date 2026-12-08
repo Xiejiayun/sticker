@@ -1,5 +1,12 @@
 "use client";
 import { CAPTION_MODES, isCaptionMode, getDefaultCaptionMode, truncateCaption, type CaptionLanguage } from "@/config/captions.mjs";
+import {
+  CAPTION_FONT_PRESETS,
+  DEFAULT_CAPTION_FONT_ID,
+  isCaptionFontId,
+  resolveEffectiveCaptionFont,
+  type CaptionFontId,
+} from "@/config/fonts";
 import { getMarketProfile, getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/markets";
 import { getLocaleLabel } from "@/i18n/locales";
 import { errorCopy, DisplayError } from "@/i18n/errors";
@@ -29,8 +36,9 @@ import {
   Coins,
   Image as ImageIcon,
   ShieldCheck,
+  Type,
 } from "lucide-react";
-import { DEFAULT_STYLE_ID, STYLE_PRESETS, type StyleCategory } from "@/config/styles";
+import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById, type StyleCategory } from "@/config/styles";
 import {
   CUSTOM_THEME_ID,
   THEME_CATEGORIES,
@@ -77,6 +85,11 @@ import {
   SlotActionPickerModal,
   type ActionPickerSelection,
 } from "./SlotActionPickerModal";
+import { StickerSlotPreview } from "./StickerSlotPreview";
+import {
+  buildStickerTextOutlineShadow,
+  getStyleVisualTreatment,
+} from "@/lib/studio-slot-preview";
 
 const PackExporter = dynamic(
   () => import("../exporter/PackExporter").then((m) => m.PackExporter),
@@ -363,6 +376,8 @@ export function StudioWorkspace({
   const [bulkPasteText, setBulkPasteText] = useState("");
   const [gridSize, setGridSize] = useState<GridSize>("3x3");
   const [captionMode, setCaptionMode] = useState<CaptionMode>(getDefaultCaptionMode(locale));
+  const [captionFontId, setCaptionFontId] = useState<CaptionFontId>(DEFAULT_CAPTION_FONT_ID);
+  const [slotPreviewDark, setSlotPreviewDark] = useState(false);
   const [poseVariant, setPoseVariant] = useState(0);
   const [userPrompt, setUserPrompt] = useState("");
   // Keep 16 distinct slots in the working pool so switching 3x3/4x4 never duplicates or wipes edits
@@ -425,6 +440,9 @@ export function StudioWorkspace({
       const nextMode: CaptionMode =
         isCaptionMode(parsed.captionMode) ? parsed.captionMode : getDefaultCaptionMode(locale);
       setCaptionMode(nextMode);
+      if (isCaptionFontId(parsed.captionFontId)) {
+        setCaptionFontId(parsed.captionFontId);
+      }
 
       const nextVariant =
         typeof parsed.poseVariant === "number"
@@ -529,6 +547,7 @@ export function StudioWorkspace({
       themeId,
       gridSize,
       captionMode,
+      captionFontId,
       poseVariant,
       slots,
       editedIndices,
@@ -544,6 +563,7 @@ export function StudioWorkspace({
     themeId,
     gridSize,
     captionMode,
+    captionFontId,
     poseVariant,
     slots,
     editedIndices,
@@ -1292,6 +1312,38 @@ export function StudioWorkspace({
     return orderedThemes.filter((t) => t.category === themeCategory);
   }, [themeCategory, orderedThemes]);
 
+  const activeStyle = useMemo(
+    () => getStylePresetById(styleId) ?? STYLE_PRESETS[0],
+    [styleId]
+  );
+
+  const activeStyleTreatment = useMemo(
+    () => getStyleVisualTreatment(activeStyle.id),
+    [activeStyle.id]
+  );
+
+  const resolvedCaptionFont = useMemo(
+    () => resolveEffectiveCaptionFont(captionFontId, activeStyle.id),
+    [captionFontId, activeStyle.id]
+  );
+
+  const autoMatchedCaptionFont = useMemo(
+    () => resolveEffectiveCaptionFont("auto", activeStyle.id),
+    [activeStyle.id]
+  );
+
+  const primaryReferenceUrl = useMemo(
+    () =>
+      references.find((r) => r.role === "character" || r.role === "pet")?.previewUrl ??
+      references[0]?.previewUrl,
+    [references]
+  );
+
+  const fontSampleCaption = useMemo(() => {
+    const firstCaption = visibleSlots.find((s) => s.caption.trim().length > 0)?.caption.trim();
+    return firstCaption || copy("OK!");
+  }, [visibleSlots, copy]);
+
   const activeTheme = useMemo(
     () => getThemePackById(themeId) ?? THEME_PACKS[0],
     [themeId]
@@ -1471,6 +1523,7 @@ export function StudioWorkspace({
           styleId,
           themeId,
           captionMode,
+          captionFontId,
           poseVariant,
           userPrompt: userPrompt.trim(),
           slots: payloadSlots,
@@ -1980,6 +2033,90 @@ export function StudioWorkspace({
             </select>
           </div>
         </div>
+
+        {/* Caption Font Selector (only shown when captions are enabled) */}
+        {captionMode !== "none" && (
+          <div className="space-y-3 border-t border-[#1E1B2E]/10 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1E1B2E]">
+                  <Type className="h-3.5 w-3.5 text-[#E04848]" />
+                  <span>{copy("Caption Font")}</span>
+                </span>
+                <span className="text-[11px] font-medium text-[#645E78]">
+                  {copy("Choose a lettering style for sticker text")}
+                </span>
+              </div>
+              {captionFontId === "auto" && (
+                <span className="rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
+                  {copy("Matched: {value0}", { value0: copy(autoMatchedCaptionFont.nameEn) })}
+                </span>
+              )}
+            </div>
+
+            <div
+              className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+              role="group"
+              aria-label={copy("Caption Font")}
+            >
+              {CAPTION_FONT_PRESETS.map((font) => {
+                const active = captionFontId === font.id;
+                const previewFont =
+                  font.id === "auto" ? autoMatchedCaptionFont : font;
+                const hasJoinedScript = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(
+                  fontSampleCaption
+                );
+                return (
+                  <button
+                    key={font.id}
+                    type="button"
+                    data-testid={`caption-font-${font.id}`}
+                    aria-pressed={active}
+                    onClick={() => setCaptionFontId(font.id)}
+                    className={`sticker-panel flex min-w-0 flex-col overflow-hidden p-2.5 text-left cursor-pointer ${
+                      active
+                        ? "sticker-panel-active -translate-y-0.5"
+                        : "bg-[#FFFDF7] hover:bg-white"
+                    }`}
+                  >
+                    <div
+                      className="mb-2 flex h-11 w-full items-center justify-center overflow-hidden rounded-lg border border-[#1E1B2E]/12 px-2"
+                      style={{ backgroundColor: activeStyleTreatment.tintLightBg }}
+                    >
+                      <span
+                        dir="auto"
+                        className="max-w-full truncate text-sm leading-none"
+                        style={{
+                          fontFamily: previewFont.cssFontFamily,
+                          fontWeight: previewFont.fontWeight,
+                          fontStyle: previewFont.italic ? "italic" : "normal",
+                          letterSpacing: hasJoinedScript
+                            ? "normal"
+                            : previewFont.letterSpacing,
+                          color: activeStyleTreatment.captionFill,
+                          textShadow: buildStickerTextOutlineShadow(
+                            activeStyleTreatment.captionStroke
+                          ),
+                          transform: previewFont.previewRotateDeg
+                            ? `rotate(${previewFont.previewRotateDeg}deg)`
+                            : undefined,
+                        }}
+                      >
+                        {fontSampleCaption}
+                      </span>
+                    </div>
+                    <div className="truncate text-xs font-black text-[#1E1B2E]">
+                      {copy(font.nameEn)}
+                    </div>
+                    <div className="mt-0.5 line-clamp-1 text-[10px] font-medium text-[#645E78]">
+                      {copy(font.taglineEn)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Step 4: Theme Pack & Per-Slot Action / Caption Editor */}
@@ -2296,6 +2433,49 @@ export function StudioWorkspace({
           </div>
         )}
 
+        {/* Per-Slot Rough Preview Legend & Surface Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FFFDF7] px-3.5 py-2 text-[11px] font-semibold text-[#645E78]">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
+              <span>{activeStyle.badgeEmoji}</span>
+              <span>{copy(activeStyle.nameEn)}</span>
+            </span>
+            {captionMode !== "none" && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-[#FFF3C4]/70 px-2 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
+                <Type className="h-3 w-3 text-[#E04848]" />
+                <span>{copy(resolvedCaptionFont.nameEn)}</span>
+              </span>
+            )}
+            <span>
+              {copy("Rough style & font preview — final stickers are freshly drawn by AI")}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSlotPreviewDark(false)}
+              className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
+                !slotPreviewDark
+                  ? "border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E]"
+                  : "border-[#1E1B2E]/20 bg-white text-[#645E78] hover:border-[#1E1B2E]"
+              }`}
+            >
+              {copy("Light")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSlotPreviewDark(true)}
+              className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
+                slotPreviewDark
+                  ? "border-[#1E1B2E] bg-[#1E1B2E] text-white"
+                  : "border-[#1E1B2E]/20 bg-white text-[#645E78] hover:border-[#1E1B2E]"
+              }`}
+            >
+              {copy("Dark")}
+            </button>
+          </div>
+        </div>
+
         {/* Keep editor indices aligned with the generated sheet in every writing direction. */}
         <div
           dir="ltr"
@@ -2385,6 +2565,19 @@ export function StudioWorkspace({
                     )}
                   </div>
                 </div>
+
+                <StickerSlotPreview
+                  slotIndex={slot.index}
+                  pose={slot.pose}
+                  poseZh={slot.poseZh}
+                  caption={slot.caption}
+                  showCaption={captionMode !== "none"}
+                  isEmpty={slotBlank}
+                  style={activeStyle}
+                  resolvedFont={resolvedCaptionFont}
+                  primaryReferenceUrl={primaryReferenceUrl}
+                  darkBg={slotPreviewDark}
+                />
 
                 <textarea
                   dir="auto"

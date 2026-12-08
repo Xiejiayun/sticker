@@ -1,4 +1,5 @@
 import * as captions from "../src/config/captions.mjs";
+import * as fonts from "../src/config/fonts.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -96,6 +97,7 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
     "@/i18n/copy": { createCopy },
     "@/i18n/catalog.mjs": { loadMessages },
     "@/config/captions.mjs": captions,
+    "@/config/fonts": fonts,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/lib/studio-request": { checkStudioMutation },
@@ -240,6 +242,7 @@ test("GET /api/packs avoids duplicate COUNT(*) query when unfiltered", async (t)
     "@/i18n/copy": { createCopy },
     "@/i18n/catalog.mjs": { loadMessages },
     "@/config/captions.mjs": captions,
+    "@/config/fonts": fonts,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/lib/studio-request": { checkStudioMutation },

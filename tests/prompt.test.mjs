@@ -1,4 +1,5 @@
 import * as captions from "../src/config/captions.mjs";
+import * as fonts from "../src/config/fonts.ts";
 import * as markets from "../src/config/markets.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -28,6 +29,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.Modu
 const mod = { exports: {} };
 compileFunction(compiled, ["require", "module", "exports"])(id => {
   if (id === "@/config/captions.mjs") return captions;
+  if (id === "@/config/fonts") return fonts;
   if (id === "@/config/markets") return markets;
   assert.equal(id, "@/config/styles"); return { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById };
 }, mod, mod.exports);
@@ -337,4 +339,72 @@ test("prompts forbid scene backdrops and inner white separator halos, and keep c
   assert.match(monoPrompt, /do NOT paint opaque scene backdrops/);
   assert.match(monoPrompt, /medium-light gray fill/);
   assert.doesNotMatch(monoPrompt, /vibrant, saturated colored fill/);
+});
+
+test("caption fonts inject lettering instructions when captions are enabled and omit them in no-text mode", () => {
+  assert.equal(fonts.CAPTION_FONT_PRESETS.length, 6);
+  assert.equal(fonts.resolveEffectiveCaptionFont("auto", "pixel-retro").id, "pixel-arcade");
+  assert.equal(fonts.resolveEffectiveCaptionFont("auto", "guochao-ink").id, "brush-calligraphy");
+  assert.equal(fonts.resolveEffectiveCaptionFont("auto", "doodle-meme").id, "handwritten");
+  assert.equal(fonts.resolveEffectiveCaptionFont("brush-calligraphy", "flat-vector").id, "brush-calligraphy");
+
+  const brushPrompt = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "zh",
+    captionFontId: "brush-calligraphy",
+    subjectDescription: "cute cat",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "waving", caption: "早安" }],
+  });
+  assert.match(brushPrompt, /Lettering style:.*calligraphic brush-ink/i);
+
+  const autoPixelPrompt = buildStickerGridPrompt({
+    styleId: "pixel-retro",
+    gridSize: "3x3",
+    captionMode: "en",
+    captionFontId: "auto",
+    subjectDescription: "arcade hero",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "cheering", caption: "GG!" }],
+  });
+  assert.match(autoPixelPrompt, /Lettering style:.*retro arcade pixel lettering/i);
+
+  const noTextPrompt = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "none",
+    captionFontId: "brush-calligraphy",
+    subjectDescription: "cute cat",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "waving", caption: "早安" }],
+  });
+  assert.doesNotMatch(noTextPrompt, /Lettering style:|brush-ink/i);
+});
+
+test("slot preview helpers produce distinct visual moods and style treatments for all 18 styles", () => {
+  const previewSrc = fs.readFileSync(new URL("../src/lib/studio-slot-preview.ts", import.meta.url), "utf8");
+  const previewCompiled = ts.transpileModule(previewSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const previewMod = { exports: {} };
+  compileFunction(previewCompiled, ["require", "module", "exports"])(id => {
+    assert.equal(id, "@/config/styles");
+    return { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById };
+  }, previewMod, previewMod.exports);
+  const { classifySlotVisual, getStyleVisualTreatment, buildStickerTextOutlineShadow } = previewMod.exports;
+
+  assert.equal(classifySlotVisual("making a cute finger heart", "比心", 0).motif, "hearts");
+  assert.equal(classifySlotVisual("shocked jaw-drop with sweat drop", "OMG!", 1).motif, "shock");
+  assert.equal(classifySlotVisual("sleepy yawning with Zzz", "晚安", 2).motif, "zzz");
+  assert.equal(classifySlotVisual("holding a cup of milk tea", "喝奶茶", 3).motif, "steam");
+  assert.equal(classifySlotVisual("", "", 4).motif, "stars");
+
+  for (const style of STYLE_PRESETS) {
+    const treatment = getStyleVisualTreatment(style.id);
+    assert.equal(treatment.accentColor, style.accentColor);
+    assert.equal(treatment.monochrome, style.id === "monochrome-manga");
+    assert.ok(treatment.captionFill.startsWith("#"));
+  }
+  assert.match(buildStickerTextOutlineShadow("#1E1B2E"), /#1E1B2E/);
 });

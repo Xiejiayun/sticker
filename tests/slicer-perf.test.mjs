@@ -727,3 +727,28 @@ test("WeChat 4x4 exportStoreSubmissionZip with captionOverlay enabled still reus
   assert.equal(stats.misses, 16, "Even with captions enabled, BG removal runs at most once per cell (16 misses)");
   assert.ok(stats.hits >= 16, "Thumbnails + cover + icon + banner must all hit cutout cache");
 });
+
+test("computeDirtyPreviewCells invalidates all cells when captionOverlay.fontId changes", () => {
+  const { processor } = createMockBrowserEnv();
+  const base = {
+    gridSize: "3x3",
+    removeBackground: false,
+    tolerance: 32,
+    whiteBorderPx: 0,
+    captionOverlay: {
+      enabled: true,
+      style: "bold-pop",
+      position: "bottom",
+      fontId: "rounded-cute",
+      captions: ["Hi", "", "", "", "", "", "", "", ""],
+    },
+  };
+  assert.deepEqual(processor.computeDirtyPreviewCells(base, { ...base }), []);
+  assert.equal(
+    processor.computeDirtyPreviewCells(base, {
+      ...base,
+      captionOverlay: { ...base.captionOverlay, fontId: "pixel-arcade" },
+    }),
+    "all"
+  );
+});

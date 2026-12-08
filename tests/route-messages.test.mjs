@@ -8,6 +8,7 @@ import { createTranslator } from "next-intl";
 import ts from "typescript";
 import * as copyModule from "../src/i18n/copy.ts";
 import { supportedLocales } from "../src/i18n/locales.ts";
+import * as fontsModule from "../src/config/fonts.ts";
 import * as pricingModule from "../src/config/pricing.ts";
 import * as stylesModule from "../src/config/styles.ts";
 import * as themesModule from "../src/config/themes.ts";
@@ -29,6 +30,7 @@ function loadRouteMessagesModule() {
   compileFunction(outputText, ["require", "module", "exports"])(
     (id) => {
       if (id === "@/i18n/copy" || id === "./copy") return copyModule;
+      if (id === "@/config/fonts" || id === "../config/fonts") return fontsModule;
       if (id === "@/config/pricing" || id === "../config/pricing") return pricingModule;
       if (id === "@/config/styles" || id === "../config/styles") return stylesModule;
       if (id === "@/config/themes" || id === "../config/themes") return themesModule;
@@ -227,6 +229,7 @@ const ROUTE_REACHABILITY = {
       "src/lib/prompt/asset-builder.ts",
     ],
     dynamicStrings: [
+      ...fontsModule.CAPTION_FONT_PRESETS.map((font) => font.nameEn),
       ...stylesModule.STYLE_PRESETS.map((style) => style.nameEn),
       ...themesModule.THEME_PACKS.map((theme) => theme.nameEn),
       ...Object.values(platformSpecsModule.STORE_PLATFORM_SPECS).flatMap((spec) =>
@@ -247,6 +250,7 @@ const ROUTE_REACHABILITY = {
     clientFiles: [
       "src/components/studio/StudioFromQuery.tsx",
       "src/components/studio/StudioWorkspace.tsx",
+      "src/components/studio/StickerSlotPreview.tsx",
       "src/components/studio/SlotActionPickerModal.tsx",
       "src/components/studio/GenerationComplete.tsx",
       // StudioWorkspace dynamically mounts PackExporter when generation completes:
@@ -258,6 +262,7 @@ const ROUTE_REACHABILITY = {
       "src/lib/prompt/asset-builder.ts",
     ],
     dynamicStrings: [
+      ...fontsModule.CAPTION_FONT_PRESETS.flatMap((font) => [font.nameEn, font.taglineEn]),
       ...stylesModule.STYLE_PRESETS.flatMap((style) => [style.nameEn, style.taglineEn]),
       ...themesModule.THEME_CATEGORIES.map((category) => category.nameEn),
       ...themesModule.THEME_PACKS.flatMap((theme) => [
