@@ -4,6 +4,7 @@ import type {
   GenerateAssetRequest,
   GenerateGridRequest,
   GenerateGridResult,
+  ImageBackgroundMode,
   ImageProvider,
   ReferenceImageInput,
 } from "./types";
@@ -14,6 +15,18 @@ interface OpenAIImageGenInput {
   aspectRatio: string;
   resolution: string;
   referenceImages: ReferenceImageInput[];
+  background?: ImageBackgroundMode | null;
+}
+
+export function isOpenAIImagesTransparentEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const background = (env.AI_IMAGE_BACKGROUND || "").trim().toLowerCase();
+  if (background !== "transparent") return false;
+  const provider = (env.AI_IMAGE_PROVIDER || "").trim().toLowerCase();
+  const model = (env.AI_IMAGE_MODEL || "google/gemini-3-pro-image-preview").trim();
+  const usesImagesApi = provider === "openai" || /^gpt-image/i.test(model);
+  return usesImagesApi && !/^dall-e/i.test(model);
 }
 
 type OpenAIOutputFormat = "webp" | "png" | "jpeg";
@@ -37,7 +50,7 @@ function resolveImageMimeType(bytes: Uint8Array, hint?: string | null): RasterMi
   return detectImageMimeType(bytes) ?? normalizeRasterMime(hint) ?? "image/png";
 }
 
-function resolveOutputFormatConfig(): {
+function resolveOutputFormatConfig(transparent = false): {
   outputFormat: OpenAIOutputFormat | null;
   outputCompression: number | null;
 } {
@@ -45,12 +58,17 @@ function resolveOutputFormatConfig(): {
   if (rawFormat === "none") {
     return { outputFormat: null, outputCompression: null };
   }
-  const outputFormat: OpenAIOutputFormat =
+  let outputFormat: OpenAIOutputFormat =
     rawFormat === "png" || rawFormat === "jpeg" || rawFormat === "webp"
       ? rawFormat
       : rawFormat === "jpg"
         ? "jpeg"
         : "webp";
+
+  // JPEG does not carry an alpha channel; coerce to WebP when transparent background is requested.
+  if (transparent && outputFormat === "jpeg") {
+    outputFormat = "webp";
+  }
 
   if (outputFormat === "png") {
     return { outputFormat, outputCompression: null };
@@ -116,19 +134,28 @@ async function fetchImageFromUrlOrData(
 export class OpenAIRelayImageProvider implements ImageProvider {
   readonly name = "openai-relay";
 
+  get nativeTransparentBackground(): boolean {
+    return isOpenAIImagesTransparentEnabled();
+  }
+
   private async callImagesEndpointOnce(
     apiBase: string,
     apiKey: string,
     model: string,
     size: string,
     req: OpenAIImageGenInput,
-    outputOptions?: { outputFormat: OpenAIOutputFormat | null; outputCompression: number | null }
+    outputOptions?: {
+      outputFormat: OpenAIOutputFormat | null;
+      outputCompression: number | null;
+      background: ImageBackgroundMode | null;
+    }
   ): Promise<GenerateGridResult> {
     let response: Response;
 
     const quality = process.env.AI_IMAGE_QUALITY?.trim() || "auto";
     const outputFormat = outputOptions?.outputFormat ?? null;
     const outputCompression = outputOptions?.outputCompression ?? null;
+    const background = outputOptions?.background ?? null;
 
     if (req.referenceImages.length > 0) {
       const form = new FormData();
@@ -137,6 +164,9 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       form.append("size", size);
       if (quality !== "auto") {
         form.append("quality", quality);
+      }
+      if (background) {
+        form.append("background", background);
       }
       if (outputFormat) {
         form.append("output_format", outputFormat);
@@ -167,6 +197,9 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       };
       if (quality !== "auto") {
         body.quality = quality;
+      }
+      if (background) {
+        body.background = background;
       }
       if (outputFormat) {
         body.output_format = outputFormat;
@@ -228,7 +261,20 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       ? [configuredSize]
       : sizeCandidates ?? defaultGridCandidates;
 
-    let outputOptions = resolveOutputFormatConfig();
+    const requestedBackground: ImageBackgroundMode | null =
+      req.background !== undefined
+        ? req.background
+        : this.nativeTransparentBackground
+          ? "transparent"
+          : null;
+    let outputOptions: {
+      outputFormat: OpenAIOutputFormat | null;
+      outputCompression: number | null;
+      background: ImageBackgroundMode | null;
+    } = {
+      ...resolveOutputFormatConfig(requestedBackground === "transparent"),
+      background: requestedBackground,
+    };
     let lastErr: unknown;
     for (const size of candidates) {
       try {
@@ -240,13 +286,29 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         if (!isValidationRetryableStatus(err)) {
           throw err;
         }
+        // If background was sent, retry once at the same size WITHOUT background (some relays/models reject it).
+        if (outputOptions.background !== null) {
+          console.warn(
+            `[openai-relay] size=${size} with background=${outputOptions.background} rejected, retrying without background...`
+          );
+          outputOptions = { ...outputOptions, background: null };
+          try {
+            return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
+          } catch (retryErr) {
+            req.signal?.throwIfAborted();
+            lastErr = retryErr;
+            if (!isValidationRetryableStatus(retryErr)) {
+              throw retryErr;
+            }
+          }
+        }
         // If output_format was sent, retry once at the same size WITHOUT output_format/output_compression
         // before falling back to smaller dimensions (some third-party relays reject newer OpenAI params).
         if (outputOptions.outputFormat !== null) {
           console.warn(
             `[openai-relay] size=${size} with output_format=${outputOptions.outputFormat} rejected, retrying without output_format...`
           );
-          outputOptions = { outputFormat: null, outputCompression: null };
+          outputOptions = { ...outputOptions, outputFormat: null, outputCompression: null };
           try {
             return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
           } catch (retryErr) {
@@ -402,6 +464,14 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         : req.resolution === "2K"
           ? ["2048x2048", "1024x1024"]
           : ["1024x1024"];
-    return this.executeGeneration({ ...req, referenceImages: rasterRefs }, sizeCandidates);
+    const background: ImageBackgroundMode | null =
+      req.background !== undefined
+        ? req.background
+        : req.kind === "banner"
+          ? null
+          : this.nativeTransparentBackground
+            ? "transparent"
+            : null;
+    return this.executeGeneration({ ...req, referenceImages: rasterRefs, background }, sizeCandidates);
   }
 }

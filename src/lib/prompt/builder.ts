@@ -12,6 +12,7 @@ export interface BuildPromptInput {
   subjectDescription: string;
   slots: StickerSlotSnapshot[];
   referenceRoles: Array<"character" | "pet" | "outfit" | "prop">;
+  transparentBackground?: boolean;
 }
 
 const ROLE_LABELS: Record<"character" | "pet" | "outfit" | "prop", string> = {
@@ -26,6 +27,21 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
   const dims = input.gridSize === "4x4" ? 4 : 3;
   const total = dims * dims;
 
+  const transparentBg = Boolean(input.transparentBackground);
+  const bgRules = transparentBg
+    ? [
+        `- True transparent background (RGBA alpha=0) across the entire canvas—do NOT fill with solid white, do NOT draw a fake checkerboard pattern, and keep empty space around each character and between arms, hands, head, and props completely transparent.`,
+        `- No white sticker outlines, die-cut rims, inner white separator halos around hair/hands/props, backing shapes, glow or drop shadows. Dark contours intrinsic to the selected art style are allowed.`,
+        `- Render ONLY the isolated character, small handheld props, minimal floating mood accents, and optional caption directly on the transparent canvas—do NOT paint opaque scene backdrops, sky/room patches, colored blobs, or vignette shapes behind the character.`,
+        `- Render crisp, flat 2D outer edges cleanly on the transparent canvas with no soft blur, feathering, or gray outer shading, and keep raised hands, arms, and props cleanly separated from the head and ears so negative-space loops stay transparent.`,
+      ]
+    : [
+        `- Solid pure #FFFFFF white background across the entire canvas.`,
+        `- No white sticker outlines, die-cut rims, inner white separator halos around hair/hands/props, backing shapes, glow or drop shadows. Dark contours intrinsic to the selected art style are allowed.`,
+        `- Render ONLY the isolated character, small handheld props, minimal floating mood accents, and optional caption directly on the pure #FFFFFF background—do NOT paint opaque scene backdrops, sky/room patches, colored blobs, or vignette shapes behind the character.`,
+        `- Render crisp, flat 2D outer edges directly against the pure #FFFFFF background with no soft blur, feathering, or gray outer shading, and keep raised hands, arms, and props cleanly separated from the head and ears so white background is not trapped in closed loops.`,
+      ];
+
   const lines: string[] = [
     `Create one finished, high-resolution 1:1 square chat-expression sheet at the requested output resolution, arranged in exactly ${dims} rows and ${dims} columns (${total} distinct expressions total).`,
     `This is final artwork: after generation the sheet will only be sliced into equal cells, not repaired or repainted.`,
@@ -34,10 +50,7 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     style.promptSnippet,
     ``,
     `[LAYOUT & BACKGROUND RULES — CRITICAL FOR AUTO-SLICING]`,
-    `- Solid pure #FFFFFF white background across the entire canvas.`,
-    `- No white sticker outlines, die-cut rims, inner white separator halos around hair/hands/props, backing shapes, glow or drop shadows. Dark contours intrinsic to the selected art style are allowed.`,
-    `- Render ONLY the isolated character, small handheld props, minimal floating mood accents, and optional caption directly on the pure #FFFFFF background—do NOT paint opaque scene backdrops, sky/room patches, colored blobs, or vignette shapes behind the character.`,
-    `- Render crisp, flat 2D outer edges directly against the pure #FFFFFF background with no soft blur, feathering, or gray outer shading, and keep raised hands, arms, and props cleanly separated from the head and ears so white background is not trapped in closed loops.`,
+    ...bgRules,
     `- NO visible grid lines, frames, dividing boxes, cell numbers, watermarks or sheet titles.`,
     `- Divide the full canvas into equal cells with no extra outer sheet margin. Place exactly one complete expression in each cell.`,
     `- Keep the character, props, motion marks and any caption inside the central 80% of each cell, leaving the same 10% clear safety margin on each side. Nothing may touch an edge or cross into a neighboring cell.`,

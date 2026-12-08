@@ -42,8 +42,10 @@ const knightOffsets: ReadonlyArray<readonly [number, number, number]> = [
 ];
 
 /**
- * Clears enclosed background counter-holes inside both detached caption glyphs and dark-ink-outlined
- * overlapped caption glyphs (e.g. 宵/口/目/起/O/A) while strictly protecting eyes, teeth, white clouds, and clothing.
+ * Clears enclosed background counter-holes inside detached caption glyphs, dark-ink-outlined
+ * overlapped caption glyphs (e.g. 宵/口/目/起/O/A), and limb-to-body negative-space pockets
+ * (e.g. raised arm against head/sleeve or hand on hip) while strictly protecting eyes, side-eyes,
+ * teeth, white clothing/collars/sleeves, white clouds, and interior highlights.
  */
 function clearEnclosedStrokeHoles(
   data: Uint8ClampedArray,
@@ -59,7 +61,7 @@ function clearEnclosedStrokeHoles(
   const count = width * height;
   const bg0 = bg[0], bg1 = bg[1], bg2 = bg[2];
 
-  // Label 4-connected foreground components (layer === 0) so we never clear holes inside the main character.
+  // Label 4-connected foreground components (layer === 0) so detached glyphs and main-body holes are handled separately.
   const fgComp = new Int32Array(count).fill(-1);
   const compArea: number[] = [];
   let maxCompArea = 0;
@@ -87,6 +89,7 @@ function clearEnclosedStrokeHoles(
 
   if (compArea.length === 0) return;
 
+  const minDim = Math.min(width, height);
   const holeBgLimit = paper
     ? Math.min(bgLimit, Math.max(8, borderNoise + 6))
     : Math.min(bgLimit, Math.max(18, bgLimit * 0.9));
@@ -97,8 +100,14 @@ function clearEnclosedStrokeHoles(
   const strictCoreSq = 3 * strictCoreLimit * strictCoreLimit;
   const maxHolePixels = Math.max(4, Math.floor(count * 0.015));
   const maxMainHolePixels = Math.max(12, Math.floor(count * 0.008));
+  const minLimbHolePixels = Math.max(12, Math.floor(count * 0.0001));
+  const maxLimbHolePixels = Math.max(24, Math.floor(count * 0.035));
   const maxDetachedCompArea = Math.floor(Math.min(maxCompArea * 0.45, count * 0.18));
-  const maxWall = Math.max(6, Math.round(Math.min(width, height) * 0.065));
+  const maxWall = Math.max(6, Math.round(minDim * 0.065));
+  const outlineMax = Math.max(8, Math.round(minDim * 0.035));
+  const maxLimbWall = Math.max(14, Math.round(minDim * 0.165));
+  const minOppositeWallFloor = Math.round(minDim * 0.22);
+  const minFillRegionArea = Math.max(16, Math.floor(count * 0.00015));
   const rimContrastSq = 3 * 65 * 65;
   const strongWallSq = 3 * 75 * 75;
   // Legible text strokes on white stay <= 175 luma; bright pastel/yellow specular highlights (>190 luma) are excluded.
@@ -127,18 +136,270 @@ function clearEnclosedStrokeHoles(
     return { dist: maxWall + 1, peakSq, minLuma };
   };
 
-  const holeVisited = new Uint8Array(count);
+  // Lazy line-art topology context: built at most once only when a main-body dark-rimmed white pocket needs analysis.
+  let limbCtx: {
+    darkSeamMask: Uint8Array;
+    extInk: Uint8Array;
+    fillRegion: Int32Array;
+    regionArea: number[];
+  } | null = null;
+
+  const ensureLimbContext = () => {
+    if (limbCtx) return limbCtx;
+    const darkSeamMask = new Uint8Array(count);
+    const extInk = new Uint8Array(count);
+    const workQ = new Int32Array(count);
+    let wHead = 0, wTail = 0;
+
+    for (let p = 0; p < count; p++) {
+      if (layer[p] !== 0) continue;
+      const o = p * 4;
+      if (colorDistSq(o) < strongWallSq) continue;
+      const r = data[o], g = data[o + 1], b = data[o + 2];
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const isSeam =
+        luma <= 72 ||
+        (luma <= 105 && Math.max(r, g, b) - Math.min(r, g, b) <= 42);
+      if (!isSeam) continue;
+      darkSeamMask[p] = 1;
+
+      const col = p % width, row = (p - col) / width;
+      let touchesExt = false;
+      for (let dy = -2; dy <= 2 && !touchesExt; dy++) {
+        const ny = row + dy;
+        if (ny < 0 || ny >= height) { touchesExt = true; break; }
+        const rowOff = ny * width;
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = col + dx;
+          if (nx < 0 || nx >= width || layer[rowOff + nx] === 1) {
+            touchesExt = true;
+            break;
+          }
+        }
+      }
+      if (touchesExt) {
+        extInk[p] = 1;
+        workQ[wTail++] = p;
+      }
+    }
+
+    while (wHead < wTail) {
+      const cur = workQ[wHead++], col = cur % width, row = (cur - col) / width;
+      for (let d = 0; d < 8; d++) {
+        const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const np = ny * width + nx;
+        if (darkSeamMask[np] && !extInk[np]) {
+          extInk[np] = 1;
+          workQ[wTail++] = np;
+        }
+      }
+    }
+
+    // Partition non-dark, non-background foreground pixels into 4-connected coloring-book regions.
+    const fillRegion = new Int32Array(count).fill(-1);
+    const regionArea: number[] = [];
+    for (let p = 0; p < count; p++) {
+      if (layer[p] !== 0 || darkSeamMask[p] || fillRegion[p] >= 0) continue;
+      if (colorDistSq(p * 4) <= holeBgSq) continue;
+      const id = regionArea.length;
+      let head = 0, tail = 0;
+      fillRegion[p] = id;
+      workQ[tail++] = p;
+      while (head < tail) {
+        const cur = workQ[head++], col = cur % width;
+        const tryPush = (np: number) => {
+          if (layer[np] !== 0 || darkSeamMask[np] || fillRegion[np] >= 0) return;
+          if (colorDistSq(np * 4) <= holeBgSq) return;
+          fillRegion[np] = id;
+          workQ[tail++] = np;
+        };
+        if (col) tryPush(cur - 1);
+        if (col < width - 1) tryPush(cur + 1);
+        if (cur >= width) tryPush(cur - width);
+        if (cur < count - width) tryPush(cur + width);
+      }
+      regionArea.push(tail);
+    }
+
+    limbCtx = { darkSeamMask, extInk, fillRegion, regionArea };
+    return limbCtx;
+  };
+
+  const holeTag = new Int32Array(count);
+  let nextHoleTag = 0;
+  const clearedPixels: number[] = [];
+
+  const isLimbLoopHole = (curTag: number, tail: number, sumX: number, sumY: number) => {
+    const { darkSeamMask, extInk, fillRegion, regionArea } = ensureLimbContext();
+
+    // 1. Inspect rim edges: reject outer-contour white parts (side-eyes, white sleeves/hats/clouds),
+    //    reject floating interior details (front eyes, teeth, belly), and require >= 2 distinct neighboring regions.
+    let rimEdges = 0;
+    let rimDarkEdges = 0;
+    let directOuterCount = 0;
+    let rimExtInkCount = 0;
+    let totalRegionHits = 0;
+    const regionVotes = new Map<number, number>();
+    const cardDirs: ReadonlyArray<readonly [number, number]> = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const darkRimReach = Math.min(outlineMax, 6);
+
+    for (let i = 0; i < tail; i++) {
+      const cur = queue[i], col = cur % width, row = (cur - col) / width;
+      for (let d = 0; d < 4; d++) {
+        const dx = cardDirs[d][0], dy = cardDirs[d][1];
+        const nx = col + dx, ny = row + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const np = ny * width + nx;
+        if (holeTag[np] === curTag || layer[np] !== 0) continue;
+
+        rimEdges++;
+        let seenDark = false;
+        let seenDarkNear = false;
+        let touchedExtInk = false;
+        let hitDirectOuter = false;
+        let hitRegion = -1;
+
+        for (let step = 1; step <= outlineMax; step++) {
+          const sx = col + dx * step, sy = row + dy * step;
+          if (sx < 0 || sy < 0 || sx >= width || sy >= height) {
+            if (seenDark) hitDirectOuter = true;
+            break;
+          }
+          const idx = sy * width + sx;
+          if (layer[idx] === 1) {
+            if (seenDark) hitDirectOuter = true;
+            break;
+          }
+          if (darkSeamMask[idx]) {
+            seenDark = true;
+            if (step <= darkRimReach) {
+              seenDarkNear = true;
+              if (extInk[idx]) touchedExtInk = true;
+            }
+            continue;
+          }
+          if (seenDark) {
+            const reg = fillRegion[idx];
+            if (reg >= 0 && regionArea[reg] >= minFillRegionArea) {
+              hitRegion = reg;
+              break;
+            }
+          }
+        }
+
+        if (seenDarkNear) rimDarkEdges++;
+        if (hitDirectOuter) directOuterCount++;
+        if (touchedExtInk) rimExtInkCount++;
+        if (hitRegion !== -1) {
+          totalRegionHits++;
+          regionVotes.set(hitRegion, (regionVotes.get(hitRegion) ?? 0) + 1);
+        }
+      }
+    }
+
+    if (rimEdges === 0) return false;
+    if (rimDarkEdges / rimEdges < 0.75) return false;
+    if (directOuterCount / rimEdges >= 0.15) return false;
+    if (rimExtInkCount / rimEdges < 0.5) return false;
+    if (totalRegionHits < rimEdges * 0.45) return false;
+
+    let significantRegions = 0;
+    let maxRegionVotes = 0;
+    const minSigVotes = Math.max(3, totalRegionHits * 0.12);
+    for (const votes of regionVotes.values()) {
+      if (votes >= minSigVotes) significantRegions++;
+      if (votes > maxRegionVotes) maxRegionVotes = votes;
+    }
+    if (significantRegions < 2 || maxRegionVotes / totalRegionHits > 0.7) return false;
+
+    // 2. Find an interior anchor closest to the pocket centroid and cast 8 rays to exterior background.
+    const meanX = sumX / tail, meanY = sumY / tail;
+    let anchor = queue[0], bestDistSq = Infinity;
+    for (let i = 0; i < tail; i++) {
+      const idx = queue[i], x = idx % width, y = (idx - x) / width;
+      const d2 = (x - meanX) * (x - meanX) + (y - meanY) * (y - meanY);
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        anchor = idx;
+      }
+    }
+    const ax = anchor % width, ay = (anchor - ax) / width;
+
+    const rays: Array<{ wallDist: number; firstRegion: number; fillSteps: number }> = [];
+    for (let d = 0; d < 8; d++) {
+      const dx = rayDirs[d][0], dy = rayDirs[d][1], stepLen = rayDirs[d][2];
+      let wallSteps = 0;
+      let seenDark = false;
+      let firstRegion = -1;
+      let fillSteps = 0;
+      let x = ax, y = ay;
+
+      while (true) {
+        x += dx;
+        y += dy;
+        if (x < 0 || y < 0 || x >= width || y >= height) break;
+        const idx = y * width + x;
+        if (layer[idx] === 1) break;
+        if (holeTag[idx] === curTag) {
+          wallSteps = 0;
+          seenDark = false;
+          firstRegion = -1;
+          fillSteps = 0;
+          continue;
+        }
+        wallSteps++;
+        if (darkSeamMask[idx]) {
+          seenDark = true;
+        } else {
+          const reg = fillRegion[idx];
+          if (reg >= 0 && regionArea[reg] >= minFillRegionArea) {
+            fillSteps++;
+            if (firstRegion === -1 && seenDark) firstRegion = reg;
+          }
+        }
+      }
+
+      rays.push({ wallDist: wallSteps * stepLen, firstRegion, fillSteps });
+    }
+
+    // 3. Confirm asymmetric limb-vs-body wall along an opposing axis with distinct coloring-book regions,
+    //    and reject pockets wrapped on 3 sides by the thick body region (e.g. an eye grazing hair bangs).
+    const axisSpecs: ReadonlyArray<readonly [number, number, number, number]> = [
+      [0, 1, 2, 3],
+      [2, 3, 0, 1],
+      [4, 7, 5, 6],
+      [5, 6, 4, 7],
+    ];
+    for (let i = 0; i < axisSpecs.length; i++) {
+      const [a, b, perpA, perpB] = axisSpecs[i];
+      for (const [thinIdx, thickIdx] of [[a, b], [b, a]]) {
+        const thin = rays[thinIdx], thick = rays[thickIdx];
+        if (thin.wallDist <= 0 || thin.wallDist > maxLimbWall) continue;
+        if (thin.fillSteps < 3) continue;
+        if (thick.wallDist < Math.max(thin.wallDist * 2.0, minOppositeWallFloor)) continue;
+        if (thin.firstRegion === -1 || thick.firstRegion === -1 || thin.firstRegion === thick.firstRegion) continue;
+        if (rays[perpA].firstRegion === thick.firstRegion && rays[perpB].firstRegion === thick.firstRegion) continue;
+        return true;
+      }
+    }
+
+    return false;
+  };
+
   for (let p = 0; p < count; p++) {
-    if (layer[p] !== 0 || holeVisited[p]) continue;
+    if (layer[p] !== 0 || holeTag[p]) continue;
     if (colorDistSq(p * 4) > holeBgSq) continue;
     const ownerComp = fgComp[p];
     const isDetached = ownerComp !== maxCompId && compArea[ownerComp] <= maxDetachedCompArea;
+    const curTag = ++nextHoleTag;
 
     let head = 0, tail = 0;
-    holeVisited[p] = 1;
+    holeTag[p] = curTag;
     queue[tail++] = p;
     let hasStrictCore = false;
     let minX = width, maxX = -1, minY = height, maxY = -1;
+    let sumX = 0, sumY = 0;
     let rimCount = 0, rimContrastCount = 0, rimDarkInkCount = 0;
 
     while (head < tail) {
@@ -147,6 +408,8 @@ function clearEnclosedStrokeHoles(
       if (col > maxX) maxX = col;
       if (row < minY) minY = row;
       if (row > maxY) maxY = row;
+      sumX += col;
+      sumY += row;
 
       const co = cur * 4;
       const dr = data[co] - bg0, dg = data[co + 1] - bg1, db = data[co + 2] - bg2;
@@ -156,11 +419,11 @@ function clearEnclosedStrokeHoles(
       }
 
       const checkN = (np: number, dx: number, dy: number) => {
-        if (layer[np] !== 0 || holeVisited[np]) return;
+        if (layer[np] !== 0 || holeTag[np]) return;
         const no = np * 4;
         const nd2 = colorDistSq(no);
         if (nd2 <= holeBgSq) {
-          holeVisited[np] = 1;
+          holeTag[np] = curTag;
           queue[tail++] = np;
         } else {
           // Step up to 2px outward from the rim (up to 3px total) so 2px anti-aliased inner fringes do not mask solid dark/colored strokes.
@@ -198,47 +461,65 @@ function clearEnclosedStrokeHoles(
     const wU = castWall(cx, minY, 0, -1);
     const wD = castWall(cx, maxY, 0, 1);
 
+    let shouldClear = false;
     if (isDetached) {
-      if (tail > maxHolePixels || tail / compArea[ownerComp] > 0.55) continue;
-      if (rimContrastCount / rimCount < 0.7) continue;
-      const hOk =
-        wL.dist <= maxWall &&
-        wR.dist <= maxWall &&
-        wL.peakSq >= strongWallSq &&
-        wR.peakSq >= strongWallSq &&
-        wL.minLuma <= maxStrokeLuma &&
-        wR.minLuma <= maxStrokeLuma;
-      const vOk =
-        wU.dist <= maxWall &&
-        wD.dist <= maxWall &&
-        wU.peakSq >= strongWallSq &&
-        wD.peakSq >= strongWallSq &&
-        wU.minLuma <= maxStrokeLuma &&
-        wD.minLuma <= maxStrokeLuma;
-      if (!hOk && !vOk) continue;
+      if (tail <= maxHolePixels && tail / compArea[ownerComp] <= 0.55 && rimContrastCount / rimCount >= 0.7) {
+        const hOk =
+          wL.dist <= maxWall &&
+          wR.dist <= maxWall &&
+          wL.peakSq >= strongWallSq &&
+          wR.peakSq >= strongWallSq &&
+          wL.minLuma <= maxStrokeLuma &&
+          wR.minLuma <= maxStrokeLuma;
+        const vOk =
+          wU.dist <= maxWall &&
+          wD.dist <= maxWall &&
+          wU.peakSq >= strongWallSq &&
+          wD.peakSq >= strongWallSq &&
+          wU.minLuma <= maxStrokeLuma &&
+          wD.minLuma <= maxStrokeLuma;
+        shouldClear = hOk || vOk;
+      }
     } else {
-      if (tail < 12 || tail > maxMainHolePixels || (maxX - minX) < 2 || (maxY - minY) < 2) continue;
-      if (rimDarkInkCount / rimCount < 0.75) continue;
-      const hOk =
-        wL.dist <= maxWall &&
-        wR.dist <= maxWall &&
-        wL.peakSq >= strongWallSq &&
-        wR.peakSq >= strongWallSq &&
-        wL.minLuma <= maxDarkInkLuma &&
-        wR.minLuma <= maxDarkInkLuma;
-      const vOk =
-        wU.dist <= maxWall &&
-        wD.dist <= maxWall &&
-        wU.peakSq >= strongWallSq &&
-        wD.peakSq >= strongWallSq &&
-        wU.minLuma <= maxDarkInkLuma &&
-        wD.minLuma <= maxDarkInkLuma;
-      if (!hOk && !vOk) continue;
+      if (tail >= 12 && tail <= maxMainHolePixels && (maxX - minX) >= 2 && (maxY - minY) >= 2 && rimDarkInkCount / rimCount >= 0.75) {
+        const hOk =
+          wL.dist <= maxWall &&
+          wR.dist <= maxWall &&
+          wL.peakSq >= strongWallSq &&
+          wR.peakSq >= strongWallSq &&
+          wL.minLuma <= maxDarkInkLuma &&
+          wR.minLuma <= maxDarkInkLuma;
+        const vOk =
+          wU.dist <= maxWall &&
+          wD.dist <= maxWall &&
+          wU.peakSq >= strongWallSq &&
+          wD.peakSq >= strongWallSq &&
+          wU.minLuma <= maxDarkInkLuma &&
+          wD.minLuma <= maxDarkInkLuma;
+        shouldClear = hOk || vOk;
+      }
+
+      if (
+        !shouldClear &&
+        tail >= minLimbHolePixels &&
+        tail <= maxLimbHolePixels &&
+        (maxX - minX) >= 3 &&
+        (maxY - minY) >= 3 &&
+        rimDarkInkCount / rimCount >= 0.55
+      ) {
+        shouldClear = isLimbLoopHole(curTag, tail, sumX, sumY);
+      }
     }
 
-    for (let i = 0; i < tail; i++) {
-      layer[queue[i]] = 1;
+    if (shouldClear) {
+      for (let i = 0; i < tail; i++) {
+        clearedPixels.push(queue[i]);
+      }
     }
+  }
+
+  for (let i = 0; i < clearedPixels.length; i++) {
+    layer[clearedPixels[i]] = 1;
   }
 }
 

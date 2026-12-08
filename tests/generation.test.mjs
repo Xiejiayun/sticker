@@ -729,3 +729,129 @@ test("POST /api/packs forwards valid captionFontId to prompt builder and rejects
   assert.equal(okRes.status, 201);
   assert.deepEqual(seenFontIds, ["handwritten"]);
 });
+
+test("OpenAIRelayImageProvider sends background=transparent when enabled, coerces jpeg to webp, and falls back on 400", async () => {
+  const mediaMod = await import("../src/lib/storage/media.ts");
+  const relaySrc = fs.readFileSync(new URL("../src/lib/ai/openai-relay.ts", import.meta.url), "utf8");
+  const relayCompiled = ts.transpileModule(relaySrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const relayMod = { exports: {} };
+  compileFunction(relayCompiled, ["require", "module", "exports"])(id => {
+    if (id === "node:buffer") return { Buffer };
+    if (id === "../storage/media") return mediaMod;
+    throw new Error(`Unexpected openai-relay dependency: ${id}`);
+  }, relayMod, relayMod.exports);
+  const { OpenAIRelayImageProvider, isOpenAIImagesTransparentEnabled } = relayMod.exports;
+
+  assert.equal(
+    isOpenAIImagesTransparentEnabled({
+      AI_IMAGE_BACKGROUND: "transparent",
+      AI_IMAGE_PROVIDER: "openai",
+      AI_IMAGE_MODEL: "gpt-image-1",
+    }),
+    true
+  );
+  assert.equal(
+    isOpenAIImagesTransparentEnabled({
+      AI_IMAGE_BACKGROUND: "transparent",
+      AI_IMAGE_PROVIDER: "openai-relay",
+      AI_IMAGE_MODEL: "gpt-image-1.5",
+    }),
+    true
+  );
+  assert.equal(
+    isOpenAIImagesTransparentEnabled({
+      AI_IMAGE_BACKGROUND: "transparent",
+      AI_IMAGE_PROVIDER: "openai-relay",
+      AI_IMAGE_MODEL: "google/gemini-3-pro-image-preview",
+    }),
+    false
+  );
+  assert.equal(
+    isOpenAIImagesTransparentEnabled({
+      AI_IMAGE_BACKGROUND: "transparent",
+      AI_IMAGE_PROVIDER: "openai",
+      AI_IMAGE_MODEL: "dall-e-3",
+    }),
+    false
+  );
+
+  const savedEnv = {
+    AI_IMAGE_PROVIDER: process.env.AI_IMAGE_PROVIDER,
+    AI_IMAGE_API_BASE: process.env.AI_IMAGE_API_BASE,
+    AI_IMAGE_API_KEY: process.env.AI_IMAGE_API_KEY,
+    AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL,
+    AI_IMAGE_BACKGROUND: process.env.AI_IMAGE_BACKGROUND,
+    AI_IMAGE_OUTPUT_FORMAT: process.env.AI_IMAGE_OUTPUT_FORMAT,
+    AI_IMAGE_SIZE: process.env.AI_IMAGE_SIZE,
+  };
+  const origFetch = globalThis.fetch;
+
+  try {
+    process.env.AI_IMAGE_PROVIDER = "openai";
+    process.env.AI_IMAGE_API_BASE = "https://mock-openai.local/v1";
+    process.env.AI_IMAGE_API_KEY = "test-key";
+    process.env.AI_IMAGE_MODEL = "gpt-image-1";
+    process.env.AI_IMAGE_BACKGROUND = "transparent";
+    process.env.AI_IMAGE_OUTPUT_FORMAT = "jpeg";
+    process.env.AI_IMAGE_SIZE = "1024x1024";
+
+    const calls = [];
+    // Minimal 1x1 PNG header bytes so resolveImageMimeType detects image/png
+    const pngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+    globalThis.fetch = async (url, init) => {
+      const parsedBody = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      calls.push({ url: String(url), body: parsedBody });
+      // Reject the first request that includes background to verify automatic 400 fallback
+      if (calls.length === 2 && parsedBody?.background === "transparent") {
+        return new Response("Unknown parameter: background", { status: 400 });
+      }
+      return Response.json({ output_format: "png", data: [{ b64_json: pngB64 }] });
+    };
+
+    const provider = new OpenAIRelayImageProvider();
+    assert.equal(provider.nativeTransparentBackground, true);
+
+    // 1. Grid generation sends background="transparent" and coerces jpeg -> webp
+    await provider.generateGrid({
+      prompt: "sticker grid",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.background, "transparent");
+    assert.equal(calls[0].body.output_format, "webp");
+
+    // 2. On 400 rejecting background, automatically retries at the same size without background
+    await provider.generateGrid({
+      prompt: "sticker grid fallback",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    });
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1].body.background, "transparent");
+    assert.equal(calls[2].body.background, undefined);
+    assert.equal(calls[2].body.size, "1024x1024");
+
+    // 3. Store banner asset never requests background="transparent"
+    await provider.generateAsset({
+      kind: "banner",
+      prompt: "colorful banner",
+      aspectRatio: "16:9",
+      resolution: "1K",
+      referenceImages: [],
+    });
+    assert.equal(calls[3].body.background, undefined);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

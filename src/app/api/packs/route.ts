@@ -433,6 +433,8 @@ export async function POST(request: Request) {
           }))
         ),
       ]);
+      const provider = getImageProvider();
+      const transparentBackground = Boolean(provider.nativeTransparentBackground);
       const finalPrompt = buildStickerGridPrompt({
         styleId: data.styleId,
         gridSize: data.gridSize,
@@ -441,9 +443,9 @@ export async function POST(request: Request) {
         subjectDescription: enhancedDesc,
         slots: slotsConfig,
         referenceRoles: data.references.map((r) => r.role),
+        transparentBackground,
       });
 
-      const provider = getImageProvider();
       const result = await provider.generateGrid({
         signal,
         prompt: finalPrompt,
@@ -452,6 +454,7 @@ export async function POST(request: Request) {
         gridSize: data.gridSize,
         referenceImages: resolvedRefs,
         slotsPreview: slotsConfig.map((s) => ({ index: s.index, caption: s.caption })),
+        ...(transparentBackground ? { background: "transparent" as const } : {}),
       });
 
       signal.throwIfAborted();

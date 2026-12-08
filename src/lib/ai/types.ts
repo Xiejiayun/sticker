@@ -1,4 +1,5 @@
 export type StoreAssetKind = "cover" | "banner" | "icon";
+export type ImageBackgroundMode = "transparent" | "opaque";
 
 export interface ReferenceImageInput {
   // Loaded from private storage for this request; only stable URLs are persisted.
@@ -14,6 +15,7 @@ export interface GenerateGridRequest {
   gridSize: "3x3" | "4x4";
   referenceImages: ReferenceImageInput[];
   slotsPreview?: Array<{ index: number; caption: string }>;
+  background?: ImageBackgroundMode;
 }
 
 export interface GenerateAssetRequest {
@@ -23,6 +25,7 @@ export interface GenerateAssetRequest {
   aspectRatio: "1:1" | "16:9";
   resolution: "1K" | "2K";
   referenceImages: ReferenceImageInput[];
+  background?: ImageBackgroundMode;
 }
 
 export interface GenerateGridResult {
@@ -34,6 +37,7 @@ export interface GenerateGridResult {
 
 export interface ImageProvider {
   readonly name: string;
+  readonly nativeTransparentBackground?: boolean;
   generateGrid(req: GenerateGridRequest): Promise<GenerateGridResult>;
   generateAsset(req: GenerateAssetRequest): Promise<GenerateGridResult>;
 }

@@ -420,3 +420,29 @@ test("slot preview helpers produce distinct visual moods and style treatments fo
   }
   assert.match(buildStickerTextOutlineShadow("#1E1B2E"), /#1E1B2E/);
 });
+
+test("buildStickerGridPrompt switches background guidance cleanly when transparentBackground is enabled", () => {
+  const defaultPrompt = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "none",
+    subjectDescription: "saluting boy",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "saluting", caption: "" }],
+  });
+  assert.match(defaultPrompt, /Solid pure #FFFFFF white background/);
+  assert.doesNotMatch(defaultPrompt, /RGBA alpha=0/);
+
+  const transparentPrompt = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "none",
+    subjectDescription: "saluting boy",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "saluting", caption: "" }],
+    transparentBackground: true,
+  });
+  assert.match(transparentPrompt, /True transparent background \(RGBA alpha=0\)/);
+  assert.match(transparentPrompt, /do NOT draw a fake checkerboard pattern/);
+  assert.doesNotMatch(transparentPrompt, /Solid pure #FFFFFF white background/);
+});
