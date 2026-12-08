@@ -743,6 +743,139 @@ async function run() {
     assert(headWhite >= 1250, `Expected front eyes, side-eye, and teeth to stay opaque white (>=1250 px), got ${headWhite}`);
     assert(sideEyeWhite >= 150, `Expected side-of-head white eye near contour to stay opaque (>=150 px), got ${sideEyeWhite}`);
   });
+  await test('soft matte clears enclosed limb-to-head/body pockets while protecting white eyes, bangs-touching eyes, collars, and sleeves', async () => {
+    const sheet = canvas(1536, 1536), paint = sheet.getContext('2d');
+    paint.fillStyle = '#ffffff'; paint.fillRect(0, 0, 1536, 1536);
+
+    // Cell 0 (512x512): saluting chibi boy with enclosed white pocket between raised left arm, head, and blue sleeve,
+    // PLUS protected white features: white eyes (left eye touching black hair bangs), white collar under brown overalls,
+    // and white right cuff/sleeve on the outer silhouette.
+    const tmp = canvas(512, 512), t = tmp.getContext('2d');
+    t.fillStyle = '#ffffff'; t.fillRect(0, 0, 512, 512);
+
+    // Head + dark black hair cap
+    t.fillStyle = '#101014';
+    t.beginPath(); t.arc(265, 195, 108, 0, Math.PI * 2); t.fill();
+    t.fillStyle = '#fbc6a4';
+    t.beginPath(); t.arc(265, 195, 101, 0, Math.PI * 2); t.fill();
+    // Black hair bangs coming down to touch the top of the left white eye, plus a brown bangs lock touching the right white eye
+    t.fillStyle = '#101014';
+    t.beginPath(); t.arc(265, 185, 108, Math.PI * 1.05, Math.PI * 1.95); t.lineTo(355, 165); t.lineTo(175, 165); t.closePath(); t.fill();
+    t.fillStyle = '#8b5a2b';
+    t.fillRect(274, 118, 52, 54);
+    t.strokeStyle = '#101014';
+    t.lineWidth = 6;
+    t.strokeRect(274, 118, 52, 54);
+
+    // Front white eyes: left eye top directly touches black bangs, right eye top touches brown bangs (BOTH must stay opaque!)
+    t.fillStyle = '#101014';
+    t.fillRect(212, 163, 30, 26);
+    t.fillRect(284, 170, 30, 26);
+    t.fillStyle = '#ffffff';
+    t.fillRect(216, 167, 22, 18);
+    t.fillRect(288, 174, 22, 18);
+
+    // Torso: blue left sleeve, brown overalls, centered white collar, and white right sleeve on outer contour
+    // Left blue sleeve (forms bottom boundary of the saluting arm-head pocket)
+    t.fillStyle = '#101014';
+    t.fillRect(102, 302, 95, 76);
+    t.fillStyle = '#7ec8ff';
+    t.fillRect(109, 309, 81, 62);
+
+    // Right white sleeve sitting directly on outer silhouette (must stay opaque white!)
+    t.fillStyle = '#101014';
+    t.fillRect(334, 302, 74, 76);
+    t.fillStyle = '#ffffff';
+    t.fillRect(341, 309, 60, 62);
+
+    // Brown overalls torso
+    t.fillStyle = '#101014';
+    t.fillRect(184, 296, 160, 146);
+    t.fillStyle = '#8b5734';
+    t.fillRect(191, 303, 146, 132);
+
+    // Centered white collar between chin/neck and brown overalls (must stay opaque white!)
+    t.fillStyle = '#101014';
+    t.fillRect(228, 294, 72, 34);
+    t.fillStyle = '#ffffff';
+    t.fillRect(234, 300, 60, 22);
+
+    // Raised saluting left arm: connects from left blue sleeve up to forehead, enclosing a pure white pocket around (138, 275)
+    t.fillStyle = '#101014';
+    t.beginPath();
+    t.moveTo(106, 315);
+    t.lineTo(66, 292);
+    t.lineTo(132, 178);
+    t.lineTo(180, 198);
+    t.lineTo(124, 286);
+    t.lineTo(136, 312);
+    t.closePath();
+    t.fill();
+    t.fillStyle = '#fbc6a4';
+    t.beginPath();
+    t.moveTo(108, 308);
+    t.lineTo(75, 290);
+    t.lineTo(136, 188);
+    t.lineTo(170, 202);
+    t.lineTo(116, 286);
+    t.lineTo(126, 307);
+    t.closePath();
+    t.fill();
+
+    // Re-stroke head contour cleanly so arm-head contact forms crisp dark seam
+    t.strokeStyle = '#101014';
+    t.lineWidth = 7;
+    t.beginPath(); t.arc(265, 195, 104, 0, Math.PI * 2); t.stroke();
+
+    paint.drawImage(tmp, 0, 0);
+
+    const opts = { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' };
+    for (const [fmt, url] of [['PNG', sheet.toDataURL('image/png')], ['JPEG', sheet.toDataURL('image/jpeg', 0.9)]]) {
+      const decoded = await decode(await exportSingleStickerPng(url, 0, opts, 'original'));
+      const raw = pixels(decoded);
+      const w = decoded.width, h = decoded.height;
+
+      // Locate left blue sleeve and brown overalls to align coordinates dynamically after auto-crop
+      const bboxOf = (match) => {
+        let minX = w, maxX = -1, minY = h, maxY = -1, hits = 0;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const o = (y * w + x) * 4;
+            if (!match(raw[o], raw[o + 1], raw[o + 2], raw[o + 3])) continue;
+            hits++;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+        return { hits, minX, maxX, minY, maxY };
+      };
+
+      const blueSleeve = bboxOf((r, g, b, a) => a === 255 && r < 160 && g > 170 && b > 220);
+      assert(blueSleeve.hits > 3500, `${fmt}: expected blue left sleeve intact, got ${blueSleeve.hits}`);
+      const shiftX = blueSleeve.minX - 109;
+      const shiftY = blueSleeve.minY - 309;
+      const alphaAtOrig = (ox, oy) => {
+        const x = ox + shiftX, y = oy + shiftY;
+        assert(x >= 0 && y >= 0 && x < w && y < h, `${fmt}: coord (${ox},${oy}) out of bounds`);
+        return raw[(y * w + x) * 4 + 3];
+      };
+
+      // 1. Enclosed arm-head-sleeve pocket center (150, 275) MUST be cleared to transparent!
+      assert(alphaAtOrig(150, 275) === 0, `${fmt}: expected arm-head pocket center (150,275) to be transparent, got alpha=${alphaAtOrig(150, 275)}`);
+      assert(alphaAtOrig(142, 290) === 0, `${fmt}: expected lower arm-head pocket (142,290) to be transparent, got alpha=${alphaAtOrig(142, 290)}`);
+
+      // 2. Left white eye touching black bangs MUST remain opaque white!
+      assert(alphaAtOrig(227, 176) === 255, `${fmt}: bangs-touching left white eye was damaged (alpha=${alphaAtOrig(227, 176)})`);
+      // 3. Right white eye touching colored brown bangs MUST remain opaque white!
+      assert(alphaAtOrig(299, 183) === 255, `${fmt}: brown-bangs-touching right white eye was damaged (alpha=${alphaAtOrig(299, 183)})`);
+      // 4. Centered white collar between chin and overalls MUST remain opaque white!
+      assert(alphaAtOrig(264, 311) === 255, `${fmt}: centered white collar was damaged (alpha=${alphaAtOrig(264, 311)})`);
+      // 5. Outer white right sleeve MUST remain opaque white!
+      assert(alphaAtOrig(370, 340) === 255, `${fmt}: outer white right sleeve was damaged (alpha=${alphaAtOrig(370, 340)})`);
+    }
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }
