@@ -1,4 +1,5 @@
 import { copyKey } from "@/i18n/copy";
+import { CAPTION_FONT_PRESETS } from "@/config/fonts";
 import { DEFAULT_CREDIT_PACKAGES } from "@/config/pricing";
 import { STYLE_PRESETS } from "@/config/styles";
 import { THEME_CATEGORIES, THEME_PACKS } from "@/config/themes";
@@ -216,6 +217,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Festive Party",
   "File backdrop",
   "File size",
+  "Font",
   "Full Center",
   "Generate AI Banner ({value0} cr)",
   "Generate AI Cover ({value0} cr)",
@@ -355,6 +357,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "AI theme planning endpoint is wired up, but no text LLM key (LLM_ENHANCE_API_KEY / LLM_THEME_PLAN_API_KEY) is configured yet. Use Bulk Paste, Auto-Fill Blanks, or edit slots directly below.",
   "Act out the caption “{value0}”",
   "Add Photo",
+  "Add a pose or caption to preview",
   "All ({value0})",
   "Also update caption",
   "Apply to Slots",
@@ -363,10 +366,12 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Browse {value0} curated poses across all {value1} themes",
   "Bulk Paste Lines",
   "Cancel",
+  "Caption Font",
   "Caption for #{value0}",
   "Character",
   "Character / Pet Description (hair, outfit, accessories, colors)",
   "Choose Curated Art Style",
+  "Choose a lettering style for sticker text",
   "Clear All",
   "Close action library",
   "Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.",
@@ -399,6 +404,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Imported custom lines into slots. Fill remaining blanks or click Auto-Fill Blanks.",
   "Keep this page open; the exporter will open automatically once finished.",
   "Low Credits ({value0}/{value1}) · Top Up",
+  "Matched: {value0}",
   "Mix & Match",
   "My Packs",
   "Network error",
@@ -434,6 +440,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Reset Defaults",
   "Reset slot {value0}",
   "Reset this slot",
+  "Rough style & font preview — final stickers are freshly drawn by AI",
   "Search poses, captions, or themes (e.g., coffee, hug, meme...)",
   "Selected",
   "Short text",
@@ -447,6 +454,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Sticker Captions",
   "Sticker Pack Studio",
   "Style category filter",
+  "Style preview",
   "Subject & Reference Photos (0–4)",
   "Theme Pack & Per-Slot Editor",
   "Theme category filter",
@@ -485,6 +493,8 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
 ];
 
 // Dynamically derived catalog strings from curated config modules.
+const CAPTION_FONT_NAME_MESSAGES = CAPTION_FONT_PRESETS.map((font) => font.nameEn);
+const CAPTION_FONT_TAGLINE_MESSAGES = CAPTION_FONT_PRESETS.map((font) => font.taglineEn);
 const STYLE_NAME_MESSAGES = STYLE_PRESETS.map((style) => style.nameEn);
 const STYLE_TAGLINE_MESSAGES = STYLE_PRESETS.map((style) => style.taglineEn);
 const CREDIT_PACKAGE_MESSAGES = DEFAULT_CREDIT_PACKAGES.map((pkg) => pkg.nameEn);
@@ -554,6 +564,7 @@ export const ROUTE_MESSAGE_SCOPES: Record<RouteMessageScope, RouteMessageSpec> =
     copyKeys: uniqueKeys([
       ...PACK_EXPORTER_COPY_MESSAGES,
       ...PUBLIC_ERROR_COPY_MESSAGES,
+      ...CAPTION_FONT_NAME_MESSAGES,
       ...STYLE_NAME_MESSAGES,
       ...THEME_NAME_MESSAGES,
       ...PLATFORM_SPEC_MESSAGES,
@@ -565,6 +576,8 @@ export const ROUTE_MESSAGE_SCOPES: Record<RouteMessageScope, RouteMessageSpec> =
       ...STUDIO_COPY_MESSAGES,
       ...PACK_EXPORTER_COPY_MESSAGES,
       ...PUBLIC_ERROR_COPY_MESSAGES,
+      ...CAPTION_FONT_NAME_MESSAGES,
+      ...CAPTION_FONT_TAGLINE_MESSAGES,
       ...STYLE_NAME_MESSAGES,
       ...STYLE_TAGLINE_MESSAGES,
       ...THEME_CATEGORY_MESSAGES,

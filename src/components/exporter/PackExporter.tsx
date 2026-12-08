@@ -31,6 +31,12 @@ import {
   Type,
 } from "lucide-react";
 import { BRAND } from "@/config/brand";
+import {
+  CAPTION_FONT_PRESETS,
+  DEFAULT_CAPTION_FONT_ID,
+  resolveEffectiveCaptionFont,
+  type CaptionFontId,
+} from "@/config/fonts";
 import { getMarketProfile, getOrderedPlatformsForLocale } from "@/config/markets";
 import { getStylePresetById } from "@/config/styles";
 import { getThemeDisplayName, isCustomThemeId } from "@/config/themes";
@@ -228,6 +234,7 @@ export function PackExporter({
   const [overlayEnabled, setOverlayEnabled] = useState(false);
   const [overlayStyle, setOverlayStyle] = useState<CaptionOverlayOptions["style"]>("bold-pop");
   const [overlayPosition, setOverlayPosition] = useState<CaptionOverlayOptions["position"]>("bottom");
+  const [overlayFontId, setOverlayFontId] = useState<CaptionFontId>(DEFAULT_CAPTION_FONT_ID);
   const [overlayCaptions, setOverlayCaptions] = useState<string[]>(() =>
     matchingInitialPack ? matchingInitialPack.slotsConfig.map((s) => s.caption) : []
   );
@@ -460,6 +467,10 @@ export function PackExporter({
   const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
   const clayPack = pack?.styleId === '3d-blindbox';
   const protectPaleColors = clayPack && protectMaterials;
+  const resolvedOverlayFont = useMemo(
+    () => resolveEffectiveCaptionFont(overlayFontId, pack?.styleId ?? ""),
+    [overlayFontId, pack?.styleId]
+  );
   const sliceOptions = useMemo<SliceOptions>(() => ({
     gridSize,
     matteMode: softMatte ? 'coverage' : 'classic',
@@ -472,10 +483,19 @@ export function PackExporter({
     autoCenter,
     cellAdjustments,
     captionOverlay: overlayEnabled
-      ? { enabled: true, style: overlayStyle, position: overlayPosition, captions: overlayCaptions }
+      ? {
+          enabled: true,
+          style: overlayStyle,
+          position: overlayPosition,
+          fontId: resolvedOverlayFont.id,
+          fontFamily: resolvedOverlayFont.cssFontFamily,
+          fontWeight: resolvedOverlayFont.fontWeight,
+          fontItalic: resolvedOverlayFont.italic,
+          captions: overlayCaptions,
+        }
       : undefined,
   }), [gridSize, softMatte, protectPaleColors, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
-    autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, overlayCaptions]);
+    autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, resolvedOverlayFont, overlayCaptions]);
 
   // Clear stale store-compliance results whenever slice, order, or companion settings change
   useEffect(() => {
@@ -1120,6 +1140,30 @@ export function PackExporter({
                               }`}
                             >
                               {copy(st.en)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-extrabold">{copy("Font")}</div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {CAPTION_FONT_PRESETS.map((font) => (
+                            <button
+                              key={font.id}
+                              type="button"
+                              onClick={() => {
+                                setOverlayEnabled(true);
+                                setOverlayFontId(font.id);
+                              }}
+                              className={`truncate rounded-lg border border-[#1E1B2E] px-1.5 py-1 text-[11px] font-extrabold cursor-pointer ${
+                                overlayFontId === font.id ? "bg-[#FFF3C4]" : "bg-white"
+                              }`}
+                              style={{
+                                fontFamily:
+                                  font.id === "auto" ? undefined : font.cssFontFamily,
+                              }}
+                            >
+                              {copy(font.nameEn)}
                             </button>
                           ))}
                         </div>

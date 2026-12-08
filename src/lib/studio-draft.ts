@@ -1,3 +1,4 @@
+import type { CaptionFontId } from "@/config/fonts";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
 export const DRAFT_STORAGE_KEY = "stickerjam_studio_draft_v1";
@@ -17,6 +18,7 @@ export interface StudioDraft {
   themeId: string;
   gridSize: GridSize;
   captionMode: CaptionMode;
+  captionFontId?: CaptionFontId;
   poseVariant?: number;
   slots: StickerSlotSnapshot[];
   editedIndices?: number[];
@@ -109,6 +111,7 @@ export function writeStudioDraft(
       themeId: draft.themeId,
       gridSize: draft.gridSize,
       captionMode: draft.captionMode,
+      captionFontId: draft.captionFontId,
       poseVariant: draft.poseVariant,
       slots: draft.slots,
       editedIndices: draft.editedIndices,

@@ -299,3 +299,47 @@ test('exporter: dragging stickers reorders cards, chat ZIP, WeChat bundle, and r
   assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '0');
   assert.equal(await page.getByTestId('sticker-card-8').getAttribute('data-sticker-cell'), '8');
 });
+
+test('studio: caption font picker and per-slot rough style previews update live and submit chosen font', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return route.fulfill({
+      status: 201,
+      json: { pack: { ...pack, gridSize: body.gridSize, themeId: body.themeId }, remainingBalance: 90 },
+    });
+  });
+
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('caption-font-pixel-arcade').waitFor();
+  await page.getByTestId('slot-preview-0').waitFor();
+  await page.getByTestId('slot-preview-8').waitFor();
+  await page.getByTestId('slot-preview-caption-0').waitFor();
+
+  // Switching to No Text hides font picker & slot caption text, keeping rough sticker style preview
+  await page.getByLabel('Sticker Captions').selectOption('none');
+  assert.equal(await page.getByTestId('caption-font-pixel-arcade').count(), 0);
+  assert.equal(await page.getByTestId('slot-preview-caption-0').count(), 0);
+  assert.equal(await page.getByTestId('slot-preview-0').isVisible(), true);
+
+  // Switching back to English captions reveals font picker and live caption preview
+  await page.getByLabel('Sticker Captions').selectOption('en');
+  await page.getByTestId('caption-font-pixel-arcade').click();
+  assert.equal(await page.getByTestId('caption-font-pixel-arcade').getAttribute('aria-pressed'), 'true');
+  const captionFont = await page.getByTestId('slot-preview-caption-0').locator('span').evaluate(
+    (el) => getComputedStyle(el).fontFamily
+  );
+  assert.match(captionFont, /Courier|Consolas|monospace/i);
+
+  // Editing slot 1 caption updates its rough preview text immediately
+  await page.getByLabel('Caption for #1').fill('SHIP IT!');
+  assert.equal(await page.getByTestId('slot-preview-caption-0').innerText(), 'SHIP IT!');
+
+  // Submitting forwards the selected captionFontId
+  await page.locator('#studio-prompt').fill('Arcade cat');
+  await page.getByRole('button', { name: /Generate HD Pack/ }).click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].captionFontId, 'pixel-arcade');
+});

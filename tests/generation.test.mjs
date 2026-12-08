@@ -1,4 +1,5 @@
 import * as captions from "../src/config/captions.mjs";
+import * as fonts from "../src/config/fonts.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -88,6 +89,7 @@ function fixture(generate, options = {}) {
     "@/i18n/copy": { createCopy },
     "@/i18n/catalog.mjs": { loadMessages },
     "@/config/captions.mjs": captions,
+    "@/config/fonts": fonts,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "drizzle-orm": {
       and: (...args) => ({ op: "and", args }),
@@ -177,7 +179,7 @@ function fixture(generate, options = {}) {
     },
     "@/lib/prompt/enhancer": { enhanceSubjectDescription: options.enhance ?? (async value => value) },
     "@/lib/prompt/builder": {
-      buildStickerGridPrompt: () => "test prompt",
+      buildStickerGridPrompt: options.buildPrompt ?? (() => "test prompt"),
     },
     "@/lib/ai/factory": { getImageProvider: () => ({ generateGrid: generate }) },
   };
@@ -677,4 +679,53 @@ test("POST /api/packs stores WebP and JPEG masters with matching extension and C
   assert.equal(uploads[1].contentType, "image/jpeg");
 
   assert.deepEqual(resolutions, ["2K", "2K"]);
+});
+
+test("POST /api/packs forwards valid captionFontId to prompt builder and rejects unknown font IDs before charging", async () => {
+  const seenFontIds = [];
+  const { post, state } = fixture(
+    async () => ({ imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" }),
+    {
+      buildPrompt: (input) => {
+        seenFontIds.push(input.captionFontId);
+        return `prompt:${input.captionFontId}`;
+      },
+    }
+  );
+
+  const badRes = await post(
+    new Request("https://sticker.example/api/packs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        gridSize: "3x3",
+        styleId: "test",
+        themeId: "test",
+        captionMode: "zh",
+        captionFontId: "comic-unknown",
+        userPrompt: "fixture",
+        references: [],
+      }),
+    })
+  );
+  assert.equal(badRes.status, 400);
+  assert.equal(state.holds, 0);
+
+  const okRes = await post(
+    new Request("https://sticker.example/api/packs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        gridSize: "3x3",
+        styleId: "test",
+        themeId: "test",
+        captionMode: "zh",
+        captionFontId: "handwritten",
+        userPrompt: "fixture",
+        references: [],
+      }),
+    })
+  );
+  assert.equal(okRes.status, 201);
+  assert.deepEqual(seenFontIds, ["handwritten"]);
 });

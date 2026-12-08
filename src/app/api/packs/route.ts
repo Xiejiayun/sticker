@@ -1,4 +1,5 @@
 import { CAPTION_MODES, MAX_CAPTION_LENGTH, captionLength } from "@/config/captions.mjs";
+import { CAPTION_FONT_IDS, DEFAULT_CAPTION_FONT_ID } from "@/config/fonts";
 import { NextResponse } from "next/server";
 import { createCopy } from "@/i18n/copy";
 import { loadMessages } from "@/i18n/catalog.mjs";
@@ -70,6 +71,7 @@ const CreatePackSchema = z.object({
   styleId: z.string().min(1),
   themeId: z.string().min(1),
   captionMode: z.enum(CAPTION_MODES),
+  captionFontId: z.enum(CAPTION_FONT_IDS).optional().default(DEFAULT_CAPTION_FONT_ID),
   poseVariant: z.number().int().min(0).max(10).optional().default(0),
   userPrompt: z.string().max(600).default(""),
   slots: z
@@ -435,6 +437,7 @@ export async function POST(request: Request) {
         styleId: data.styleId,
         gridSize: data.gridSize,
         captionMode: data.captionMode,
+        captionFontId: data.captionFontId,
         subjectDescription: enhancedDesc,
         slots: slotsConfig,
         referenceRoles: data.references.map((r) => r.role),

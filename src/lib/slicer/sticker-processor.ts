@@ -9,6 +9,10 @@ export interface CaptionOverlayOptions {
   enabled: boolean;
   style: "bold-pop" | "bubble" | "neon-dark";
   position: "bottom" | "top";
+  fontId?: string;
+  fontFamily?: string;
+  fontWeight?: number;
+  fontItalic?: boolean;
   captions: string[];
 }
 
@@ -297,7 +301,7 @@ function getPreviewUrlCacheKey(
     ),
     Boolean(options.autoCenter) ? 1 : 0,
     cellWhiteBorderPx,
-    overlay ? `${overlay.style}:${overlay.position}:${caption}` : "",
+    overlay ? `${overlay.style}:${overlay.position}:${overlay.fontId ?? ""}:${caption}` : "",
   ].join("||");
 }
 
@@ -981,7 +985,12 @@ function drawCaptionOverlay(
   canvas: HTMLCanvasElement,
   rawText: string,
   style: CaptionOverlayOptions["style"],
-  position: CaptionOverlayOptions["position"]
+  position: CaptionOverlayOptions["position"],
+  fontOptions?: {
+    fontFamily?: string;
+    fontWeight?: number;
+    fontItalic?: boolean;
+  }
 ): HTMLCanvasElement {
   const text = rawText.trim();
   if (!text) return canvas;
@@ -998,10 +1007,14 @@ function drawCaptionOverlay(
   ctx.direction = textDirection(text);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const fontFamily = '"Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+  const fontFamily =
+    fontOptions?.fontFamily ||
+    '"Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+  const fontWeight = fontOptions?.fontWeight ?? 900;
+  const fontStylePrefix = fontOptions?.fontItalic ? "italic " : "";
 
   while (fontSize > 12) {
-    ctx.font = `900 ${fontSize}px ${fontFamily}`;
+    ctx.font = `${fontStylePrefix}${fontWeight} ${fontSize}px ${fontFamily}`;
     if (ctx.measureText(text).width <= maxWidth) break;
     fontSize -= 2;
   }
@@ -1055,7 +1068,11 @@ function finalizeCellCanvas(
   if (!overlay?.enabled) return canvas;
   const text = overlay.captions[cellIndex] ?? "";
   if (!text.trim()) return canvas;
-  return drawCaptionOverlay(canvas, text, overlay.style, overlay.position);
+  return drawCaptionOverlay(canvas, text, overlay.style, overlay.position, {
+    fontFamily: overlay.fontFamily,
+    fontWeight: overlay.fontWeight,
+    fontItalic: overlay.fontItalic,
+  });
 }
 
 function createCutoutEntry(
@@ -1488,7 +1505,8 @@ export function computeDirtyPreviewCells(
   if (
     nextOverlayOn &&
     (prev.captionOverlay?.style !== next.captionOverlay?.style ||
-      prev.captionOverlay?.position !== next.captionOverlay?.position)
+      prev.captionOverlay?.position !== next.captionOverlay?.position ||
+      (prev.captionOverlay?.fontId ?? "") !== (next.captionOverlay?.fontId ?? ""))
   ) {
     return "all";
   }

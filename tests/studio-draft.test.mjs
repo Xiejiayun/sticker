@@ -49,6 +49,7 @@ test("studio-draft stores stable reference URLs without signatures/image bytes a
       themeId: "daily-essentials",
       gridSize: "3x3",
       captionMode: "zh",
+      captionFontId: "brush-calligraphy",
       slots: [],
       references: [
         { url: `${REF_A1}?signature=ephemeral`, mimeType: "image/jpeg", role: "character" },
@@ -62,6 +63,7 @@ test("studio-draft stores stable reference URLs without signatures/image bytes a
   assert.ok(raw && !raw.includes("signature="), "Signed URLs must never be persisted in draft storage");
 
   const draft = readStudioDraft(storage);
+  assert.equal(draft?.captionFontId, "brush-calligraphy");
   assert.equal(isDraftOwnedByDifferentUser(draft, "user-a"), false);
   assert.equal(isDraftOwnedByDifferentUser(draft, "user-b"), true);
   assert.equal(isDraftOwnedByDifferentUser(draft, null), false);

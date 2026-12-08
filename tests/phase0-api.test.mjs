@@ -1,4 +1,5 @@
 import * as captions from "../src/config/captions.mjs";
+import * as fonts from "../src/config/fonts.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -240,6 +241,7 @@ function createPacksPostFixture(generateGrid, options = {}) {
     "@/i18n/copy": { createCopy },
     "@/i18n/catalog.mjs": { loadMessages },
     "@/config/captions.mjs": captions,
+    "@/config/fonts": fonts,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "drizzle-orm": {
       and: (...a) => a,

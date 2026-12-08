@@ -1,4 +1,5 @@
 import { CAPTION_LANGUAGE_NAMES } from "@/config/captions.mjs";
+import { resolveEffectiveCaptionFont, type CaptionFontId } from "@/config/fonts";
 import { getMarketProfile } from "@/config/markets";
 import { DEFAULT_STYLE_ID, getStylePresetById } from "@/config/styles";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
@@ -7,6 +8,7 @@ export interface BuildPromptInput {
   styleId: string;
   gridSize: GridSize;
   captionMode: CaptionMode;
+  captionFontId?: CaptionFontId;
   subjectDescription: string;
   slots: StickerSlotSnapshot[];
   referenceRoles: Array<"character" | "pet" | "outfit" | "prop">;
@@ -64,9 +66,11 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     const captionColorGuidance = monochrome
       ? "Style the lettering with a crisp medium-light gray fill and clean dark ink outline (avoid pure pitch-black solid fill and avoid white outer halos) so every character stays legible on both light and dark chat backgrounds"
       : "Style the lettering with a vibrant, saturated colored fill and a clean dark outline (avoid pure pitch-black solid fill and avoid white outer halos) so every character stays legible on both light and dark chat backgrounds";
+    const resolvedFont = resolveEffectiveCaptionFont(input.captionFontId, style.id);
     lines.push(
       `- Include bold, highly legible ${CAPTION_LANGUAGE_NAMES[input.captionMode]} lettering next to or below each character, matching the exact text specified for each cell below. Preserve user-supplied spelling, punctuation and script; do not translate or transliterate it. ${captionColorGuidance}, and keep all lettering inside the cell safety margin.`
     );
+    lines.push(`- Lettering style: ${resolvedFont.promptSnippet}.`);
     if (input.captionMode === "ar") {
       lines.push("- Render Arabic right-to-left with correctly joined letters. Keep the sheet cells in the row/column order specified below.");
     }
