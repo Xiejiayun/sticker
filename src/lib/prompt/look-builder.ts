@@ -182,6 +182,7 @@ export interface BuildCharacterLookPromptInput {
   referenceRoles: Array<"character_anchor" | "character" | "pet" | "outfit" | "prop">;
   quickTweakIds?: string[];
   tweakInstruction?: string;
+  transparentBackground?: boolean;
 }
 
 const LOOK_ROLE_LABELS: Record<
@@ -199,12 +200,26 @@ export function buildCharacterLookPrompt(input: BuildCharacterLookPromptInput): 
   const primaryStyle =
     getStylePresetById(input.styleId) ?? getStylePresetById(DEFAULT_STYLE_ID)!;
 
-  const sharedDesignRules = [
-    `- Solid pure #FFFFFF white background across the entire canvas.`,
-    `- NO text, labels, style names, numbers, watermarks, speech bubbles, grid lines, frames, dividing boxes, drop shadows, or scene backdrops.`,
-    `- Show the character in a clear front or slight 3/4 standing pose (full body or three-quarter body) with a pleasant, natural neutral-happy expression so face, hair/ears, outfit, and signature accessories are unmistakably clear.`,
-    `- Render crisp, finished 2D/3D outer edges directly against pure #FFFFFF with no white sticker rim, backing shape, or gray haze.`,
-  ];
+  const transparentBg = Boolean(input.transparentBackground);
+  const sharedDesignRules = transparentBg
+    ? [
+        `- True transparent background (RGBA alpha=0) across the entire canvas—do NOT fill with solid white, do NOT draw a fake checkerboard pattern, and keep empty space around each character completely transparent.`,
+        `- NO text, labels, style names, numbers, watermarks, speech bubbles, grid lines, frames, dividing boxes, drop shadows, or scene backdrops.`,
+        `- Show the character in a clear front or slight 3/4 standing pose (full body or three-quarter body) with a pleasant, natural neutral-happy expression so face, hair/ears, outfit, and signature accessories are unmistakably clear.`,
+        `- Render crisp, finished 2D/3D outer edges cleanly on the transparent canvas with no white sticker rim, backing shape, or gray haze.`,
+      ]
+    : [
+        `- Solid pure #FFFFFF white background across the entire canvas.`,
+        `- NO text, labels, style names, numbers, watermarks, speech bubbles, grid lines, frames, dividing boxes, drop shadows, or scene backdrops.`,
+        `- Show the character in a clear front or slight 3/4 standing pose (full body or three-quarter body) with a pleasant, natural neutral-happy expression so face, hair/ears, outfit, and signature accessories are unmistakably clear.`,
+        `- Render crisp, finished 2D/3D outer edges directly against pure #FFFFFF with no white sticker rim, backing shape, or gray haze.`,
+      ];
+  const quadrantMarginRule = transparentBg
+    ? `- Keep each character centered inside the inner 80% of its quadrant (10% clear transparent safety margin on all sides) so the 4 cells can be cleanly cropped without touching edges.`
+    : `- Keep each character centered inside the inner 80% of its quadrant (10% white safety margin on all sides) so the 4 cells can be cleanly cropped without touching edges.`;
+  const singleMarginRule = transparentBg
+    ? `- Center the single character neatly within the inner 82% of the 1:1 square canvas with balanced transparent breathing room on all sides.`
+    : `- Center the single character neatly within the inner 82% of the 1:1 square canvas with balanced pure #FFFFFF breathing room on all sides.`;
 
   const lines: string[] = [];
 
@@ -223,7 +238,7 @@ export function buildCharacterLookPrompt(input: BuildCharacterLookPromptInput): 
       ``,
       `[LAYOUT & CHARACTER DESIGN SHEET RULES]`,
       ...sharedDesignRules,
-      `- Keep each character centered inside the inner 80% of its quadrant (10% white safety margin on all sides) so the 4 cells can be cleanly cropped without touching edges.`,
+      quadrantMarginRule,
       ``,
       `[QUADRANT ART STYLES — STRICTLY FOLLOW PER CELL]`,
       `- (Row 1, Col 1 — Top-Left): ${styles[0].nameEn} — ${styles[0].promptSnippet}`,
@@ -241,7 +256,7 @@ export function buildCharacterLookPrompt(input: BuildCharacterLookPromptInput): 
       ``,
       `[LAYOUT & CHARACTER DESIGN SHEET RULES]`,
       ...sharedDesignRules,
-      `- Keep each character centered inside the inner 80% of its quadrant (10% white safety margin on all sides) so the 4 cells can be cleanly cropped without touching edges.`,
+      quadrantMarginRule,
       ``,
       `[QUADRANT DESIGN VARIATIONS]`,
       `- (Row 1, Col 1 — Top-Left): ${LOOK_VARIANT_RECIPES[0].promptSnippet}`,
@@ -269,7 +284,7 @@ export function buildCharacterLookPrompt(input: BuildCharacterLookPromptInput): 
       ``,
       `[CHARACTER DESIGN ANCHOR RULES]`,
       ...sharedDesignRules,
-      `- Center the single character neatly within the inner 82% of the 1:1 square canvas with balanced pure #FFFFFF breathing room on all sides.`,
+      singleMarginRule,
       ``,
       `[REQUESTED DELTA EDITS — APPLY ONLY THESE CHANGES]`,
       ...(deltas.length > 0

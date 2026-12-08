@@ -287,8 +287,8 @@ flowchart LR
    - **亮/暗聊天背景配文可读性**：彩色画风要求文字采用高饱和彩色填充（避免纯黑实心字在深色聊天底消失）；黑白漫画画风（`monochrome-manga`）特化为中浅灰填充配深色描边，兼顾黑白背景可读性。
    - 结合 `MarketProfile.typographyAndSafetyHint` 注入繁简约束、日文大字、韩文圆体、阿拉伯文 RTL（且不反转网格坐标）及天城文简洁词指令。
 3. **可插拔 AI Provider（`src/lib/ai/`）**：
-   - `mock`：生成纯白底合成宫格 SVG/图像，零成本完整跑通上传、扣费、切图与导出。
-   - `openai-relay`：兼容 OpenRouter / OneAPI / OpenAI 图像编辑与对话接口（OpenAI edits 传 multipart 文件，chat 传内联图；线上常用 2048×2048 / 2K，支持 `AI_IMAGE_RESOLUTION=4K` 配置，中转可按能力回退尺寸）。
+   - `mock`：默认生成透明底合成宫格/物料/定妆照 SVG（可用 `AI_IMAGE_BACKGROUND=opaque` 切回纯白底；Banner 始终为彩色插画底），零成本完整跑通上传、扣费、切图与导出。
+   - `openai-relay`：兼容 OpenRouter / OneAPI / OpenAI 图像编辑与对话接口（OpenAI edits 传 multipart 文件，chat 传内联图；线上常用 2048×2048 / 2K，支持 `AI_IMAGE_RESOLUTION=4K` 配置，中转可按能力回退尺寸；OpenAI `/images/*` 原生透明模型如 `gpt-image-*` 默认传 `background="transparent"` 输出真透明通道并自动将 `jpeg` 转为 `webp`，可用 `AI_IMAGE_BACKGROUND=opaque` 关闭）。
    - `gemini-relay`：兼容 Google Gemini 官方或中转 `v1beta` API。
    - **AI 主题策划（`src/lib/prompt/theme-planner.ts`）**：支持独立配置 `LLM_THEME_PLAN_*`（缺省回退至 `LLM_ENHANCE_*`），输出界面语言动作说明 + 目标配文语言地道短句，并自动注入区域文化指导与安全约束。
 

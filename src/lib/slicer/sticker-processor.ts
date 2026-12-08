@@ -451,11 +451,20 @@ function estimateBackgroundColor(
   return [Math.round(r / count), Math.round(g / count), Math.round(b / count)];
 }
 
+function hasImageNativeAlpha(imageData: ImageData): boolean {
+  const { data } = imageData;
+  for (let offset = 3; offset < data.length; offset += 4) {
+    if (data[offset] < 255) return true;
+  }
+  return false;
+}
+
 /**
  * Edge-connected BFS flood fill to remove solid outer background while preserving
  * interior white highlights (eyes, teeth, reflections) and decontaminating feather edges.
  */
 function floodFillRemoveBackground(imageData: ImageData, tolerance: number, protectPaleColors = false): void {
+  if (hasImageNativeAlpha(imageData)) return;
   const { width: w, height: h, data } = imageData;
   const paper = protectPaleColors ? sampleNeutralPaper(imageData) : null;
   const [bgR, bgG, bgB] = paper?.color ?? estimateBackgroundColor(data, w, h);
@@ -546,15 +555,25 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number, prot
  * Convenience helper for cutting out solid outer background on any standalone canvas.
  */
 const sheetColors = new WeakMap<HTMLImageElement, ReturnType<typeof sampleBorder>>();
+const sheetNativeAlpha = new WeakMap<HTMLImageElement, boolean>();
+function inspectSheetSurface(image: HTMLImageElement): void {
+  if (sheetColors.has(image) && sheetNativeAlpha.has(image)) return;
+  const surface = document.createElement('canvas');
+  surface.width = surface.height = 96;
+  const ctx = surface.getContext('2d')!;
+  ctx.drawImage(image, 0, 0, 96, 96);
+  const imgData = ctx.getImageData(0, 0, 96, 96);
+  sheetColors.set(image, sampleBorder(imgData));
+  sheetNativeAlpha.set(image, hasImageNativeAlpha(imgData));
+  surface.width = surface.height = 0;
+}
 export function sheetBackground(image: HTMLImageElement) {
-  if (!sheetColors.has(image)) {
-    const surface = document.createElement('canvas');
-    surface.width = surface.height = 96;
-    const ctx = surface.getContext('2d')!;
-    ctx.drawImage(image, 0, 0, 96, 96);
-    sheetColors.set(image, sampleBorder(ctx.getImageData(0, 0, 96, 96)));
-  }
+  inspectSheetSurface(image);
   return sheetColors.get(image);
+}
+export function sheetHasNativeAlpha(image: HTMLImageElement): boolean {
+  inspectSheetSurface(image);
+  return Boolean(sheetNativeAlpha.get(image));
 }
 
 export function removeSolidBackgroundOnCanvas(
@@ -1121,9 +1140,11 @@ function createCutoutEntry(
   } else if (!hasCropAdjustment) {
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
   } else {
-    // Fill canvas with white fallback before shifted/zoomed draw so edges remain clean
-    cellCtx.fillStyle = "#FFFFFF";
-    cellCtx.fillRect(0, 0, nativeW, nativeH);
+    // Fill canvas with white fallback for opaque sheets before shifted/zoomed draw so edges remain clean
+    if (!sheetHasNativeAlpha(img)) {
+      cellCtx.fillStyle = "#FFFFFF";
+      cellCtx.fillRect(0, 0, nativeW, nativeH);
+    }
     const cropW = nativeW / zoom;
     const cropH = nativeH / zoom;
     const centerX = sx + sw / 2 - offsetX * sw;
@@ -1263,8 +1284,10 @@ function processSingleCell(
     if (!hasCropAdjustment) {
       cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
     } else {
-      cellCtx.fillStyle = "#FFFFFF";
-      cellCtx.fillRect(0, 0, nativeW, nativeH);
+      if (!sheetHasNativeAlpha(img)) {
+        cellCtx.fillStyle = "#FFFFFF";
+        cellCtx.fillRect(0, 0, nativeW, nativeH);
+      }
       const cropW = nativeW / zoom;
       const cropH = nativeH / zoom;
       const centerX = sx + sw / 2 - offsetX * sw;
@@ -1321,18 +1344,25 @@ function processSingleCell(
       return finalizeCellCanvas(output, options, cellIndex);
     }
 
-    // Optional autoCenter for opaque cells (trims uneven background margins and centers nicely)
+    // Optional autoCenter for cells (preserves native transparency; trims opaque background margins)
     const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
-    const [bgR, bgG, bgB] = estimateBackgroundColor(imgData.data, nativeW, nativeH);
-    const bounds = findNonBgBounds(imgData, cellTolerance);
+    const nativeAlpha = hasImageNativeAlpha(imgData);
+    const [bgR, bgG, bgB] = nativeAlpha
+      ? [0, 0, 0]
+      : estimateBackgroundColor(imgData.data, nativeW, nativeH);
+    const bounds = nativeAlpha
+      ? findAlphaBounds(imgData, 1)
+      : findNonBgBounds(imgData, cellTolerance);
     if (targetDims === null || !bounds) {
       if (targetDims === null) return finalizeCellCanvas(cellCanvas, options, cellIndex);
       const output = document.createElement("canvas");
       output.width = targetDims.width;
       output.height = targetDims.height;
       const ctx = output.getContext("2d")!;
-      ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
-      ctx.fillRect(0, 0, targetDims.width, targetDims.height);
+      if (!nativeAlpha) {
+        ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+        ctx.fillRect(0, 0, targetDims.width, targetDims.height);
+      }
       const scale = Math.min(1, targetDims.width / nativeW, targetDims.height / nativeH);
       const w = Math.round(nativeW * scale);
       const h = Math.round(nativeH * scale);
@@ -1370,8 +1400,10 @@ function processSingleCell(
     output.width = outW;
     output.height = outH;
     const ctx = output.getContext("2d")!;
-    ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
-    ctx.fillRect(0, 0, outW, outH);
+    if (!nativeAlpha) {
+      ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+      ctx.fillRect(0, 0, outW, outH);
+    }
     drawScaledRegion(ctx, cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, Boolean(options.pixelEdges));
     releaseCanvas(cellCanvas);
     return finalizeCellCanvas(output, options, cellIndex);
