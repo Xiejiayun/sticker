@@ -552,6 +552,11 @@ test("enhanceSubjectDescription adapts system prompt for photo-primary fusion vs
       await enhanceSubjectDescription("宇航员小猫", undefined, { referenceRoles: ["character"] }),
       "enhanced output"
     );
+    // Repeated call with same description and role variant hits the isolate cache (no extra fetch)
+    assert.equal(
+      await enhanceSubjectDescription("宇航员小猫", undefined, { referenceRoles: ["character"] }),
+      "enhanced output"
+    );
     assert.equal(
       await enhanceSubjectDescription("宇航员小猫", undefined, { referenceRoles: [] }),
       "enhanced output"

@@ -1085,7 +1085,9 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
     );
     assert.equal(authAttempts, 1);
 
-    // 3. Size-only 400 rejection on 2048x2048 skips straight to 1024x1024 while keeping background="transparent" & output_format="webp"
+    // 3. Size-only 400 rejection on a non-gpt-image relay model skips straight to 1024x1024 while keeping
+    //    background="transparent" & output_format="webp", and caches the rejected size for subsequent calls.
+    process.env.AI_IMAGE_MODEL = "custom-relay-hd";
     const sizeCalls = [];
     globalThis.fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body ?? "{}"));
@@ -1113,6 +1115,18 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
     assert.equal(sizeCalls[1].background, "transparent");
     assert.equal(sizeCalls[1].output_format, "webp");
 
+    // Second call hits capability cache and skips 2048x2048 immediately (only 1 network call).
+    await provider.generateGrid({
+      prompt: "size cache hit test",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    });
+    assert.equal(sizeCalls.length, 3);
+    assert.equal(sizeCalls[2].size, "1024x1024");
+    process.env.AI_IMAGE_MODEL = "gpt-image-1";
+
     // 4. Aborted signal stops immediately without retrying
     const controller = new AbortController();
     let abortAttempts = 0;
@@ -1138,5 +1152,284 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+  }
+});
+
+test("OpenAIRelayImageProvider uses fast gpt-image defaults, per-attempt timeout failover, strict images mode, and fast model routing", async () => {
+  const relaySrc = fs.readFileSync(new URL("../src/lib/ai/openai-relay.ts", import.meta.url), "utf8");
+  const relayCompiled = ts.transpileModule(relaySrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mediaMod = await import("../src/lib/storage/media.ts");
+  const relayMod = { exports: {} };
+  compileFunction(relayCompiled, ["require", "module", "exports"])(
+    (id) => {
+      if (id === "node:buffer") return { Buffer };
+      if (id === "../storage/media") return mediaMod;
+      throw new Error(`Unexpected openai-relay dependency: ${id}`);
+    },
+    relayMod,
+    relayMod.exports
+  );
+  const { OpenAIRelayImageProvider, clearRelayCapabilityCache } = relayMod.exports;
+
+  const envKeys = [
+    "AI_IMAGE_PROVIDER",
+    "AI_IMAGE_API_BASE",
+    "AI_IMAGE_API_KEY",
+    "AI_IMAGE_MODEL",
+    "AI_IMAGE_FAST_MODEL",
+    "AI_IMAGE_FALLBACK_MODEL",
+    "AI_IMAGE_QUALITY",
+    "AI_IMAGE_SIZE",
+    "AI_IMAGE_ENDPOINT",
+    "AI_IMAGE_ATTEMPT_TIMEOUT_MS",
+    "AI_IMAGE_TRANSIENT_RETRIES",
+    "AI_IMAGE_RETRY_BASE_DELAY_MS",
+    "AI_IMAGE_BACKGROUND",
+    "AI_IMAGE_OUTPUT_FORMAT",
+  ];
+  const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const origFetch = globalThis.fetch;
+
+  try {
+    clearRelayCapabilityCache();
+    for (const k of envKeys) delete process.env[k];
+    process.env.AI_IMAGE_PROVIDER = "openai";
+    process.env.AI_IMAGE_API_BASE = "https://mock-relay.local/v1";
+    process.env.AI_IMAGE_API_KEY = "test-key";
+    process.env.AI_IMAGE_MODEL = "gpt-image-1.5";
+    process.env.AI_IMAGE_TRANSIENT_RETRIES = "1";
+    process.env.AI_IMAGE_RETRY_BASE_DELAY_MS = "0";
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngB64 = Buffer.from(pngBytes).toString("base64");
+    const provider = new OpenAIRelayImageProvider();
+
+    // 1. gpt-image-* skips invalid 2048x2048 directly to 1024x1024 and defaults to medium (grid) / low (look)
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
+      return Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] });
+    };
+
+    await provider.generateGrid({
+      prompt: "fast grid",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "4x4",
+      referenceImages: [],
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://mock-relay.local/v1/images/generations");
+    assert.equal(calls[0].body.size, "1024x1024");
+    assert.equal(calls[0].body.quality, "medium");
+
+    process.env.AI_IMAGE_FAST_MODEL = "gpt-image-1-mini";
+    await provider.generateLook({
+      mode: "style_grid_2x2",
+      prompt: "fast look",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].body.model, "gpt-image-1-mini");
+    assert.equal(calls[1].body.quality, "low");
+    delete process.env.AI_IMAGE_FAST_MODEL;
+
+    // 2. AI_IMAGE_ENDPOINT=images strictly stays on /images/* and never falls back to /chat/completions
+    process.env.AI_IMAGE_ENDPOINT = "images";
+    const strictUrls = [];
+    globalThis.fetch = async (url) => {
+      strictUrls.push(String(url));
+      return new Response("Not Found", { status: 404 });
+    };
+    await assert.rejects(
+      () =>
+        provider.generateGrid({
+          prompt: "strict images",
+          aspectRatio: "1:1",
+          resolution: "2K",
+          gridSize: "3x3",
+          referenceImages: [],
+        }),
+      /Images endpoint failed \(404\)/
+    );
+    assert.deepEqual(strictUrls, ["https://mock-relay.local/v1/images/generations"]);
+    delete process.env.AI_IMAGE_ENDPOINT;
+
+    // 3. Per-attempt timeout aborts hung upstream early and fails over to AI_IMAGE_FALLBACK_MODEL
+    clearRelayCapabilityCache();
+    process.env.AI_IMAGE_ATTEMPT_TIMEOUT_MS = "100";
+    process.env.AI_IMAGE_TRANSIENT_RETRIES = "0";
+    process.env.AI_IMAGE_FALLBACK_MODEL = "gpt-image-1-mini";
+    const failoverModels = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      failoverModels.push(body.model);
+      if (body.model === "gpt-image-1.5") {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+        });
+      }
+      return Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] });
+    };
+    const failoverRes = await provider.generateGrid({
+      prompt: "timeout failover",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    });
+    assert.equal(failoverRes.mimeType, "image/png");
+    assert.deepEqual(failoverModels, ["gpt-image-1.5", "gpt-image-1-mini"]);
+
+    // 4. OpenRouter /chat/completions does NOT fall back to /images on 503 Service Unavailable
+    clearRelayCapabilityCache();
+    delete process.env.AI_IMAGE_FALLBACK_MODEL;
+    delete process.env.AI_IMAGE_ATTEMPT_TIMEOUT_MS;
+    process.env.AI_IMAGE_PROVIDER = "openrouter";
+    process.env.AI_IMAGE_MODEL = "google/gemini-3-pro-image-preview";
+    process.env.AI_IMAGE_TRANSIENT_RETRIES = "0";
+    const chatOnlyUrls = [];
+    globalThis.fetch = async (url) => {
+      chatOnlyUrls.push(String(url));
+      return new Response("Service Unavailable", { status: 503 });
+    };
+    await assert.rejects(
+      () =>
+        provider.generateGrid({
+          prompt: "openrouter 503",
+          aspectRatio: "1:1",
+          resolution: "2K",
+          gridSize: "3x3",
+          referenceImages: [],
+        }),
+      /Chat completions failed \(503\)/
+    );
+    assert.deepEqual(chatOnlyUrls, ["https://mock-relay.local/v1/chat/completions"]);
+  } finally {
+    clearRelayCapabilityCache();
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("GeminiRelayImageProvider retries transient 503/timeout and supports fast & fallback models", async () => {
+  const geminiSrc = fs.readFileSync(new URL("../src/lib/ai/gemini-relay.ts", import.meta.url), "utf8");
+  const geminiCompiled = ts.transpileModule(geminiSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mediaMod = await import("../src/lib/storage/media.ts");
+  const geminiMod = { exports: {} };
+  compileFunction(geminiCompiled, ["require", "module", "exports"])(
+    (id) => {
+      if (id === "node:buffer") return { Buffer };
+      if (id === "../storage/media") return mediaMod;
+      throw new Error(`Unexpected gemini-relay dependency: ${id}`);
+    },
+    geminiMod,
+    geminiMod.exports
+  );
+  const { GeminiRelayImageProvider } = geminiMod.exports;
+
+  const envKeys = [
+    "AI_IMAGE_API_BASE",
+    "AI_IMAGE_API_KEY",
+    "AI_IMAGE_MODEL",
+    "AI_IMAGE_FAST_MODEL",
+    "AI_IMAGE_FALLBACK_MODEL",
+    "AI_IMAGE_ATTEMPT_TIMEOUT_MS",
+    "AI_IMAGE_TRANSIENT_RETRIES",
+    "AI_IMAGE_RETRY_BASE_DELAY_MS",
+  ];
+  const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const origFetch = globalThis.fetch;
+
+  try {
+    for (const k of envKeys) delete process.env[k];
+    process.env.AI_IMAGE_API_BASE = "https://mock-gemini.local/v1beta";
+    process.env.AI_IMAGE_API_KEY = "test-key";
+    process.env.AI_IMAGE_MODEL = "gemini-3-pro-image-preview";
+    process.env.AI_IMAGE_FAST_MODEL = "gemini-2.5-flash-image";
+    process.env.AI_IMAGE_FALLBACK_MODEL = "gemini-2.5-flash-image";
+    process.env.AI_IMAGE_TRANSIENT_RETRIES = "1";
+    process.env.AI_IMAGE_RETRY_BASE_DELAY_MS = "0";
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngB64 = Buffer.from(pngBytes).toString("base64");
+    const provider = new GeminiRelayImageProvider();
+
+    const seenUrls = [];
+    globalThis.fetch = async (url) => {
+      seenUrls.push(String(url));
+      if (String(url).includes("gemini-3-pro-image-preview")) {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      return Response.json({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: pngB64 } }] } }],
+      });
+    };
+
+    const gridRes = await provider.generateGrid({
+      prompt: "gemini failover",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    });
+    assert.equal(gridRes.mimeType, "image/png");
+    assert.equal(seenUrls.filter((u) => u.includes("gemini-3-pro-image-preview")).length, 2);
+    assert.equal(seenUrls.filter((u) => u.includes("gemini-2.5-flash-image")).length, 1);
+
+    const lookUrls = [];
+    globalThis.fetch = async (url) => {
+      lookUrls.push(String(url));
+      return Response.json({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: pngB64 } }] } }],
+      });
+    };
+    await provider.generateLook({
+      mode: "style_grid_2x2",
+      prompt: "gemini fast look",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    });
+    assert.equal(lookUrls.length, 1);
+    assert.match(lookUrls[0], /gemini-2\.5-flash-image/);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("POST /api/packs supports AI_IMAGE_RESOLUTION=1K and emits Server-Timing headers", async () => {
+  const savedRes = process.env.AI_IMAGE_RESOLUTION;
+  process.env.AI_IMAGE_RESOLUTION = "1K";
+  try {
+    const resolutions = [];
+    const { post } = fixture(async (req) => {
+      resolutions.push(req.resolution);
+      return { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/webp" };
+    });
+    const res = await post(request());
+    assert.equal(res.status, 201);
+    assert.deepEqual(resolutions, ["1K"]);
+    const timing = res.headers.get("Server-Timing") ?? "";
+    assert.match(timing, /prep;dur=\d+/);
+    assert.match(timing, /ai;dur=\d+/);
+    assert.match(timing, /storage;dur=\d+/);
+    assert.match(timing, /total;dur=\d+/);
+  } finally {
+    if (savedRes === undefined) delete process.env.AI_IMAGE_RESOLUTION;
+    else process.env.AI_IMAGE_RESOLUTION = savedRes;
   }
 });

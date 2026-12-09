@@ -39,6 +39,7 @@ import type { GenerateGridRequest, GenerateGridResult, ReferenceImageInput } fro
 function resolveGridResolution(): GenerateGridRequest["resolution"] {
   const configured = process.env.AI_IMAGE_RESOLUTION?.trim().toUpperCase();
   if (configured === "4K") return "4K";
+  if (configured === "1K") return "1K";
   return "2K";
 }
 
@@ -268,12 +269,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid or unavailable reference image" }, { status: 400 });
     }
   }
-  if (data.references.length > 0) {
-    const existsList = await Promise.all(data.references.map((ref) => referenceExists(ref.url)));
-    if (existsList.some((exists) => !exists)) {
-      return NextResponse.json({ error: "Invalid or unavailable reference image" }, { status: 400 });
-    }
-  }
   if (!getStylePresetById(data.styleId)) {
     return NextResponse.json({ error: "Invalid styleId" }, { status: 400 });
   }
@@ -375,11 +370,18 @@ export async function POST(request: Request) {
     );
   }
 
-  if (data.clientRequestId) {
-    const existing = await findExistingOwnedPack();
-    if (existing) {
-      return buildDeduplicatedResponse(existing);
-    }
+  const [existsList, existingPack] = await Promise.all([
+    data.references.length > 0
+      ? Promise.all(data.references.map((ref) => referenceExists(ref.url)))
+      : Promise.resolve<boolean[]>([]),
+    data.clientRequestId ? findExistingOwnedPack() : Promise.resolve(null),
+  ]);
+
+  if (existsList.some((exists) => !exists)) {
+    return NextResponse.json({ error: "Invalid or unavailable reference image" }, { status: 400 });
+  }
+  if (existingPack) {
+    return buildDeduplicatedResponse(existingPack);
   }
 
   // 1. Atomically hold credits (applying any eligible lookbook rebate), insert PENDING pack, and record HOLD ledger entry.
@@ -447,15 +449,15 @@ export async function POST(request: Request) {
   // after a response on Workers, even while the image provider is still working.
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5 * 60 * 1000)]);
   return await (async () => {
+    const startedAt = Date.now();
     let uploadedMasterUrl: string | null = null;
     try {
-      await db
-        .update(stickerPacks)
-        .set({ status: "PROCESSING", updatedAt: new Date() })
-        .where(eq(stickerPacks.id, packId));
-
       const referenceRoles = data.references.map((r) => r.role);
-      const [enhancedDesc, resolvedRefs] = await Promise.all([
+      const [, enhancedDesc, resolvedRefs] = await Promise.all([
+        db
+          .update(stickerPacks)
+          .set({ status: "PROCESSING", updatedAt: new Date() })
+          .where(eq(stickerPacks.id, packId)),
         enhanceSubjectDescription(data.userPrompt, signal, { referenceRoles }),
         Promise.all(
           data.references.map(async (ref): Promise<ReferenceImageInput> => ({
@@ -464,7 +466,10 @@ export async function POST(request: Request) {
           }))
         ),
       ]);
+      const prepMs = Date.now() - startedAt;
+
       const provider = getImageProvider();
+      const resolution = resolveGridResolution();
       const transparentBackground = Boolean(provider.nativeTransparentBackground);
       const promptInput = {
         styleId: data.styleId,
@@ -483,11 +488,12 @@ export async function POST(request: Request) {
         ? buildStickerGridPrompt({ ...promptInput, transparentBackground: false })
         : undefined;
 
+      const aiStartedAt = Date.now();
       const result = await provider.generateGrid({
         signal,
         prompt: finalPrompt,
         aspectRatio: "1:1",
-        resolution: resolveGridResolution(),
+        resolution,
         gridSize: data.gridSize,
         referenceImages: resolvedRefs,
         slotsPreview: slotsConfig.map((s) => ({ index: s.index, caption: s.caption })),
@@ -495,8 +501,10 @@ export async function POST(request: Request) {
           ? { background: "transparent" as const, opaqueFallbackPrompt }
           : {}),
       });
+      const aiMs = Date.now() - aiStartedAt;
 
       signal.throwIfAborted();
+      const storageStartedAt = Date.now();
       const ext = extensionForMasterMime(result.mimeType);
       const masterImageUrl = await uploadBufferToR2({
         key: `packs/${userId}/${packId}/master.${ext}`,
@@ -508,16 +516,21 @@ export async function POST(request: Request) {
       const [readUrl, signedRefs] = await Promise.all([
         getObjectReadUrl(masterImageUrl),
         signReferenceImages(data.references),
+        db
+          .update(stickerPacks)
+          .set({
+            status: "COMPLETED",
+            finalPrompt,
+            masterImageUrl,
+            updatedAt: new Date(),
+          })
+          .where(eq(stickerPacks.id, packId)),
       ]);
-      await db
-        .update(stickerPacks)
-        .set({
-          status: "COMPLETED",
-          finalPrompt,
-          masterImageUrl,
-          updatedAt: new Date(),
-        })
-        .where(eq(stickerPacks.id, packId));
+      const storageMs = Date.now() - storageStartedAt;
+      const totalMs = Date.now() - startedAt;
+      console.info(
+        `[pack:${packId}] Completed grid=${data.gridSize} res=${resolution} refs=${resolvedRefs.length} prep=${prepMs}ms ai=${aiMs}ms storage=${storageMs}ms total=${totalMs}ms`
+      );
 
       return NextResponse.json(
         {
@@ -542,7 +555,12 @@ export async function POST(request: Request) {
             createdAt: createdAt.toISOString(),
           },
         },
-        { status: 201 }
+        {
+          status: 201,
+          headers: {
+            "Server-Timing": `prep;dur=${prepMs}, ai;dur=${aiMs}, storage;dur=${storageMs}, total;dur=${totalMs}`,
+          },
+        }
       );
     } catch (err) {
       const message = signal.aborted
