@@ -13,7 +13,7 @@ import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -77,12 +77,17 @@ import {
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
 import type { PackDetail } from "../exporter/PackExporter";
 import {
+  clearPendingGeneration,
+  computeGenerationPayloadFingerprint,
   filterDraftLockedAnchorForUser,
   filterDraftReferencesForUser,
   isDraftOwnedByDifferentUser,
+  readPendingGeneration,
   readStudioDraft,
+  savePendingGeneration,
   writeStudioDraft,
   type SavedDraftReference,
+  type StudioDraft,
 } from "@/lib/studio-draft";
 import type { LookExploreMode } from "@/lib/ai/types";
 import {
@@ -132,6 +137,7 @@ interface ActivePackJob {
   status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
   masterImageUrl: string | null;
   errorMessage: string | null;
+  errorCode?: string | null;
   gridSize: GridSize;
   styleId?: string;
   themeId?: string;
@@ -162,55 +168,63 @@ function toInitialPackDetail(job: ActivePackJob): PackDetail | undefined {
   return undefined;
 }
 
-const PENDING_GENERATION_STORAGE_KEY = "stickerjam_pending_generation_v1";
-const PENDING_GENERATION_TTL_MS = 2 * 60 * 60 * 1000;
+const GenerationElapsedLabel = memo(function GenerationElapsedLabel({
+  active,
+}: {
+  active: boolean;
+}) {
+  const copy = useCopy();
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return <>{copy("Generating ({value0}s)...", { value0: elapsedSec })}</>;
+});
 
-interface PendingGenerationRecord {
-  userId: string;
-  clientRequestId: string;
-  packId: string;
+const PackProgressCardWithTimer = memo(function PackProgressCardWithTimer({
+  gridSize,
+  lockedAnchorPreviewUrl,
+  styleName,
+}: {
   gridSize: GridSize;
-  createdAt: number;
-}
+  lockedAnchorPreviewUrl?: string | null;
+  styleName?: string;
+}) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <GenerationProgressCard
+      variant="pack"
+      elapsedSec={elapsedSec}
+      gridSize={gridSize}
+      lockedAnchorPreviewUrl={lockedAnchorPreviewUrl}
+      styleName={styleName}
+    />
+  );
+});
 
-function readPendingGeneration(userId: string): PendingGenerationRecord | null {
-  try {
-    const raw = sessionStorage.getItem(PENDING_GENERATION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PendingGenerationRecord>;
-    if (
-      parsed.userId !== userId ||
-      typeof parsed.clientRequestId !== "string" ||
-      typeof parsed.packId !== "string" ||
-      (parsed.gridSize !== "3x3" && parsed.gridSize !== "4x4") ||
-      typeof parsed.createdAt !== "number"
-    ) {
-      return null;
+function isCustomCaptionPoseMatch(caption: string, pose: string): boolean {
+  if (!caption) return false;
+  for (let variant = 0; variant < THEME_POSE_VARIANT_COUNT; variant++) {
+    if (buildCustomCaptionPose(caption, variant).pose === pose) {
+      return true;
     }
-    if (Date.now() - parsed.createdAt > PENDING_GENERATION_TTL_MS) {
-      sessionStorage.removeItem(PENDING_GENERATION_STORAGE_KEY);
-      return null;
-    }
-    return parsed as PendingGenerationRecord;
-  } catch {
-    return null;
   }
-}
-
-function savePendingGeneration(record: PendingGenerationRecord) {
-  try {
-    sessionStorage.setItem(PENDING_GENERATION_STORAGE_KEY, JSON.stringify(record));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function clearPendingGeneration() {
-  try {
-    sessionStorage.removeItem(PENDING_GENERATION_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
+  return false;
 }
 
 const ROLE_OPTIONS: Array<{
@@ -300,24 +314,76 @@ function canvasToBlob(
   });
 }
 
+async function decodeImageForCompression(
+  file: File
+): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        cleanup: () => bitmap.close(),
+      };
+    } catch {
+      try {
+        const bitmap = await createImageBitmap(file);
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          cleanup: () => bitmap.close(),
+        };
+      } catch {
+        // Fall through to HTMLImageElement fallback
+      }
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Failed to decode reference image"));
+      el.src = objectUrl;
+    });
+    return {
+      source: img,
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      cleanup: () => URL.revokeObjectURL(objectUrl),
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
+}
+
 async function compressReferenceImage(
   file: File,
   maxDim = 768
 ): Promise<{ blob: Blob; mimeType: "image/webp" | "image/jpeg" }> {
-  const bitmap = await createImageBitmap(file);
+  const decoded = await decodeImageForCompression(file);
+  const canvas = document.createElement("canvas");
   try {
-    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
 
-    const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas 2D context unavailable");
     ctx.fillStyle = "#FFFFFF";
     ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(bitmap, 0, 0, width, height);
+    ctx.drawImage(decoded.source, 0, 0, width, height);
 
     const webpBlob = await canvasToBlob(canvas, "image/webp", 0.78);
     if (webpBlob && webpBlob.type === "image/webp") {
@@ -328,7 +394,9 @@ async function compressReferenceImage(
     if (!jpegBlob) throw new Error("Image compression failed");
     return { blob: jpegBlob, mimeType: "image/jpeg" };
   } finally {
-    bitmap.close();
+    canvas.width = 0;
+    canvas.height = 0;
+    decoded.cleanup();
   }
 }
 
@@ -406,7 +474,6 @@ export function StudioWorkspace({
   const [references, setReferences] = useState<UploadedReference[]>([]);
   const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
   const [submitting, setSubmitting] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [guestUploadNotice, setGuestUploadNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -421,7 +488,6 @@ export function StudioWorkspace({
   const [activeLookIndex, setActiveLookIndex] = useState(0);
   const [exploringLook, setExploringLook] = useState(false);
   const [exploringMode, setExploringMode] = useState<LookExploreMode>("style_grid_2x2");
-  const [exploreElapsedSec, setExploreElapsedSec] = useState(0);
   const [lockingLook, setLockingLook] = useState(false);
   const [lookError, setLookError] = useState<string | null>(null);
 
@@ -430,6 +496,15 @@ export function StudioWorkspace({
   const expressionsSectionRef = useRef<HTMLElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const removedRefIdsRef = useRef<Set<string>>(new Set());
+  const referencesRef = useRef<UploadedReference[]>(references);
+  referencesRef.current = references;
+  const submittingRef = useRef(false);
+  const exploringRef = useRef(false);
+  const planningRef = useRef(false);
+  const lookHistoryLengthRef = useRef(0);
+  lookHistoryLengthRef.current = lookHistory.length;
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
 
   function revokePreviewUrl(url: string) {
     if (objectUrlsRef.current.has(url)) {
@@ -524,15 +599,29 @@ export function StudioWorkspace({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ urls: urlsToSign }),
         })
-          .then((res) =>
-            res.ok
-              ? (res.json() as Promise<{ items?: Array<{ url: string; previewUrl: string }> }>)
-              : null
-          )
-          .then((data) => {
+          .then(async (res) => {
+            if (res.status === 401) {
+              return { status: 401 as const, items: null };
+            }
+            if (!res.ok) {
+              return { status: res.status, items: null };
+            }
+            const json = (await res.json()) as { items?: Array<{ url: string; previewUrl: string }> };
+            return { status: res.status, items: Array.isArray(json.items) ? json.items : [] };
+          })
+          .then((result) => {
             if (cancelled) return;
+            if (result.status === 401) {
+              setReferences((prev) => prev.filter((ref) => !ownedRefs.some((o) => o.url === ref.url)));
+              setLockedAnchor((prev) => (prev && ownedAnchor && prev.url === ownedAnchor.url ? null : prev));
+              return;
+            }
+            // Non-401 / transient 5xx/400 failure: preserve existing state instead of silently wiping refs & anchor!
+            if (result.items === null) {
+              return;
+            }
             const previewMap = new Map(
-              (data?.items ?? []).map((item) => [item.url, item.previewUrl])
+              result.items.map((item) => [item.url, item.previewUrl])
             );
             const restored: UploadedReference[] = ownedRefs
               .filter((ref) => previewMap.has(ref.url))
@@ -544,24 +633,30 @@ export function StudioWorkspace({
                 role: ref.role,
                 uploading: false,
               }));
-            setReferences(restored);
+            // Safely merge restored draft refs with any new photos uploaded while refsRestoring was in flight (max 4).
+            setReferences((prev) => {
+              const existingUrls = new Set(prev.map((r) => r.url).filter(Boolean));
+              const freshRestored = restored.filter((r) => !existingUrls.has(r.url));
+              return [...freshRestored, ...prev].slice(0, 4);
+            });
             if (ownedAnchor && previewMap.has(ownedAnchor.url)) {
-              setLockedAnchor({
-                url: ownedAnchor.url,
-                previewUrl: previewMap.get(ownedAnchor.url)!,
-                mimeType: ownedAnchor.mimeType,
-                styleId: ownedAnchor.styleId,
-                sourceLookId: ownedAnchor.sourceLookId,
-              });
+              setLockedAnchor((prev) =>
+                prev ?? {
+                  url: ownedAnchor.url,
+                  previewUrl: previewMap.get(ownedAnchor.url)!,
+                  mimeType: ownedAnchor.mimeType,
+                  styleId: ownedAnchor.styleId,
+                  sourceLookId: ownedAnchor.sourceLookId,
+                }
+              );
             } else {
-              setLockedAnchor(null);
+              setLockedAnchor((prev) =>
+                prev && ownedAnchor && prev.url === ownedAnchor.url ? null : prev
+              );
             }
           })
           .catch(() => {
-            if (!cancelled) {
-              setReferences([]);
-              setLockedAnchor(null);
-            }
+            // Transient network error while signing previews: keep any in-memory/draft state intact
           })
           .finally(() => {
             if (!cancelled) {
@@ -570,8 +665,8 @@ export function StudioWorkspace({
             }
           });
       } else {
-        setReferences([]);
-        setLockedAnchor(null);
+        setReferences((prev) => (prev.length > 0 ? prev : []));
+        setLockedAnchor((prev) => prev);
         setRefsRestoring(false);
         setDraftHydrated(true);
       }
@@ -591,7 +686,10 @@ export function StudioWorkspace({
     };
   }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, lookExploreCost]);
 
-  // Persist draft in sessionStorage so language switching or auth redirects never lose work
+  // Debounced draft persistence in sessionStorage (~300ms) with immediate flush on pagehide/beforeunload
+  const latestDraftPayloadRef = useRef<StudioDraft | null>(null);
+  const draftFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (!draftHydrated || sessionLoading || refsRestoring) return;
     const persistableReferences: SavedDraftReference[] = references
@@ -601,7 +699,7 @@ export function StudioWorkspace({
         mimeType: ref.mimeType,
         role: ref.role,
       }));
-    writeStudioDraft({
+    const nextDraft: StudioDraft = {
       ownerUserId: session?.user?.id ?? null,
       userPrompt,
       styleId,
@@ -623,7 +721,23 @@ export function StudioWorkspace({
         : undefined,
       rebateLookId: rebateLookId ?? undefined,
       rebateAmount: rebateLookId && rebateAmount > 0 ? rebateAmount : undefined,
-    });
+    };
+    latestDraftPayloadRef.current = nextDraft;
+
+    if (draftFlushTimerRef.current) clearTimeout(draftFlushTimerRef.current);
+    draftFlushTimerRef.current = setTimeout(() => {
+      draftFlushTimerRef.current = null;
+      if (latestDraftPayloadRef.current) {
+        writeStudioDraft(latestDraftPayloadRef.current);
+      }
+    }, 300);
+
+    return () => {
+      if (draftFlushTimerRef.current) {
+        clearTimeout(draftFlushTimerRef.current);
+        draftFlushTimerRef.current = null;
+      }
+    };
   }, [
     draftHydrated,
     sessionLoading,
@@ -643,6 +757,25 @@ export function StudioWorkspace({
     rebateLookId,
     rebateAmount,
   ]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      if (draftFlushTimerRef.current) {
+        clearTimeout(draftFlushTimerRef.current);
+        draftFlushTimerRef.current = null;
+      }
+      if (latestDraftPayloadRef.current) {
+        writeStudioDraft(latestDraftPayloadRef.current);
+      }
+    };
+    window.addEventListener("pagehide", flushNow);
+    window.addEventListener("beforeunload", flushNow);
+    return () => {
+      window.removeEventListener("pagehide", flushNow);
+      window.removeEventListener("beforeunload", flushNow);
+      flushNow();
+    };
+  }, []);
 
   const activeSlotCount = gridSize === "4x4" ? 16 : 9;
 
@@ -676,30 +809,6 @@ export function StudioWorkspace({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isGenerating, exploringLook]);
 
-  useEffect(() => {
-    if (!isGenerating) {
-      setElapsedSec(0);
-      return;
-    }
-    const start = Date.now();
-    const timer = setInterval(() => {
-      setElapsedSec(Math.floor((Date.now() - start) / 1000));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isGenerating]);
-
-  useEffect(() => {
-    if (!exploringLook) {
-      setExploreElapsedSec(0);
-      return;
-    }
-    const start = Date.now();
-    const timer = setInterval(() => {
-      setExploreElapsedSec(Math.floor((Date.now() - start) / 1000));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [exploringLook]);
-
   // Fetch credit balance (via shared dedup store) and recover any unfinished/lost-response generation request
   useEffect(() => {
     if (!userId) {
@@ -730,13 +839,24 @@ export function StudioWorkspace({
     const pending = readPendingGeneration(userId);
     if (pending) {
       fetch(`/api/packs/${encodeURIComponent(pending.packId)}`)
-        .then((res) => (res.ok ? (res.json() as Promise<{ pack?: ActivePackJob }>) : null))
+        .then(async (res) => {
+          if (res.status === 404) {
+            clearPendingGeneration();
+            return null;
+          }
+          if (!res.ok) return null;
+          return (await res.json()) as { pack?: ActivePackJob };
+        })
         .then((data) => {
           if (cancelled || !data?.pack) return;
           setActiveJob(data.pack);
           setRecoveredNotice(true);
           if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
             clearPendingGeneration();
+            if (data.pack.status === "COMPLETED") {
+              setRebateLookId(null);
+              setRebateAmount(0);
+            }
             refreshBalance(true);
           }
         })
@@ -749,31 +869,90 @@ export function StudioWorkspace({
     };
   }, [userId]);
 
-  // Poll active generation job
+  const activeJobId = activeJob?.id ?? null;
+  const activeJobStatus = activeJob?.status ?? null;
+
+  // Poll active generation job with chained backoff (2s -> 3s -> 5s), AbortController, and 6.5m ceiling
   useEffect(() => {
-    if (!activeJob || activeJob.status === "COMPLETED" || activeJob.status === "FAILED") {
+    if (!activeJobId || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
       return;
     }
 
-    const timer = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/packs/${activeJob.id}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as { pack: ActivePackJob };
-        setActiveJob(data.pack);
-        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
-          clearPendingGeneration();
-          fetchCreditsBalanceSummary({ userId, force: true }).then((nextBalance) => {
-            if (typeof nextBalance === "number") setBalance(nextBalance);
-          });
-        }
-      } catch {
-        // Ignore transient network errors while polling
-      }
-    }, 2000);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const MAX_POLL_DURATION_MS = 6.5 * 60 * 1000;
+    let attempt = 0;
 
-    return () => clearInterval(timer);
-  }, [activeJob, userId]);
+    const nextDelayMs = (n: number) => (n <= 2 ? 2000 : n <= 6 ? 3000 : 5000);
+
+    const pollOnce = async () => {
+      if (cancelled) return;
+      if (Date.now() - startedAt > MAX_POLL_DURATION_MS) {
+        clearPendingGeneration();
+        setActiveJob((prev) =>
+          prev && prev.id === activeJobId
+            ? { ...prev, status: "FAILED", errorMessage: "Generation timed out" }
+            : prev
+        );
+        return;
+      }
+
+      attempt++;
+      try {
+        const res = await fetch(`/api/packs/${encodeURIComponent(activeJobId)}`, {
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+        if (res.status === 401 || res.status === 404) {
+          clearPendingGeneration();
+          setError(
+            errorCopy(
+              copyRef.current,
+              res.status === 401 ? "Unauthorized" : "Sticker pack not found",
+              "Failed to start generation"
+            )
+          );
+          setActiveJob(null);
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { pack?: ActivePackJob };
+          if (cancelled) return;
+          if (data.pack) {
+            setActiveJob(data.pack);
+            if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+              clearPendingGeneration();
+              if (data.pack.status === "COMPLETED") {
+                setRebateLookId(null);
+                setRebateAmount(0);
+              }
+              fetchCreditsBalanceSummary({ userId, force: true }).then((nextBalance) => {
+                if (!cancelled && typeof nextBalance === "number") setBalance(nextBalance);
+              });
+              return;
+            }
+          }
+        }
+      } catch (err) {
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) return;
+        // Transient network error: retry with backoff
+      }
+
+      if (!cancelled) {
+        timer = setTimeout(pollOnce, nextDelayMs(attempt));
+      }
+    };
+
+    timer = setTimeout(pollOnce, nextDelayMs(0));
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeJobId, activeJobStatus, userId]);
 
   function handleSelectTheme(nextThemeId: string) {
     setThemeId(nextThemeId);
@@ -986,6 +1165,7 @@ export function StudioWorkspace({
   }
 
   async function handleAiPlanTheme() {
+    if (planningRef.current) return;
     setPlanNotice(null);
     if (!session?.user) {
       setPlanNotice({
@@ -1002,6 +1182,7 @@ export function StudioWorkspace({
       return;
     }
 
+    planningRef.current = true;
     setPlanningTheme(true);
     try {
       const res = await fetch("/api/themes/plan", {
@@ -1032,7 +1213,7 @@ export function StudioWorkspace({
         } else {
           setPlanNotice({
             type: "error",
-            text: errorCopy(copy, data.error, "Failed to generate theme plan."),
+            text: errorCopy(copy, data.error, "Failed to generate theme plan.", data.code),
           });
         }
         return;
@@ -1052,6 +1233,7 @@ export function StudioWorkspace({
         text: errorCopy(copy, err, "Network error"),
       });
     } finally {
+      planningRef.current = false;
       setPlanningTheme(false);
     }
   }
@@ -1134,7 +1316,8 @@ export function StudioWorkspace({
     }
 
     setGuestUploadNotice(false);
-    const remaining = 4 - references.length;
+    const currentCount = referencesRef.current.length;
+    const remaining = Math.max(0, 4 - currentCount);
     const selected = Array.from(files)
       .filter((file) => file.type.startsWith("image/"))
       .slice(0, remaining);
@@ -1144,8 +1327,7 @@ export function StudioWorkspace({
     }
     if (selected.length === 0) return;
 
-    const existingCount = references.length;
-    const placeholders = selected.map((file, idx) => {
+    const candidateEntries = selected.map((file, idx) => {
       const tempId = crypto.randomUUID();
       const previewUrl = URL.createObjectURL(file);
       objectUrlsRef.current.add(previewUrl);
@@ -1153,22 +1335,39 @@ export function StudioWorkspace({
         file,
         tempId,
         previewUrl,
-        role: (existingCount === 0 && idx === 0 ? "character" : "outfit") as UploadedReference["role"],
+        role: (currentCount === 0 && idx === 0 ? "character" : "outfit") as UploadedReference["role"],
       };
     });
 
-    setReferences((prev) => [
-      ...prev,
-      ...placeholders.map(({ tempId, previewUrl, role }) => ({
-        id: tempId,
-        previewUrl,
-        url: "",
-        mimeType: "image/webp",
-        role,
-        uploading: true,
-        isLocalPreview: true,
-      })),
-    ]);
+    // Enforce max 4 references atomically inside functional updater + ref so rapid multi-drop
+    // can never exceed 4 references (+ 1 locked anchor = 5 max).
+    const slotsLeft = Math.max(0, 4 - referencesRef.current.length);
+    const accepted = candidateEntries.slice(0, slotsLeft);
+    const dropped = candidateEntries.slice(slotsLeft);
+    for (const item of dropped) {
+      revokePreviewUrl(item.previewUrl);
+    }
+    if (accepted.length === 0) return;
+
+    const newPlaceholders: UploadedReference[] = accepted.map(({ tempId, previewUrl, role }) => ({
+      id: tempId,
+      previewUrl,
+      url: "",
+      mimeType: "image/webp",
+      role,
+      uploading: true,
+      isLocalPreview: true,
+    }));
+    referencesRef.current = [...referencesRef.current, ...newPlaceholders].slice(0, 4);
+    setReferences((prev) => {
+      const existingIds = new Set(prev.map((r) => r.id));
+      const fresh = newPlaceholders.filter((p) => !existingIds.has(p.id));
+      const next = [...prev, ...fresh].slice(0, 4);
+      referencesRef.current = next;
+      return next;
+    });
+
+    const placeholders = accepted;
 
     // Phase 1: compress and hash all selected files in parallel.
     const prepared = await Promise.all(
@@ -1225,8 +1424,9 @@ export function StudioWorkspace({
       })
     );
 
-    // Phase 2: eagerly presign & upload all selected references in parallel
-    // while preserving deterministic selection order via tempId mapping in React state.
+    // Phase 2: eagerly presign & upload all selected references in parallel.
+    // Server-side SHA-256 dedup (`alreadyExists: true`) and `putRes.status === 409` handling
+    // in `uploadPendingReference` safely handle identical files without client-side coalescing.
     await Promise.all(
       prepared.map(async (item) => {
         if (!item) return;
@@ -1289,9 +1489,14 @@ export function StudioWorkspace({
 
   function removeReference(id: string) {
     removedRefIdsRef.current.add(id);
-    const removed = references.find((r) => r.id === id);
+    const removed = referencesRef.current.find((r) => r.id === id);
     if (removed) revokePreviewUrl(removed.previewUrl);
-    setReferences((prev) => prev.filter((r) => r.id !== id));
+    referencesRef.current = referencesRef.current.filter((r) => r.id !== id);
+    setReferences((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      referencesRef.current = next;
+      return next;
+    });
   }
 
   function updateReferenceRole(id: string, role: UploadedReference["role"]) {
@@ -1337,8 +1542,10 @@ export function StudioWorkspace({
     }
 
     if (!presignRes.ok) {
-      const failure = (await presignRes.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(failure?.error ?? "Failed to initialize upload");
+      const failure = (await presignRes.json().catch(() => null)) as { error?: string; code?: string } | null;
+      const err = new Error(failure?.error ?? "Failed to initialize upload") as Error & { code?: string };
+      if (failure?.code) err.code = failure.code;
+      throw err;
     }
 
     const presign = (await presignRes.json()) as {
@@ -1367,7 +1574,7 @@ export function StudioWorkspace({
         },
         body: ref.blob,
       });
-      if (!putRes.ok) {
+      if (!putRes.ok && putRes.status !== 409) {
         throw new DisplayError("Failed to upload reference image");
       }
     }
@@ -1463,7 +1670,8 @@ export function StudioWorkspace({
 
   async function uploadLookBlobAsReference(
     blob: Blob,
-    mimeType: "image/webp" | "image/png" | "image/jpeg"
+    mimeType: "image/webp" | "image/png" | "image/jpeg",
+    options?: { needPreviewUrl?: boolean }
   ): Promise<{ url: string; previewUrl: string; mimeType: string }> {
     const sha256 = await computeBlobSha256Hex(blob);
     const presignRes = await fetch("/api/uploads/presign", {
@@ -1482,8 +1690,10 @@ export function StudioWorkspace({
     }
 
     if (!presignRes.ok) {
-      const failure = (await presignRes.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(failure?.error ?? "Failed to initialize upload");
+      const failure = (await presignRes.json().catch(() => null)) as { error?: string; code?: string } | null;
+      const err = new Error(failure?.error ?? "Failed to initialize upload") as Error & { code?: string };
+      if (failure?.code) err.code = failure.code;
+      throw err;
     }
 
     const presign = (await presignRes.json()) as {
@@ -1516,11 +1726,14 @@ export function StudioWorkspace({
       }
     }
 
-    const localPreview = URL.createObjectURL(blob);
-    objectUrlsRef.current.add(localPreview);
+    let previewUrl = presign.previewUrl || "";
+    if (!previewUrl && options?.needPreviewUrl) {
+      previewUrl = URL.createObjectURL(blob);
+      objectUrlsRef.current.add(previewUrl);
+    }
     return {
       url: objectUrl,
-      previewUrl: presign.previewUrl || localPreview,
+      previewUrl,
       mimeType,
     };
   }
@@ -1532,9 +1745,12 @@ export function StudioWorkspace({
       mimeType: string;
     }>
   > {
-    const pendingRefs = references.filter((ref) => !ref.url);
+    const activeSnapshot = referencesRef.current.filter(
+      (ref) => !removedRefIdsRef.current.has(ref.id)
+    );
+    const pendingRefs = activeSnapshot.filter((ref) => !ref.url);
     if (pendingRefs.length === 0) {
-      return references.map((r) => ({
+      return activeSnapshot.map((r) => ({
         url: r.url,
         role: r.role,
         mimeType: r.mimeType,
@@ -1548,7 +1764,7 @@ export function StudioWorkspace({
 
     try {
       const settled = await Promise.allSettled(
-        references.map((ref) => uploadPendingReference(ref))
+        activeSnapshot.map((ref) => uploadPendingReference(ref))
       );
       const succeededById = new Map<
         string,
@@ -1564,8 +1780,8 @@ export function StudioWorkspace({
         }
       }
 
-      setReferences((prev) =>
-        prev.map((item) => {
+      setReferences((prev) => {
+        const next = prev.map((item) => {
           const uploaded = succeededById.get(item.id);
           if (uploaded) {
             if (uploaded.replacedLocalPreview) {
@@ -1581,21 +1797,27 @@ export function StudioWorkspace({
             };
           }
           return pendingIds.has(item.id) ? { ...item, uploading: false } : item;
-        })
-      );
+        });
+        referencesRef.current = next;
+        return next;
+      });
 
       if (firstError !== null) {
         throw firstError;
       }
 
-      return references.map((ref) => {
-        const uploaded = succeededById.get(ref.id)!;
-        return {
-          url: uploaded.url,
-          role: uploaded.role,
-          mimeType: uploaded.mimeType,
-        };
-      });
+      // Filter out any photo the user removed while upload was in flight.
+      const stillPresentIds = new Set(referencesRef.current.map((r) => r.id));
+      return activeSnapshot
+        .filter((ref) => !removedRefIdsRef.current.has(ref.id) && stillPresentIds.has(ref.id))
+        .map((ref) => {
+          const uploaded = succeededById.get(ref.id)!;
+          return {
+            url: uploaded.url,
+            role: uploaded.role,
+            mimeType: uploaded.mimeType,
+          };
+        });
     } catch (uploadErr) {
       setReferences((prev) =>
         prev.map((item) => (pendingIds.has(item.id) ? { ...item, uploading: false } : item))
@@ -1612,6 +1834,7 @@ export function StudioWorkspace({
     quickTweaks?: string[];
     tweakInstruction?: string;
   }) {
+    if (exploringRef.current) return;
     setLookError(null);
     setError(null);
 
@@ -1620,7 +1843,7 @@ export function StudioWorkspace({
       return;
     }
 
-    if (!userPrompt.trim() && references.length === 0 && !params.baseCandidate) {
+    if (!userPrompt.trim() && referencesRef.current.length === 0 && !params.baseCandidate) {
       setLookError(
         copy("Please enter a character description or upload at least 1 reference photo")
       );
@@ -1632,6 +1855,7 @@ export function StudioWorkspace({
       return;
     }
 
+    exploringRef.current = true;
     setExploringLook(true);
     setExploringMode(params.mode);
     try {
@@ -1640,7 +1864,8 @@ export function StudioWorkspace({
       if (params.mode === "single_refine" && params.baseCandidate) {
         const uploadedBase = await uploadLookBlobAsReference(
           params.baseCandidate.blob,
-          params.baseCandidate.mimeType
+          params.baseCandidate.mimeType,
+          { needPreviewUrl: false }
         );
         baseLookUrl = uploadedBase.url;
       }
@@ -1688,7 +1913,7 @@ export function StudioWorkspace({
             })
           );
         } else {
-          setLookError(errorCopy(copy, data.error, "Look preview generation failed"));
+          setLookError(errorCopy(copy, data.error, "Look preview generation failed", data.code));
         }
         return;
       }
@@ -1721,11 +1946,9 @@ export function StudioWorkspace({
         createdAt: Date.now(),
       };
 
-      setLookHistory((prev) => {
-        const next = [...prev, entry];
-        setActiveLookIndex(next.length - 1);
-        return next;
-      });
+      const nextIndex = lookHistoryLengthRef.current;
+      setLookHistory((prev) => [...prev, entry]);
+      setActiveLookIndex(nextIndex);
 
       if (!rebateLookId && data.rebateEligible) {
         setRebateLookId(data.lookId);
@@ -1734,6 +1957,7 @@ export function StudioWorkspace({
     } catch (err) {
       setLookError(errorCopy(copy, err, "Look preview generation failed"));
     } finally {
+      exploringRef.current = false;
       setExploringLook(false);
     }
   }
@@ -1747,7 +1971,8 @@ export function StudioWorkspace({
     try {
       const uploaded = await uploadLookBlobAsReference(
         candidate.blob,
-        candidate.mimeType
+        candidate.mimeType,
+        { needPreviewUrl: false }
       );
       setLockedAnchor({
         url: uploaded.url,
@@ -1772,7 +1997,48 @@ export function StudioWorkspace({
     }
   }
 
+  async function probeExpectedPack(
+    packIdToProbe: string,
+    ownerUserId: string
+  ): Promise<{ recovered: boolean; confirmedMissing: boolean }> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+      }
+      try {
+        const probe = await fetch(`/api/packs/${encodeURIComponent(packIdToProbe)}`);
+        if (probe.status === 404) {
+          return { recovered: false, confirmedMissing: true };
+        }
+        if (probe.ok) {
+          const probed = (await probe.json()) as { pack?: ActivePackJob };
+          if (probed.pack) {
+            setActiveJob(probed.pack);
+            setRecoveredNotice(true);
+            if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
+              clearPendingGeneration();
+              if (probed.pack.status === "COMPLETED") {
+                setRebateLookId(null);
+                setRebateAmount(0);
+              }
+            }
+            fetchCreditsBalanceSummary({ userId: ownerUserId, force: true }).then(
+              (nextBalance) => {
+                if (typeof nextBalance === "number") setBalance(nextBalance);
+              }
+            );
+            return { recovered: true, confirmedMissing: false };
+          }
+        }
+      } catch {
+        // Retry once on transient network error
+      }
+    }
+    return { recovered: false, confirmedMissing: false };
+  }
+
   async function handleGenerate() {
+    if (submittingRef.current) return;
     setError(null);
 
     if (!session?.user) {
@@ -1780,7 +2046,7 @@ export function StudioWorkspace({
       return;
     }
 
-    if (!userPrompt.trim() && references.length === 0 && !lockedAnchor) {
+    if (!userPrompt.trim() && referencesRef.current.length === 0 && !lockedAnchor) {
       setError(
         copy("Please enter a character description or upload at least 1 reference photo")
       );
@@ -1799,6 +2065,7 @@ export function StudioWorkspace({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     setActiveJob(null);
     setRecoveredNotice(false);
@@ -1836,22 +2103,6 @@ export function StudioWorkspace({
         ...userRefPayload,
       ];
 
-      const existingPending = readPendingGeneration(session.user.id);
-      if (existingPending) {
-        clientRequestId = existingPending.clientRequestId;
-        expectedPackId = existingPending.packId;
-      } else {
-        clientRequestId = crypto.randomUUID();
-        expectedPackId = await derivePackIdFromRequest(session.user.id, clientRequestId);
-        savePendingGeneration({
-          userId: session.user.id,
-          clientRequestId,
-          packId: expectedPackId,
-          gridSize,
-          createdAt: Date.now(),
-        });
-      }
-
       const payloadSlots = visibleSlots.map((s) => {
         const cleanCustom = s.customPose?.trim() ? sanitizeCustomAction(s.customPose) : "";
         return {
@@ -1864,6 +2115,37 @@ export function StudioWorkspace({
           ...(cleanCustom ? { customPose: cleanCustom } : {}),
         };
       });
+
+      const payloadFingerprint = computeGenerationPayloadFingerprint({
+        userPrompt,
+        styleId,
+        themeId,
+        gridSize,
+        captionMode,
+        captionFontId,
+        poseVariant,
+        references: userRefPayload,
+        lockedAnchorUrl: lockedAnchor?.url ?? null,
+        slots: payloadSlots,
+      });
+
+      const existingPending = readPendingGeneration(session.user.id, payloadFingerprint);
+      if (existingPending) {
+        clientRequestId = existingPending.clientRequestId;
+        expectedPackId = existingPending.packId;
+      } else {
+        clearPendingGeneration();
+        clientRequestId = crypto.randomUUID();
+        expectedPackId = await derivePackIdFromRequest(session.user.id, clientRequestId);
+        savePendingGeneration({
+          userId: session.user.id,
+          clientRequestId,
+          packId: expectedPackId,
+          gridSize,
+          createdAt: Date.now(),
+          payloadFingerprint,
+        });
+      }
 
       packPostStarted = true;
       const res = await fetch("/api/packs", {
@@ -1894,13 +2176,26 @@ export function StudioWorkspace({
         code?: string;
       };
 
+      const resolvedErrorCode =
+        data.code ??
+        (!res.ok && (res.status === 504 || res.status === 524)
+          ? "UPSTREAM_TIMEOUT"
+          : !res.ok && res.status === 429
+            ? "UPSTREAM_RATE_LIMITED"
+            : !res.ok && (res.status === 502 || res.status === 503)
+              ? "UPSTREAM_UNAVAILABLE"
+              : undefined);
+
       if (typeof data.remainingBalance === "number") {
         setBalance(data.remainingBalance);
         setCachedBalance(data.remainingBalance, session.user.id);
       }
       if (data.deduplicated) setRecoveredNotice(true);
       if (data.pack) {
-        setActiveJob(data.pack);
+        setActiveJob({
+          ...data.pack,
+          ...(resolvedErrorCode ? { errorCode: resolvedErrorCode } : {}),
+        });
         if (data.pack.status === "COMPLETED") {
           clearPendingGeneration();
           if (rebateLookId && (data.rebateApplied ?? 0) > 0) {
@@ -1915,13 +2210,22 @@ export function StudioWorkspace({
       if (!res.ok) {
         if (!data.pack && res.status >= 400 && res.status < 500) {
           clearPendingGeneration();
+        } else if (!data.pack && res.status >= 500 && expectedPackId) {
+          // Cloudflare 524 / 502 HTML page or Worker error: probe GET /api/packs/:id before deciding!
+          const probeOutcome = await probeExpectedPack(expectedPackId, session.user.id);
+          if (probeOutcome.recovered) {
+            return;
+          }
+          if (probeOutcome.confirmedMissing) {
+            clearPendingGeneration();
+          }
         }
         if (data.code === "INSUFFICIENT_CREDITS") {
           setError(
             copy("Not enough credits (needs {value0}). Please top up on Pricing.", { value0: currentCost })
           );
-        } else {
-          if (!data.pack) setError(errorCopy(copy, data.error, "Failed to start generation"));
+        } else if (!data.pack) {
+          setError(errorCopy(copy, data.error, "Failed to start generation", resolvedErrorCode));
         }
         return;
       }
@@ -1940,26 +2244,10 @@ export function StudioWorkspace({
       // for the derived packId so a completed or in-flight pack is recovered instead of re-charged.
       let recovered = false;
       if (packPostStarted && expectedPackId) {
-        try {
-          const probe = await fetch(`/api/packs/${encodeURIComponent(expectedPackId)}`);
-          if (probe.ok) {
-            const probed = (await probe.json()) as { pack?: ActivePackJob };
-            if (probed.pack) {
-              recovered = true;
-              setActiveJob(probed.pack);
-              setRecoveredNotice(true);
-              if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
-                clearPendingGeneration();
-              }
-              fetchCreditsBalanceSummary({ userId: session.user.id, force: true }).then(
-                (nextBalance) => {
-                  if (typeof nextBalance === "number") setBalance(nextBalance);
-                }
-              );
-            }
-          }
-        } catch {
-          // Still offline; keep pendingGeneration so next click or reload recovers it.
+        const probeOutcome = await probeExpectedPack(expectedPackId, session.user.id);
+        recovered = probeOutcome.recovered;
+        if (probeOutcome.confirmedMissing) {
+          clearPendingGeneration();
         }
       }
       if (!recovered) {
@@ -1968,6 +2256,7 @@ export function StudioWorkspace({
         );
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -2092,7 +2381,7 @@ export function StudioWorkspace({
             <div className="truncate">{copy("3. Slice & Export")}</div>
             <div className="truncate text-[10px] font-semibold opacity-80">
               {isGenerating
-                ? copy("Generating ({value0}s)...", { value0: elapsedSec })
+                ? <GenerationElapsedLabel active={isGenerating} />
                 : copy("Free PNG & ZIP")}
             </div>
           </div>
@@ -2406,7 +2695,6 @@ export function StudioWorkspace({
           }
           exploring={exploringLook}
           exploringMode={exploringMode}
-          exploreElapsedSec={exploreElapsedSec}
           locking={lockingLook}
           lookError={lookError}
         />
@@ -2800,7 +3088,9 @@ export function StudioWorkspace({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      handleAiPlanTheme();
+                      if (!planningTheme && !planningRef.current) {
+                        handleAiPlanTheme();
+                      }
                     }
                   }}
                   placeholder={
@@ -3017,9 +3307,7 @@ export function StudioWorkspace({
             const actionValue =
               slot.customPose !== undefined
                 ? slot.customPose
-                : Array.from({ length: THEME_POSE_VARIANT_COUNT }, (_, variant) =>
-                    buildCustomCaptionPose(slot.caption, variant).pose
-                  ).includes(slot.pose)
+                : isCustomCaptionPoseMatch(slot.caption, slot.pose)
                   ? copy("Act out the caption “{value0}”", { value0: slot.caption })
                   : copy(slot.pose);
 
@@ -3133,15 +3421,17 @@ export function StudioWorkspace({
           })}
         </div>
 
-        <SlotActionPickerModal
-          open={pickerSlotIndex !== null}
-          targetSlotIndex={pickerSlotIndex}
-          currentThemeId={themeId}
-          captionMode={captionMode}
-          isZh={isZh}
-          onClose={() => setPickerSlotIndex(null)}
-          onSelect={handlePickSlotFromLibrary}
-        />
+        {pickerSlotIndex !== null && (
+          <SlotActionPickerModal
+            open
+            targetSlotIndex={pickerSlotIndex}
+            currentThemeId={themeId}
+            captionMode={captionMode}
+            isZh={isZh}
+            onClose={() => setPickerSlotIndex(null)}
+            onSelect={handlePickSlotFromLibrary}
+          />
+        )}
       </section>
 
       {/* Error Message */}
@@ -3154,45 +3444,54 @@ export function StudioWorkspace({
 
       {/* Active Generation Result / Progress Card */}
       {submitting && (
-        <GenerationProgressCard
-          variant="pack"
-          elapsedSec={elapsedSec}
+        <PackProgressCardWithTimer
           gridSize={gridSize}
           lockedAnchorPreviewUrl={lockedAnchor?.previewUrl}
           styleName={copy(activeStyle.nameEn)}
         />
       )}
-      {activeJob && (
-        <section className="sticker-card bg-[#FFFDF7] p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              {activeJob.status === "FAILED" ? (
-                <AlertCircle className="h-6 w-6 text-[#C93636]" />
-              ) : (
-                <Loader2 className="h-6 w-6 animate-spin text-[#E04848]" />
-              )}
-              <h3 className="text-lg font-black">
-                {activeJob.status === "PENDING" &&
-                  (copy("Queued, preparing prompt..."))}
-                {activeJob.status === "PROCESSING" &&
-                  (copy("Generating your HD 1:1 sticker sheet..."))}
-                {activeJob.status === "FAILED" &&
-                  (copy("Generation Failed (Credits Auto-Refunded)"))}
-              </h3>
+      {activeJob && (() => {
+        const failedHeading = copy("Generation Failed (Credits Auto-Refunded)");
+        const failedDetail =
+          activeJob.status === "FAILED" && (activeJob.errorMessage || activeJob.errorCode)
+            ? errorCopy(
+                copy,
+                activeJob.errorMessage,
+                "Generation Failed (Credits Auto-Refunded)",
+                activeJob.errorCode
+              )
+            : "";
+        return (
+          <section className="sticker-card bg-[#FFFDF7] p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                {activeJob.status === "FAILED" ? (
+                  <AlertCircle className="h-6 w-6 text-[#C93636]" />
+                ) : (
+                  <Loader2 className="h-6 w-6 animate-spin text-[#E04848]" />
+                )}
+                <h3 className="text-lg font-black">
+                  {activeJob.status === "PENDING" &&
+                    (copy("Queued, preparing prompt..."))}
+                  {activeJob.status === "PROCESSING" &&
+                    (copy("Generating your HD 1:1 sticker sheet..."))}
+                  {activeJob.status === "FAILED" && failedHeading}
+                </h3>
+              </div>
             </div>
-          </div>
 
-          {recoveredNotice && (
-            <p className="text-xs font-bold text-[#0F766E]">
-              {copy("Recovered your original submission without charging twice.")}
-            </p>
-          )}
+            {recoveredNotice && (
+              <p className="text-xs font-bold text-[#0F766E]">
+                {copy("Recovered your original submission without charging twice.")}
+              </p>
+            )}
 
-          {activeJob.status === "FAILED" && activeJob.errorMessage && (
-            <p className="text-xs font-bold text-[#C93636]">{errorCopy(copy, activeJob.errorMessage, "Generation Failed (Credits Auto-Refunded)")}</p>
-          )}
-        </section>
-      )}
+            {failedDetail && failedDetail !== failedHeading && (
+              <p className="text-xs font-bold text-[#C93636]">{failedDetail}</p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Sticky Bottom Generate Bar */}
       <div className="fixed bottom-4 left-0 right-0 z-30 px-4">
@@ -3257,7 +3556,7 @@ export function StudioWorkspace({
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>
-                      {copy("Generating ({value0}s)...", { value0: elapsedSec })}
+                      <GenerationElapsedLabel active={isGenerating} />
                     </span>
                   </>
                 ) : (

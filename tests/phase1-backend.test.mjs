@@ -331,8 +331,10 @@ test("DELETE /api/packs/[id] also deletes packs/{userId}/{packId}/thumb.webp cle
 
   const route = loadTsModule("src/app/api/packs/[id]/route.ts", {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
-    "drizzle-orm": { and: (...a) => a, eq: (...a) => a, ne: (...a) => a },
+    "drizzle-orm": { and: (...a) => a, eq: (...a) => a, ne: (...a) => a, sql: (...a) => a },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
+    "@/lib/credits": { failPackAndRefundCredits: async () => ({ refunded: false, balance: 0 }) },
+    "@/lib/studio-request": { runWithWaitUntil: async (fn) => fn() },
     "@/lib/pack-request-id": { UUID_RE },
     "@/db": {
       getDb: () => db,

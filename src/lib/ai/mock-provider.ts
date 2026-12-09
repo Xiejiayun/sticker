@@ -62,6 +62,10 @@ export class MockImageProvider implements ImageProvider {
     return isMockTransparentEnabled();
   }
 
+  supportsTransparentBackground(): boolean {
+    return this.nativeTransparentBackground;
+  }
+
   private shouldUseTransparentBackground(background?: ImageBackgroundMode): boolean {
     if (background === "transparent") return true;
     if (background === "opaque") return false;

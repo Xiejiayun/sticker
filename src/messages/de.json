@@ -1936,6 +1936,14 @@
     "mf8ae879f": "Verlauf:",
     "mf9a78df4": "Weiter: Ausdrücke",
     "mfd09be89": "{value0} Cr. · Auf Paket angerechnet",
-    "mc497a7f7": "Foto-zuerst-Modus: Dein hochgeladenes Foto bestimmt die Hauptfigur, und die Beschreibung wird als Outfit, Thema, Requisiten oder kreative Kombination ergänzt."
+    "mc497a7f7": "Foto-zuerst-Modus: Dein hochgeladenes Foto bestimmt die Hauptfigur, und die Beschreibung wird als Outfit, Thema, Requisiten oder kreative Kombination ergänzt.",
+    "m4b598f82": "Zeitüberschreitung bei der Generierung. Bitte erneut versuchen; reservierte Credits werden automatisch erstattet.",
+    "mab818b77": "Der Bilddienst ist derzeit ausgelastet. Bitte warte einen Moment und versuche es erneut.",
+    "m577b9b27": "Dein Prompt oder Referenzfoto wurde vom Sicherheitsfilter blockiert. Bitte passe es an und versuche es erneut.",
+    "mf9e11e76": "Der Bilddienst ist vorübergehend nicht verfügbar. Bitte versuche es in Kürze erneut.",
+    "mcda875f6": "Der KI-Anbieter hat ein unlesbares Bild zurückgegeben. Bitte erneut versuchen.",
+    "m9512a022": "Der Ursprung deiner Sitzung stimmt nicht überein. Bitte lade die Seite neu und versuche es erneut.",
+    "md6b36e90": "Diese Generierungsanfrage wird bereits verarbeitet.",
+    "m24899df": "Der WebP-Export wird in diesem Browser nicht unterstützt. Bitte als PNG speichern oder Chrome/Edge verwenden."
   }
 }

@@ -16,6 +16,7 @@ import { ensureWalletWithSignupBonus } from "@/lib/credits";
 import { checkTurnstile, type TurnstileAction } from "@/lib/turnstile";
 
 let cachedAuth: ReturnType<typeof createAuth> | null = null;
+let cachedAuthKey: string | null = null;
 
 const protectedActions = new Map<string, TurnstileAction>([
   ["/sign-in/social", "google"],
@@ -119,9 +120,22 @@ function createAuth() {
   });
 }
 
+function getAuthCacheKey(): string {
+  return [
+    process.env.DATABASE_URL ?? "",
+    process.env.BETTER_AUTH_SECRET ?? "",
+    process.env.BETTER_AUTH_URL ?? "",
+    process.env.NEXT_PUBLIC_APP_URL ?? "",
+    process.env.GOOGLE_CLIENT_ID ?? "",
+    process.env.GOOGLE_CLIENT_SECRET ?? "",
+  ].join("\0");
+}
+
 export function getAuth() {
-  if (!cachedAuth) {
+  const key = getAuthCacheKey();
+  if (!cachedAuth || cachedAuthKey !== key) {
     cachedAuth = createAuth();
+    cachedAuthKey = key;
   }
   return cachedAuth;
 }

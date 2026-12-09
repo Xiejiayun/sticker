@@ -304,15 +304,30 @@ export function PackExporter({
     }
   }, [justCompleted]);
 
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
+
+  // Track which packId the current overlayCaptions belong to so switching packId
+  // resets captions cleanly before applyPackDetail populates the new pack's slots.
+  const captionsPackIdRef = useRef<string>(packId);
+
   // Fetch pack details (and poll ONLY while status is PENDING or PROCESSING)
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const controller = new AbortController();
+    let hasLoadedPack = false;
+    let consecutivePollErrors = 0;
+    const MAX_TRANSIENT_POLL_ERRORS = 5;
 
     function applyPackDetail(nextPack: PackDetail) {
+      hasLoadedPack = true;
+      consecutivePollErrors = 0;
       setPack(nextPack);
+      const isNewPack = captionsPackIdRef.current !== nextPack.id;
+      captionsPackIdRef.current = nextPack.id;
       setOverlayCaptions((prev) =>
-        prev.length > 0 ? prev : nextPack.slotsConfig.map((s) => s.caption)
+        !isNewPack && prev.length > 0 ? prev : nextPack.slotsConfig.map((s) => s.caption)
       );
       if (nextPack.gridSize === "4x4") {
         setBannerCells((prev) =>
@@ -325,15 +340,27 @@ export function PackExporter({
 
     async function fetchPack() {
       try {
-        const res = await fetch(`/api/packs/${packId}`);
+        const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) {
-          throw new Error(
+          const isTerminal = res.status === 401 || res.status === 404;
+          const err = new Error(
             res.status === 401
               ? "Unauthorized"
               : res.status === 404
                 ? "Sticker pack not found"
                 : "Failed to load pack"
           );
+          if (!isTerminal && hasLoadedPack && consecutivePollErrors < MAX_TRANSIENT_POLL_ERRORS) {
+            consecutivePollErrors++;
+            const delay = Math.min(8000, 2500 * consecutivePollErrors);
+            if (active) {
+              timer = setTimeout(fetchPack, delay);
+            }
+            return;
+          }
+          throw err;
         }
         const data = (await res.json()) as { pack: PackDetail };
         if (!active) return;
@@ -343,8 +370,16 @@ export function PackExporter({
           timer = setTimeout(fetchPack, 2500);
         }
       } catch (err) {
-        if (!active) return;
-        setLoadError(errorCopy(copy, err, "Failed to load pack. Please reload and try again."));
+        if (!active || (err instanceof Error && err.name === "AbortError")) return;
+        if (hasLoadedPack && consecutivePollErrors < MAX_TRANSIENT_POLL_ERRORS) {
+          consecutivePollErrors++;
+          const delay = Math.min(8000, 2500 * consecutivePollErrors);
+          timer = setTimeout(fetchPack, delay);
+          return;
+        }
+        setLoadError(
+          errorCopy(copyRef.current, err, "Failed to load pack. Please reload and try again.")
+        );
         setLoading(false);
       }
     }
@@ -365,13 +400,14 @@ export function PackExporter({
 
     return () => {
       active = false;
+      controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [packId, initialPackKey, copy]);
+  }, [packId, initialPackKey]);
 
   const packThemeId = pack?.themeId ?? null;
 
-  // Reset cached store-asset state and sticker order if packId changes
+  // Reset cached store-asset state if packId changes
   useEffect(() => {
     if (assetsLoadedForPackRef.current && assetsLoadedForPackRef.current !== packId) {
       assetsLoadedForPackRef.current = null;
@@ -389,17 +425,24 @@ export function PackExporter({
     );
   }, [packId, packGridCount]);
 
-  // Reset custom order whenever switching to a different pack
+  // Reset custom order, per-cell adjustments, and overlay captions whenever switching to a different pack
   const prevPackIdRef = useRef(packId);
   useEffect(() => {
     if (prevPackIdRef.current !== packId) {
       prevPackIdRef.current = packId;
-      setStickerOrder(defaultStickerOrder(packGridCount));
+      const nextInitial = initialPackRef.current;
+      const nextCount = (nextInitial?.gridSize ?? "3x3") === "4x4" ? 16 : 9;
+      setStickerOrder(defaultStickerOrder(nextCount));
+      setOverlayCaptions(
+        nextInitial ? nextInitial.slotsConfig.map((s) => s.caption) : []
+      );
+      setCellAdjustments({});
+      setPolishIndex(null);
       setDraggingPos(null);
       setDragOverPos(null);
       draggingPosRef.current = null;
     }
-  }, [packId, packGridCount]);
+  }, [packId]);
 
   // Lazily load previously generated AI store assets only when entering Store mode,
   // avoiding unnecessary R2 list ops in default Quick Chat mode and caching per packId.
@@ -546,6 +589,7 @@ export function PackExporter({
         : "all";
 
     if (Array.isArray(dirty) && dirty.length === 0) {
+      setSlicing(false);
       return;
     }
 
@@ -553,6 +597,9 @@ export function PackExporter({
     setError(null);
     let cancelled = false;
 
+    // When the polish modal is open, give its 60ms single-cell preview priority and delay
+    // background grid thumbnail refresh slightly so dragging sliders doesn't double-encode.
+    const debounceMs = polishIndex !== null ? 300 : 150;
     const timeout = setTimeout(async () => {
       try {
         let nextStickers: ProcessedSticker[];
@@ -589,17 +636,17 @@ export function PackExporter({
           revokePreviewUrl(oldUrl);
         }
       } catch (err) {
-        if (!cancelled) setError(errorCopy(copy, err, "Slicing failed. Please reload the sheet and try again."));
+        if (!cancelled) setError(errorCopy(copyRef.current, err, "Slicing failed. Please reload the sheet and try again."));
       } finally {
         if (!cancelled) setSlicing(false);
       }
-    }, 150);
+    }, debounceMs);
 
     return () => {
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, [packStatus, masterImageUrl, sliceOptions]);
+  }, [packStatus, masterImageUrl, sliceOptions, polishIndex]);
 
   function toggleTransparentBackground(next: boolean) {
     setRemoveBackground(next);

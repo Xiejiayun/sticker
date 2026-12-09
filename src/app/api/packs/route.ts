@@ -6,7 +6,11 @@ import { loadMessages } from "@/i18n/catalog.mjs";
 import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
-import { checkStudioMutation } from "@/lib/studio-request";
+import {
+  checkStudioMutation,
+  classifyGenerationError,
+  runWithWaitUntil,
+} from "@/lib/studio-request";
 import { getDb, stickerPacks } from "@/db";
 import { getGridCreditCost } from "@/config/pricing";
 import { getStylePresetById } from "@/config/styles";
@@ -30,11 +34,77 @@ import {
   normalizePackPageLimit,
   normalizePackStatusFilter,
 } from "@/lib/packs-list";
-import { deletePackThumb, deleteR2Object, getObjectReadUrl, getPackThumbReadUrl, getReferenceImage, isOwnedReferenceUrl, isR2Configured, referenceExists, uploadBufferToR2 } from "@/lib/r2";
+import {
+  deletePackThumb,
+  deleteR2Object,
+  getLookSheetImage,
+  getObjectReadUrl,
+  getPackThumbReadUrl,
+  getReferenceImage,
+  isOwnedLookSheetUrl,
+  isOwnedReferenceUrl,
+  isR2Configured,
+  uploadBufferToR2,
+} from "@/lib/r2";
 import { enhanceSubjectDescription } from "@/lib/prompt/enhancer";
 import { buildStickerGridPrompt } from "@/lib/prompt/builder";
 import { getImageProvider } from "@/lib/ai/factory";
 import type { GenerateGridRequest, GenerateGridResult, ReferenceImageInput } from "@/lib/ai/types";
+
+const STALE_PACK_MS = 6 * 60 * 1000;
+const STALE_PACK_ERROR_MESSAGE = "Generation timed out and credits were refunded";
+
+function fallbackClassifyGenerationError(
+  err: unknown,
+  options: { aborted: boolean; abortedMessage: string; fallbackMessage: string }
+): { status: number; code: string; message: string } {
+  if (typeof classifyGenerationError === "function") {
+    return classifyGenerationError(err, options);
+  }
+  if (options.aborted) {
+    return { status: 504, code: "UPSTREAM_TIMEOUT", message: options.abortedMessage };
+  }
+  const errObj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+  const code = typeof errObj?.code === "string" ? errObj.code : "UPSTREAM_UNAVAILABLE";
+  const rawMessage =
+    typeof errObj?.userMessage === "string"
+      ? errObj.userMessage
+      : err instanceof Error
+        ? err.message
+        : options.fallbackMessage;
+  const message = rawMessage.split(/\r?\n\s*at\s+/)[0].replace(/\s+/g, " ").trim().slice(0, 300) || options.fallbackMessage;
+  const status =
+    code === "UPSTREAM_TIMEOUT"
+      ? 504
+      : code === "UPSTREAM_RATE_LIMITED"
+        ? 429
+        : code === "UPSTREAM_CONTENT_POLICY"
+          ? 422
+          : code === "REFERENCE_MISSING"
+            ? 400
+            : 502;
+  return { status, code, message };
+}
+
+async function fallbackRunWithWaitUntil<T>(
+  task: () => Promise<T>,
+  label: string,
+  retries = 1
+): Promise<T | null> {
+  if (typeof runWithWaitUntil === "function") {
+    return runWithWaitUntil(task, label, retries);
+  }
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await task();
+    } catch (err) {
+      if (attempt < retries) continue;
+      console.error(`[${label}] Failed:`, err);
+      return null;
+    }
+  }
+  return null;
+}
 
 function resolveGridResolution(): GenerateGridRequest["resolution"] {
   const configured = process.env.AI_IMAGE_RESOLUTION?.trim().toUpperCase();
@@ -180,15 +250,17 @@ export async function GET(request: Request) {
     .where(and(...pageClauses))
     .orderBy(desc(stickerPacks.createdAt), desc(stickerPacks.id))
     .limit(limit + 1);
-  const totalCountQuery = db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(stickerPacks)
-    .where(eq(stickerPacks.userId, session.user.id));
 
+  const includeCounts = !cursor;
   const [rows, totalRows, filteredRows] = await Promise.all([
     pageQuery,
-    totalCountQuery,
-    isUnfiltered
+    includeCounts
+      ? db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(stickerPacks)
+          .where(eq(stickerPacks.userId, session.user.id))
+      : Promise.resolve(null),
+    !includeCounts || isUnfiltered
       ? Promise.resolve(null)
       : db
           .select({ count: sql<number>`count(*)::int` })
@@ -229,17 +301,21 @@ export async function GET(request: Request) {
     })
   );
 
-  const totalCount = Number(totalRows[0]?.count ?? packs.length);
-  const filteredCount = filteredRows === null
-    ? totalCount
-    : Number(filteredRows[0]?.count ?? packs.length);
+  const totalCount =
+    totalRows !== null ? Number(totalRows[0]?.count ?? packs.length) : undefined;
+  const filteredCount =
+    !includeCounts
+      ? undefined
+      : filteredRows === null
+        ? totalCount
+        : Number(filteredRows[0]?.count ?? packs.length);
 
   return NextResponse.json({
     packs,
     nextCursor,
     hasMore,
-    totalCount,
-    filteredCount,
+    ...(totalCount !== undefined ? { totalCount } : {}),
+    ...(filteredCount !== undefined ? { filteredCount } : {}),
   });
 }
 
@@ -264,9 +340,18 @@ export async function POST(request: Request) {
   if (!isR2Configured()) {
     return NextResponse.json({ error: "Image storage is not configured" }, { status: 503 });
   }
+  const userId = session.user.id;
   for (const reference of data.references) {
-    if (!isOwnedReferenceUrl(reference.url, session.user.id)) {
-      return NextResponse.json({ error: "Invalid or unavailable reference image" }, { status: 400 });
+    const owned =
+      isOwnedReferenceUrl(reference.url, userId) ||
+      (reference.role === "character_anchor" &&
+        typeof isOwnedLookSheetUrl === "function" &&
+        isOwnedLookSheetUrl(reference.url, userId));
+    if (!owned) {
+      return NextResponse.json(
+        { error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" },
+        { status: 400 }
+      );
     }
   }
   if (!getStylePresetById(data.styleId)) {
@@ -294,7 +379,6 @@ export async function POST(request: Request) {
   const baseCreditsCost = getGridCreditCost(data.gridSize);
   let effectiveCreditsCost = baseCreditsCost;
   let rebateApplied = 0;
-  const userId = session.user.id;
   const packId = data.clientRequestId
     ? await derivePackIdFromRequest(userId, data.clientRequestId)
     : crypto.randomUUID();
@@ -325,10 +409,50 @@ export async function POST(request: Request) {
   }
 
   async function buildDeduplicatedResponse(
-    existing: NonNullable<Awaited<ReturnType<typeof findExistingOwnedPack>>>
+    existingInput: NonNullable<Awaited<ReturnType<typeof findExistingOwnedPack>>>
   ) {
+    let existing = existingInput;
+    const createdAtMs =
+      existing.createdAt instanceof Date
+        ? existing.createdAt.getTime()
+        : typeof existing.createdAt === "string"
+          ? Date.parse(existing.createdAt)
+          : NaN;
+    const isStale =
+      (existing.status === "PENDING" || existing.status === "PROCESSING") &&
+      Number.isFinite(createdAtMs) &&
+      Date.now() - createdAtMs > STALE_PACK_MS;
+
+    let preloadedBalance: number | null = null;
+    if (isStale) {
+      const healed = await fallbackRunWithWaitUntil(
+        () =>
+          failPackAndRefundCredits({
+            packId: existing.id,
+            userId,
+            creditsCost: existing.creditsCost,
+            errorMessage: STALE_PACK_ERROR_MESSAGE,
+            refundNote: `Auto refund for timed out pack ${existing.id}`,
+          }),
+        `pack:${existing.id}:stale-refund`
+      );
+      if (healed) {
+        preloadedBalance = healed.balance;
+        if (healed.refunded) {
+          existing = {
+            ...existing,
+            status: "FAILED",
+            errorMessage: STALE_PACK_ERROR_MESSAGE,
+          };
+        } else {
+          const refreshed = await findExistingOwnedPack().catch(() => null);
+          if (refreshed) existing = refreshed;
+        }
+      }
+    }
+
     const [remainingBalance, readUrl, signedRefs] = await Promise.all([
-      getCreditBalance(userId),
+      preloadedBalance !== null ? Promise.resolve(preloadedBalance) : getCreditBalance(userId),
       existing.masterImageUrl ? getObjectReadUrl(existing.masterImageUrl) : Promise.resolve(null),
       signReferenceImages(existing.referenceImages),
     ]);
@@ -370,21 +494,53 @@ export async function POST(request: Request) {
     );
   }
 
-  const [existsList, existingPack] = await Promise.all([
-    data.references.length > 0
-      ? Promise.all(data.references.map((ref) => referenceExists(ref.url)))
-      : Promise.resolve<boolean[]>([]),
-    data.clientRequestId ? findExistingOwnedPack() : Promise.resolve(null),
-  ]);
-
-  if (existsList.some((exists) => !exists)) {
-    return NextResponse.json({ error: "Invalid or unavailable reference image" }, { status: 400 });
+  async function loadReferenceBlob(ref: (typeof data.references)[number]): Promise<Blob | null> {
+    try {
+      if (
+        ref.role === "character_anchor" &&
+        typeof isOwnedLookSheetUrl === "function" &&
+        typeof getLookSheetImage === "function" &&
+        isOwnedLookSheetUrl(ref.url, userId)
+      ) {
+        return await getLookSheetImage(ref.url, userId);
+      }
+      return await getReferenceImage(ref.url, userId);
+    } catch {
+      return null;
+    }
   }
-  if (existingPack) {
-    return buildDeduplicatedResponse(existingPack);
+
+  // Check clientRequestId deduplication BEFORE validating references so recovering
+  // an already-created pack succeeds even if a reference was deleted later.
+  if (data.clientRequestId) {
+    const existingPack = await findExistingOwnedPack();
+    if (existingPack) {
+      return buildDeduplicatedResponse(existingPack);
+    }
   }
 
-  // 1. Atomically hold credits (applying any eligible lookbook rebate), insert PENDING pack, and record HOLD ledger entry.
+  // Load reference blobs directly in a single parallel pass (eliminating the
+  // redundant R2 bucket.head() + bucket.get() double-read per reference).
+  const refLoadResults = await Promise.all(
+    data.references.map(async (ref) => {
+      const blob = await loadReferenceBlob(ref);
+      return { ref, blob };
+    })
+  );
+  if (refLoadResults.some((item) => item.blob === null)) {
+    return NextResponse.json(
+      { error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" },
+      { status: 400 }
+    );
+  }
+  const resolvedRefs: ReferenceImageInput[] = refLoadResults.map((item) => ({
+    image: item.blob!,
+    role: item.ref.role,
+  }));
+
+  // 1. Atomically hold credits (applying any eligible lookbook rebate), insert pack
+  // directly as PROCESSING, and record HOLD ledger entry (eliminating the extra
+  // PENDING -> PROCESSING DB roundtrip and the PENDING vs FAILED race).
   const createdAt = new Date();
   let remainingBalance: number | null;
   try {
@@ -402,6 +558,7 @@ export async function POST(request: Request) {
         creditsCost: baseCreditsCost,
         holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
         rebateLookId: data.rebateLookId,
+        initialStatus: "PROCESSING",
       });
       remainingBalance = held ? held.balance : null;
       if (held) {
@@ -421,6 +578,7 @@ export async function POST(request: Request) {
         referenceImages: data.references,
         creditsCost: baseCreditsCost,
         holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
+        initialStatus: "PROCESSING",
       });
     }
   } catch (err) {
@@ -451,26 +609,21 @@ export async function POST(request: Request) {
   return await (async () => {
     const startedAt = Date.now();
     let uploadedMasterUrl: string | null = null;
+    let completedPersisted = false;
     try {
       const referenceRoles = data.references.map((r) => r.role);
-      const [, enhancedDesc, resolvedRefs] = await Promise.all([
-        db
-          .update(stickerPacks)
-          .set({ status: "PROCESSING", updatedAt: new Date() })
-          .where(eq(stickerPacks.id, packId)),
-        enhanceSubjectDescription(data.userPrompt, signal, { referenceRoles }),
-        Promise.all(
-          data.references.map(async (ref): Promise<ReferenceImageInput> => ({
-            image: await getReferenceImage(ref.url, userId),
-            role: ref.role,
-          }))
-        ),
-      ]);
+      const enhancedDesc = await enhanceSubjectDescription(data.userPrompt, signal, {
+        referenceRoles,
+      });
+      signal.throwIfAborted();
       const prepMs = Date.now() - startedAt;
 
       const provider = getImageProvider();
       const resolution = resolveGridResolution();
-      const transparentBackground = Boolean(provider.nativeTransparentBackground);
+      const transparentBackground =
+        typeof provider.supportsTransparentBackground === "function"
+          ? Boolean(provider.supportsTransparentBackground())
+          : Boolean(provider.nativeTransparentBackground);
       const promptInput = {
         styleId: data.styleId,
         gridSize: data.gridSize,
@@ -513,19 +666,110 @@ export async function POST(request: Request) {
       });
       uploadedMasterUrl = masterImageUrl;
 
+      // Sign read URLs (pure local HMAC, <1ms) BEFORE persisting COMPLETED so a signing
+      // error can never trigger R2 deletion after DB already committed COMPLETED.
       const [readUrl, signedRefs] = await Promise.all([
         getObjectReadUrl(masterImageUrl),
         signReferenceImages(data.references),
-        db
-          .update(stickerPacks)
-          .set({
-            status: "COMPLETED",
-            finalPrompt,
-            masterImageUrl,
-            updatedAt: new Date(),
-          })
-          .where(eq(stickerPacks.id, packId)),
       ]);
+
+      // Guard COMPLETED transition so a late completion can never overwrite a pack
+      // that was already marked FAILED and refunded (e.g. by stale recovery or admin).
+      const updateWhere = db
+        .update(stickerPacks)
+        .set({
+          status: "COMPLETED",
+          finalPrompt,
+          masterImageUrl,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(stickerPacks.id, packId),
+            inArray(stickerPacks.status, ["PENDING", "PROCESSING"])
+          )
+        );
+
+      const updatedRows =
+        typeof (updateWhere as { returning?: unknown }).returning === "function"
+          ? await (
+              updateWhere as unknown as {
+                returning: (fields: { id: typeof stickerPacks.id }) => Promise<Array<{ id: string }>>;
+              }
+            ).returning({ id: stickerPacks.id })
+          : (await updateWhere, [{ id: packId }]);
+
+      if (Array.isArray(updatedRows) && updatedRows.length === 0) {
+        // Pack was already transitioned out of PENDING/PROCESSING (e.g. refunded/FAILED).
+        const staleMasterUrl = uploadedMasterUrl;
+        uploadedMasterUrl = null;
+        if (staleMasterUrl) {
+          await fallbackRunWithWaitUntil(
+            () =>
+              Promise.all([
+                deleteR2Object(staleMasterUrl),
+                typeof deletePackThumb === "function"
+                  ? deletePackThumb(userId, packId)
+                  : Promise.resolve(),
+              ]),
+            `pack:${packId}:conflict-master-cleanup`
+          );
+        }
+        const current = await findExistingOwnedPack().catch(() => null);
+        if (current) {
+          const currentBalance = await getCreditBalance(userId).catch(() => remainingBalance);
+          const currentReadUrl = current.masterImageUrl
+            ? await getObjectReadUrl(current.masterImageUrl).catch(() => null)
+            : null;
+          const currentSignedRefs = await signReferenceImages(current.referenceImages).catch(
+            () => []
+          );
+          const currentCreatedAtIso =
+            current.createdAt instanceof Date
+              ? current.createdAt.toISOString()
+              : typeof current.createdAt === "string"
+                ? current.createdAt
+                : createdAt.toISOString();
+          return NextResponse.json(
+            {
+              packId: current.id,
+              status: current.status,
+              creditsCost: current.creditsCost,
+              rebateApplied: 0,
+              remainingBalance: currentBalance,
+              error: current.errorMessage ?? "Pack was already finalized before completion",
+              code: "UPSTREAM_TIMEOUT",
+              pack: {
+                id: current.id,
+                status: current.status,
+                masterImageUrl: currentReadUrl,
+                errorMessage: current.errorMessage,
+                gridSize: current.gridSize,
+                styleId: current.styleId ?? data.styleId,
+                themeId: current.themeId ?? data.themeId,
+                captionMode: current.captionMode ?? data.captionMode,
+                userPrompt: current.userPrompt ?? trimmedPrompt,
+                slotsConfig: current.slotsConfig ?? slotsConfig,
+                referenceImages: currentSignedRefs,
+                creditsCost: current.creditsCost,
+                createdAt: currentCreatedAtIso,
+              },
+            },
+            { status: 409 }
+          );
+        }
+        return NextResponse.json(
+          {
+            packId,
+            status: "FAILED",
+            error: "Pack was already finalized before completion",
+            code: "UPSTREAM_TIMEOUT",
+          },
+          { status: 409 }
+        );
+      }
+
+      completedPersisted = true;
       const storageMs = Date.now() - storageStartedAt;
       const totalMs = Date.now() - startedAt;
       console.info(
@@ -563,29 +807,40 @@ export async function POST(request: Request) {
         }
       );
     } catch (err) {
-      const message = signal.aborted
-        ? "Generation timed out or the connection was closed. Please try again."
-        : err instanceof Error ? err.message : "Generation failed";
-      console.error(`[pack:${packId}] Generation failed:`, err);
+      const classified = fallbackClassifyGenerationError(err, {
+        aborted: signal.aborted,
+        abortedMessage: "Generation timed out or the connection was closed. Please try again.",
+        fallbackMessage: "Generation failed",
+      });
+      console.error(`[pack:${packId}] Generation failed (${classified.code}):`, err);
 
-      if (uploadedMasterUrl) {
-        try {
-          await Promise.all([
-            deleteR2Object(uploadedMasterUrl),
-            typeof deletePackThumb === "function" ? deletePackThumb(userId, packId) : Promise.resolve(),
-          ]);
-        } catch (cleanupErr) {
-          console.error(`[pack:${packId}] Best-effort master cleanup failed:`, cleanupErr);
-        }
+      // Never delete R2 master once COMPLETED has been persisted in DB.
+      if (uploadedMasterUrl && !completedPersisted) {
+        const orphanUrl = uploadedMasterUrl;
+        await fallbackRunWithWaitUntil(
+          () =>
+            Promise.all([
+              deleteR2Object(orphanUrl),
+              typeof deletePackThumb === "function"
+                ? deletePackThumb(userId, packId)
+                : Promise.resolve(),
+            ]),
+          `pack:${packId}:master-cleanup`,
+          0
+        );
       }
 
-      const { balance: refundedBalance } = await failPackAndRefundCredits({
-        packId,
-        userId,
-        creditsCost: effectiveCreditsCost,
-        errorMessage: message,
-        refundNote: `Auto refund for failed pack ${packId}`,
-      });
+      const refundResult = await fallbackRunWithWaitUntil(
+        () =>
+          failPackAndRefundCredits({
+            packId,
+            userId,
+            creditsCost: effectiveCreditsCost,
+            errorMessage: classified.message,
+            refundNote: `Auto refund for failed pack ${packId}`,
+          }),
+        `pack:${packId}:fail-and-refund`
+      );
 
       return NextResponse.json(
         {
@@ -593,13 +848,14 @@ export async function POST(request: Request) {
           status: "FAILED",
           creditsCost: effectiveCreditsCost,
           rebateApplied: 0,
-          remainingBalance: refundedBalance,
-          error: message,
+          remainingBalance: refundResult?.balance ?? remainingBalance,
+          error: classified.message,
+          code: classified.code,
           pack: {
             id: packId,
             status: "FAILED",
             masterImageUrl: null,
-            errorMessage: message,
+            errorMessage: classified.message,
             gridSize: data.gridSize,
             styleId: data.styleId,
             themeId: data.themeId,
@@ -611,7 +867,7 @@ export async function POST(request: Request) {
             createdAt: createdAt.toISOString(),
           },
         },
-        { status: signal.aborted ? 504 : 502 }
+        { status: classified.status }
       );
     }
   })();

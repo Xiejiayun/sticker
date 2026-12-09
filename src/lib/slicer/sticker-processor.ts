@@ -97,11 +97,18 @@ export interface BoundingBox {
   maxY: number;
 }
 
+interface SmoothDistCacheEntry {
+  width: number;
+  height: number;
+  smoothDist: Float32Array;
+}
+
 interface CutoutCacheEntry {
   canvas: HTMLCanvasElement;
   bounds: BoundingBox | null;
   nativeW: number;
   nativeH: number;
+  smoothDistCache?: Map<string, SmoothDistCacheEntry>;
 }
 
 export interface CutoutCacheStats {
@@ -113,10 +120,13 @@ export interface CutoutCacheStats {
 
 const MAX_CUTOUT_CACHE_PER_IMAGE = 32;
 let cutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, CutoutCacheEntry>>();
+let baseCutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
 let cutoutCacheHits = 0;
 let cutoutCacheMisses = 0;
 let cutoutCacheEvictions = 0;
 let cutoutCacheTotalEntries = 0;
+let smoothDistComputations = 0;
+let smoothDistCacheHits = 0;
 
 function releaseCanvas(canvas: HTMLCanvasElement): void {
   canvas.width = 0;
@@ -132,24 +142,124 @@ export function getCutoutCacheStats(): CutoutCacheStats {
   };
 }
 
+export function getSmoothDistCacheStats(): { computations: number; hits: number } {
+  return {
+    computations: smoothDistComputations,
+    hits: smoothDistCacheHits,
+  };
+}
+
 export function resetCutoutCache(img?: HTMLImageElement): void {
   if (img) {
     const map = cutoutCacheByImage.get(img);
     if (map) {
       for (const entry of map.values()) {
         releaseCanvas(entry.canvas);
+        entry.smoothDistCache?.clear();
       }
       cutoutCacheTotalEntries = Math.max(0, cutoutCacheTotalEntries - map.size);
       map.clear();
       cutoutCacheByImage.delete(img);
     }
+    const baseMap = baseCutoutCacheByImage.get(img);
+    if (baseMap) {
+      for (const canvas of baseMap.values()) {
+        releaseCanvas(canvas);
+      }
+      baseMap.clear();
+      baseCutoutCacheByImage.delete(img);
+    }
     return;
   }
   cutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, CutoutCacheEntry>>();
+  baseCutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
   cutoutCacheHits = 0;
   cutoutCacheMisses = 0;
   cutoutCacheEvictions = 0;
   cutoutCacheTotalEntries = 0;
+  smoothDistComputations = 0;
+  smoothDistCacheHits = 0;
+}
+
+function getBaseCutoutCacheKey(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  options: SliceOptions,
+  cellIndex: number,
+  cellTolerance: number
+): string {
+  const imageId = img.currentSrc || img.src || `${img.naturalWidth}x${img.naturalHeight}`;
+  const matteMode = options.matteMode ?? "classic";
+  const protectPaleColors = Boolean(options.protectPaleColors);
+  const pixelEdges = Boolean(options.pixelEdges);
+  return [
+    imageId,
+    options.gridSize,
+    cellIndex,
+    Math.round(sx),
+    Math.round(sy),
+    Math.round(sw),
+    Math.round(sh),
+    matteMode,
+    protectPaleColors ? 1 : 0,
+    pixelEdges ? 1 : 0,
+    cellTolerance,
+  ].join("|");
+}
+
+function getOrCreateBaseCoverageCutout(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  options: SliceOptions,
+  cellIndex: number,
+  cellTolerance: number
+): HTMLCanvasElement {
+  const key = getBaseCutoutCacheKey(img, sx, sy, sw, sh, options, cellIndex, cellTolerance);
+  let map = baseCutoutCacheByImage.get(img);
+  if (map) {
+    const hit = map.get(key);
+    if (hit) {
+      map.delete(key);
+      map.set(key, hit);
+      return hit;
+    }
+  } else {
+    map = new Map<string, HTMLCanvasElement>();
+    baseCutoutCacheByImage.set(img, map);
+  }
+
+  const nativeW = Math.max(1, Math.round(sw));
+  const nativeH = Math.max(1, Math.round(sh));
+  const source = document.createElement("canvas");
+  source.width = nativeW;
+  source.height = nativeH;
+  const ctx = source.getContext("2d", { willReadFrequently: true })!;
+  ctx.imageSmoothingEnabled = !options.pixelEdges;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+  removeSolidBackgroundOnCanvas(
+    source,
+    cellTolerance,
+    "coverage",
+    sheetBackground(img),
+    Boolean(options.protectPaleColors)
+  );
+
+  while (map.size >= MAX_CUTOUT_CACHE_PER_IMAGE) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = map.get(oldestKey);
+    if (evicted) releaseCanvas(evicted);
+    map.delete(oldestKey);
+  }
+  map.set(key, source);
+  return source;
 }
 
 function getCutoutCacheKey(
@@ -210,6 +320,7 @@ function setCachedCutout(img: HTMLImageElement, key: string, entry: CutoutCacheE
   const existing = map.get(key);
   if (existing) {
     releaseCanvas(existing.canvas);
+    existing.smoothDistCache?.clear();
     map.delete(key);
     cutoutCacheTotalEntries = Math.max(0, cutoutCacheTotalEntries - 1);
   }
@@ -217,7 +328,10 @@ function setCachedCutout(img: HTMLImageElement, key: string, entry: CutoutCacheE
     const oldestKey = map.keys().next().value;
     if (oldestKey === undefined) break;
     const evicted = map.get(oldestKey);
-    if (evicted) releaseCanvas(evicted.canvas);
+    if (evicted) {
+      releaseCanvas(evicted.canvas);
+      evicted.smoothDistCache?.clear();
+    }
     map.delete(oldestKey);
     cutoutCacheEvictions++;
     cutoutCacheTotalEntries = Math.max(0, cutoutCacheTotalEntries - 1);
@@ -234,6 +348,7 @@ interface PreviewUrlCacheEntry {
 
 const MAX_PREVIEW_URL_CACHE_PER_IMAGE = 32;
 let previewUrlCacheByImage = new WeakMap<HTMLImageElement, Map<string, PreviewUrlCacheEntry>>();
+const trackedPreviewImages = new Set<HTMLImageElement>();
 const previewUrlRefCount = new Map<string, number>();
 
 export function revokePreviewUrl(url: string | null | undefined): void {
@@ -336,6 +451,7 @@ function setCachedPreviewUrl(img: HTMLImageElement, key: string, entry: PreviewU
   }
   retainPreviewUrl(entry.url);
   map.set(key, entry);
+  trackedPreviewImages.add(img);
 }
 
 export function resetPreviewUrlCache(img?: HTMLImageElement): void {
@@ -348,8 +464,19 @@ export function resetPreviewUrlCache(img?: HTMLImageElement): void {
       map.clear();
       previewUrlCacheByImage.delete(img);
     }
+    trackedPreviewImages.delete(img);
     return;
   }
+  for (const tracked of Array.from(trackedPreviewImages)) {
+    const map = previewUrlCacheByImage.get(tracked);
+    if (map) {
+      for (const entry of map.values()) {
+        revokePreviewUrl(entry.url);
+      }
+      map.clear();
+    }
+  }
+  trackedPreviewImages.clear();
   previewUrlCacheByImage = new WeakMap<HTMLImageElement, Map<string, PreviewUrlCacheEntry>>();
 }
 
@@ -394,6 +521,25 @@ export async function canvasToPreviewUrl(
 const MAX_IMAGE_CACHE = 5;
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
 
+function evictCachedImage(promise: Promise<HTMLImageElement> | undefined): void {
+  if (!promise) return;
+  promise
+    .then((evictedImg) => {
+      resetPreviewUrlCache(evictedImg);
+      resetCutoutCache(evictedImg);
+    })
+    .catch(() => {
+      // Ignore images that failed to load
+    });
+}
+
+export function clearImageCache(): void {
+  for (const promise of imageCache.values()) {
+    evictCachedImage(promise);
+  }
+  imageCache.clear();
+}
+
 export function loadStickerImage(src: string): Promise<HTMLImageElement> {
   const cached = imageCache.get(src);
   if (cached) {
@@ -417,7 +563,11 @@ export function loadStickerImage(src: string): Promise<HTMLImageElement> {
 
   if (imageCache.size >= MAX_IMAGE_CACHE) {
     const oldestKey = imageCache.keys().next().value;
-    if (oldestKey !== undefined) imageCache.delete(oldestKey);
+    if (oldestKey !== undefined) {
+      const evictedPromise = imageCache.get(oldestKey);
+      imageCache.delete(oldestKey);
+      evictCachedImage(evictedPromise);
+    }
   }
   imageCache.set(src, promise);
   return promise;
@@ -890,23 +1040,12 @@ function computeDistanceField(fgMask: Uint8Array, w: number, h: number): Float32
   return grid;
 }
 
-/**
- * Renders a silky-smooth, anti-aliased die-cut white border underneath a transparent sticker
- * using an exact 2D Euclidean Distance Field (zero stair-steps, zero fuzzy gray halo).
- */
-export function applyDieCutWhiteBorder(
-  sourceCanvas: HTMLCanvasElement,
-  borderRadius: number
-): HTMLCanvasElement {
-  if (borderRadius <= 0) return sourceCanvas;
-
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
-
-  const srcCtx = sourceCanvas.getContext("2d", { willReadFrequently: true })!;
-  const srcImg = srcCtx.getImageData(0, 0, w, h);
-  const sData = srcImg.data;
-
+function computeSmoothDistanceFieldForAlpha(
+  sData: Uint8ClampedArray,
+  w: number,
+  h: number
+): Float32Array {
+  smoothDistComputations++;
   const rawMask = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
     rawMask[i] = sData[i * 4 + 3] >= 128 ? 1 : 0;
@@ -914,8 +1053,9 @@ export function applyDieCutWhiteBorder(
 
   const cleanMask = new Uint8Array(w * h);
   for (let y = 1; y < h - 1; y++) {
+    const rowOff = y * w;
     for (let x = 1; x < w - 1; x++) {
-      const idx = y * w + x;
+      const idx = rowOff + x;
       if (!rawMask[idx]) continue;
       const neighbors =
         rawMask[idx - 1] +
@@ -952,6 +1092,33 @@ export function applyDieCutWhiteBorder(
       smoothDist[rowOff + x] = 0.25 * horiz[rowM + x] + 0.5 * horiz[rowOff + x] + 0.25 * horiz[rowP + x];
     }
   }
+  return smoothDist;
+}
+
+/**
+ * Renders a silky-smooth, anti-aliased die-cut white border underneath a transparent sticker
+ * using an exact 2D Euclidean Distance Field (zero stair-steps, zero fuzzy gray halo).
+ * Optionally accepts a cached `smoothDist` field to make `whiteBorderPx` slider drags instant (<2ms).
+ */
+export function applyDieCutWhiteBorder(
+  sourceCanvas: HTMLCanvasElement,
+  borderRadius: number,
+  cachedSmoothDist?: Float32Array
+): HTMLCanvasElement {
+  if (borderRadius <= 0) return sourceCanvas;
+
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+
+  let smoothDist: Float32Array;
+  if (cachedSmoothDist && cachedSmoothDist.length === w * h) {
+    smoothDist = cachedSmoothDist;
+    smoothDistCacheHits++;
+  } else {
+    const srcCtx = sourceCanvas.getContext("2d", { willReadFrequently: true })!;
+    const srcImg = srcCtx.getImageData(0, 0, w, h);
+    smoothDist = computeSmoothDistanceFieldForAlpha(srcImg.data, w, h);
+  }
 
   const borderCanvas = document.createElement("canvas");
   borderCanvas.width = w;
@@ -982,6 +1149,138 @@ export function applyDieCutWhiteBorder(
   borderCtx.putImageData(borderImg, 0, 0);
   borderCtx.drawImage(sourceCanvas, 0, 0);
   return borderCanvas;
+}
+
+/**
+ * Renders a white border onto an output canvas by reusing a cached `smoothDist` computed on
+ * the cutout at a canonical `(dx, dy, dw, dh)` or directly in cutout space scaled by `scale`.
+ */
+function applyCachedCutoutWhiteBorder(
+  cutout: CutoutCacheEntry,
+  sourceCanvas: HTMLCanvasElement,
+  borderRadius: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  srcW: number,
+  srcH: number
+): HTMLCanvasElement {
+  if (borderRadius <= 0) return sourceCanvas;
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+
+  // Build or reuse the cutout-space smoothDist ONCE per cutout alpha mask so dragging
+  // `whiteBorderPx` across ANY radius/output size never recomputes the O(W*H) EDT!
+  // We pad the cutout by a fixed margin in cutout space so distances up to max border (24/512)
+  // are exact without boundary clipping, and sample/scale into output space in a single O(N) pass.
+  const cw = cutout.canvas.width;
+  const ch = cutout.canvas.height;
+  const cacheKey = `${cw}x${ch}`;
+  if (!cutout.smoothDistCache) {
+    cutout.smoothDistCache = new Map<string, SmoothDistCacheEntry>();
+  }
+
+  // Only use the cutout-space distance field when the draw scale is reasonably uniform and
+  // the border radius fits comfortably within the padded cutout distance margin.
+  // Scale factor is at most 1 (since processSingleCell uses Math.min(1, availW / bw, availH / bh)),
+  // and max whiteBorderPx is 24/512 (~4.7% of output side). Because availW = outW * (0.9 - 2*border/outW),
+  // borderRadius / scaleX <= Math.ceil(Math.max(cw, ch) * 0.08) + 16 whenever cw/ch fit at scale <= 1.
+  const scaleX = dw / Math.max(1, srcW);
+  const scaleY = dh / Math.max(1, srcH);
+  const uniformScale = Math.abs(scaleX - scaleY) < 0.02 && scaleX > 0;
+  const padInCutout = Math.ceil(Math.max(cw, ch) * 0.1) + 16;
+  const maxBorderInCutout = borderRadius / Math.max(0.01, scaleX) + 2;
+
+  if (uniformScale && maxBorderInCutout <= padInCutout && srcW === cw && srcH === ch) {
+    let cached = cutout.smoothDistCache.get(cacheKey);
+    if (!cached) {
+      const paddedW = cw + padInCutout * 2;
+      const paddedH = ch + padInCutout * 2;
+      const padCanvas = document.createElement("canvas");
+      padCanvas.width = paddedW;
+      padCanvas.height = paddedH;
+      const padCtx = padCanvas.getContext("2d", { willReadFrequently: true })!;
+      padCtx.drawImage(cutout.canvas, padInCutout, padInCutout);
+      const padImg = padCtx.getImageData(0, 0, paddedW, paddedH);
+      releaseCanvas(padCanvas);
+      const smoothDist = computeSmoothDistanceFieldForAlpha(padImg.data, paddedW, paddedH);
+      cached = { width: paddedW, height: paddedH, smoothDist };
+      cutout.smoothDistCache.set(cacheKey, cached);
+    } else {
+      smoothDistCacheHits++;
+    }
+
+    const paddedW = cached.width;
+    const paddedH = cached.height;
+    const distField = cached.smoothDist;
+    const invScale = 1 / scaleX;
+
+    const borderCanvas = document.createElement("canvas");
+    borderCanvas.width = w;
+    borderCanvas.height = h;
+    const borderCtx = borderCanvas.getContext("2d")!;
+    const borderImg = borderCtx.createImageData(w, h);
+    const bData = borderImg.data;
+
+    const innerEdge = borderRadius - 0.85;
+    const outerEdge = borderRadius + 0.85;
+    const span = outerEdge - innerEdge;
+
+    for (let y = 0; y < h; y++) {
+      const cy = (y + 0.5 - dy) * invScale + padInCutout - 0.5;
+      if (cy < 0 || cy > paddedH - 1) continue;
+      const y0 = cy | 0;
+      const y1 = y0 < paddedH - 1 ? y0 + 1 : y0;
+      const fy = cy - y0;
+      const fy1 = 1 - fy;
+      const row0 = y0 * paddedW;
+      const row1 = y1 * paddedW;
+      const dstRow = y * w;
+
+      for (let x = 0; x < w; x++) {
+        const cx = (x + 0.5 - dx) * invScale + padInCutout - 0.5;
+        if (cx < 0 || cx > paddedW - 1) continue;
+        const x0 = cx | 0;
+        const x1 = x0 < paddedW - 1 ? x0 + 1 : x0;
+        const fx = cx - x0;
+        const fx1 = 1 - fx;
+
+        const dCutout =
+          (distField[row0 + x0] * fx1 + distField[row0 + x1] * fx) * fy1 +
+          (distField[row1 + x0] * fx1 + distField[row1 + x1] * fx) * fy;
+        const d = dCutout * scaleX;
+        if (d <= outerEdge) {
+          const o = (dstRow + x) * 4;
+          bData[o] = 255;
+          bData[o + 1] = 255;
+          bData[o + 2] = 255;
+          if (d <= innerEdge) {
+            bData[o + 3] = 255;
+          } else {
+            const t = (outerEdge - d) / span;
+            bData[o + 3] = Math.round(t * t * (3 - 2 * t) * 255);
+          }
+        }
+      }
+    }
+
+    borderCtx.putImageData(borderImg, 0, 0);
+    borderCtx.drawImage(sourceCanvas, 0, 0);
+    return borderCanvas;
+  }
+
+  // Fallback: cache exact output-space smoothDist keyed by output placement
+  const outKey = `out:${w}x${h}:${dx}:${dy}:${dw}:${dh}`;
+  let outCached = cutout.smoothDistCache.get(outKey);
+  if (!outCached) {
+    const srcCtx = sourceCanvas.getContext("2d", { willReadFrequently: true })!;
+    const srcImg = srcCtx.getImageData(0, 0, w, h);
+    const smoothDist = computeSmoothDistanceFieldForAlpha(srcImg.data, w, h);
+    outCached = { width: w, height: h, smoothDist };
+    cutout.smoothDistCache.set(outKey, outCached);
+  }
+  return applyDieCutWhiteBorder(sourceCanvas, borderRadius, outCached.smoothDist);
 }
 
 function drawRoundRectPath(
@@ -1107,6 +1406,7 @@ function createCutoutEntry(
   sw: number,
   sh: number,
   options: SliceOptions,
+  cellIndex: number,
   cellTolerance: number,
   zoom: number,
   offsetX: number,
@@ -1123,26 +1423,33 @@ function createCutoutEntry(
   const soft = options.matteMode === "coverage";
   cellCtx.imageSmoothingEnabled = !options.pixelEdges;
   cellCtx.imageSmoothingQuality = "high";
-  if (hasCropAdjustment && soft) {
-    const source = document.createElement("canvas");
-    source.width = nativeW;
-    source.height = nativeH;
-    source.getContext("2d")!.drawImage(img, sx, sy, sw, sh, 0, 0, nativeW, nativeH);
-    removeSolidBackgroundOnCanvas(
-      source,
-      cellTolerance,
-      "coverage",
-      sheetBackground(img),
-      Boolean(options.protectPaleColors)
+  let alreadyMatted = false;
+
+  if (soft) {
+    // Cache the unshifted coverage cutout independently from zoom/offsetX/offsetY
+    // so dragging Zoom / Shift X / Shift Y sliders never re-runs recoverCoverage!
+    const baseCutout = getOrCreateBaseCoverageCutout(
+      img,
+      sx,
+      sy,
+      sw,
+      sh,
+      options,
+      cellIndex,
+      cellTolerance
     );
-    cellCtx.drawImage(
-      source,
-      nativeW * ((1 - zoom) / 2 + offsetX * zoom),
-      nativeH * ((1 - zoom) / 2 + offsetY * zoom),
-      nativeW * zoom,
-      nativeH * zoom
-    );
-    source.width = source.height = 0;
+    if (hasCropAdjustment) {
+      cellCtx.drawImage(
+        baseCutout,
+        nativeW * ((1 - zoom) / 2 + offsetX * zoom),
+        nativeH * ((1 - zoom) / 2 + offsetY * zoom),
+        nativeW * zoom,
+        nativeH * zoom
+      );
+    } else {
+      cellCtx.drawImage(baseCutout, 0, 0, nativeW, nativeH);
+    }
+    alreadyMatted = true;
   } else if (!hasCropAdjustment) {
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
   } else {
@@ -1183,17 +1490,10 @@ function createCutoutEntry(
   }
 
   const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
-  if (soft) {
-    if (!hasCropAdjustment) {
-      const status = recoverCoverage(imgData, cellTolerance, sheetBackground(img), Boolean(options.protectPaleColors));
-      if (status === 'uncertain-background' && cellTolerance > 0) {
-        floodFillRemoveBackground(imgData, cellTolerance, Boolean(options.protectPaleColors));
-      }
-    }
-  } else {
+  if (!alreadyMatted) {
     floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
+    cellCtx.putImageData(imgData, 0, 0);
   }
-  cellCtx.putImageData(imgData, 0, 0);
   const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
 
   if (bounds) {
@@ -1250,7 +1550,19 @@ function getOrCreateCutoutEntry(
   if (cached) return cached;
 
   cutoutCacheMisses++;
-  const entry = createCutoutEntry(img, sx, sy, sw, sh, options, cellTolerance, zoom, offsetX, offsetY);
+  const entry = createCutoutEntry(
+    img,
+    sx,
+    sy,
+    sw,
+    sh,
+    options,
+    cellIndex,
+    cellTolerance,
+    zoom,
+    offsetX,
+    offsetY
+  );
   setCachedCutout(img, key, entry);
   return entry;
 }
@@ -1459,7 +1771,19 @@ function processSingleCell(
     }
 
     const res =
-      borderPx > 0 ? applyDieCutWhiteBorder(centeredCanvas, borderPx) : centeredCanvas;
+      borderPx > 0
+        ? applyCachedCutoutWhiteBorder(
+            cutout,
+            centeredCanvas,
+            borderPx,
+            dx,
+            dy,
+            bounds ? bw : nativeW,
+            bounds ? bh : nativeH,
+            bounds ? bw : cutoutCanvas.width,
+            bounds ? bh : cutoutCanvas.height
+          )
+        : centeredCanvas;
     if (res !== centeredCanvas) releaseCanvas(centeredCanvas);
     return finalizeCellCanvas(res, options, cellIndex);
   }
@@ -1477,6 +1801,13 @@ function processSingleCell(
   centeredCtx.imageSmoothingEnabled = !options.pixelEdges;
   centeredCtx.imageSmoothingQuality = "high";
 
+  let placedDx = 0;
+  let placedDy = 0;
+  let placedDw = outW;
+  let placedDh = outH;
+  let placedSrcW = cutoutCanvas.width;
+  let placedSrcH = cutoutCanvas.height;
+
   if (bounds) {
     const bw = bounds.maxX - bounds.minX + 1;
     const bh = bounds.maxY - bounds.minY + 1;
@@ -1487,6 +1818,12 @@ function processSingleCell(
     const dh = Math.round(bh * scale);
     const dx = Math.round((outW - dw) / 2);
     const dy = Math.round((outH - dh) / 2);
+    placedDx = dx;
+    placedDy = dy;
+    placedDw = dw;
+    placedDh = dh;
+    placedSrcW = bw;
+    placedSrcH = bh;
 
     drawScaledRegion(centeredCtx, cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, Boolean(options.pixelEdges));
   } else {
@@ -1497,11 +1834,29 @@ function processSingleCell(
     const dh = Math.round(nativeH * scale);
     const dx = Math.round((outW - dw) / 2);
     const dy = Math.round((outH - dh) / 2);
+    placedDx = dx;
+    placedDy = dy;
+    placedDw = dw;
+    placedDh = dh;
+    placedSrcW = cutoutCanvas.width;
+    placedSrcH = cutoutCanvas.height;
     drawScaledRegion(centeredCtx, cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, dw, dh, Boolean(options.pixelEdges));
   }
 
   const res =
-    scaledBorder > 0 ? applyDieCutWhiteBorder(centeredCanvas, scaledBorder) : centeredCanvas;
+    scaledBorder > 0
+      ? applyCachedCutoutWhiteBorder(
+          cutout,
+          centeredCanvas,
+          scaledBorder,
+          placedDx,
+          placedDy,
+          placedDw,
+          placedDh,
+          placedSrcW,
+          placedSrcH
+        )
+      : centeredCanvas;
   if (res !== centeredCanvas) releaseCanvas(centeredCanvas);
   return finalizeCellCanvas(res, options, cellIndex);
 }
@@ -1624,13 +1979,12 @@ export async function sliceStickerPreviewCells(
 ): Promise<ProcessedSticker[]> {
   if (cellIndices.length === 0) return [];
   const img = await loadStickerImage(masterImageUrl);
-  const BATCH_SIZE = 4;
   const results: ProcessedSticker[] = [];
-  for (let start = 0; start < cellIndices.length; start += BATCH_SIZE) {
-    const batch = cellIndices.slice(start, start + BATCH_SIZE);
-    const encoded = await Promise.all(batch.map((index) => renderPreviewCell(img, options, index)));
-    results.push(...encoded);
-    if (start + BATCH_SIZE < cellIndices.length) {
+  for (let i = 0; i < cellIndices.length; i++) {
+    const index = cellIndices[i];
+    const encoded = await renderPreviewCell(img, options, index);
+    results.push(encoded);
+    if (i + 1 < cellIndices.length) {
       await yieldToMain();
     }
   }
@@ -1659,17 +2013,34 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: "image/png" | "image/
   });
 }
 
-async function encodeCanvasToWhatsappWebp(canvas: HTMLCanvasElement): Promise<Blob> {
+export async function encodeCanvasToWhatsappWebp(canvas: HTMLCanvasElement): Promise<Blob> {
   const MAX_BYTES = 100 * 1024;
-  let lastBlob: Blob | null = null;
-  for (const quality of [0.92, 0.82, 0.72, 0.62, 0.52, 0.42]) {
-    const blob = await canvasToBlob(canvas, "image/webp", quality);
-    lastBlob = blob;
-    if (blob.size <= MAX_BYTES) {
-      return blob;
+  const qualities = [0.92, 0.82, 0.72, 0.62, 0.52, 0.42, 0.34];
+  const first = await canvasToBlob(canvas, "image/webp", qualities[0]);
+  if (first.type !== "image/webp") {
+    throw new Error("WebP export is not supported in this browser");
+  }
+  if (first.size <= MAX_BYTES) return first;
+
+  let best = first;
+  let bestFitting: Blob | null = null;
+  let lo = 1;
+  let hi = qualities.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = await canvasToBlob(canvas, "image/webp", qualities[mid]);
+    if (candidate.type !== "image/webp") {
+      throw new Error("WebP export is not supported in this browser");
+    }
+    if (candidate.size < best.size) best = candidate;
+    if (candidate.size <= MAX_BYTES) {
+      bestFitting = candidate;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
     }
   }
-  return lastBlob!;
+  return bestFitting ?? best;
 }
 
 async function encodeCanvasForPreset(canvas: HTMLCanvasElement, preset: ExportPreset): Promise<{ blob: Blob; ext: "png" | "webp" }> {

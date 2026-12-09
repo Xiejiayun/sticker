@@ -221,11 +221,6 @@ export async function uploadPackStoreAsset(params: {
     maxDim: STORE_ASSET_MAX_DIMENSION,
   });
   const ext = extensionForMime(prepared.contentType);
-  const prefix = `packs/${params.userId}/${params.packId}/assets/${params.kind}.`;
-  const existing = await bucket.list({ prefix });
-  if (existing.objects.length > 0) {
-    await bucket.delete(existing.objects.map((o) => o.key));
-  }
   const key = `packs/${params.userId}/${params.packId}/assets/${params.kind}.${ext}`;
   await bucket.put(key, prepared.body, {
     httpMetadata: {
@@ -233,6 +228,18 @@ export async function uploadPackStoreAsset(params: {
       cacheControl: mediaCacheControlForKey(key),
     },
   });
+  // Clean up any stale objects for this asset kind with a different extension
+  // AFTER the new object is safely stored so a failed PUT never wipes existing assets.
+  try {
+    const prefix = `packs/${params.userId}/${params.packId}/assets/${params.kind}.`;
+    const existing = await bucket.list({ prefix });
+    const staleKeys = existing.objects.map((o) => o.key).filter((k) => k !== key);
+    if (staleKeys.length > 0) {
+      await bucket.delete(staleKeys);
+    }
+  } catch (cleanupErr) {
+    console.warn(`[r2] Best-effort stale store asset cleanup failed for ${key}:`, cleanupErr);
+  }
   const url = imageUrl(key, origin);
   const readUrl = await signedImageUrl({ url, secret, method: "GET", expiresIn: 3600 });
   return { url, readUrl };
@@ -340,7 +347,7 @@ export async function uploadBufferToR2(params: {
     }
   }
 
-  const putMaster = bucket.put(targetKey, body, {
+  await bucket.put(targetKey, body, {
     httpMetadata: {
       contentType,
       cacheControl: mediaCacheControlForKey(targetKey),
@@ -356,13 +363,10 @@ export async function uploadBufferToR2(params: {
       contentType,
     });
     if (ctx && typeof ctx.waitUntil === "function") {
-      await putMaster;
       ctx.waitUntil(thumbTask);
     } else {
-      await Promise.all([putMaster, thumbTask]);
+      await thumbTask;
     }
-  } else {
-    await putMaster;
   }
   return imageUrl(targetKey, origin);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { useCopy } from "@/i18n/useCopy";
 import type { CaptionFontPreset } from "@/config/fonts";
 import type { StylePreset } from "@/config/styles";
@@ -146,7 +146,7 @@ function surfacePatternStyle(kind: StyleSurfaceKind, darkBg: boolean, accent: st
   return {};
 }
 
-export function StickerSlotPreview({
+export const StickerSlotPreview = memo(function StickerSlotPreview({
   slotIndex,
   pose,
   poseZh,
@@ -160,11 +160,17 @@ export function StickerSlotPreview({
   darkBg,
 }: StickerSlotPreviewProps) {
   const copy = useCopy();
-  const treatment = getStyleVisualTreatment(style.id);
-  const mood = classifySlotVisual(pose, caption, slotIndex, poseZh);
+  const treatment = useMemo(() => getStyleVisualTreatment(style.id), [style.id]);
+  const mood = useMemo(
+    () => classifySlotVisual(pose, caption, slotIndex, poseZh),
+    [pose, caption, slotIndex, poseZh]
+  );
   const trimmedCaption = caption.trim();
   const hasVisibleCaption = showCaption && trimmedCaption.length > 0;
-  const textShadow = buildStickerTextOutlineShadow(treatment.captionStroke);
+  const textShadow = useMemo(
+    () => buildStickerTextOutlineShadow(treatment.captionStroke),
+    [treatment.captionStroke]
+  );
 
   const stageBg = darkBg ? treatment.tintDarkBg : treatment.tintLightBg;
   const captionLength = Array.from(trimmedCaption).length;
@@ -308,4 +314,4 @@ export function StickerSlotPreview({
       )}
     </div>
   );
-}
+});

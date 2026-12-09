@@ -126,31 +126,81 @@ async function zlibDeflate(raw: Uint8Array): Promise<Uint8Array> {
   }
 }
 
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = p >= a ? p - a : a - p;
+  const pb = p >= b ? p - b : b - p;
+  const pc = p >= c ? p - c : c - p;
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
 function buildFilteredScanlines(rgba: Uint8ClampedArray, width: number, height: number): Uint8Array {
   const rowBytes = width * 4;
   const out = new Uint8Array(height * (rowBytes + 1));
+  const candNone = new Uint8Array(rowBytes);
+  const candSub = new Uint8Array(rowBytes);
+  const candUp = new Uint8Array(rowBytes);
+  const candPaeth = new Uint8Array(rowBytes);
 
   for (let y = 0; y < height; y++) {
-    const dstRow = y * (rowBytes + 1);
-    out[dstRow] = 1; // Filter type: Sub
-    const srcRowPixel = y * width;
+    const srcRow = y * rowBytes;
+    const prevRow = srcRow - rowBytes;
+    const hasPrev = y > 0;
 
-    for (let x = 0; x < width; x++) {
-      const o = (srcRowPixel + x) * 4;
-      const d = dstRow + 1 + x * 4;
-      if (x === 0) {
-        out[d] = rgba[o];
-        out[d + 1] = rgba[o + 1];
-        out[d + 2] = rgba[o + 2];
-        out[d + 3] = rgba[o + 3];
-      } else {
-        const po = o - 4;
-        out[d] = (rgba[o] - rgba[po]) & 0xff;
-        out[d + 1] = (rgba[o + 1] - rgba[po + 1]) & 0xff;
-        out[d + 2] = (rgba[o + 2] - rgba[po + 2]) & 0xff;
-        out[d + 3] = (rgba[o + 3] - rgba[po + 3]) & 0xff;
-      }
+    let scoreNone = 0;
+    let scoreSub = 0;
+    let scoreUp = 0;
+    let scorePaeth = 0;
+
+    for (let i = 0; i < rowBytes; i++) {
+      const raw = rgba[srcRow + i];
+      const left = i >= 4 ? rgba[srcRow + i - 4] : 0;
+      const up = hasPrev ? rgba[prevRow + i] : 0;
+      const upLeft = hasPrev && i >= 4 ? rgba[prevRow + i - 4] : 0;
+
+      // Filter 0: None
+      candNone[i] = raw;
+      scoreNone += raw < 128 ? raw : 256 - raw;
+
+      // Filter 1: Sub
+      const fSub = (raw - left) & 0xff;
+      candSub[i] = fSub;
+      scoreSub += fSub < 128 ? fSub : 256 - fSub;
+
+      // Filter 2: Up
+      const fUp = (raw - up) & 0xff;
+      candUp[i] = fUp;
+      scoreUp += fUp < 128 ? fUp : 256 - fUp;
+
+      // Filter 4: Paeth
+      const fPaeth = (raw - paethPredictor(left, up, upLeft)) & 0xff;
+      candPaeth[i] = fPaeth;
+      scorePaeth += fPaeth < 128 ? fPaeth : 256 - fPaeth;
     }
+
+    let bestType = 0;
+    let bestScore = scoreNone;
+    let bestBuf = candNone;
+    if (scoreSub < bestScore) {
+      bestScore = scoreSub;
+      bestType = 1;
+      bestBuf = candSub;
+    }
+    if (scoreUp < bestScore) {
+      bestScore = scoreUp;
+      bestType = 2;
+      bestBuf = candUp;
+    }
+    if (scorePaeth < bestScore) {
+      bestType = 4;
+      bestBuf = candPaeth;
+    }
+
+    const dstRow = y * (rowBytes + 1);
+    out[dstRow] = bestType;
+    out.set(bestBuf, dstRow + 1);
   }
 
   return out;

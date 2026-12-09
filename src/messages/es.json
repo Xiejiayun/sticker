@@ -1936,6 +1936,14 @@
     "mf8ae879f": "Historial:",
     "mf9a78df4": "Siguiente: Expresiones",
     "mfd09be89": "{value0} cr · Descontado en el pack",
-    "mc497a7f7": "Modo foto primero: la foto subida lidera al personaje y la descripción se combina como atuendo, tema, accesorios o fusión creativa."
+    "mc497a7f7": "Modo foto primero: la foto subida lidera al personaje y la descripción se combina como atuendo, tema, accesorios o fusión creativa.",
+    "m4b598f82": "La generación agotó el tiempo de espera. Inténtalo de nuevo; los créditos retenidos se reembolsan automáticamente.",
+    "mab818b77": "El servicio de imágenes está ocupado en este momento. Espera un momento e inténtalo de nuevo.",
+    "m577b9b27": "Tu descripción o foto de referencia fue bloqueada por el filtro de seguridad. Ajústala e inténtalo de nuevo.",
+    "mf9e11e76": "El servicio de imágenes no está disponible temporalmente. Inténtalo de nuevo en breve.",
+    "mcda875f6": "El proveedor de IA devolvió una imagen ilegible. Inténtalo de nuevo.",
+    "m9512a022": "El origen de tu sesión no coincidió. Recarga la página e inténtalo de nuevo.",
+    "md6b36e90": "Esta solicitud de generación ya está en curso.",
+    "m24899df": "Este navegador no admite la exportación a WebP. Guarda como PNG o prueba Chrome/Edge."
   }
 }

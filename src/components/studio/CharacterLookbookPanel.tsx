@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -16,7 +16,6 @@ import {
   Wand2,
 } from "lucide-react";
 import { useCopy } from "@/i18n/useCopy";
-import { errorCopy } from "@/i18n/errors";
 import {
   STYLE_PRESETS,
   getStylePresetById,
@@ -91,10 +90,48 @@ interface CharacterLookbookPanelProps {
   onSkipToStep2: () => void;
   exploring: boolean;
   exploringMode: LookExploreMode;
-  exploreElapsedSec: number;
   locking: boolean;
   lookError: string | null;
 }
+
+const LookElapsedLabel = memo(function LookElapsedLabel({ active }: { active: boolean }) {
+  const copy = useCopy();
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return <>{copy("Generating ({value0}s)...", { value0: elapsedSec })}</>;
+});
+
+const LookProgressCardWithTimer = memo(function LookProgressCardWithTimer({
+  lookMode,
+}: {
+  lookMode: LookExploreMode;
+}) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <GenerationProgressCard
+      variant="look"
+      elapsedSec={elapsedSec}
+      lookMode={lookMode}
+    />
+  );
+});
 
 function canvasToBlob(
   canvas: HTMLCanvasElement,
@@ -144,26 +181,32 @@ export async function sliceLookSheetToCells(params: {
     const canvas = document.createElement("canvas");
     canvas.width = outSize;
     canvas.height = outSize;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D context unavailable");
-
-    ctx.drawImage(
-      img,
-      col * cellW,
-      row * cellH,
-      cellW,
-      cellH,
-      0,
-      0,
-      outSize,
-      outSize
-    );
-
-    let blob = await canvasToBlob(canvas, "image/webp", 0.9);
+    let blob: Blob | null = null;
     let mimeType: "image/webp" | "image/png" | "image/jpeg" = "image/webp";
-    if (!blob || blob.type !== "image/webp") {
-      blob = await canvasToBlob(canvas, "image/png", 1.0);
-      mimeType = "image/png";
+    try {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+      ctx.drawImage(
+        img,
+        col * cellW,
+        row * cellH,
+        cellW,
+        cellH,
+        0,
+        0,
+        outSize,
+        outSize
+      );
+
+      blob = await canvasToBlob(canvas, "image/webp", 0.9);
+      if (!blob || blob.type !== "image/webp") {
+        blob = await canvasToBlob(canvas, "image/png", 1.0);
+        mimeType = "image/png";
+      }
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
     if (!blob) throw new Error("Failed to extract look preview cell");
 
@@ -231,7 +274,6 @@ export function CharacterLookbookPanel({
   onSkipToStep2,
   exploring,
   exploringMode,
-  exploreElapsedSec,
   locking,
   lookError,
 }: CharacterLookbookPanelProps) {
@@ -319,7 +361,14 @@ export function CharacterLookbookPanel({
   }
 
   async function handleRunRefine() {
-    if (!selectedCandidate) return;
+    if (
+      !selectedCandidate ||
+      exploring ||
+      insufficientLookCredits ||
+      (selectedTweaks.length === 0 && !tweakInstruction.trim())
+    ) {
+      return;
+    }
     await onGenerateLook({
       mode: "single_refine",
       styleId: selectedCandidate.styleId,
@@ -580,7 +629,7 @@ export function CharacterLookbookPanel({
               {exploring ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{copy("Generating ({value0}s)...", { value0: exploreElapsedSec })}</span>
+                  <span><LookElapsedLabel active={exploring} /></span>
                 </>
               ) : (
                 <>
@@ -601,18 +650,12 @@ export function CharacterLookbookPanel({
       {lookError && (
         <div className="flex items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-xs sm:text-sm font-bold text-[#C93636]">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{errorCopy(copy, lookError, "Look preview generation failed")}</span>
+          <span>{lookError}</span>
         </div>
       )}
 
       {/* Live Look Generation Progress */}
-      {exploring && (
-        <GenerationProgressCard
-          variant="look"
-          elapsedSec={exploreElapsedSec}
-          lookMode={exploringMode}
-        />
-      )}
+      {exploring && <LookProgressCardWithTimer lookMode={exploringMode} />}
 
       {/* Interactive Candidate Review Stage */}
       {activeEntry && activeCandidates.length > 0 && !exploring && (
@@ -793,7 +836,13 @@ export function CharacterLookbookPanel({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      handleRunRefine();
+                      if (
+                        !exploring &&
+                        !insufficientLookCredits &&
+                        (selectedTweaks.length > 0 || Boolean(tweakInstruction.trim()))
+                      ) {
+                        handleRunRefine();
+                      }
                     }
                   }}
                   placeholder={copy(

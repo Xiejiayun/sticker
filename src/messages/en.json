@@ -1936,6 +1936,14 @@
     "mf8ae879f": "History:",
     "mf9a78df4": "Next: Direct Expressions",
     "mfd09be89": "{value0} cr · Auto-rebated on pack",
-    "mc497a7f7": "Photo-first mode: your uploaded photo leads the subject, and your description blends in as outfit, theme, props, or creative fusion."
+    "mc497a7f7": "Photo-first mode: your uploaded photo leads the subject, and your description blends in as outfit, theme, props, or creative fusion.",
+    "m4b598f82": "Generation timed out. Please try again; held credits are auto-refunded.",
+    "mab818b77": "The image service is busy right now. Please wait a moment and try again.",
+    "m577b9b27": "Your prompt or reference photo was flagged by the safety filter. Please adjust it and try again.",
+    "mf9e11e76": "The image service is temporarily unavailable. Please try again shortly.",
+    "mcda875f6": "The AI provider returned an unreadable image. Please try again.",
+    "m9512a022": "Your session origin did not match. Please reload the page and try again.",
+    "md6b36e90": "This generation request is already in progress.",
+    "m24899df": "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge."
   }
 }

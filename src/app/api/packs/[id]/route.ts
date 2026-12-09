@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { getServerSession } from "@/lib/auth";
 import { getDb, stickerPacks } from "@/db";
 import {
@@ -11,6 +11,73 @@ import {
   isR2Configured,
 } from "@/lib/r2";
 import { UUID_RE } from "@/lib/pack-request-id";
+
+const STALE_PACK_MS = 6 * 60 * 1000;
+const STALE_PACK_ERROR_MESSAGE = "Generation timed out and credits were refunded";
+
+async function safeRefundStalePack(params: {
+  packId: string;
+  userId: string;
+  creditsCost: number;
+}): Promise<{ refunded: boolean; balance: number } | null> {
+  let failFn:
+    | ((input: {
+        packId: string;
+        userId: string;
+        creditsCost: number;
+        errorMessage: string;
+        refundNote: string;
+      }) => Promise<{ refunded: boolean; balance: number }>)
+    | null = null;
+  let waitUntilRunner:
+    | (<T>(task: () => Promise<T>, label: string, retries?: number) => Promise<T | null>)
+    | null = null;
+
+  try {
+    const creditsMod = await import("@/lib/credits");
+    if (typeof creditsMod.failPackAndRefundCredits === "function") {
+      failFn = creditsMod.failPackAndRefundCredits;
+    }
+  } catch (err) {
+    console.error(`[pack:${params.packId}] Failed to load credits module for stale refund:`, err);
+    return null;
+  }
+
+  if (!failFn) return null;
+
+  try {
+    const reqMod = await import("@/lib/studio-request");
+    if (typeof reqMod.runWithWaitUntil === "function") {
+      waitUntilRunner = reqMod.runWithWaitUntil;
+    }
+  } catch {
+    // Fallback to direct retry below.
+  }
+
+  const task = () =>
+    failFn!({
+      packId: params.packId,
+      userId: params.userId,
+      creditsCost: params.creditsCost,
+      errorMessage: STALE_PACK_ERROR_MESSAGE,
+      refundNote: `Auto refund for timed out pack ${params.packId}`,
+    });
+
+  if (waitUntilRunner) {
+    return waitUntilRunner(task, `pack:${params.packId}:stale-refund`);
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await task();
+    } catch (err) {
+      if (attempt === 0) continue;
+      console.error(`[pack:${params.packId}] Stale pack refund failed:`, err);
+      return null;
+    }
+  }
+  return null;
+}
 
 export async function GET(
   request: Request,
@@ -36,7 +103,42 @@ export async function GET(
     return NextResponse.json({ error: "Pack not found" }, { status: 404 });
   }
 
-  const pack = rows[0];
+  let pack = rows[0];
+  const createdAtMs =
+    pack.createdAt instanceof Date
+      ? pack.createdAt.getTime()
+      : typeof pack.createdAt === "string"
+        ? Date.parse(pack.createdAt)
+        : NaN;
+  if (
+    (pack.status === "PENDING" || pack.status === "PROCESSING") &&
+    Number.isFinite(createdAtMs) &&
+    Date.now() - createdAtMs > STALE_PACK_MS
+  ) {
+    const healed = await safeRefundStalePack({
+      packId: pack.id,
+      userId: session.user.id,
+      creditsCost: pack.creditsCost,
+    });
+    if (healed?.refunded) {
+      pack = {
+        ...pack,
+        status: "FAILED",
+        errorMessage: STALE_PACK_ERROR_MESSAGE,
+        updatedAt: new Date(),
+      };
+    } else if (healed) {
+      // Another worker or completion raced ahead — re-read latest state.
+      const latest = await db
+        .select()
+        .from(stickerPacks)
+        .where(and(eq(stickerPacks.id, id), eq(stickerPacks.userId, session.user.id)))
+        .limit(1)
+        .catch(() => []);
+      if (latest[0]) pack = latest[0];
+    }
+  }
+
   const [masterImageUrl, referenceImages] = await Promise.all([
     pack.masterImageUrl ? getObjectReadUrl(pack.masterImageUrl) : Promise.resolve(null),
     Promise.all(
@@ -110,15 +212,38 @@ export async function DELETE(
   let unreferencedRefUrls: string[] = [];
   let retainedSharedReferences = 0;
   if (ownRefUrls.length > 0) {
-    const otherPacks = await db
-      .select({ referenceImages: stickerPacks.referenceImages })
-      .from(stickerPacks)
-      .where(and(eq(stickerPacks.userId, session.user.id), ne(stickerPacks.id, id)));
+    let sharedUrls: Set<string>;
+    if (typeof db.execute === "function" && typeof sql === "function") {
+      // Filter matching URLs directly inside PostgreSQL instead of streaming
+      // every pack's JSONB reference_keys array into the Worker isolate.
+      const urlList = sql.join(
+        ownRefUrls.map((url) => sql`${url}`),
+        sql`, `
+      );
+      const sharedResult = await db.execute<{ url: string }>(sql`
+        select distinct elem->>'url' as url
+        from ${stickerPacks} sp,
+             jsonb_array_elements(sp.reference_keys) as elem
+        where sp.user_id = ${session.user.id}
+          and sp.id <> ${id}::uuid
+          and elem->>'url' in (${urlList})
+      `);
+      sharedUrls = new Set(
+        sharedResult.rows
+          .map((row) => row.url)
+          .filter((url): url is string => typeof url === "string")
+      );
+    } else {
+      const otherPacks = await db
+        .select({ referenceImages: stickerPacks.referenceImages })
+        .from(stickerPacks)
+        .where(and(eq(stickerPacks.userId, session.user.id), ne(stickerPacks.id, id)));
 
-    const sharedUrls = new Set<string>();
-    for (const other of otherPacks) {
-      for (const ref of other.referenceImages ?? []) {
-        if (typeof ref?.url === "string") sharedUrls.add(ref.url);
+      sharedUrls = new Set<string>();
+      for (const other of otherPacks) {
+        for (const ref of other.referenceImages ?? []) {
+          if (typeof ref?.url === "string") sharedUrls.add(ref.url);
+        }
       }
     }
 

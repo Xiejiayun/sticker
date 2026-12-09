@@ -158,6 +158,59 @@ const knightOffsets: ReadonlyArray<readonly [number, number, number]> = [
   [3, -1, 3.1623], [1, -3, 3.1623], [-3, -1, 3.1623], [-1, -3, 3.1623],
 ];
 
+// Reusable scratch TypedArrays pooled by capacity to avoid allocating 110–450MB of transient
+// buffers across a 4x4 sheet. Uses an acquire/release depth guard so nested/re-entrant calls
+// stay 100% isolated and every reused buffer is explicitly initialized before use.
+interface MatteScratchPool {
+  capacity: number;
+  queue: Int32Array;
+  layer: Uint8Array;
+  fgComp: Int32Array;
+  holeTag: Int32Array;
+  outerMark: Uint8Array;
+  bandIndex: Int32Array;
+  darkSeamMask: Uint8Array;
+  extInk: Uint8Array;
+  workQ: Int32Array;
+  fillRegion: Int32Array;
+}
+
+let sharedScratchPool: MatteScratchPool | null = null;
+let scratchPoolInUse = false;
+
+function allocateScratchPool(capacity: number): MatteScratchPool {
+  return {
+    capacity,
+    queue: new Int32Array(capacity),
+    layer: new Uint8Array(capacity),
+    fgComp: new Int32Array(capacity),
+    holeTag: new Int32Array(capacity),
+    outerMark: new Uint8Array(capacity),
+    bandIndex: new Int32Array(capacity),
+    darkSeamMask: new Uint8Array(capacity),
+    extInk: new Uint8Array(capacity),
+    workQ: new Int32Array(capacity),
+    fillRegion: new Int32Array(capacity),
+  };
+}
+
+function acquireScratchPool(count: number): { pool: MatteScratchPool; pooled: boolean } {
+  if (scratchPoolInUse) {
+    return { pool: allocateScratchPool(count), pooled: false };
+  }
+  scratchPoolInUse = true;
+  if (!sharedScratchPool || sharedScratchPool.capacity < count) {
+    sharedScratchPool = allocateScratchPool(count);
+  }
+  return { pool: sharedScratchPool, pooled: true };
+}
+
+function releaseScratchPool(pooled: boolean): void {
+  if (pooled) {
+    scratchPoolInUse = false;
+  }
+}
+
 /**
  * Clears enclosed background counter-holes inside detached caption glyphs, dark-ink-outlined
  * overlapped caption glyphs (e.g. 宵/口/目/起/O/A), and limb-to-body negative-space pockets
@@ -173,13 +226,15 @@ function clearEnclosedStrokeHoles(
   bgLimit: number,
   paper: ReturnType<typeof sampleNeutralPaper>,
   layer: Uint8Array,
-  queue: Int32Array
+  queue: Int32Array,
+  scratch: MatteScratchPool
 ) {
   const count = width * height;
   const bg0 = bg[0], bg1 = bg[1], bg2 = bg[2];
 
   // Label 4-connected foreground components (layer === 0) so detached glyphs and main-body holes are handled separately.
-  const fgComp = new Int32Array(count).fill(-1);
+  const fgComp = scratch.fgComp;
+  fgComp.fill(-1, 0, count);
   const compArea: number[] = [];
   let maxCompArea = 0;
   let maxCompId = -1;
@@ -263,40 +318,44 @@ function clearEnclosedStrokeHoles(
 
   const ensureLimbContext = () => {
     if (limbCtx) return limbCtx;
-    const darkSeamMask = new Uint8Array(count);
-    const extInk = new Uint8Array(count);
-    const workQ = new Int32Array(count);
+    const darkSeamMask = scratch.darkSeamMask;
+    const extInk = scratch.extInk;
+    const workQ = scratch.workQ;
+    darkSeamMask.fill(0, 0, count);
+    extInk.fill(0, 0, count);
     let wHead = 0, wTail = 0;
 
-    for (let p = 0; p < count; p++) {
-      if (layer[p] !== 0) continue;
-      const o = p * 4;
-      if (colorDistSq(o) < strongWallSq) continue;
-      const r = data[o], g = data[o + 1], b = data[o + 2];
-      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      const isSeam =
-        luma <= 72 ||
-        (luma <= 105 && Math.max(r, g, b) - Math.min(r, g, b) <= 42);
-      if (!isSeam) continue;
-      darkSeamMask[p] = 1;
+    for (let row = 0, p = 0; row < height; row++) {
+      for (let col = 0; col < width; col++, p++) {
+        if (layer[p] !== 0) continue;
+        const o = p * 4;
+        const r = data[o], g = data[o + 1], b = data[o + 2];
+        const dr = r - bg0, dg = g - bg1, db = b - bg2;
+        if (dr * dr + dg * dg + db * db < strongWallSq) continue;
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const isSeam =
+          luma <= 72 ||
+          (luma <= 105 && Math.max(r, g, b) - Math.min(r, g, b) <= 42);
+        if (!isSeam) continue;
+        darkSeamMask[p] = 1;
 
-      const col = p % width, row = (p - col) / width;
-      let touchesExt = false;
-      for (let dy = -2; dy <= 2 && !touchesExt; dy++) {
-        const ny = row + dy;
-        if (ny < 0 || ny >= height) { touchesExt = true; break; }
-        const rowOff = ny * width;
-        for (let dx = -2; dx <= 2; dx++) {
-          const nx = col + dx;
-          if (nx < 0 || nx >= width || layer[rowOff + nx] === 1) {
-            touchesExt = true;
-            break;
+        let touchesExt = false;
+        for (let dy = -2; dy <= 2 && !touchesExt; dy++) {
+          const ny = row + dy;
+          if (ny < 0 || ny >= height) { touchesExt = true; break; }
+          const rowOff = ny * width;
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = col + dx;
+            if (nx < 0 || nx >= width || layer[rowOff + nx] === 1) {
+              touchesExt = true;
+              break;
+            }
           }
         }
-      }
-      if (touchesExt) {
-        extInk[p] = 1;
-        workQ[wTail++] = p;
+        if (touchesExt) {
+          extInk[p] = 1;
+          workQ[wTail++] = p;
+        }
       }
     }
 
@@ -314,7 +373,8 @@ function clearEnclosedStrokeHoles(
     }
 
     // Partition non-dark, non-background foreground pixels into 4-connected coloring-book regions.
-    const fillRegion = new Int32Array(count).fill(-1);
+    const fillRegion = scratch.fillRegion;
+    fillRegion.fill(-1, 0, count);
     const regionArea: number[] = [];
     for (let p = 0; p < count; p++) {
       if (layer[p] !== 0 || darkSeamMask[p] || fillRegion[p] >= 0) continue;
@@ -325,16 +385,34 @@ function clearEnclosedStrokeHoles(
       workQ[tail++] = p;
       while (head < tail) {
         const cur = workQ[head++], col = cur % width;
-        const tryPush = (np: number) => {
-          if (layer[np] !== 0 || darkSeamMask[np] || fillRegion[np] >= 0) return;
-          if (colorDistSq(np * 4) <= holeBgSq) return;
-          fillRegion[np] = id;
-          workQ[tail++] = np;
-        };
-        if (col) tryPush(cur - 1);
-        if (col < width - 1) tryPush(cur + 1);
-        if (cur >= width) tryPush(cur - width);
-        if (cur < count - width) tryPush(cur + width);
+        if (col) {
+          const np = cur - 1;
+          if (layer[np] === 0 && !darkSeamMask[np] && fillRegion[np] < 0 && colorDistSq(np * 4) > holeBgSq) {
+            fillRegion[np] = id;
+            workQ[tail++] = np;
+          }
+        }
+        if (col < width - 1) {
+          const np = cur + 1;
+          if (layer[np] === 0 && !darkSeamMask[np] && fillRegion[np] < 0 && colorDistSq(np * 4) > holeBgSq) {
+            fillRegion[np] = id;
+            workQ[tail++] = np;
+          }
+        }
+        if (cur >= width) {
+          const np = cur - width;
+          if (layer[np] === 0 && !darkSeamMask[np] && fillRegion[np] < 0 && colorDistSq(np * 4) > holeBgSq) {
+            fillRegion[np] = id;
+            workQ[tail++] = np;
+          }
+        }
+        if (cur < count - width) {
+          const np = cur + width;
+          if (layer[np] === 0 && !darkSeamMask[np] && fillRegion[np] < 0 && colorDistSq(np * 4) > holeBgSq) {
+            fillRegion[np] = id;
+            workQ[tail++] = np;
+          }
+        }
       }
       regionArea.push(tail);
     }
@@ -343,7 +421,8 @@ function clearEnclosedStrokeHoles(
     return limbCtx;
   };
 
-  const holeTag = new Int32Array(count);
+  const holeTag = scratch.holeTag;
+  holeTag.fill(0, 0, count);
   let nextHoleTag = 0;
   const clearedPixels: number[] = [];
 
@@ -511,16 +590,44 @@ function clearEnclosedStrokeHoles(
     const isDetached = ownerComp !== maxCompId && compArea[ownerComp] <= maxDetachedCompArea;
     const curTag = ++nextHoleTag;
 
-    let head = 0, tail = 0;
+    let curHead = 0, curTail = 0;
     holeTag[p] = curTag;
-    queue[tail++] = p;
+    queue[curTail++] = p;
     let hasStrictCore = false;
     let minX = width, maxX = -1, minY = height, maxY = -1;
     let sumX = 0, sumY = 0;
     let rimCount = 0, rimContrastCount = 0, rimDarkInkCount = 0;
 
-    while (head < tail) {
-      const cur = queue[head++], col = cur % width, row = (cur - col) / width;
+    const inspectNeighbor = (np: number, baseX: number, baseY: number, dx: number, dy: number) => {
+      if (layer[np] !== 0 || holeTag[np]) return;
+      const no = np * 4;
+      const nd2 = colorDistSq(no);
+      if (nd2 <= holeBgSq) {
+        holeTag[np] = curTag;
+        queue[curTail++] = np;
+      } else {
+        // Step up to 2px outward from the rim (up to 3px total) so 2px anti-aliased inner fringes do not mask solid dark/colored strokes.
+        let peakRimSq = nd2;
+        let minRimLuma = lumaAt(no);
+        for (let step = 1; step <= 2; step++) {
+          const nx = baseX + dx * step, ny = baseY + dy * step;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) break;
+          const np2 = ny * width + nx;
+          if (layer[np2] !== 0) break;
+          const no2 = np2 * 4;
+          const nd2_2 = colorDistSq(no2);
+          const luma2 = lumaAt(no2);
+          if (nd2_2 > peakRimSq) peakRimSq = nd2_2;
+          if (luma2 < minRimLuma) minRimLuma = luma2;
+        }
+        rimCount++;
+        if (peakRimSq >= rimContrastSq && minRimLuma <= maxStrokeLuma) rimContrastCount++;
+        if (peakRimSq >= strongWallSq && minRimLuma <= maxDarkInkLuma) rimDarkInkCount++;
+      }
+    };
+
+    while (curHead < curTail) {
+      const cur = queue[curHead++], col = cur % width, row = (cur - col) / width;
       if (col < minX) minX = col;
       if (col > maxX) maxX = col;
       if (row < minY) minY = row;
@@ -535,39 +642,12 @@ function clearEnclosedStrokeHoles(
         hasStrictCore = true;
       }
 
-      const checkN = (np: number, dx: number, dy: number) => {
-        if (layer[np] !== 0 || holeTag[np]) return;
-        const no = np * 4;
-        const nd2 = colorDistSq(no);
-        if (nd2 <= holeBgSq) {
-          holeTag[np] = curTag;
-          queue[tail++] = np;
-        } else {
-          // Step up to 2px outward from the rim (up to 3px total) so 2px anti-aliased inner fringes do not mask solid dark/colored strokes.
-          let peakRimSq = nd2;
-          let minRimLuma = lumaAt(no);
-          const baseX = np % width, baseY = (np - baseX) / width;
-          for (let step = 1; step <= 2; step++) {
-            const nx = baseX + dx * step, ny = baseY + dy * step;
-            if (nx < 0 || ny < 0 || nx >= width || ny >= height) break;
-            const np2 = ny * width + nx;
-            if (layer[np2] !== 0) break;
-            const no2 = np2 * 4;
-            const nd2_2 = colorDistSq(no2);
-            const luma2 = lumaAt(no2);
-            if (nd2_2 > peakRimSq) peakRimSq = nd2_2;
-            if (luma2 < minRimLuma) minRimLuma = luma2;
-          }
-          rimCount++;
-          if (peakRimSq >= rimContrastSq && minRimLuma <= maxStrokeLuma) rimContrastCount++;
-          if (peakRimSq >= strongWallSq && minRimLuma <= maxDarkInkLuma) rimDarkInkCount++;
-        }
-      };
-      if (col) checkN(cur - 1, -1, 0);
-      if (col < width - 1) checkN(cur + 1, 1, 0);
-      if (cur >= width) checkN(cur - width, 0, -1);
-      if (cur < count - width) checkN(cur + width, 0, 1);
+      if (col) inspectNeighbor(cur - 1, col - 1, row, -1, 0);
+      if (col < width - 1) inspectNeighbor(cur + 1, col + 1, row, 1, 0);
+      if (cur >= width) inspectNeighbor(cur - width, col, row - 1, 0, -1);
+      if (cur < count - width) inspectNeighbor(cur + width, col, row + 1, 0, 1);
     }
+    const tail = curTail;
 
     if (!hasStrictCore || rimCount === 0) continue;
 
@@ -676,182 +756,187 @@ export function recoverCoverage(
   const diagPureBgSq = tolerance === 0 ? 0 : 3 * Math.min(bgLimit, borderNoise + 6) ** 2;
   const diagBridgeSq = 3 * 55 * 55;
 
-  const count = width * height, queue = new Int32Array(count), layer = new Uint8Array(count);
-  let head = 0, tail = 0;
-  function colorDistSq(offset: number) {
-    const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
-    return dr * dr + dg * dg + db * db;
-  }
-  function isBg(offset: number) {
-    if (data[offset + 3] < 20) return true;
-    const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
-    const distSq = dr * dr + dg * dg + db * db;
-    if (!paper) return distSq <= toleranceSq;
-    const tint = 3 * (Math.max(dr, dg, db) - Math.min(dr, dg, db));
-    return Math.max(distSq * brightnessWeight, 3 * tint * tint) <= toleranceSq;
-  }
-  function visit(pixel: number) {
-    if (layer[pixel] || !isBg(pixel * 4)) return;
-    layer[pixel] = 1;
-    queue[tail++] = pixel;
-  }
-  function neighbors(pixel: number, accept: (index: number) => void) {
-    const col = pixel % width;
-    if (col) accept(pixel - 1);
-    if (col < width - 1) accept(pixel + 1);
-    if (pixel >= width) accept(pixel - width);
-    if (pixel < count - width) accept(pixel + width);
-  }
-  for (let col = 0; col < width; col++) { visit(col); visit(count - width + col); }
-  for (let row = 0; row < height; row++) { visit(row * width); visit(row * width + width - 1); }
-  while (head < tail) {
-    const pixel = queue[head++];
-    neighbors(pixel, visit);
-    // Allow diagonal step into pure-bg crevices only when both orthogonal bridges are light AA,
-    // clearing pinched V-notches without ever crossing solid outlines into enclosed white highlights.
-    if (!paper && diagPureBgSq > 0) {
-      const col = pixel % width, row = (pixel - col) / width;
-      for (let d = 0; d < 4; d++) {
-        const nx = col + diagDirs[d][0], ny = row + diagDirs[d][1];
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const diag = ny * width + nx;
-        if (layer[diag] || colorDistSq(diag * 4) > diagPureBgSq) continue;
-        if (colorDistSq((row * width + nx) * 4) <= diagBridgeSq && colorDistSq((ny * width + col) * 4) <= diagBridgeSq) {
-          layer[diag] = 1;
-          queue[tail++] = diag;
+  const count = width * height;
+  const { pool: scratch, pooled } = acquireScratchPool(count);
+  try {
+    const queue = scratch.queue;
+    const layer = scratch.layer;
+    layer.fill(0, 0, count);
+    let head = 0, tail = 0;
+    function colorDistSq(offset: number) {
+      const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
+      return dr * dr + dg * dg + db * db;
+    }
+    function isBg(offset: number) {
+      if (data[offset + 3] < 20) return true;
+      const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
+      const distSq = dr * dr + dg * dg + db * db;
+      if (!paper) return distSq <= toleranceSq;
+      const tint = 3 * (Math.max(dr, dg, db) - Math.min(dr, dg, db));
+      return Math.max(distSq * brightnessWeight, 3 * tint * tint) <= toleranceSq;
+    }
+    function visit(pixel: number) {
+      if (layer[pixel] || !isBg(pixel * 4)) return;
+      layer[pixel] = 1;
+      queue[tail++] = pixel;
+    }
+    for (let col = 0; col < width; col++) { visit(col); visit(count - width + col); }
+    for (let row = 0; row < height; row++) { visit(row * width); visit(row * width + width - 1); }
+    while (head < tail) {
+      const pixel = queue[head++];
+      const col = pixel % width;
+      if (col) visit(pixel - 1);
+      if (col < width - 1) visit(pixel + 1);
+      if (pixel >= width) visit(pixel - width);
+      if (pixel < count - width) visit(pixel + width);
+      // Allow diagonal step into pure-bg crevices only when both orthogonal bridges are light AA,
+      // clearing pinched V-notches without ever crossing solid outlines into enclosed white highlights.
+      if (!paper && diagPureBgSq > 0) {
+        const row = (pixel - col) / width;
+        for (let d = 0; d < 4; d++) {
+          const nx = col + diagDirs[d][0], ny = row + diagDirs[d][1];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const diag = ny * width + nx;
+          if (layer[diag] || colorDistSq(diag * 4) > diagPureBgSq) continue;
+          if (colorDistSq((row * width + nx) * 4) <= diagBridgeSq && colorDistSq((ny * width + col) * 4) <= diagBridgeSq) {
+            layer[diag] = 1;
+            queue[tail++] = diag;
+          }
         }
       }
     }
-  }
 
-  if (tolerance > 0) {
-    clearEnclosedStrokeHoles(data, width, height, bg, borderNoise, bgLimit, paper, layer, queue);
-  }
+    if (tolerance > 0) {
+      clearEnclosedStrokeHoles(data, width, height, bg, borderNoise, bgLimit, paper, layer, queue, scratch);
+    }
 
-  const radius = Math.max(2, Math.min(5, Math.ceil(Math.min(width, height) / 220)));
-  head = 0; tail = 0;
-  for (let pixel = 0; pixel < count; pixel++) {
-    if (layer[pixel]) continue;
-    const col = pixel % width;
-    if (!(
-      (col && layer[pixel - 1] === 1) ||
-      (col < width - 1 && layer[pixel + 1] === 1) ||
-      (pixel >= width && layer[pixel - width] === 1) ||
-      (pixel < count - width && layer[pixel + width] === 1)
-    )) continue;
-    layer[pixel] = 2;
-    queue[tail++] = pixel;
-  }
-  const layer2End = tail;
-  while (head < tail) {
-    const pixel = queue[head++], depth = layer[pixel];
-    if (depth <= radius) neighbors(pixel, next => {
-      if (!layer[next]) { layer[next] = depth + 1; queue[tail++] = next; }
-    });
-  }
-
-  // Collect 1px outer-shell AA candidates (flood-filled edge pixels above background noise) before zeroing layer=1.
-  const outerNoiseSq = tolerance === 0 ? Infinity : 3 * (borderNoise + 3.5) ** 2;
-  const outerShell: number[] = [];
-  if (tolerance > 0) {
-    const outerMark = new Uint8Array(count);
-    for (let i = 0; i < layer2End; i++) {
-      const pixel = queue[i];
-      const col = pixel % width, row = (pixel - col) / width;
-      for (let d = 0; d < 8; d++) {
-        const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const np = ny * width + nx;
-        if (layer[np] !== 1 || outerMark[np]) continue;
-        outerMark[np] = 1;
-        if (colorDistSq(np * 4) > outerNoiseSq) outerShell.push(np);
+    const radius = Math.max(2, Math.min(5, Math.ceil(Math.min(width, height) / 220)));
+    head = 0; tail = 0;
+    for (let row = 0, pixel = 0; row < height; row++) {
+      for (let col = 0; col < width; col++, pixel++) {
+        if (layer[pixel]) continue;
+        if (!(
+          (col && layer[pixel - 1] === 1) ||
+          (col < width - 1 && layer[pixel + 1] === 1) ||
+          (row && layer[pixel - width] === 1) ||
+          (row < height - 1 && layer[pixel + width] === 1)
+        )) continue;
+        layer[pixel] = 2;
+        queue[tail++] = pixel;
       }
     }
-  }
+    const layer2End = tail;
+    while (head < tail) {
+      const pixel = queue[head++], depth = layer[pixel];
+      if (depth <= radius) {
+        const nextDepth = depth + 1;
+        const col = pixel % width;
+        if (col && !layer[pixel - 1]) { layer[pixel - 1] = nextDepth; queue[tail++] = pixel - 1; }
+        if (col < width - 1 && !layer[pixel + 1]) { layer[pixel + 1] = nextDepth; queue[tail++] = pixel + 1; }
+        if (pixel >= width && !layer[pixel - width]) { layer[pixel - width] = nextDepth; queue[tail++] = pixel - width; }
+        if (pixel < count - width && !layer[pixel + width]) { layer[pixel + width] = nextDepth; queue[tail++] = pixel + width; }
+      }
+    }
 
-  // Snapshot original RGB for the band and outer shell so clearing & decontamination do not distort references.
-  const origR = new Uint8Array(tail), origG = new Uint8Array(tail), origB = new Uint8Array(tail);
-  const bandIndex = new Int32Array(count).fill(-1);
-  for (let i = 0; i < tail; i++) {
-    const pixel = queue[i], offset = pixel * 4;
-    bandIndex[pixel] = i;
-    origR[i] = data[offset];
-    origG[i] = data[offset + 1];
-    origB[i] = data[offset + 2];
-  }
-  const outerOrigR = new Uint8Array(outerShell.length);
-  const outerOrigG = new Uint8Array(outerShell.length);
-  const outerOrigB = new Uint8Array(outerShell.length);
-  for (let i = 0; i < outerShell.length; i++) {
-    const offset = outerShell[i] * 4;
-    outerOrigR[i] = data[offset];
-    outerOrigG[i] = data[offset + 1];
-    outerOrigB[i] = data[offset + 2];
-  }
+    // Collect 1px outer-shell AA candidates (flood-filled edge pixels above background noise) before zeroing layer=1.
+    const outerNoiseSq = tolerance === 0 ? Infinity : 3 * (borderNoise + 3.5) ** 2;
+    const outerShell: number[] = [];
+    if (tolerance > 0) {
+      const outerMark = scratch.outerMark;
+      outerMark.fill(0, 0, count);
+      for (let i = 0; i < layer2End; i++) {
+        const pixel = queue[i];
+        const col = pixel % width, row = (pixel - col) / width;
+        for (let d = 0; d < 8; d++) {
+          const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const np = ny * width + nx;
+          if (layer[np] !== 1 || outerMark[np]) continue;
+          outerMark[np] = 1;
+          if (colorDistSq(np * 4) > outerNoiseSq) outerShell.push(np);
+        }
+      }
+    }
 
-  // Clear RGB as well as alpha on transparent background pixels so no white ghost RGB survives.
-  for (let pixel = 0; pixel < count; pixel++) {
-    if (layer[pixel] === 1) {
-      const offset = pixel * 4;
+    // Snapshot original RGB for the band and outer shell so clearing & decontamination do not distort references.
+    const origR = new Uint8Array(tail), origG = new Uint8Array(tail), origB = new Uint8Array(tail);
+    const bandIndex = scratch.bandIndex;
+    bandIndex.fill(-1, 0, count);
+    for (let i = 0; i < tail; i++) {
+      const pixel = queue[i], offset = pixel * 4;
+      bandIndex[pixel] = i;
+      origR[i] = data[offset];
+      origG[i] = data[offset + 1];
+      origB[i] = data[offset + 2];
+    }
+    const outerOrigR = new Uint8Array(outerShell.length);
+    const outerOrigG = new Uint8Array(outerShell.length);
+    const outerOrigB = new Uint8Array(outerShell.length);
+    for (let i = 0; i < outerShell.length; i++) {
+      const offset = outerShell[i] * 4;
+      outerOrigR[i] = data[offset];
+      outerOrigG[i] = data[offset + 1];
+      outerOrigB[i] = data[offset + 2];
+    }
+
+    // Clear RGB as well as alpha on transparent background pixels so no white ghost RGB survives.
+    for (let pixel = 0; pixel < count; pixel++) {
+      if (layer[pixel] === 1) {
+        const offset = pixel * 4;
+        data[offset] = 0;
+        data[offset + 1] = 0;
+        data[offset + 2] = 0;
+        data[offset + 3] = 0;
+      }
+    }
+
+    const maxFitErrorSq = 3 * Math.max(paper ? 9 : 12, tolerance * (paper ? 0.34 : 0.55)) ** 2;
+    const bgNoiseSq = tolerance === 0 ? 0 : 3 * (borderNoise + 2) ** 2;
+    const solvedAlpha = new Float32Array(tail).fill(1);
+    const unsolvedLayer2: number[] = [];
+
+    function writeDecontaminated(
+      offset: number,
+      r: number,
+      g: number,
+      b: number,
+      bestR: number,
+      bestG: number,
+      bestB: number,
+      alpha: number,
+      minWRef = 0
+    ) {
+      // Blend reference color with unmixed foreground estimate: stable at low alpha, color-faithful at high alpha.
+      const wRef = Math.max(minWRef, Math.min(1, (0.85 - alpha) / 0.55));
+      const denom = Math.max(0.25, alpha);
+      const unmixR = Math.max(0, Math.min(255, (r - bg0 * (1 - alpha)) / denom));
+      const unmixG = Math.max(0, Math.min(255, (g - bg1 * (1 - alpha)) / denom));
+      const unmixB = Math.max(0, Math.min(255, (b - bg2 * (1 - alpha)) / denom));
+      data[offset] = Math.round(bestR * wRef + unmixR * (1 - wRef));
+      data[offset + 1] = Math.round(bestG * wRef + unmixG * (1 - wRef));
+      data[offset + 2] = Math.round(bestB * wRef + unmixB * (1 - wRef));
+      data[offset + 3] = Math.max(1, Math.min(254, Math.round(alpha * 255)));
+    }
+
+    function clearPixel(offset: number) {
       data[offset] = 0;
       data[offset + 1] = 0;
       data[offset + 2] = 0;
       data[offset + 3] = 0;
     }
-  }
 
-  const maxFitErrorSq = 3 * Math.max(paper ? 9 : 12, tolerance * (paper ? 0.34 : 0.55)) ** 2;
-  const bgNoiseSq = tolerance === 0 ? 0 : 3 * (borderNoise + 2) ** 2;
-  const solvedAlpha = new Float32Array(tail).fill(1);
-  const unsolvedLayer2: number[] = [];
+    let outFound = false, outBestR = 0, outBestG = 0, outBestB = 0, outAlpha = 1;
+    let spRed = 0, spGreen = 0, spBlue = 0, spPixelContrast = 0, spCurLayer = 0;
+    let spIsOuter = false, spFitLimitSq = 0;
+    let spBest = Infinity, spBestR = 0, spBestG = 0, spBestB = 0, spAlpha = 1, spFound = false;
+    let spMeanR = 0, spMeanG = 0, spMeanB = 0, spMeanW = 0;
 
-  function writeDecontaminated(
-    offset: number,
-    r: number,
-    g: number,
-    b: number,
-    bestR: number,
-    bestG: number,
-    bestB: number,
-    alpha: number,
-    minWRef = 0
-  ) {
-    // Blend reference color with unmixed foreground estimate: stable at low alpha, color-faithful at high alpha.
-    const wRef = Math.max(minWRef, Math.min(1, (0.85 - alpha) / 0.55));
-    const denom = Math.max(0.25, alpha);
-    const unmixR = Math.max(0, Math.min(255, (r - bg0 * (1 - alpha)) / denom));
-    const unmixG = Math.max(0, Math.min(255, (g - bg1 * (1 - alpha)) / denom));
-    const unmixB = Math.max(0, Math.min(255, (b - bg2 * (1 - alpha)) / denom));
-    data[offset] = Math.round(bestR * wRef + unmixR * (1 - wRef));
-    data[offset + 1] = Math.round(bestG * wRef + unmixG * (1 - wRef));
-    data[offset + 2] = Math.round(bestB * wRef + unmixB * (1 - wRef));
-    data[offset + 3] = Math.max(1, Math.min(254, Math.round(alpha * 255)));
-  }
-
-  function clearPixel(offset: number) {
-    data[offset] = 0;
-    data[offset + 1] = 0;
-    data[offset + 2] = 0;
-    data[offset + 3] = 0;
-  }
-
-  let outFound = false, outBestR = 0, outBestG = 0, outBestB = 0, outAlpha = 1;
-  function solvePixel(pixel: number, r: number, g: number, b: number, curLayer: number, isOuter: boolean) {
-    const red = r - bg0, green = g - bg1, blue = b - bg2;
-    const pixelContrast = red * red + green * green + blue * blue;
-    const col = pixel % width, row = (pixel - col) / width;
-
-    let best = Infinity, bestR = 0, bestG = 0, bestB = 0, alpha = 1, found = false;
-    let meanR = 0, meanG = 0, meanB = 0, meanW = 0;
-    const fitLimitSq = isOuter ? Math.min(maxFitErrorSq * 0.55, pixelContrast * 0.32) : maxFitErrorSq;
-    const maxDist = isOuter ? radius + 1 : radius + 2;
-
-    const evalCandidate = (other: number, distWeighted: number, allowSame: boolean): number => {
+    function evalCandidate(other: number, distWeighted: number, allowSame: boolean): number {
       const otherLayer = layer[other];
       if (otherLayer === 1) return -1;
-      if (!isOuter) {
-        if (otherLayer && otherLayer < curLayer) return 0;
-        if (otherLayer === curLayer && !allowSame) return 0;
+      if (!spIsOuter) {
+        if (otherLayer && otherLayer < spCurLayer) return 0;
+        if (otherLayer === spCurLayer && !allowSame) return 0;
       }
       const otherBand = bandIndex[other];
       if (otherBand >= 0 && solvedAlpha[otherBand] < 0.85) return 0;
@@ -863,242 +948,267 @@ export function recoverCoverage(
       const fr = refR - bg0, fg = refG - bg1, fb = refB - bg2;
       const contrast = fr * fr + fg * fg + fb * fb;
       if (contrast < 225) return 0;
-      if (!isOuter && otherLayer === curLayer && contrast <= pixelContrast * 1.35) return 0;
-      if (isOuter && contrast <= pixelContrast * 1.5) return 0;
+      if (!spIsOuter && otherLayer === spCurLayer && contrast <= spPixelContrast * 1.35) return 0;
+      if (spIsOuter && contrast <= spPixelContrast * 1.5) return 0;
 
       if (!allowSame && distWeighted <= 3.2) {
         const w = 1 / distWeighted;
-        meanR += refR * w;
-        meanG += refG * w;
-        meanB += refB * w;
-        meanW += w;
+        spMeanR += refR * w;
+        spMeanG += refG * w;
+        spMeanB += refB * w;
+        spMeanW += w;
       }
 
-      const fit = (red * fr + green * fg + blue * fb) / contrast;
+      const fit = (spRed * fr + spGreen * fg + spBlue * fb) / contrast;
       if (fit > 0 && fit <= 1.05) {
         const clampedFit = fit > 1 ? 1 : fit;
-        const er = red - clampedFit * fr, eg = green - clampedFit * fg, eb = blue - clampedFit * fb;
+        const er = spRed - clampedFit * fr, eg = spGreen - clampedFit * fg, eb = spBlue - clampedFit * fb;
         const error = er * er + eg * eg + eb * eb;
         const score = error + distWeighted * 12;
-        if (error <= fitLimitSq && score < best) {
-          best = score;
-          bestR = refR;
-          bestG = refG;
-          bestB = refB;
-          alpha = clampedFit;
-          found = true;
+        if (error <= spFitLimitSq && score < spBest) {
+          spBest = score;
+          spBestR = refR;
+          spBestG = refG;
+          spBestB = refB;
+          spAlpha = clampedFit;
+          spFound = true;
         }
       }
       return otherLayer === 0 ? 1 : 0;
-    };
-
-    for (let pass = 0; pass < 2; pass++) {
-      const allowSame = pass === 1;
-      if (allowSame && (found || isOuter)) break;
-      for (let d = 0; d < 8; d++) {
-        const dx = rayDirs[d][0], dy = rayDirs[d][1], stepLen = rayDirs[d][2];
-        for (let distance = 1; distance <= maxDist; distance++) {
-          const x = col + dx * distance, y = row + dy * distance;
-          if (x < 0 || y < 0 || x >= width || y >= height) break;
-          const status = evalCandidate(y * width + x, distance * stepLen, allowSame);
-          if (status === -1 && !isOuter) break;
-          if (status === 1) break;
-        }
-      }
-      // Check curved-normal knight offsets only when cardinal/diagonal rays lack a tight fit.
-      if (!found || best > 140) {
-        for (let k = 0; k < knightOffsets.length; k++) {
-          const x = col + knightOffsets[k][0], y = row + knightOffsets[k][1];
-          if (x < 0 || y < 0 || x >= width || y >= height) continue;
-          evalCandidate(y * width + x, knightOffsets[k][2], allowSame);
-        }
-      }
     }
 
-    // Fallback to local solid-neighbor average at multi-color outline/fill junctions.
-    if (!found && meanW > 0) {
-      const refR = meanR / meanW, refG = meanG / meanW, refB = meanB / meanW;
-      const fr = refR - bg0, fg = refG - bg1, fb = refB - bg2;
-      const contrast = fr * fr + fg * fg + fb * fb;
-      if (contrast >= 400 && (!isOuter || contrast > pixelContrast * 1.5)) {
-        const fit = (red * fr + green * fg + blue * fb) / contrast;
-        if (fit > 0.02 && fit < 0.98) {
-          const er = red - fit * fr, eg = green - fit * fg, eb = blue - fit * fb;
-          const error = er * er + eg * eg + eb * eb;
-          const meanLimitSq = isOuter ? Math.min(maxFitErrorSq * 0.6, pixelContrast * 0.35) : maxFitErrorSq * 1.6;
-          if (error <= meanLimitSq) {
-            bestR = Math.round(refR);
-            bestG = Math.round(refG);
-            bestB = Math.round(refB);
-            alpha = fit;
-            found = true;
+    function solvePixel(pixel: number, r: number, g: number, b: number, curLayer: number, isOuter: boolean) {
+      spRed = r - bg0;
+      spGreen = g - bg1;
+      spBlue = b - bg2;
+      spPixelContrast = spRed * spRed + spGreen * spGreen + spBlue * spBlue;
+      spCurLayer = curLayer;
+      spIsOuter = isOuter;
+      const col = pixel % width, row = (pixel - col) / width;
+
+      spBest = Infinity;
+      spBestR = 0;
+      spBestG = 0;
+      spBestB = 0;
+      spAlpha = 1;
+      spFound = false;
+      spMeanR = 0;
+      spMeanG = 0;
+      spMeanB = 0;
+      spMeanW = 0;
+      spFitLimitSq = isOuter ? Math.min(maxFitErrorSq * 0.55, spPixelContrast * 0.32) : maxFitErrorSq;
+      const maxDist = isOuter ? radius + 1 : radius + 2;
+
+      for (let pass = 0; pass < 2; pass++) {
+        const allowSame = pass === 1;
+        if (allowSame && (spFound || isOuter)) break;
+        for (let d = 0; d < 8; d++) {
+          const dx = rayDirs[d][0], dy = rayDirs[d][1], stepLen = rayDirs[d][2];
+          for (let distance = 1; distance <= maxDist; distance++) {
+            const x = col + dx * distance, y = row + dy * distance;
+            if (x < 0 || y < 0 || x >= width || y >= height) break;
+            const status = evalCandidate(y * width + x, distance * stepLen, allowSame);
+            if (status === -1 && !isOuter) break;
+            if (status === 1) break;
+          }
+        }
+        // Check curved-normal knight offsets only when cardinal/diagonal rays lack a tight fit.
+        if (!spFound || spBest > 140) {
+          for (let k = 0; k < knightOffsets.length; k++) {
+            const x = col + knightOffsets[k][0], y = row + knightOffsets[k][1];
+            if (x < 0 || y < 0 || x >= width || y >= height) continue;
+            evalCandidate(y * width + x, knightOffsets[k][2], allowSame);
           }
         }
       }
-    }
 
-    outFound = found;
-    outBestR = bestR;
-    outBestG = bestG;
-    outBestB = bestB;
-    outAlpha = alpha;
-  }
-
-  for (let index = tail - 1; index >= 0; index--) {
-    const pixel = queue[index], offset = pixel * 4;
-    const r = origR[index], g = origG[index], b = origB[index];
-    const red = r - bg0, green = g - bg1, blue = b - bg2;
-    const pixelContrast = red * red + green * green + blue * blue;
-
-    if (!paper && pixelContrast <= bgNoiseSq) {
-      clearPixel(offset);
-      solvedAlpha[index] = 0;
-      continue;
-    }
-
-    solvePixel(pixel, r, g, b, layer[pixel], false);
-
-    if (outFound && outAlpha < 0.98) {
-      if (outAlpha < 0.03 && layer[pixel] === 2) {
-        clearPixel(offset);
-        solvedAlpha[index] = 0;
-      } else {
-        writeDecontaminated(offset, r, g, b, outBestR, outBestG, outBestB, outAlpha);
-        solvedAlpha[index] = outAlpha;
+      // Fallback to local solid-neighbor average at multi-color outline/fill junctions.
+      if (!spFound && spMeanW > 0) {
+        const refR = spMeanR / spMeanW, refG = spMeanG / spMeanW, refB = spMeanB / spMeanW;
+        const fr = refR - bg0, fg = refG - bg1, fb = refB - bg2;
+        const contrast = fr * fr + fg * fg + fb * fb;
+        if (contrast >= 400 && (!isOuter || contrast > spPixelContrast * 1.5)) {
+          const fit = (spRed * fr + spGreen * fg + spBlue * fb) / contrast;
+          if (fit > 0.02 && fit < 0.98) {
+            const er = spRed - fit * fr, eg = spGreen - fit * fg, eb = spBlue - fit * fb;
+            const error = er * er + eg * eg + eb * eb;
+            const meanLimitSq = isOuter ? Math.min(maxFitErrorSq * 0.6, spPixelContrast * 0.35) : maxFitErrorSq * 1.6;
+            if (error <= meanLimitSq) {
+              spBestR = Math.round(refR);
+              spBestG = Math.round(refG);
+              spBestB = Math.round(refB);
+              spAlpha = fit;
+              spFound = true;
+            }
+          }
+        }
       }
-    } else if (!outFound && layer[pixel] === 2) {
-      unsolvedLayer2.push(index);
-    }
-  }
 
-  // Thin-tip propagation pass for unsolved layer=2 pixels (e.g. 1-2px hair strands or whiskers).
-  let remaining = unsolvedLayer2;
-  for (let iter = 0; iter < 2 && remaining.length > 0; iter++) {
-    const nextRemaining: number[] = [];
-    for (let u = 0; u < remaining.length; u++) {
-      const index = remaining[u], pixel = queue[index], offset = pixel * 4;
+      outFound = spFound;
+      outBestR = spBestR;
+      outBestG = spBestG;
+      outBestB = spBestB;
+      outAlpha = spAlpha;
+    }
+
+    for (let index = tail - 1; index >= 0; index--) {
+      const pixel = queue[index], offset = pixel * 4;
       const r = origR[index], g = origG[index], b = origB[index];
       const red = r - bg0, green = g - bg1, blue = b - bg2;
       const pixelContrast = red * red + green * green + blue * blue;
-      const col = pixel % width, row = (pixel - col) / width;
-      let best = Infinity, bestR = 0, bestG = 0, bestB = 0, alpha = 1, found = false;
-      for (let d = 0; d < 8; d++) {
-        const dx = rayDirs[d][0], dy = rayDirs[d][1], stepLen = rayDirs[d][2];
-        for (let distance = 1; distance <= radius + 3; distance++) {
-          const x = col + dx * distance, y = row + dy * distance;
-          if (x < 0 || y < 0 || x >= width || y >= height) break;
-          const other = y * width + x;
-          if (layer[other] === 1) break;
-          const ob = bandIndex[other];
-          if (ob >= 0 && solvedAlpha[ob] < 0.35) continue;
-          const ref = other * 4;
-          const refR = data[ref], refG = data[ref + 1], refB = data[ref + 2];
-          const fr = refR - bg0, fg = refG - bg1, fb = refB - bg2;
-          const contrast = fr * fr + fg * fg + fb * fb;
-          if (contrast <= pixelContrast * 1.35 || contrast < 225) continue;
-          const fit = (red * fr + green * fg + blue * fb) / contrast;
-          if (fit <= 0.02 || fit >= 0.98) continue;
-          const er = red - fit * fr, eg = green - fit * fg, eb = blue - fit * fb;
-          const error = er * er + eg * eg + eb * eb;
-          const score = error + distance * stepLen * 12;
-          if (error <= maxFitErrorSq && score < best) {
-            best = score;
-            bestR = refR;
-            bestG = refG;
-            bestB = refB;
-            alpha = fit;
-            found = true;
-          }
-        }
+
+      if (!paper && pixelContrast <= bgNoiseSq) {
+        clearPixel(offset);
+        solvedAlpha[index] = 0;
+        continue;
       }
-      if (found) {
-        if (alpha < 0.03) {
+
+      solvePixel(pixel, r, g, b, layer[pixel], false);
+
+      if (outFound && outAlpha < 0.98) {
+        if (outAlpha < 0.03 && layer[pixel] === 2) {
           clearPixel(offset);
           solvedAlpha[index] = 0;
         } else {
-          writeDecontaminated(offset, r, g, b, bestR, bestG, bestB, alpha);
-          solvedAlpha[index] = alpha;
+          writeDecontaminated(offset, r, g, b, outBestR, outBestG, outBestB, outAlpha);
+          solvedAlpha[index] = outAlpha;
         }
-      } else {
-        nextRemaining.push(index);
+      } else if (!outFound && layer[pixel] === 2) {
+        unsolvedLayer2.push(index);
       }
     }
-    remaining = nextRemaining;
-  }
 
-  // Fallback for isolated 1-2px tips or stray fringe pixels with no deep foreground neighbor:
-  // smoothly feather pixels close to background color so no harsh opaque gray dot survives on dark backgrounds.
-  if (!paper && remaining.length > 0) {
-    const softLimitSq = 3 * (bgLimit + 18) ** 2;
-    for (let u = 0; u < remaining.length; u++) {
-      const index = remaining[u], pixel = queue[index], offset = pixel * 4;
-      const r = origR[index], g = origG[index], b = origB[index];
-      const red = r - bg0, green = g - bg1, blue = b - bg2;
-      const pixelContrast = red * red + green * green + blue * blue;
-      if (pixelContrast <= softLimitSq) {
-        const ratio = Math.max(0, Math.min(1, (pixelContrast - toleranceSq) / Math.max(1, softLimitSq - toleranceSq)));
-        if (ratio < 0.04) {
-          clearPixel(offset);
-          solvedAlpha[index] = 0;
-        } else if (ratio < 0.98) {
-          const denom = Math.max(0.28, ratio);
-          data[offset] = Math.max(0, Math.min(255, Math.round((r - bg0 * (1 - ratio)) / denom)));
-          data[offset + 1] = Math.max(0, Math.min(255, Math.round((g - bg1 * (1 - ratio)) / denom)));
-          data[offset + 2] = Math.max(0, Math.min(255, Math.round((b - bg2 * (1 - ratio)) / denom)));
-          data[offset + 3] = Math.max(1, Math.min(254, Math.round(ratio * 255)));
-          solvedAlpha[index] = ratio;
+    // Thin-tip propagation pass for unsolved layer=2 pixels (e.g. 1-2px hair strands or whiskers).
+    let remaining = unsolvedLayer2;
+    for (let iter = 0; iter < 2 && remaining.length > 0; iter++) {
+      const nextRemaining: number[] = [];
+      for (let u = 0; u < remaining.length; u++) {
+        const index = remaining[u], pixel = queue[index], offset = pixel * 4;
+        const r = origR[index], g = origG[index], b = origB[index];
+        const red = r - bg0, green = g - bg1, blue = b - bg2;
+        const pixelContrast = red * red + green * green + blue * blue;
+        const col = pixel % width, row = (pixel - col) / width;
+        let best = Infinity, bestR = 0, bestG = 0, bestB = 0, alpha = 1, found = false;
+        for (let d = 0; d < 8; d++) {
+          const dx = rayDirs[d][0], dy = rayDirs[d][1], stepLen = rayDirs[d][2];
+          for (let distance = 1; distance <= radius + 3; distance++) {
+            const x = col + dx * distance, y = row + dy * distance;
+            if (x < 0 || y < 0 || x >= width || y >= height) break;
+            const other = y * width + x;
+            if (layer[other] === 1) break;
+            const ob = bandIndex[other];
+            if (ob >= 0 && solvedAlpha[ob] < 0.35) continue;
+            const ref = other * 4;
+            const refR = data[ref], refG = data[ref + 1], refB = data[ref + 2];
+            const fr = refR - bg0, fg = refG - bg1, fb = refB - bg2;
+            const contrast = fr * fr + fg * fg + fb * fb;
+            if (contrast <= pixelContrast * 1.35 || contrast < 225) continue;
+            const fit = (red * fr + green * fg + blue * fb) / contrast;
+            if (fit <= 0.02 || fit >= 0.98) continue;
+            const er = red - fit * fr, eg = green - fit * fg, eb = blue - fit * fb;
+            const error = er * er + eg * eg + eb * eb;
+            const score = error + distance * stepLen * 12;
+            if (error <= maxFitErrorSq && score < best) {
+              best = score;
+              bestR = refR;
+              bestG = refG;
+              bestB = refB;
+              alpha = fit;
+              found = true;
+            }
+          }
+        }
+        if (found) {
+          if (alpha < 0.03) {
+            clearPixel(offset);
+            solvedAlpha[index] = 0;
+          } else {
+            writeDecontaminated(offset, r, g, b, bestR, bestG, bestB, alpha);
+            solvedAlpha[index] = alpha;
+          }
+        } else {
+          nextRemaining.push(index);
+        }
+      }
+      remaining = nextRemaining;
+    }
+
+    // Fallback for isolated 1-2px tips or stray fringe pixels with no deep foreground neighbor:
+    // smoothly feather pixels close to background color so no harsh opaque gray dot survives on dark backgrounds.
+    if (!paper && remaining.length > 0) {
+      const softLimitSq = 3 * (bgLimit + 18) ** 2;
+      for (let u = 0; u < remaining.length; u++) {
+        const index = remaining[u], pixel = queue[index], offset = pixel * 4;
+        const r = origR[index], g = origG[index], b = origB[index];
+        const red = r - bg0, green = g - bg1, blue = b - bg2;
+        const pixelContrast = red * red + green * green + blue * blue;
+        if (pixelContrast <= softLimitSq) {
+          const ratio = Math.max(0, Math.min(1, (pixelContrast - toleranceSq) / Math.max(1, softLimitSq - toleranceSq)));
+          if (ratio < 0.04) {
+            clearPixel(offset);
+            solvedAlpha[index] = 0;
+          } else if (ratio < 0.98) {
+            const denom = Math.max(0.28, ratio);
+            data[offset] = Math.max(0, Math.min(255, Math.round((r - bg0 * (1 - ratio)) / denom)));
+            data[offset + 1] = Math.max(0, Math.min(255, Math.round((g - bg1 * (1 - ratio)) / denom)));
+            data[offset + 2] = Math.max(0, Math.min(255, Math.round((b - bg2 * (1 - ratio)) / denom)));
+            data[offset + 3] = Math.max(1, Math.min(254, Math.round(ratio * 255)));
+            solvedAlpha[index] = ratio;
+          }
         }
       }
     }
-  }
 
-  // Monotonicity guard: inner band pixels (layer >= 3) stay opaque if all adjacent outer-layer pixels are opaque.
-  for (let index = layer2End; index < tail; index++) {
-    if (solvedAlpha[index] >= 0.98) continue;
-    const pixel = queue[index], curLayer = layer[pixel];
-    const col = pixel % width, row = (pixel - col) / width;
-    let minOuterAlpha = 1;
-    for (let d = 0; d < 8; d++) {
-      const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      const np = ny * width + nx;
-      if (layer[np] === curLayer - 1) {
-        const nb = bandIndex[np];
-        const na = nb >= 0 ? solvedAlpha[nb] : 1;
-        if (na < minOuterAlpha) minOuterAlpha = na;
+    // Monotonicity guard: inner band pixels (layer >= 3) stay opaque if all adjacent outer-layer pixels are opaque.
+    for (let index = layer2End; index < tail; index++) {
+      if (solvedAlpha[index] >= 0.98) continue;
+      const pixel = queue[index], curLayer = layer[pixel];
+      const col = pixel % width, row = (pixel - col) / width;
+      let minOuterAlpha = 1;
+      for (let d = 0; d < 8; d++) {
+        const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const np = ny * width + nx;
+        if (layer[np] === curLayer - 1) {
+          const nb = bandIndex[np];
+          const na = nb >= 0 ? solvedAlpha[nb] : 1;
+          if (na < minOuterAlpha) minOuterAlpha = na;
+        }
+      }
+      if (minOuterAlpha >= 0.88) {
+        const offset = pixel * 4;
+        data[offset] = origR[index];
+        data[offset + 1] = origG[index];
+        data[offset + 2] = origB[index];
+        data[offset + 3] = 255;
+        solvedAlpha[index] = 1;
       }
     }
-    if (minOuterAlpha >= 0.88) {
-      const offset = pixel * 4;
-      data[offset] = origR[index];
-      data[offset + 1] = origG[index];
-      data[offset + 2] = origB[index];
-      data[offset + 3] = 255;
-      solvedAlpha[index] = 1;
-    }
-  }
 
-  // Outer-shell AA recovery: rescue genuine low-alpha anti-aliased fringe pixels that flood fill crossed.
-  for (let i = 0; i < outerShell.length; i++) {
-    const pixel = outerShell[i], offset = pixel * 4;
-    const col = pixel % width, row = (pixel - col) / width;
-    let hasLiveNeighbor = false;
-    for (let d = 0; d < 8; d++) {
-      const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      const np = ny * width + nx;
-      if (layer[np] === 2 && data[np * 4 + 3] >= 32) {
-        hasLiveNeighbor = true;
-        break;
+    // Outer-shell AA recovery: rescue genuine low-alpha anti-aliased fringe pixels that flood fill crossed.
+    for (let i = 0; i < outerShell.length; i++) {
+      const pixel = outerShell[i], offset = pixel * 4;
+      const col = pixel % width, row = (pixel - col) / width;
+      let hasLiveNeighbor = false;
+      for (let d = 0; d < 8; d++) {
+        const nx = col + rayDirs[d][0], ny = row + rayDirs[d][1];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const np = ny * width + nx;
+        if (layer[np] === 2 && data[np * 4 + 3] >= 32) {
+          hasLiveNeighbor = true;
+          break;
+        }
+      }
+      if (!hasLiveNeighbor) continue;
+      const r = outerOrigR[i], g = outerOrigG[i], b = outerOrigB[i];
+      solvePixel(pixel, r, g, b, 1, true);
+      if (outFound && outAlpha >= 0.05 && outAlpha < 0.65) {
+        writeDecontaminated(offset, r, g, b, outBestR, outBestG, outBestB, outAlpha, 0.5);
       }
     }
-    if (!hasLiveNeighbor) continue;
-    const r = outerOrigR[i], g = outerOrigG[i], b = outerOrigB[i];
-    solvePixel(pixel, r, g, b, 1, true);
-    if (outFound && outAlpha >= 0.05 && outAlpha < 0.65) {
-      writeDecontaminated(offset, r, g, b, outBestR, outBestG, outBestB, outAlpha, 0.5);
-    }
-  }
 
-  return 'recovered';
+    return 'recovered';
+  } finally {
+    releaseScratchPool(pooled);
+  }
 }

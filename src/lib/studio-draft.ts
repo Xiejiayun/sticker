@@ -198,3 +198,119 @@ export function filterDraftLockedAnchorForUser(
   if (!clean) return null;
   return isReferenceUrlForUser(clean.url, currentUserId) ? clean : null;
 }
+
+export const PENDING_GENERATION_STORAGE_KEY = "stickerjam_pending_generation_v1";
+export const PENDING_GENERATION_TTL_MS = 2 * 60 * 60 * 1000;
+
+export interface PendingGenerationRecord {
+  userId: string;
+  clientRequestId: string;
+  packId: string;
+  gridSize: GridSize;
+  createdAt: number;
+  /** Lightweight deterministic fingerprint of generation inputs to avoid replaying stale requests. */
+  payloadFingerprint?: string;
+}
+
+export interface GenerationFingerprintInput {
+  userPrompt: string;
+  styleId: string;
+  themeId: string;
+  gridSize: GridSize;
+  captionMode: CaptionMode;
+  captionFontId?: string;
+  poseVariant?: number;
+  references: ReadonlyArray<{ url: string; role: string }>;
+  lockedAnchorUrl?: string | null;
+  slots?: ReadonlyArray<{ index: number; pose: string; caption: string; customPose?: string }>;
+}
+
+/**
+ * Computes a fast, deterministic FNV-1a 64-bit-like hex fingerprint of the user's
+ * generation parameters so changing prompt/style/grid/theme/refs/anchor invalidates
+ * any stale `pendingGeneration` instead of silently replaying a dead `clientRequestId`.
+ */
+export function computeGenerationPayloadFingerprint(input: GenerationFingerprintInput): string {
+  const canonical = JSON.stringify({
+    p: input.userPrompt.trim(),
+    s: input.styleId,
+    t: input.themeId,
+    g: input.gridSize,
+    cm: input.captionMode,
+    cf: input.captionFontId ?? "",
+    pv: input.poseVariant ?? 0,
+    a: input.lockedAnchorUrl ?? "",
+    r: input.references.map((ref) => `${ref.role}:${ref.url}`),
+    sl: (input.slots ?? []).map((slot) => `${slot.index}|${slot.pose}|${slot.caption}|${slot.customPose ?? ""}`),
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < canonical.length; i++) {
+    const ch = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function readPendingGeneration(
+  userId: string,
+  expectedFingerprint?: string,
+  storage?: Pick<Storage, "getItem" | "removeItem">,
+  now = Date.now()
+): PendingGenerationRecord | null {
+  try {
+    const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+    if (!target) return null;
+    const raw = target.getItem(PENDING_GENERATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingGenerationRecord>;
+    if (
+      parsed.userId !== userId ||
+      typeof parsed.clientRequestId !== "string" ||
+      typeof parsed.packId !== "string" ||
+      (parsed.gridSize !== "3x3" && parsed.gridSize !== "4x4") ||
+      typeof parsed.createdAt !== "number"
+    ) {
+      return null;
+    }
+    if (now - parsed.createdAt > PENDING_GENERATION_TTL_MS) {
+      target.removeItem(PENDING_GENERATION_STORAGE_KEY);
+      return null;
+    }
+    if (
+      expectedFingerprint &&
+      typeof parsed.payloadFingerprint === "string" &&
+      parsed.payloadFingerprint.length > 0 &&
+      parsed.payloadFingerprint !== expectedFingerprint
+    ) {
+      return null;
+    }
+    return parsed as PendingGenerationRecord;
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingGeneration(
+  record: PendingGenerationRecord,
+  storage?: Pick<Storage, "setItem">
+): void {
+  try {
+    const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+    if (!target) return;
+    target.setItem(PENDING_GENERATION_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearPendingGeneration(storage?: Pick<Storage, "removeItem">): void {
+  try {
+    const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+    if (!target) return;
+    target.removeItem(PENDING_GENERATION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}

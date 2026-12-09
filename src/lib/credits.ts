@@ -96,34 +96,54 @@ export async function holdCredits(
   refId: string,
   note?: string
 ): Promise<number | null> {
-  await ensureWalletWithSignupBonus(userId);
   const db = getDb();
   const ledgerNote = note ?? "Sticker pack generation hold";
 
-  const result = await db.execute<{ balance: number }>(sql`
-    with held as (
-      update ${creditWallets}
-      set balance = balance - ${cost}::integer, updated_at = now()
-      where ${creditWallets.userId} = ${userId}
-        and ${creditWallets.balance} >= ${cost}::integer
-        and not exists (
-          select 1 from ${creditLedger}
-          where ${creditLedger.userId} = ${userId}
-            and ${creditLedger.type} = 'HOLD'
-            and ${creditLedger.refId} = ${refId}
-        )
-      returning user_id, balance
-    ),
-    recorded as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select user_id, ${-cost}::integer, 'HOLD', ${refId}, ${ledgerNote}
-      from held
-    )
-    select balance from held
-  `);
+  const attempt = async () => {
+    const result = await db.execute<{
+      balance: number | null;
+      wallet_ready: boolean;
+    }>(sql`
+      with wallet_check as (
+        select
+          user_id,
+          coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
+        from ${creditWallets} cw
+        where cw.user_id = ${userId}
+      ),
+      held as (
+        update ${creditWallets} cw
+        set balance = cw.balance - ${cost}::integer, updated_at = now()
+        from wallet_check wc
+        where cw.user_id = wc.user_id
+          and wc.claimed = true
+          and cw.balance >= ${cost}::integer
+          and not exists (
+            select 1 from ${creditLedger} cl
+            where cl.user_id = ${userId}
+              and cl.type = 'HOLD'
+              and cl.ref_id = ${refId}
+          )
+        returning cw.user_id, cw.balance
+      ),
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select user_id, ${-cost}::integer, 'HOLD', ${refId}, ${ledgerNote}
+        from held
+      )
+      select
+        (select balance from held) as balance,
+        coalesce((select claimed from wallet_check), false) as wallet_ready
+    `);
+    return result.rows[0];
+  };
 
-  const row = result.rows[0];
-  return row ? Number(row.balance) : null;
+  let row = await attempt();
+  if (!row?.wallet_ready) {
+    await ensureWalletWithSignupBonus(userId);
+    row = await attempt();
+  }
+  return row && row.balance !== null && row.balance !== undefined ? Number(row.balance) : null;
 }
 
 /**
@@ -137,32 +157,58 @@ export async function addCredits(
   refId: string,
   note?: string
 ): Promise<number> {
-  await ensureWalletWithSignupBonus(userId);
   const db = getDb();
 
-  const result = await db.execute<{ balance: number }>(sql`
-    with credited as (
-      update ${creditWallets}
-      set balance = balance + ${amount}::integer, updated_at = now()
-      where ${creditWallets.userId} = ${userId}
-        and not exists (
-          select 1 from ${creditLedger}
-          where ${creditLedger.userId} = ${userId}
-            and ${creditLedger.type} = ${type}
-            and ${creditLedger.refId} = ${refId}
-        )
-      returning user_id, balance
-    ),
-    recorded as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select user_id, ${amount}::integer, ${type}, ${refId}, ${note ?? null}
-      from credited
-    )
-    select balance from credited
-  `);
+  const attempt = async () => {
+    const result = await db.execute<{
+      balance: number | null;
+      wallet_ready: boolean;
+      current_balance: number | null;
+    }>(sql`
+      with wallet_check as (
+        select
+          user_id,
+          balance,
+          coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
+        from ${creditWallets} cw
+        where cw.user_id = ${userId}
+      ),
+      credited as (
+        update ${creditWallets} cw
+        set balance = cw.balance + ${amount}::integer, updated_at = now()
+        from wallet_check wc
+        where cw.user_id = wc.user_id
+          and wc.claimed = true
+          and not exists (
+            select 1 from ${creditLedger} cl
+            where cl.user_id = ${userId}
+              and cl.type = ${type}
+              and cl.ref_id = ${refId}
+          )
+        returning cw.user_id, cw.balance
+      ),
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select user_id, ${amount}::integer, ${type}, ${refId}, ${note ?? null}
+        from credited
+      )
+      select
+        (select balance from credited) as balance,
+        coalesce((select claimed from wallet_check), false) as wallet_ready,
+        (select balance from wallet_check) as current_balance
+    `);
+    return result.rows[0];
+  };
 
-  const row = result.rows[0];
-  if (row) return Number(row.balance);
+  let row = await attempt();
+  if (!row?.wallet_ready) {
+    await ensureWalletWithSignupBonus(userId);
+    row = await attempt();
+  }
+  if (row && row.balance !== null && row.balance !== undefined) return Number(row.balance);
+  if (row && row.current_balance !== null && row.current_balance !== undefined) {
+    return Number(row.current_balance);
+  }
   return readWalletBalance(userId);
 }
 
@@ -269,72 +315,94 @@ export interface CreateHeldPackInput {
   referenceImages: ReferenceImageRecord[];
   creditsCost: number;
   holdNote: string;
+  initialStatus?: "PENDING" | "PROCESSING";
 }
 
 /**
- * Atomically deducts credits, inserts the PENDING sticker pack, and writes the
- * HOLD ledger entry in one SQL statement. Returns null on insufficient balance;
- * throws and rolls back all changes if any insert fails.
+ * Atomically deducts credits, inserts the PENDING (or PROCESSING) sticker pack,
+ * and writes the HOLD ledger entry in one SQL statement. Returns null on
+ * insufficient balance; throws and rolls back all changes if any insert fails.
  */
 export async function holdCreditsAndCreatePack(
   input: CreateHeldPackInput
 ): Promise<number | null> {
-  await ensureWalletWithSignupBonus(input.userId);
   const db = getDb();
+  const initialStatus = input.initialStatus === "PROCESSING" ? "PROCESSING" : "PENDING";
 
-  const result = await db.execute<{ balance: number }>(sql`
-    with held as (
-      update ${creditWallets}
-      set balance = balance - ${input.creditsCost}::integer, updated_at = now()
-      where ${creditWallets.userId} = ${input.userId}
-        and ${creditWallets.balance} >= ${input.creditsCost}::integer
-      returning user_id, balance
-    ),
-    created_pack as (
-      insert into ${stickerPacks} (
-        id,
-        user_id,
-        status,
-        grid_size,
-        style_id,
-        theme_id,
-        caption_mode,
-        user_prompt,
-        slots_config,
-        reference_keys,
-        credits_cost
+  const attempt = async () => {
+    const result = await db.execute<{
+      balance: number | null;
+      wallet_ready: boolean;
+    }>(sql`
+      with wallet_check as (
+        select
+          user_id,
+          coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
+        from ${creditWallets} cw
+        where cw.user_id = ${input.userId}
+      ),
+      held as (
+        update ${creditWallets} cw
+        set balance = cw.balance - ${input.creditsCost}::integer, updated_at = now()
+        from wallet_check wc
+        where cw.user_id = wc.user_id
+          and wc.claimed = true
+          and cw.balance >= ${input.creditsCost}::integer
+        returning cw.user_id, cw.balance
+      ),
+      created_pack as (
+        insert into ${stickerPacks} (
+          id,
+          user_id,
+          status,
+          grid_size,
+          style_id,
+          theme_id,
+          caption_mode,
+          user_prompt,
+          slots_config,
+          reference_keys,
+          credits_cost
+        )
+        select
+          ${input.packId}::uuid,
+          held.user_id,
+          ${initialStatus},
+          ${input.gridSize},
+          ${input.styleId},
+          ${input.themeId},
+          ${input.captionMode},
+          ${input.userPrompt},
+          ${JSON.stringify(input.slotsConfig)}::jsonb,
+          ${JSON.stringify(input.referenceImages)}::jsonb,
+          ${input.creditsCost}::integer
+        from held
+        returning id
+      ),
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select
+          held.user_id,
+          ${-input.creditsCost}::integer,
+          'HOLD',
+          created_pack.id::text,
+          ${input.holdNote}
+        from held
+        join created_pack on true
       )
       select
-        ${input.packId}::uuid,
-        held.user_id,
-        'PENDING',
-        ${input.gridSize},
-        ${input.styleId},
-        ${input.themeId},
-        ${input.captionMode},
-        ${input.userPrompt},
-        ${JSON.stringify(input.slotsConfig)}::jsonb,
-        ${JSON.stringify(input.referenceImages)}::jsonb,
-        ${input.creditsCost}::integer
-      from held
-      returning id
-    ),
-    recorded as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select
-        held.user_id,
-        ${-input.creditsCost}::integer,
-        'HOLD',
-        created_pack.id::text,
-        ${input.holdNote}
-      from held
-      join created_pack on true
-    )
-    select balance from held
-  `);
+        (select balance from held) as balance,
+        coalesce((select claimed from wallet_check), false) as wallet_ready
+    `);
+    return result.rows[0];
+  };
 
-  const row = result.rows[0];
-  return row ? Number(row.balance) : null;
+  let row = await attempt();
+  if (!row?.wallet_ready) {
+    await ensureWalletWithSignupBonus(input.userId);
+    row = await attempt();
+  }
+  return row && row.balance !== null && row.balance !== undefined ? Number(row.balance) : null;
 }
 
 export interface CreateHeldPackWithRebateInput extends CreateHeldPackInput {
@@ -350,8 +418,8 @@ export interface HeldPackWithRebateResult {
 /**
  * Atomically verifies an optional lookbook rebate (via existing credit_ledger
  * records with zero schema migrations), deducts the net credits, creates the
- * PENDING pack, records the HOLD entry, and marks the lookbook rebate redeemed
- * in one serialized SQL statement.
+ * pack, records the HOLD entry, and marks the lookbook rebate redeemed in one
+ * serialized SQL statement.
  *
  * If the resulting pack later transitions to FAILED, the rebate automatically
  * becomes eligible again on retry because failed packs do not block redemption.
@@ -366,130 +434,147 @@ export async function holdCreditsAndCreatePackWithRebate(
       : { balance, creditsCost: input.creditsCost, rebateApplied: 0 };
   }
 
-  await ensureWalletWithSignupBonus(input.userId);
   const db = getDb();
+  const initialStatus = input.initialStatus === "PROCESSING" ? "PROCESSING" : "PENDING";
   const lookRefId = `look:${input.rebateLookId}`;
   const rebateRefId = `look-rebate:${input.rebateLookId}`;
 
-  const result = await db.execute<{
-    balance: number;
-    net_cost: number;
-    rebate_applied: number;
-  }>(sql`
-    with locked_wallet as (
-      select user_id, balance
-      from ${creditWallets}
-      where ${creditWallets.userId} = ${input.userId}
-      for update
-    ),
-    rebate_calc as (
-      select
-        lw.user_id,
-        lw.balance,
-        coalesce(
-          (
-            select least(abs(cl.delta), greatest(${input.creditsCost}::integer - 1, 0))
-            from ${creditLedger} cl
-            where cl.user_id = lw.user_id
-              and cl.type = 'HOLD'
-              and cl.ref_id = ${lookRefId}
-              and cl.delta < 0
-              and not exists (
-                select 1 from ${creditLedger} rf
-                where rf.user_id = lw.user_id
-                  and rf.type = 'REFUND'
-                  and rf.ref_id = ${lookRefId}
-              )
-              and not exists (
-                select 1 from ${creditLedger} rb
-                left join ${stickerPacks} sp
-                  on sp.id::text = rb.note
-                 and sp.user_id = rb.user_id
-                where rb.user_id = lw.user_id
-                  and rb.type = 'ADJUSTMENT'
-                  and rb.ref_id = ${rebateRefId}
-                  and coalesce(sp.status, 'COMPLETED') <> 'FAILED'
-              )
-            order by cl.created_at desc
-            limit 1
-          ),
-          0
-        )::integer as rebate_applied
-      from locked_wallet lw
-    ),
-    held as (
-      update ${creditWallets} cw
-      set balance = cw.balance - (${input.creditsCost}::integer - rc.rebate_applied),
-          updated_at = now()
-      from rebate_calc rc
-      where cw.user_id = rc.user_id
-        and cw.balance >= (${input.creditsCost}::integer - rc.rebate_applied)
-      returning
-        cw.user_id,
-        cw.balance,
-        (${input.creditsCost}::integer - rc.rebate_applied)::integer as net_cost,
-        rc.rebate_applied
-    ),
-    created_pack as (
-      insert into ${stickerPacks} (
-        id,
-        user_id,
-        status,
-        grid_size,
-        style_id,
-        theme_id,
-        caption_mode,
-        user_prompt,
-        slots_config,
-        reference_keys,
-        credits_cost
+  const attempt = async () => {
+    const result = await db.execute<{
+      balance: number | null;
+      net_cost: number | null;
+      rebate_applied: number | null;
+      wallet_ready: boolean;
+    }>(sql`
+      with locked_wallet as (
+        select
+          user_id,
+          balance,
+          coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
+        from ${creditWallets} cw
+        where cw.user_id = ${input.userId}
+        for update
+      ),
+      rebate_calc as (
+        select
+          lw.user_id,
+          lw.balance,
+          lw.claimed,
+          coalesce(
+            (
+              select least(abs(cl.delta), greatest(${input.creditsCost}::integer - 1, 0))
+              from ${creditLedger} cl
+              where cl.user_id = lw.user_id
+                and cl.type = 'HOLD'
+                and cl.ref_id = ${lookRefId}
+                and cl.delta < 0
+                and not exists (
+                  select 1 from ${creditLedger} rf
+                  where rf.user_id = lw.user_id
+                    and rf.type = 'REFUND'
+                    and rf.ref_id = ${lookRefId}
+                )
+                and not exists (
+                  select 1 from ${creditLedger} rb
+                  left join ${stickerPacks} sp
+                    on sp.id::text = rb.note
+                   and sp.user_id = rb.user_id
+                  where rb.user_id = lw.user_id
+                    and rb.type = 'ADJUSTMENT'
+                    and rb.ref_id = ${rebateRefId}
+                    and coalesce(sp.status, 'COMPLETED') <> 'FAILED'
+                )
+              order by cl.created_at desc
+              limit 1
+            ),
+            0
+          )::integer as rebate_applied
+        from locked_wallet lw
+        where lw.claimed = true
+      ),
+      held as (
+        update ${creditWallets} cw
+        set balance = cw.balance - (${input.creditsCost}::integer - rc.rebate_applied),
+            updated_at = now()
+        from rebate_calc rc
+        where cw.user_id = rc.user_id
+          and cw.balance >= (${input.creditsCost}::integer - rc.rebate_applied)
+        returning
+          cw.user_id,
+          cw.balance,
+          (${input.creditsCost}::integer - rc.rebate_applied)::integer as net_cost,
+          rc.rebate_applied
+      ),
+      created_pack as (
+        insert into ${stickerPacks} (
+          id,
+          user_id,
+          status,
+          grid_size,
+          style_id,
+          theme_id,
+          caption_mode,
+          user_prompt,
+          slots_config,
+          reference_keys,
+          credits_cost
+        )
+        select
+          ${input.packId}::uuid,
+          held.user_id,
+          ${initialStatus},
+          ${input.gridSize},
+          ${input.styleId},
+          ${input.themeId},
+          ${input.captionMode},
+          ${input.userPrompt},
+          ${JSON.stringify(input.slotsConfig)}::jsonb,
+          ${JSON.stringify(input.referenceImages)}::jsonb,
+          held.net_cost
+        from held
+        returning id
+      ),
+      recorded_hold as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select
+          held.user_id,
+          -held.net_cost,
+          'HOLD',
+          created_pack.id::text,
+          case
+            when held.rebate_applied > 0 then ${input.holdNote} || ' (lookbook rebate -' || held.rebate_applied::text || ')'
+            else ${input.holdNote}
+          end
+        from held
+        join created_pack on true
+      ),
+      recorded_rebate as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select
+          held.user_id,
+          0,
+          'ADJUSTMENT',
+          ${rebateRefId},
+          created_pack.id::text
+        from held
+        join created_pack on true
+        where held.rebate_applied > 0
       )
       select
-        ${input.packId}::uuid,
-        held.user_id,
-        'PENDING',
-        ${input.gridSize},
-        ${input.styleId},
-        ${input.themeId},
-        ${input.captionMode},
-        ${input.userPrompt},
-        ${JSON.stringify(input.slotsConfig)}::jsonb,
-        ${JSON.stringify(input.referenceImages)}::jsonb,
-        held.net_cost
-      from held
-      returning id
-    ),
-    recorded_hold as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select
-        held.user_id,
-        -held.net_cost,
-        'HOLD',
-        created_pack.id::text,
-        case
-          when held.rebate_applied > 0 then ${input.holdNote} || ' (lookbook rebate -' || held.rebate_applied::text || ')'
-          else ${input.holdNote}
-        end
-      from held
-      join created_pack on true
-    ),
-    recorded_rebate as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select
-        held.user_id,
-        0,
-        'ADJUSTMENT',
-        ${rebateRefId},
-        created_pack.id::text
-      from held
-      join created_pack on true
-      where held.rebate_applied > 0
-    )
-    select balance, net_cost, rebate_applied from held
-  `);
+        (select balance from held) as balance,
+        (select net_cost from held) as net_cost,
+        (select rebate_applied from held) as rebate_applied,
+        coalesce((select claimed from locked_wallet), false) as wallet_ready
+    `);
+    return result.rows[0];
+  };
 
-  const row = result.rows[0];
-  if (!row) return null;
+  let row = await attempt();
+  if (!row?.wallet_ready) {
+    await ensureWalletWithSignupBonus(input.userId);
+    row = await attempt();
+  }
+  if (!row || row.balance === null || row.balance === undefined) return null;
   return {
     balance: Number(row.balance),
     creditsCost: Number(row.net_cost),
@@ -508,43 +593,68 @@ export async function failPackAndRefundCredits(params: {
   errorMessage: string;
   refundNote: string;
 }): Promise<{ refunded: boolean; balance: number }> {
-  await ensureWalletWithSignupBonus(params.userId);
   const db = getDb();
   const truncatedError = params.errorMessage.slice(0, 500);
 
-  const result = await db.execute<{ balance: number }>(sql`
-    with failed as (
-      update ${stickerPacks}
-      set status = 'FAILED', error_message = ${truncatedError}, updated_at = now()
-      where ${stickerPacks.id} = ${params.packId}::uuid
-        and ${stickerPacks.userId} = ${params.userId}
-        and ${stickerPacks.status} in ('PENDING', 'PROCESSING')
-      returning id, user_id
-    ),
-    refunded as (
-      update ${creditWallets} cw
-      set balance = cw.balance + ${params.creditsCost}::integer, updated_at = now()
-      from failed
-      where cw.user_id = failed.user_id
-        and not exists (
-          select 1 from ${creditLedger} cl
-          where cl.user_id = failed.user_id
-            and cl.type = 'REFUND'
-            and cl.ref_id = failed.id::text
-        )
-      returning cw.user_id, cw.balance, failed.id as pack_id
-    ),
-    recorded as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select user_id, ${params.creditsCost}::integer, 'REFUND', pack_id::text, ${params.refundNote}
-      from refunded
-    )
-    select balance from refunded
-  `);
+  const attempt = async () => {
+    const result = await db.execute<{
+      balance: number | null;
+      wallet_ready: boolean;
+      current_balance: number | null;
+    }>(sql`
+      with wallet_check as (
+        select
+          user_id,
+          balance,
+          coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
+        from ${creditWallets} cw
+        where cw.user_id = ${params.userId}
+      ),
+      failed as (
+        update ${stickerPacks}
+        set status = 'FAILED', error_message = ${truncatedError}, updated_at = now()
+        where ${stickerPacks.id} = ${params.packId}::uuid
+          and ${stickerPacks.userId} = ${params.userId}
+          and ${stickerPacks.status} in ('PENDING', 'PROCESSING')
+          and exists (select 1 from wallet_check wc where wc.claimed = true)
+        returning id, user_id
+      ),
+      refunded as (
+        update ${creditWallets} cw
+        set balance = cw.balance + ${params.creditsCost}::integer, updated_at = now()
+        from failed
+        where cw.user_id = failed.user_id
+          and not exists (
+            select 1 from ${creditLedger} cl
+            where cl.user_id = failed.user_id
+              and cl.type = 'REFUND'
+              and cl.ref_id = failed.id::text
+          )
+        returning cw.user_id, cw.balance, failed.id as pack_id
+      ),
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select user_id, ${params.creditsCost}::integer, 'REFUND', pack_id::text, ${params.refundNote}
+        from refunded
+      )
+      select
+        (select balance from refunded) as balance,
+        coalesce((select claimed from wallet_check), false) as wallet_ready,
+        (select balance from wallet_check) as current_balance
+    `);
+    return result.rows[0];
+  };
 
-  const row = result.rows[0];
-  if (row) {
+  let row = await attempt();
+  if (!row?.wallet_ready) {
+    await ensureWalletWithSignupBonus(params.userId);
+    row = await attempt();
+  }
+  if (row && row.balance !== null && row.balance !== undefined) {
     return { refunded: true, balance: Number(row.balance) };
+  }
+  if (row && row.current_balance !== null && row.current_balance !== undefined) {
+    return { refunded: false, balance: Number(row.current_balance) };
   }
   return { refunded: false, balance: await readWalletBalance(params.userId) };
 }

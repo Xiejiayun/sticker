@@ -1936,6 +1936,14 @@
     "mf8ae879f": "Historique :",
     "mf9a78df4": "Suivant : Expressions",
     "mfd09be89": "{value0} cr · Déduit du pack",
-    "mc497a7f7": "Mode photo prioritaire : votre photo importée définit le sujet principal, et la description s'y combine en tenue, thème, accessoires ou fusion créative."
+    "mc497a7f7": "Mode photo prioritaire : votre photo importée définit le sujet principal, et la description s'y combine en tenue, thème, accessoires ou fusion créative.",
+    "m4b598f82": "La génération a expiré. Veuillez réessayer ; les crédits retenus sont remboursés automatiquement.",
+    "mab818b77": "Le service d'image est actuellement occupé. Veuillez patienter un instant et réessayer.",
+    "m577b9b27": "Votre description ou photo de référence a été bloquée par le filtre de sécurité. Veuillez l'ajuster et réessayer.",
+    "mf9e11e76": "Le service d'image est temporairement indisponible. Veuillez réessayer sous peu.",
+    "mcda875f6": "Le fournisseur d'IA a renvoyé une image illisible. Veuillez réessayer.",
+    "m9512a022": "L'origine de votre session ne correspond pas. Veuillez recharger la page et réessayer.",
+    "md6b36e90": "Cette demande de génération est déjà en cours.",
+    "m24899df": "L'export WebP n'est pas pris en charge par ce navigateur. Enregistrez en PNG ou essayez Chrome/Edge."
   }
 }

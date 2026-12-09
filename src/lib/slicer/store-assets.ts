@@ -140,7 +140,7 @@ export async function encodePngWithinBudget(
   const scratch = document.createElement("canvas");
   scratch.width = w;
   scratch.height = h;
-  const sCtx = scratch.getContext("2d")!;
+  const sCtx = scratch.getContext("2d", { willReadFrequently: true })!;
   const out = sCtx.createImageData(w, h);
 
   let best = lossless.size < original.size ? lossless : original;
@@ -153,7 +153,14 @@ export async function encodePngWithinBudget(
   try {
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      const candidate = await quantizeAndEncodePng(srcData, w, h, tiers[mid], scratch, sCtx, out);
+      const browserBlob = await quantizeAndEncodePng(srcData, w, h, tiers[mid], scratch, sCtx, out);
+      let candidate = browserBlob;
+      if (candidate.size > maxBytes) {
+        const customBlob = await encodeLosslessPng(out);
+        if (customBlob.size < candidate.size) {
+          candidate = customBlob;
+        }
+      }
       if (candidate.size < best.size) best = candidate;
       if (candidate.size <= maxBytes) {
         bestFitting = candidate;
@@ -219,6 +226,9 @@ export async function encodeWebpWithinBudget(
   const qualities = [0.92, 0.82, 0.72, 0.62, 0.52, 0.42, 0.34];
   // Fast-path: check highest quality first (hits majority of stickers in 1 encode)
   const first = await canvasToBlob(canvas, "image/webp", qualities[0]);
+  if (first.type !== "image/webp") {
+    throw new Error("WebP export is not supported in this browser");
+  }
   if (first.size <= maxBytes) return first;
 
   let best = first;
@@ -228,6 +238,9 @@ export async function encodeWebpWithinBudget(
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const candidate = await canvasToBlob(canvas, "image/webp", qualities[mid]);
+    if (candidate.type !== "image/webp") {
+      throw new Error("WebP export is not supported in this browser");
+    }
     if (candidate.size < best.size) best = candidate;
     if (candidate.size <= maxBytes) {
       bestFitting = candidate;
