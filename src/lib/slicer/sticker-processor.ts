@@ -106,6 +106,8 @@ interface SmoothDistCacheEntry {
 interface CutoutCacheEntry {
   canvas: HTMLCanvasElement;
   bounds: BoundingBox | null;
+  cropOriginX?: number;
+  cropOriginY?: number;
   nativeW: number;
   nativeH: number;
   smoothDistCache?: Map<string, SmoothDistCacheEntry>;
@@ -1510,13 +1512,15 @@ function createCutoutEntry(
       return {
         canvas: cropped,
         bounds: { minX: 0, minY: 0, maxX: bw - 1, maxY: bh - 1 },
+        cropOriginX: bounds.minX,
+        cropOriginY: bounds.minY,
         nativeW,
         nativeH,
       };
     }
   }
 
-  return { canvas: cellCanvas, bounds, nativeW, nativeH };
+  return { canvas: cellCanvas, bounds, cropOriginX: 0, cropOriginY: 0, nativeW, nativeH };
 }
 
 function getOrCreateCutoutEntry(
@@ -1676,7 +1680,7 @@ function processSingleCell(
     const bounds = nativeAlpha
       ? findAlphaBounds(imgData, 1)
       : findNonBgBounds(imgData, cellTolerance);
-    if (targetDims === null || !bounds) {
+    if (!bounds) {
       if (targetDims === null) return finalizeCellCanvas(cellCanvas, options, cellIndex);
       const output = document.createElement("canvas");
       output.width = targetDims.width;
@@ -1708,6 +1712,25 @@ function processSingleCell(
 
     const bw = bounds.maxX - bounds.minX + 1;
     const bh = bounds.maxY - bounds.minY + 1;
+    if (targetDims === null) {
+      const baseSide = Math.max(bw, bh);
+      const pad = Math.round(baseSide * 0.05);
+      const outSide = baseSide + pad * 2;
+      const output = document.createElement("canvas");
+      output.width = outSide;
+      output.height = outSide;
+      const ctx = output.getContext("2d")!;
+      if (!nativeAlpha) {
+        ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+        ctx.fillRect(0, 0, outSide, outSide);
+      }
+      const dx = Math.round((outSide - bw) / 2);
+      const dy = Math.round((outSide - bh) / 2);
+      drawScaledRegion(ctx, cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, bw, bh, Boolean(options.pixelEdges));
+      releaseCanvas(cellCanvas);
+      return finalizeCellCanvas(output, options, cellIndex);
+    }
+
     const outW = targetDims.width;
     const outH = targetDims.height;
     const pad = Math.round(Math.min(outW, outH) * 0.05);
@@ -1732,7 +1755,10 @@ function processSingleCell(
     return finalizeCellCanvas(output, options, cellIndex);
   }
 
-  // Step 2: Cached transparent cutout (skips BFS / recoverCoverage when only border, caption, or targetSize changes)
+  // Step 2: Cached unshifted transparent cutout (skips BFS / recoverCoverage when only border,
+  // caption, targetSize, zoom, or offsetX/offsetY changes).
+  // Apply zoom and offsetX/offsetY during output placement so tight-cropping and auto-centering
+  // never cancel out the user's manual Zoom / Shift X / Shift Y framing adjustments!
   const cutout = getOrCreateCutoutEntry(
     img,
     sx,
@@ -1742,17 +1768,20 @@ function processSingleCell(
     options,
     cellIndex,
     cellTolerance,
-    zoom,
-    offsetX,
-    offsetY
+    1,
+    0,
+    0
   );
   const { canvas: cutoutCanvas, bounds, nativeW, nativeH } = cutout;
+  const cropOriginX = cutout.cropOriginX ?? 0;
+  const cropOriginY = cutout.cropOriginY ?? 0;
+  const useAutoCenter = options.autoCenter !== false;
 
-  // Step 3: Place cached cutout into output canvas
+  // Step 3: Place cached cutout into output canvas with zoom + offsetX/offsetY + autoCenter honored
   if (targetDims === null) {
     const bw = bounds ? bounds.maxX - bounds.minX + 1 : nativeW;
     const bh = bounds ? bounds.maxY - bounds.minY + 1 : nativeH;
-    const baseSide = Math.max(bw, bh);
+    const baseSide = useAutoCenter ? Math.max(bw, bh) : Math.max(nativeW, nativeH);
     const borderPx = Math.round((cellWhiteBorderPx / 512) * baseSide);
     const pad = Math.round(baseSide * 0.04) + borderPx;
     const outSide = baseSide + pad * 2;
@@ -1761,13 +1790,49 @@ function processSingleCell(
     centeredCanvas.width = outSide;
     centeredCanvas.height = outSide;
     const centeredCtx = centeredCanvas.getContext("2d")!;
+    centeredCtx.imageSmoothingEnabled = !options.pixelEdges;
+    centeredCtx.imageSmoothingQuality = "high";
 
-    const dx = Math.round((outSide - bw) / 2);
-    const dy = Math.round((outSide - bh) / 2);
-    if (bounds) {
-      centeredCtx.drawImage(cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, bw, bh);
+    const srcW = bounds ? bw : cutoutCanvas.width;
+    const srcH = bounds ? bh : cutoutCanvas.height;
+    const srcX = bounds ? bounds.minX : 0;
+    const srcY = bounds ? bounds.minY : 0;
+
+    let baseDx: number;
+    let baseDy: number;
+    let baseDw: number;
+    let baseDh: number;
+    if (useAutoCenter || !bounds) {
+      baseDw = bounds ? bw : nativeW;
+      baseDh = bounds ? bh : nativeH;
+      baseDx = (outSide - baseDw) / 2;
+      baseDy = (outSide - baseDh) / 2;
     } else {
-      centeredCtx.drawImage(cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, nativeW, nativeH);
+      const cellDx = (outSide - nativeW) / 2;
+      const cellDy = (outSide - nativeH) / 2;
+      baseDx = cellDx + cropOriginX;
+      baseDy = cellDy + cropOriginY;
+      baseDw = bw;
+      baseDh = bh;
+    }
+
+    const dw = Math.max(1, Math.round(baseDw * zoom));
+    const dh = Math.max(1, Math.round(baseDh * zoom));
+    const baseCenterX = baseDx + baseDw / 2;
+    const baseCenterY = baseDy + baseDh / 2;
+    const outCenterX = outSide / 2;
+    const outCenterY = outSide / 2;
+    const dx = Math.round(
+      outCenterX + (baseCenterX - outCenterX) * zoom - dw / 2 + offsetX * outSide
+    );
+    const dy = Math.round(
+      outCenterY + (baseCenterY - outCenterY) * zoom - dh / 2 + offsetY * outSide
+    );
+
+    if (dw === srcW && dh === srcH) {
+      centeredCtx.drawImage(cutoutCanvas, srcX, srcY, srcW, srcH, dx, dy, dw, dh);
+    } else {
+      drawScaledRegion(centeredCtx, cutoutCanvas, srcX, srcY, srcW, srcH, dx, dy, dw, dh, Boolean(options.pixelEdges));
     }
 
     const res =
@@ -1778,10 +1843,10 @@ function processSingleCell(
             borderPx,
             dx,
             dy,
-            bounds ? bw : nativeW,
-            bounds ? bh : nativeH,
-            bounds ? bw : cutoutCanvas.width,
-            bounds ? bh : cutoutCanvas.height
+            dw,
+            dh,
+            srcW,
+            srcH
           )
         : centeredCanvas;
     if (res !== centeredCanvas) releaseCanvas(centeredCanvas);
@@ -1801,47 +1866,68 @@ function processSingleCell(
   centeredCtx.imageSmoothingEnabled = !options.pixelEdges;
   centeredCtx.imageSmoothingQuality = "high";
 
-  let placedDx = 0;
-  let placedDy = 0;
-  let placedDw = outW;
-  let placedDh = outH;
-  let placedSrcW = cutoutCanvas.width;
-  let placedSrcH = cutoutCanvas.height;
+  const availW = Math.max(1, outW - padding * 2);
+  const availH = Math.max(1, outH - padding * 2);
+  const srcX = bounds ? bounds.minX : 0;
+  const srcY = bounds ? bounds.minY : 0;
+  const srcW = bounds ? bounds.maxX - bounds.minX + 1 : cutoutCanvas.width;
+  const srcH = bounds ? bounds.maxY - bounds.minY + 1 : cutoutCanvas.height;
 
-  if (bounds) {
-    const bw = bounds.maxX - bounds.minX + 1;
-    const bh = bounds.maxY - bounds.minY + 1;
-    const availW = Math.max(1, outW - padding * 2);
-    const availH = Math.max(1, outH - padding * 2);
-    const scale = Math.min(1, availW / bw, availH / bh);
-    const dw = Math.round(bw * scale);
-    const dh = Math.round(bh * scale);
-    const dx = Math.round((outW - dw) / 2);
-    const dy = Math.round((outH - dh) / 2);
-    placedDx = dx;
-    placedDy = dy;
-    placedDw = dw;
-    placedDh = dh;
-    placedSrcW = bw;
-    placedSrcH = bh;
+  let baseDx: number;
+  let baseDy: number;
+  let baseDw: number;
+  let baseDh: number;
 
-    drawScaledRegion(centeredCtx, cutoutCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, Boolean(options.pixelEdges));
-  } else {
-    const availW = Math.max(1, outW - padding * 2);
-    const availH = Math.max(1, outH - padding * 2);
+  if (bounds && useAutoCenter) {
+    const scale = Math.min(1, availW / srcW, availH / srcH);
+    baseDw = srcW * scale;
+    baseDh = srcH * scale;
+    baseDx = (outW - baseDw) / 2;
+    baseDy = (outH - baseDh) / 2;
+  } else if (bounds && !useAutoCenter) {
     const scale = Math.min(1, availW / nativeW, availH / nativeH);
-    const dw = Math.round(nativeW * scale);
-    const dh = Math.round(nativeH * scale);
-    const dx = Math.round((outW - dw) / 2);
-    const dy = Math.round((outH - dh) / 2);
-    placedDx = dx;
-    placedDy = dy;
-    placedDw = dw;
-    placedDh = dh;
-    placedSrcW = cutoutCanvas.width;
-    placedSrcH = cutoutCanvas.height;
-    drawScaledRegion(centeredCtx, cutoutCanvas, 0, 0, cutoutCanvas.width, cutoutCanvas.height, dx, dy, dw, dh, Boolean(options.pixelEdges));
+    const cellW = nativeW * scale;
+    const cellH = nativeH * scale;
+    const cellDx = (outW - cellW) / 2;
+    const cellDy = (outH - cellH) / 2;
+    baseDx = cellDx + cropOriginX * scale;
+    baseDy = cellDy + cropOriginY * scale;
+    baseDw = srcW * scale;
+    baseDh = srcH * scale;
+  } else {
+    const scale = Math.min(1, availW / nativeW, availH / nativeH);
+    baseDw = nativeW * scale;
+    baseDh = nativeH * scale;
+    baseDx = (outW - baseDw) / 2;
+    baseDy = (outH - baseDh) / 2;
   }
+
+  const placedDw = Math.max(1, Math.round(baseDw * zoom));
+  const placedDh = Math.max(1, Math.round(baseDh * zoom));
+  const baseCenterX = baseDx + baseDw / 2;
+  const baseCenterY = baseDy + baseDh / 2;
+  const outCenterX = outW / 2;
+  const outCenterY = outH / 2;
+  const placedDx = Math.round(
+    outCenterX + (baseCenterX - outCenterX) * zoom - placedDw / 2 + offsetX * outW
+  );
+  const placedDy = Math.round(
+    outCenterY + (baseCenterY - outCenterY) * zoom - placedDh / 2 + offsetY * outH
+  );
+
+  drawScaledRegion(
+    centeredCtx,
+    cutoutCanvas,
+    srcX,
+    srcY,
+    srcW,
+    srcH,
+    placedDx,
+    placedDy,
+    placedDw,
+    placedDh,
+    Boolean(options.pixelEdges)
+  );
 
   const res =
     scaledBorder > 0
@@ -1853,8 +1939,8 @@ function processSingleCell(
           placedDy,
           placedDw,
           placedDh,
-          placedSrcW,
-          placedSrcH
+          srcW,
+          srcH
         )
       : centeredCanvas;
   if (res !== centeredCanvas) releaseCanvas(centeredCanvas);

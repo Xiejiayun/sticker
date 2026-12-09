@@ -67,7 +67,7 @@ await check('/api/health', 200, (_, body) => {
   assert.equal(health.ok, true);
   assert.equal(health.config.database, true);
   assert.equal(health.config.r2, true);
-  assert.equal(health.config.aiProvider, 'openai');
+  assert.ok(['openai', 'openai-relay'].includes(health.config.aiProvider), `Unexpected aiProvider: ${health.config.aiProvider}`);
 });
 await check('/api/auth/get-session', 200, (_, body) => assert.equal(JSON.parse(body), null));
 await check('/api/auth/sign-in/email', 400, (_, body) => {
@@ -82,9 +82,20 @@ if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()) {
 }
 for (const route of ['/api/packs', '/api/credits', '/api/packs/deployment-check', '/api/admin/overview']) await check(route, 401);
 await check('/admin', 404);
-for (const route of ['/api/uploads/presign', '/api/packs']) {
+await check('/__pages/en.html', 404);
+for (const route of [
+  '/api/uploads/presign',
+  '/api/packs',
+  '/api/characters/explore',
+  '/api/themes/plan',
+  '/api/billing/checkout',
+  '/api/packs/deployment-check/assets',
+]) {
   await check(route, 401, (_, body) => assert.equal(JSON.parse(body).error, 'Unauthorized'), {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin }, body: '{}',
   });
 }
+await check('/api/packs/deployment-check/thumb', 401, (_, body) => assert.equal(JSON.parse(body).error, 'Unauthorized'), {
+  method: 'POST', headers: { 'Content-Type': 'image/webp', Origin: new URL(base).origin }, body: new Uint8Array([0]),
+});
 console.log(`Passed ${count} production checks for build ${buildId}. No images generated or credits charged.`);

@@ -2246,7 +2246,8 @@ export function StudioWorkspace({
         });
         if (data.pack.status === "COMPLETED") {
           clearPendingGeneration();
-          if (rebateLookId && (data.rebateApplied ?? 0) > 0) {
+          // Clear rebateLookId once a pack completes: either it was redeemed or it was already ineligible/spent.
+          if (rebateLookId) {
             setRebateLookId(null);
             setRebateAmount(0);
           }

@@ -3,6 +3,12 @@ import { pages } from "./public-routes.json";
 import { extractLocalePrefix, preferredLocale } from "../src/i18n/locales.ts";
 import { serveMedia } from "./media.js";
 
+function applySecurityHeaders(headers) {
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+}
+
 function redirect(url, status = 307, extraHeaders = {}) {
   return new Response(null, {
     status,
@@ -64,8 +70,9 @@ export default {
       } else {
         url.pathname = rest || "/";
       }
+      const secureAttr = url.protocol === "https:" ? "; Secure" : "";
       return redirect(url, 307, {
-        "Set-Cookie": `NEXT_LOCALE=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`,
+        "Set-Cookie": `NEXT_LOCALE=${locale}; Path=/; Max-Age=31536000; SameSite=Lax${secureAttr}`,
       });
     }
 
@@ -78,6 +85,14 @@ export default {
         return new Response("Invalid pack ID", { status: 400 });
       }
       return redirect(url);
+    }
+
+    // Never expose internal pre-rendered static page snapshots directly.
+    if (path === "/__pages" || path.startsWith("/__pages/")) {
+      return new Response("Not found", {
+        status: 404,
+        headers: { "Cache-Control": "private, no-store" },
+      });
     }
 
     if (path === "/admin") {
@@ -117,6 +132,7 @@ export default {
       headers.set("X-Sticker-Rendering", "static");
       headers.set("X-Sticker-Locale", locale);
       headers.set("Content-Language", locale);
+      applySecurityHeaders(headers);
       return new Response(asset.body, { status: asset.status, headers });
     }
     // Unknown pages must not load the SSR bundle or masquerade as the home page.

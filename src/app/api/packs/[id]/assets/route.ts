@@ -9,8 +9,9 @@ import {
 } from "@/lib/studio-request";
 import { getDb, stickerPacks } from "@/db";
 import { getStoreAssetCreditCost } from "@/config/pricing";
-import { addCredits, holdCredits } from "@/lib/credits";
+import { addCredits, getCreditBalance, holdCredits } from "@/lib/credits";
 import {
+  deleteR2Object,
   getPackMasterImage,
   isR2Configured,
   listPackStoreAssets,
@@ -70,6 +71,7 @@ async function safeRefundAsset<T>(task: () => Promise<T>, label: string): Promis
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GenerateAssetSchema = z.object({
+  clientRequestId: z.string().regex(UUID_RE).optional(),
   kind: z.enum(["cover", "banner", "icon"]),
   platform: z.string().max(40).optional().default("wechat"),
   userPrompt: z.string().max(400).optional().default(""),
@@ -172,7 +174,9 @@ export async function POST(
   const data = parsed.data;
   const userId = session.user.id;
   const creditsCost = getStoreAssetCreditCost();
-  const refId = `${id}:asset:${data.kind}:${crypto.randomUUID().slice(0, 8)}`;
+  const refId = data.clientRequestId
+    ? `${id}:asset:${data.kind}:${data.clientRequestId}`
+    : `${id}:asset:${data.kind}:${crypto.randomUUID().slice(0, 8)}`;
 
   const remainingBalance = await holdCredits(
     userId,
@@ -182,6 +186,15 @@ export async function POST(
   );
 
   if (remainingBalance === null) {
+    if (data.clientRequestId && typeof getCreditBalance === "function") {
+      const currentBalance = await getCreditBalance(userId);
+      if (currentBalance >= creditsCost) {
+        return NextResponse.json(
+          { error: "Duplicate asset request is already processed", code: "DUPLICATE_REQUEST" },
+          { status: 409 }
+        );
+      }
+    }
     return NextResponse.json(
       { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
       { status: 402 }
@@ -189,6 +202,7 @@ export async function POST(
   }
 
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(3 * 60 * 1000)]);
+  let uploadedObjectUrl: string | null = null;
 
   try {
     const startedAt = Date.now();
@@ -240,6 +254,7 @@ export async function POST(
       body: result.imageBytes,
       contentType: result.mimeType,
     });
+    uploadedObjectUrl = uploaded.url;
     const storageMs = Date.now() - storageStartedAt;
     const totalMs = Date.now() - startedAt;
     console.info(
@@ -267,6 +282,12 @@ export async function POST(
       fallbackMessage: "Store asset generation failed",
     });
     console.error(`[pack:${id}:asset:${data.kind}] Generation failed (${classified.code}):`, err);
+
+    if (uploadedObjectUrl && typeof deleteR2Object === "function") {
+      await deleteR2Object(uploadedObjectUrl).catch((cleanupErr) => {
+        console.warn(`[pack:${id}:asset:${data.kind}] Orphan asset cleanup failed:`, cleanupErr);
+      });
+    }
 
     const refundedBalance = await safeRefundAsset(
       () =>

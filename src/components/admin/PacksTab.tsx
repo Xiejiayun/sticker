@@ -95,7 +95,6 @@ export function PacksTab({
     setBusyId(pack.id);
     try {
       await onFailRefundPack(pack.id, reason.trim() || undefined);
-      await loadPacks();
     } finally {
       setBusyId(null);
     }
@@ -107,7 +106,6 @@ export function PacksTab({
     try {
       await onDeletePack(pack.id);
       if (inspectedPack?.id === pack.id) setInspectedPack(null);
-      await loadPacks();
     } finally {
       setBusyId(null);
     }

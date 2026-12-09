@@ -3575,7 +3575,11 @@ export function buildRandomMixSlots(
 
   for (const item of pool) {
     const key = `${item.theme.id}:${item.slotIndex}`;
-    const captionKey = `${item.slotPreset.captionZh}|${item.slotPreset.captionEn}`;
+    const resolvedCaption = getDefaultSlotCaption(item.slotPreset, captionMode);
+    const captionKey =
+      captionMode === "none"
+        ? `${item.slotPreset.captionZh}|${item.slotPreset.captionEn}`
+        : resolvedCaption;
     if (seenKeys.has(key) || seenCaptions.has(captionKey)) continue;
     seenKeys.add(key);
     seenCaptions.add(captionKey);
@@ -3586,7 +3590,7 @@ export function buildRandomMixSlots(
       index: result.length,
       pose: chosen.pose,
       poseZh: chosen.poseZh,
-      caption: getDefaultSlotCaption(item.slotPreset, captionMode),
+      caption: resolvedCaption,
       sourceThemeId: item.theme.id,
       sourceSlotIndex: item.slotIndex,
       sourceVariantIndex: variantIndex,

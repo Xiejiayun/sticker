@@ -5,6 +5,7 @@ import test from "node:test";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as captions from "../src/config/captions.mjs";
+import * as studioRequest from "../src/lib/studio-request.ts";
 import * as fonts from "../src/config/fonts.ts";
 import * as markets from "../src/config/markets.ts";
 import * as styles from "../src/config/styles.ts";
@@ -139,6 +140,7 @@ test("checkout accepts every supported locale and passes it through to the payme
     "next-intl/server": { getMessages: async ({ locale }) => { requestedLocale = locale; return {}; } },
     "@/i18n/copy": { createCopy: () => (value) => value },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "local-buyer", email: "test@example.invalid" } }) },
+    "@/lib/studio-request": studioRequest,
     "@/config/pricing": { getCreditPackageById: () => ({ id: "starter", nameEn: "Starter Pack", credits: 50, priceCents: 499, currency: "usd" }) },
     "@/db": { paymentOrders: { id: "id" }, getDb: () => ({ insert: () => ({ values: async () => {} }), update: () => ({ set: () => ({ where: async () => {} }) }) }) },
     "@/lib/payment/factory": { getPaymentProvider: () => ({ name: "stripe", createCheckout: async input => { captured = input; return { checkoutUrl: "https://checkout.example.invalid", externalId: "fixture" }; } }) },

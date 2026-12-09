@@ -17,6 +17,34 @@ import { getSignupBonusCreditsForEmail } from "@/lib/access-control";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function isPgUniqueViolation(err: unknown, constraintHint?: string): boolean {
+  const candidates: Array<Record<string, unknown>> = [];
+  if (err && typeof err === "object") {
+    candidates.push(err as Record<string, unknown>);
+    const cause = (err as { cause?: unknown }).cause;
+    if (cause && typeof cause === "object") {
+      candidates.push(cause as Record<string, unknown>);
+    }
+  }
+  for (const obj of candidates) {
+    if (obj.code === "23505") {
+      if (!constraintHint) return true;
+      const constraint = typeof obj.constraint === "string" ? obj.constraint : "";
+      const detail = typeof obj.detail === "string" ? obj.detail : "";
+      const message = typeof obj.message === "string" ? obj.message : "";
+      if (
+        !constraint ||
+        constraint.includes(constraintHint) ||
+        detail.includes(constraintHint) ||
+        message.includes(constraintHint)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function ensureWalletWithSignupBonus(userId: string): Promise<number> {
   const db = getDb();
   // Compatible with databases both before and after the signup_bonus_claimed column migration.
@@ -138,10 +166,25 @@ export async function holdCredits(
     return result.rows[0];
   };
 
-  let row = await attempt();
+  let row: { balance: number | null; wallet_ready: boolean } | undefined;
+  try {
+    row = await attempt();
+  } catch (err) {
+    if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+      return null;
+    }
+    throw err;
+  }
   if (!row?.wallet_ready) {
     await ensureWalletWithSignupBonus(userId);
-    row = await attempt();
+    try {
+      row = await attempt();
+    } catch (err) {
+      if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+        return null;
+      }
+      throw err;
+    }
   }
   return row && row.balance !== null && row.balance !== undefined ? Number(row.balance) : null;
 }
@@ -200,10 +243,27 @@ export async function addCredits(
     return result.rows[0];
   };
 
-  let row = await attempt();
+  let row:
+    | { balance: number | null; wallet_ready: boolean; current_balance: number | null }
+    | undefined;
+  try {
+    row = await attempt();
+  } catch (err) {
+    if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+      return readWalletBalance(userId);
+    }
+    throw err;
+  }
   if (!row?.wallet_ready) {
     await ensureWalletWithSignupBonus(userId);
-    row = await attempt();
+    try {
+      row = await attempt();
+    } catch (err) {
+      if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+        return readWalletBalance(userId);
+      }
+      throw err;
+    }
   }
   if (row && row.balance !== null && row.balance !== undefined) return Number(row.balance);
   if (row && row.current_balance !== null && row.current_balance !== undefined) {
@@ -220,6 +280,12 @@ export interface SettledOrderResult {
   balance?: number;
 }
 
+export interface SettleOrderVerification {
+  expectedAmountCents?: number | null;
+  expectedCurrency?: string | null;
+  expectedUserId?: string | null;
+}
+
 /**
  * Atomically transitions a PENDING payment order to PAID, adds purchased
  * credits to the wallet, and records the PURCHASE ledger entry in one SQL
@@ -227,7 +293,8 @@ export interface SettledOrderResult {
  */
 export async function settlePaidOrderAndGrantCredits(
   orderId: string,
-  externalId: string
+  externalId: string,
+  verification?: SettleOrderVerification
 ): Promise<SettledOrderResult> {
   if (!UUID_RE.test(orderId)) {
     return { settled: false, orderId };
@@ -239,6 +306,9 @@ export async function settlePaidOrderAndGrantCredits(
       .select({
         userId: paymentOrders.userId,
         status: paymentOrders.status,
+        amountCents: paymentOrders.amountCents,
+        currency: paymentOrders.currency,
+        externalId: paymentOrders.externalId,
       })
       .from(paymentOrders)
       .where(eq(paymentOrders.id, orderId))
@@ -249,47 +319,81 @@ export async function settlePaidOrderAndGrantCredits(
     return { settled: false, orderId, userId: orderRow?.userId };
   }
 
+  if (
+    verification?.expectedUserId &&
+    verification.expectedUserId !== orderRow.userId
+  ) {
+    console.error(`[billing] Order ${orderId} userId mismatch during settlement`);
+    return { settled: false, orderId, userId: orderRow.userId };
+  }
+  if (
+    typeof verification?.expectedAmountCents === "number" &&
+    verification.expectedAmountCents !== orderRow.amountCents
+  ) {
+    console.error(`[billing] Order ${orderId} amount mismatch during settlement`);
+    return { settled: false, orderId, userId: orderRow.userId };
+  }
+  if (
+    verification?.expectedCurrency &&
+    verification.expectedCurrency.toLowerCase() !== orderRow.currency.toLowerCase()
+  ) {
+    console.error(`[billing] Order ${orderId} currency mismatch during settlement`);
+    return { settled: false, orderId, userId: orderRow.userId };
+  }
+  if (orderRow.externalId && orderRow.externalId !== externalId) {
+    console.error(`[billing] Order ${orderId} externalId mismatch during settlement`);
+    return { settled: false, orderId, userId: orderRow.userId };
+  }
+
   await ensureWalletWithSignupBonus(orderRow.userId);
 
-  const result = await db.execute<{
-    user_id: string;
-    balance: number;
-    credits_granted: number;
-  }>(sql`
-    with paid as (
-      update ${paymentOrders}
-      set status = 'PAID', external_id = ${externalId}, paid_at = now()
-      where ${paymentOrders.id} = ${orderId}::uuid
-        and ${paymentOrders.status} = 'PENDING'
-      returning id, user_id, package_id, credits_granted
-    ),
-    credited as (
-      update ${creditWallets} cw
-      set balance = cw.balance + paid.credits_granted, updated_at = now()
-      from paid
-      where cw.user_id = paid.user_id
-        and not exists (
-          select 1 from ${creditLedger} cl
-          where cl.user_id = paid.user_id
-            and cl.type = 'PURCHASE'
-            and cl.ref_id = paid.id::text
-        )
-      returning cw.user_id, cw.balance, paid.id as order_id, paid.package_id, paid.credits_granted
-    ),
-    recorded as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select
-        user_id,
-        credits_granted,
-        'PURCHASE',
-        order_id::text,
-        'Stripe credit pack purchase (' || package_id || ')'
-      from credited
-    )
-    select user_id, balance, credits_granted from credited
-  `);
+  let row: { user_id: string; balance: number; credits_granted: number } | undefined;
+  try {
+    const result = await db.execute<{
+      user_id: string;
+      balance: number;
+      credits_granted: number;
+    }>(sql`
+      with paid as (
+        update ${paymentOrders}
+        set status = 'PAID', external_id = ${externalId}, paid_at = now()
+        where ${paymentOrders.id} = ${orderId}::uuid
+          and ${paymentOrders.status} = 'PENDING'
+        returning id, user_id, package_id, credits_granted
+      ),
+      credited as (
+        update ${creditWallets} cw
+        set balance = cw.balance + paid.credits_granted, updated_at = now()
+        from paid
+        where cw.user_id = paid.user_id
+          and not exists (
+            select 1 from ${creditLedger} cl
+            where cl.user_id = paid.user_id
+              and cl.type = 'PURCHASE'
+              and cl.ref_id = paid.id::text
+          )
+        returning cw.user_id, cw.balance, paid.id as order_id, paid.package_id, paid.credits_granted
+      ),
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select
+          user_id,
+          credits_granted,
+          'PURCHASE',
+          order_id::text,
+          'Stripe credit pack purchase (' || package_id || ')'
+        from credited
+      )
+      select user_id, balance, credits_granted from credited
+    `);
+    row = result.rows[0];
+  } catch (err) {
+    if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+      return { settled: false, orderId, userId: orderRow.userId };
+    }
+    throw err;
+  }
 
-  const row = result.rows[0];
   if (!row) {
     return { settled: false, orderId, userId: orderRow.userId };
   }
@@ -301,6 +405,26 @@ export async function settlePaidOrderAndGrantCredits(
     creditsGranted: Number(row.credits_granted),
     balance: Number(row.balance),
   };
+}
+
+/**
+ * Marks a PENDING payment order as FAILED (e.g. when Stripe checkout session expires).
+ */
+export async function expirePendingPaymentOrder(
+  orderId: string,
+  externalId?: string | null
+): Promise<boolean> {
+  if (!UUID_RE.test(orderId)) return false;
+  const db = getDb();
+  const result = await db.execute<{ id: string }>(sql`
+    update ${paymentOrders}
+    set status = 'FAILED'
+    where ${paymentOrders.id} = ${orderId}::uuid
+      and ${paymentOrders.status} = 'PENDING'
+      and (${externalId ?? null}::text is null or external_id is null or external_id = ${externalId ?? null}::text)
+    returning id
+  `);
+  return result.rows.length > 0;
 }
 
 export interface CreateHeldPackInput {
@@ -569,10 +693,24 @@ export async function holdCreditsAndCreatePackWithRebate(
     return result.rows[0];
   };
 
-  let row = await attempt();
+  const runWithRebateRetry = async () => {
+    try {
+      return await attempt();
+    } catch (err) {
+      // If a concurrent request simultaneously claimed this look-rebate (unique violation on
+      // credit_ledger_user_type_ref_uidx), retry once so the second request charges full cost
+      // cleanly instead of failing with 500 or double-applying the rebate.
+      if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+        return attempt();
+      }
+      throw err;
+    }
+  };
+
+  let row = await runWithRebateRetry();
   if (!row?.wallet_ready) {
     await ensureWalletWithSignupBonus(input.userId);
-    row = await attempt();
+    row = await runWithRebateRetry();
   }
   if (!row || row.balance === null || row.balance === undefined) return null;
   return {
@@ -636,6 +774,15 @@ export async function failPackAndRefundCredits(params: {
         insert into ${creditLedger} (user_id, delta, type, ref_id, note)
         select user_id, ${params.creditsCost}::integer, 'REFUND', pack_id::text, ${params.refundNote}
         from refunded
+      ),
+      released_rebate as (
+        delete from ${creditLedger} cl
+        using failed
+        where cl.user_id = failed.user_id
+          and cl.type = 'ADJUSTMENT'
+          and cl.delta = 0
+          and cl.ref_id like 'look-rebate:%'
+          and cl.note = failed.id::text
       )
       select
         (select balance from refunded) as balance,
@@ -645,10 +792,27 @@ export async function failPackAndRefundCredits(params: {
     return result.rows[0];
   };
 
-  let row = await attempt();
+  let row:
+    | { balance: number | null; wallet_ready: boolean; current_balance: number | null }
+    | undefined;
+  try {
+    row = await attempt();
+  } catch (err) {
+    if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+      return { refunded: false, balance: await readWalletBalance(params.userId) };
+    }
+    throw err;
+  }
   if (!row?.wallet_ready) {
     await ensureWalletWithSignupBonus(params.userId);
-    row = await attempt();
+    try {
+      row = await attempt();
+    } catch (err) {
+      if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+        return { refunded: false, balance: await readWalletBalance(params.userId) };
+      }
+      throw err;
+    }
   }
   if (row && row.balance !== null && row.balance !== undefined) {
     return { refunded: true, balance: Number(row.balance) };
@@ -708,66 +872,89 @@ export async function adjustUserCredits(params: {
   await ensureWalletWithSignupBonus(params.userId);
   const truncatedNote = params.note.trim().slice(0, 500);
 
-  const result = await db.execute<{
-    old_balance: number;
-    new_balance: number;
-    applied_delta: number;
-    applied: boolean;
-    insufficient: boolean;
-    no_change: boolean;
-  }>(sql`
-    with locked as (
-      select user_id, balance
-      from ${creditWallets}
-      where ${creditWallets.userId} = ${params.userId}
-      for update
-    ),
-    calc as (
+  let row:
+    | {
+        old_balance: number;
+        new_balance: number;
+        applied_delta: number;
+        applied: boolean;
+        insufficient: boolean;
+        no_change: boolean;
+      }
+    | undefined;
+  try {
+    const result = await db.execute<{
+      old_balance: number;
+      new_balance: number;
+      applied_delta: number;
+      applied: boolean;
+      insufficient: boolean;
+      no_change: boolean;
+    }>(sql`
+      with locked as (
+        select user_id, balance
+        from ${creditWallets}
+        where ${creditWallets.userId} = ${params.userId}
+        for update
+      ),
+      calc as (
+        select
+          user_id,
+          balance as old_balance,
+          case
+            when ${params.mode}::text = 'set' then ${params.amount}::integer
+            else balance + ${params.amount}::integer
+          end as target_balance,
+          case
+            when ${params.mode}::text = 'set' then (${params.amount}::integer - balance)
+            else ${params.amount}::integer
+          end as planned_delta
+        from locked
+      ),
+      updated as (
+        update ${creditWallets} cw
+        set balance = calc.target_balance, updated_at = now()
+        from calc
+        where cw.user_id = calc.user_id
+          and calc.target_balance >= 0
+          and calc.planned_delta <> 0
+          and not exists (
+            select 1 from ${creditLedger} cl
+            where cl.user_id = calc.user_id
+              and cl.type = 'ADJUSTMENT'
+              and cl.ref_id = ${params.refId}
+          )
+        returning cw.user_id, calc.old_balance, cw.balance as new_balance, calc.planned_delta as delta
+      ),
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select user_id, delta, 'ADJUSTMENT', ${params.refId}, ${truncatedNote}
+        from updated
+      )
       select
-        user_id,
-        balance as old_balance,
-        case
-          when ${params.mode}::text = 'set' then ${params.amount}::integer
-          else balance + ${params.amount}::integer
-        end as target_balance,
-        case
-          when ${params.mode}::text = 'set' then (${params.amount}::integer - balance)
-          else ${params.amount}::integer
-        end as planned_delta
-      from locked
-    ),
-    updated as (
-      update ${creditWallets} cw
-      set balance = calc.target_balance, updated_at = now()
+        calc.old_balance,
+        coalesce(updated.new_balance, calc.old_balance) as new_balance,
+        coalesce(updated.delta, 0) as applied_delta,
+        (updated.user_id is not null) as applied,
+        (calc.target_balance < 0) as insufficient,
+        (calc.planned_delta = 0) as no_change
       from calc
-      where cw.user_id = calc.user_id
-        and calc.target_balance >= 0
-        and calc.planned_delta <> 0
-        and not exists (
-          select 1 from ${creditLedger} cl
-          where cl.user_id = calc.user_id
-            and cl.type = 'ADJUSTMENT'
-            and cl.ref_id = ${params.refId}
-        )
-      returning cw.user_id, calc.old_balance, cw.balance as new_balance, calc.planned_delta as delta
-    ),
-    recorded as (
-      insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-      select user_id, delta, 'ADJUSTMENT', ${params.refId}, ${truncatedNote}
-      from updated
-    )
-    select
-      calc.old_balance,
-      coalesce(updated.new_balance, calc.old_balance) as new_balance,
-      coalesce(updated.delta, 0) as applied_delta,
-      (updated.user_id is not null) as applied,
-      (calc.target_balance < 0) as insufficient,
-      (calc.planned_delta = 0) as no_change
-    from calc
-    left join updated on updated.user_id = calc.user_id
-  `);
-
-  const row = result.rows[0];
+      left join updated on updated.user_id = calc.user_id
+    `);
+    row = result.rows[0];
+  } catch (err) {
+    if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
+      const current = await readWalletBalance(params.userId);
+      return {
+        ok: true,
+        changed: false,
+        oldBalance: current,
+        newBalance: current,
+        delta: 0,
+      };
+    }
+    throw err;
+  }
   if (!row) {
     return { ok: false, error: "USER_NOT_FOUND" };
   }

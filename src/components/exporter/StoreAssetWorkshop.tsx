@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { StoreAssetKind } from "@/lib/ai/types";
+import { setCachedBalance } from "@/lib/credits-client";
 import { STORE_ASSET_MOODS, type StoreAssetMood } from "@/lib/prompt/asset-builder";
 import {
   STORE_PLATFORM_SPECS,
@@ -156,6 +157,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const bannerUrlRef = useRef<string | null>(null);
 
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
+  const generatingRef = useRef(false);
   const [assetError, setAssetError] = useState<{ msg: string; needsTopup?: boolean } | null>(null);
   const [coverPrompt, setCoverPrompt] = useState("");
   const [iconPrompt, setIconPrompt] = useState("");
@@ -336,13 +338,26 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     aiAssets.banner,
   ]);
 
+  // Warn before accidentally closing tab while an AI store asset generation is in flight
+  useEffect(() => {
+    if (!generatingKind) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [generatingKind]);
+
   async function handleGenerateAiAsset(kind: StoreAssetKind) {
+    if (generatingRef.current) return;
     if (!isSignedIn) {
       setAssetError({
         msg: copy("Please sign in to generate AI store assets"),
       });
       return;
     }
+    generatingRef.current = true;
     setAssetError(null);
     setGeneratingKind(kind);
     const customPrompt =
@@ -353,6 +368,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          clientRequestId: crypto.randomUUID(),
           kind,
           platform,
           userPrompt: customPrompt.trim(),
@@ -361,9 +377,13 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       });
       const data = (await res.json().catch(() => ({}))) as {
         imageUrl?: string;
+        remainingBalance?: number;
         error?: string;
         code?: string;
       };
+      if (typeof data.remainingBalance === "number") {
+        setCachedBalance(data.remainingBalance);
+      }
       if (!res.ok || !data.imageUrl) {
         if (data.code === "INSUFFICIENT_CREDITS") {
           setAssetError({
@@ -380,6 +400,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         msg: errorCopy(copy, err, "Failed to generate"),
       });
     } finally {
+      generatingRef.current = false;
       setGeneratingKind(null);
     }
   }

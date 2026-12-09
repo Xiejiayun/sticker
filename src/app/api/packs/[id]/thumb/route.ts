@@ -8,7 +8,16 @@ import { UUID_RE } from "@/lib/pack-request-id";
 
 function checkThumbOrigin(request: Request): Response | null {
   const origin = request.headers.get("origin");
-  if (origin === null) return null;
+  if (origin === null) {
+    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+    if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+      return NextResponse.json(
+        { error: "Cross-origin request not allowed", code: "ORIGIN_MISMATCH" },
+        { status: 403 }
+      );
+    }
+    return null;
+  }
   const allowed = new Set<string>();
   try {
     allowed.add(new URL(request.url).origin);
@@ -95,7 +104,38 @@ export async function POST(
     );
   }
 
-  const bytes = new Uint8Array(await request.arrayBuffer());
+  let bytes: Uint8Array;
+  if (request.body) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_THUMB_BYTES) {
+          await reader.cancel().catch(() => {});
+          return NextResponse.json(
+            { error: `Thumbnail exceeds ${MAX_THUMB_BYTES} bytes limit` },
+            { status: 413 }
+          );
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    bytes = new Uint8Array(await request.arrayBuffer());
+  }
   if (bytes.byteLength === 0) {
     return NextResponse.json({ error: "Empty thumbnail payload" }, { status: 400 });
   }

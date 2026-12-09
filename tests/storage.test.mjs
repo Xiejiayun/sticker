@@ -201,11 +201,13 @@ function fixture() {
   return { env, objects };
 }
 
+const PNG_SAMPLE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
 test("private uploads stream to R2, cannot be replayed, and reads require authorization", async () => {
   const { env, objects } = fixture();
   assert.equal((await serveMedia(new Request(url),env)).status,403);
-  const uploadUrl = await signedImageUrl({url,secret,method:"PUT",size:3,contentType:"image/png",expiresIn:600});
-  const upload = () => new Request(uploadUrl,{method:"PUT",headers:{"Content-Type":"image/png","Content-Length":"3"},body:new Uint8Array([1,2,3])});
+  const uploadUrl = await signedImageUrl({url,secret,method:"PUT",size:PNG_SAMPLE.byteLength,contentType:"image/png",expiresIn:600});
+  const upload = () => new Request(uploadUrl,{method:"PUT",headers:{"Content-Type":"image/png","Content-Length":String(PNG_SAMPLE.byteLength)},body:PNG_SAMPLE});
   assert.equal((await serveMedia(upload(),env)).status,201);
   assert.equal(objects.size,1);
   assert.equal(objects.get(key).metadata.cacheControl, "private, max-age=3600, immutable");
@@ -214,18 +216,23 @@ test("private uploads stream to R2, cannot be replayed, and reads require author
   const readUrl = await signedImageUrl({url,secret,method:"GET"});
   const read = await serveMedia(new Request(readUrl),env);
   assert.equal(read.status,200);
-  assert.deepEqual(new Uint8Array(await read.arrayBuffer()),new Uint8Array([1,2,3]));
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()),PNG_SAMPLE);
   assert.equal(read.headers.get("Content-Type"),"image/png");
   assert.equal(read.headers.get("Cache-Control"),"private, max-age=3600, immutable");
   assert.equal((await serveMedia(new Request(readUrl,{method:"HEAD"}),env)).status,200);
 });
 
-test("wrong upload type, wrong length, oversize and missing storage fail without writing", async () => {
+test("wrong upload type, wrong length, bad magic bytes, oversize and missing storage fail without writing", async () => {
   const { env, objects } = fixture();
   const uploadUrl = await signedImageUrl({url,secret,method:"PUT",size:3,contentType:"image/png",expiresIn:600});
   for (const headers of [{"Content-Type":"image/jpeg","Content-Length":"3"},{"Content-Type":"image/png","Content-Length":"2"}]) {
     assert.equal((await serveMedia(new Request(uploadUrl,{method:"PUT",headers,body:"abc"}),env)).status,400);
   }
+  // Fake non-PNG bytes claiming image/png must be rejected before R2 write
+  assert.equal(
+    (await serveMedia(new Request(uploadUrl,{method:"PUT",headers:{"Content-Type":"image/png","Content-Length":"3"},body:"abc"}),env)).status,
+    400
+  );
   const large = await signedImageUrl({url,secret,method:"PUT",size:MAX_REFERENCE_BYTES+1,contentType:"image/png",expiresIn:600});
   assert.equal((await serveMedia(new Request(large,{method:"PUT",body:"abc"}),env)).status,400);
   assert.equal((await serveMedia(new Request(url),{})).status,503);
@@ -234,12 +241,12 @@ test("wrong upload type, wrong length, oversize and missing storage fail without
 
 test("GET uses single conditional R2 get for 304/200 without double-read and applies key-based Cache-Control", async () => {
   const { env, objects } = fixture();
-  const uploadUrl = await signedImageUrl({ url, secret, method: "PUT", size: 3, contentType: "image/png", expiresIn: 600 });
+  const uploadUrl = await signedImageUrl({ url, secret, method: "PUT", size: PNG_SAMPLE.byteLength, contentType: "image/png", expiresIn: 600 });
   const uploadRes = await serveMedia(
     new Request(uploadUrl, {
       method: "PUT",
-      headers: { "Content-Type": "image/png", "Content-Length": "3" },
-      body: new Uint8Array([1, 2, 3]),
+      headers: { "Content-Type": "image/png", "Content-Length": String(PNG_SAMPLE.byteLength) },
+      body: PNG_SAMPLE,
     }),
     env
   );
@@ -270,7 +277,7 @@ test("GET uses single conditional R2 get for 304/200 without double-read and app
 
   const stale = await serveMedia(new Request(readUrl, { headers: { "If-None-Match": '"other-etag"' } }), env);
   assert.equal(stale.status, 200);
-  assert.deepEqual(new Uint8Array(await stale.arrayBuffer()), new Uint8Array([1, 2, 3]));
+  assert.deepEqual(new Uint8Array(await stale.arrayBuffer()), PNG_SAMPLE);
   assert.equal(headCalls, 0);
   assert.equal(getCalls, 2);
 

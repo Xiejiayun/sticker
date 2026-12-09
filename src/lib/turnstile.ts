@@ -13,9 +13,14 @@ export async function checkTurnstile(headers: Headers | undefined, action: Turns
   if (!token || token.length > 2048) return denied;
   try {
     const hostname = new URL(process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "").hostname;
+    const params = new URLSearchParams({ secret, response: token });
+    const remoteIp = headers?.get("cf-connecting-ip")?.trim();
+    if (remoteIp) {
+      params.set("remoteip", remoteIp);
+    }
     const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
       method: "POST",
-      body: new URLSearchParams({ secret, response: token }),
+      body: params,
       signal: AbortSignal.timeout(8000),
       cache: "no-store",
     });

@@ -44,6 +44,7 @@ jobs:
           SIGNUP_BONUS: ${{ vars.CREDITS_SIGNUP_BONUS }}
           COST_3X3: ${{ vars.CREDITS_COST_3X3 || '10' }}
           COST_4X4: ${{ vars.CREDITS_COST_4X4 || '15' }}
+          COST_LOOK: ${{ vars.CREDITS_COST_LOOK_EXPLORE || '2' }}
           MODE: ${{ inputs.mode || 'version' }}
           CONFIRM_FULL: ${{ inputs.confirm_full }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -54,7 +55,7 @@ jobs:
           if [[ "$MODE" == full && "$CONFIRM_FULL" != "$PRODUCTION_WORKER" ]]; then
             echo "::error::Full deploy requires explicit confirmation: $PRODUCTION_WORKER."; exit 1
           fi
-          echo "settings=$(jq -cn '{site:env.SITE_KEY,bonus:env.SIGNUP_BONUS,small:env.COST_3X3,large:env.COST_4X4}')" >> "$GITHUB_OUTPUT"
+          echo "settings=$(jq -cn '{site:env.SITE_KEY,bonus:env.SIGNUP_BONUS,small:env.COST_3X3,large:env.COST_4X4,look:env.COST_LOOK}')" >> "$GITHUB_OUTPUT"
   deploy:
     needs: settings
     runs-on: ubuntu-latest
@@ -68,6 +69,7 @@ jobs:
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ fromJSON(needs.settings.outputs.public).site }}
       CREDITS_COST_3X3: ${{ fromJSON(needs.settings.outputs.public).small }}
       CREDITS_COST_4X4: ${{ fromJSON(needs.settings.outputs.public).large }}
+      CREDITS_COST_LOOK_EXPLORE: ${{ fromJSON(needs.settings.outputs.public).look }}
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

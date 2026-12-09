@@ -2,6 +2,7 @@ import {
   MEDIA_PREFIX,
   MAX_REFERENCE_BYTES,
   REFERENCE_TYPES,
+  detectImageMimeType,
   mediaCacheControlForKey,
   validObjectKey,
   verifyImageUrl,
@@ -113,37 +114,36 @@ export async function serveMedia(request, env) {
       return new Response("Upload type or size mismatch", { status: 400 });
     }
 
-    let uploadBody = request.body;
-    if (headerLength === null) {
-      // HTTP/2, HTTP/3, or proxies may omit Content-Length on PUT; buffer with strict size check.
-      const reader = request.body.getReader();
-      const chunks = [];
-      let totalBytes = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-          totalBytes += value.byteLength;
-          if (totalBytes > MAX_REFERENCE_BYTES || totalBytes > size) {
-            await reader.cancel().catch(() => {});
-            return new Response("Upload type or size mismatch", { status: 400 });
-          }
-          chunks.push(value);
+    // Buffer with strict size bounds and verify real image magic bytes before writing to R2.
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_REFERENCE_BYTES || totalBytes > size) {
+          await reader.cancel().catch(() => {});
+          return new Response("Upload type or size mismatch", { status: 400 });
         }
-      } finally {
-        reader.releaseLock();
+        chunks.push(value);
       }
-      if (totalBytes !== size) {
-        return new Response("Upload type or size mismatch", { status: 400 });
-      }
-      const combined = new Uint8Array(totalBytes);
-      let offset = 0;
-      for (const chunk of chunks) {
-        combined.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      uploadBody = combined;
+    } finally {
+      reader.releaseLock();
+    }
+    if (totalBytes !== size) {
+      return new Response("Upload type or size mismatch", { status: 400 });
+    }
+    const uploadBody = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      uploadBody.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (detectImageMimeType(uploadBody) !== contentType) {
+      return new Response("Invalid image file content", { status: 400 });
     }
 
     const stored = await env.STICKER_IMAGES.put(key, uploadBody, {

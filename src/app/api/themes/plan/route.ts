@@ -2,11 +2,13 @@ import { CAPTION_LANGUAGES, CAPTION_MODES } from "@/config/captions.mjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
-import { checkStudioMutation } from "@/lib/studio-request";
+import { checkStudioMutation, checkUserRateLimit } from "@/lib/studio-request";
 import {
   ThemePlannerNotConfiguredError,
   planCustomThemeSlots,
 } from "@/lib/prompt/theme-planner";
+
+const THEME_PLAN_RATE_LIMIT = { limit: 12, windowMs: 60_000 };
 
 const PlanThemeSchema = z.object({
   idea: z.string().trim().min(2).max(160),
@@ -26,6 +28,10 @@ export async function POST(request: Request) {
 
   const failure = checkStudioMutation(request);
   if (failure) return failure;
+  if (typeof checkUserRateLimit === "function") {
+    const rateLimited = checkUserRateLimit("themes-plan", session.user.id, THEME_PLAN_RATE_LIMIT);
+    if (rateLimited) return rateLimited;
+  }
 
   const body = await request.json().catch(() => null);
   const parsed = PlanThemeSchema.safeParse(body);
@@ -46,9 +52,10 @@ export async function POST(request: Request) {
         { status: 503 }
       );
     }
-    const message =
-      err instanceof Error ? err.message : "Failed to plan custom theme";
     console.error("[themes/plan] Failed:", err);
-    return NextResponse.json({ error: message }, { status: 502 });
+    return NextResponse.json(
+      { error: "Failed to plan custom theme. Please try again." },
+      { status: 502 }
+    );
   }
 }
