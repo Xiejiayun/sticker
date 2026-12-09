@@ -1322,18 +1322,32 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     const sizeCandidates =
       req.aspectRatio === "16:9"
         ? ["1536x1024", "1792x1024", "1024x1024"]
-        : req.resolution === "2K"
-          ? [DEFAULT_HD_SQUARE_SIZE, "1024x1024"]
-          : ["1024x1024"];
+        : req.aspectRatio === "4:3"
+          ? ["1536x1024", "1024x1024"]
+          : req.resolution === "2K"
+            ? [DEFAULT_HD_SQUARE_SIZE, "1024x1024"]
+            : ["1024x1024"];
     const preferFastModel = req.resolution === "1K";
-    const background: ImageBackgroundMode | null =
-      req.background !== undefined
-        ? req.background
-        : req.kind === "banner"
+    const configuredModel = process.env.AI_IMAGE_MODEL || "gpt-image-1";
+    const fastModel = process.env.AI_IMAGE_FAST_MODEL?.trim();
+    const targetModel = preferFastModel && fastModel ? fastModel : configuredModel;
+    const isOpaqueSceneKind =
+      req.kind === "banner" || req.kind === "reward_guide" || req.kind === "reward_thanks";
+    const supportsBackgroundParam = isOpenAIModelTransparentCapable(targetModel, {
+      ...process.env,
+      AI_IMAGE_BACKGROUND: "",
+    });
+    const background: ImageBackgroundMode | null = isOpaqueSceneKind
+      ? req.background === "opaque" && supportsBackgroundParam
+        ? "opaque"
+        : null
+      : req.background !== undefined
+        ? req.background === "opaque" && !supportsBackgroundParam
           ? null
-          : this.supportsTransparentBackground({ preferFastModel })
-            ? "transparent"
-            : null;
+          : req.background
+        : this.supportsTransparentBackground({ preferFastModel })
+          ? "transparent"
+          : null;
     return this.executeGeneration(
       { ...req, referenceImages: rasterRefs, background, preferFastModel },
       sizeCandidates

@@ -10,8 +10,10 @@ import * as direction from '../src/lib/slicer/text-direction.ts';
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
-import { imageUrl, ownedPackMaster, validObjectKey } from "../src/lib/storage/media.ts";
+import * as media from "../src/lib/storage/media.ts";
+import { MockImageProvider } from "../src/lib/ai/mock-provider.ts";
 import { evaluatePlatformChecklist } from "../src/lib/slicer/platform-specs.ts";
+const { imageUrl, ownedPackMaster, validObjectKey } = media;
 
 const require = createRequire(import.meta.url);
 
@@ -37,6 +39,14 @@ const { buildStoreAssetPrompt } = loadModule("../src/lib/prompt/asset-builder.ts
   "@/config/themes": { THEME_PACKS, getThemePackById },
 });
 
+const { OpenAIRelayImageProvider, clearRelayCapabilityCache } = loadModule(
+  "../src/lib/ai/openai-relay.ts",
+  {
+    "node:buffer": { Buffer },
+    "../storage/media": media,
+  }
+);
+
 const { getExportPresetDimensions } = loadModule("../src/lib/slicer/sticker-processor.ts", {
   jszip: require("jszip"),
   "./grid": {},
@@ -54,13 +64,27 @@ test("media key validation supports store assets and restricts pack master owner
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/banner.webp`), true);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/icon.svg`), true);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/cover.jpg`), true);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/reward_guide.png`), true);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/reward_guide.webp`), true);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/reward_thanks.jpg`), true);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/reward_thanks.svg`), true);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/logo.png`), false);
   assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/cover.gif`), false);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/reward_guide.gif`), false);
+  assert.equal(validObjectKey(`packs/user-a/${VALID_UUID}/assets/reward_thanks.gif`), false);
 
   assert.equal(ownedPackMaster(MASTER_URL, "user-a", ORIGIN), true);
   assert.equal(ownedPackMaster(MASTER_URL, "user-b", ORIGIN), false);
   assert.equal(
     ownedPackMaster(imageUrl(`packs/user-a/${VALID_UUID}/assets/cover.png`, ORIGIN), "user-a", ORIGIN),
+    false
+  );
+  assert.equal(
+    ownedPackMaster(imageUrl(`packs/user-a/${VALID_UUID}/assets/reward_guide.png`, ORIGIN), "user-a", ORIGIN),
+    false
+  );
+  assert.equal(
+    ownedPackMaster(imageUrl(`packs/user-a/${VALID_UUID}/assets/reward_thanks.webp`, ORIGIN), "user-a", ORIGIN),
     false
   );
 });
@@ -101,21 +125,63 @@ test("buildStoreAssetPrompt enforces no-text banner rules and includes user dire
   assert.match(iconPrompt, /NO opaque scene backdrop blobs/);
   assert.match(iconPrompt, /NO inner white separator halos/);
   assert.match(iconPrompt, /50x50/);
+
+  const rewardGuidePrompt = buildStoreAssetPrompt({
+    kind: "reward_guide",
+    platform: "wechat",
+    styleId: "3d-blindbox",
+    themeId: "office-worker",
+    packUserPrompt: "yellow shiba in striped shirt",
+    customUserPrompt: "holding a glowing heart flower bouquet",
+    mood: "cozy",
+  });
+  assert.match(rewardGuidePrompt, /Reference Image 1/);
+  assert.match(rewardGuidePrompt, /APPRECIATION GUIDE IMAGE \(4:3 LANDSCAPE, 750x560\)/);
+  assert.match(rewardGuidePrompt, /3D blind box/);
+  assert.match(rewardGuidePrompt, /soft warm cozy afternoon atmosphere/);
+  assert.match(rewardGuidePrompt, /NO unrelated content/);
+  assert.match(rewardGuidePrompt, /NO QR codes/);
+  assert.match(rewardGuidePrompt, /NO money\/currency symbols/);
+  assert.match(rewardGuidePrompt, /ABSOLUTELY NO TEXT ANYWHERE/);
+  assert.match(rewardGuidePrompt, /holding a glowing heart flower bouquet/);
+  assert.doesNotMatch(rewardGuidePrompt, /Background MUST be solid pure #FFFFFF|RGBA alpha=0/);
+
+  const rewardThanksPrompt = buildStoreAssetPrompt({
+    kind: "reward_thanks",
+    platform: "wechat",
+    styleId: "chibi-handdrawn",
+    themeId: "daily-essentials",
+    packUserPrompt: "cute cat",
+    customUserPrompt: "bowing joyfully with confetti",
+    mood: "festive",
+  });
+  assert.match(rewardThanksPrompt, /Reference Image 1/);
+  assert.match(rewardThanksPrompt, /APPRECIATION THANK-YOU IMAGE \(1:1 SQUARE, 750x750\)/);
+  assert.match(rewardThanksPrompt, /celebratory confetti, stars/);
+  assert.match(rewardThanksPrompt, /NO unrelated content/);
+  assert.match(rewardThanksPrompt, /NO QR codes/);
+  assert.match(rewardThanksPrompt, /ABSOLUTELY NO TEXT ANYWHERE/);
+  assert.match(rewardThanksPrompt, /bowing joyfully with confetti/);
+  assert.doesNotMatch(rewardThanksPrompt, /Background MUST be solid pure #FFFFFF|RGBA alpha=0/);
 });
 
 test("new styles leave banner backgrounds to the asset format", () => {
   for (const styleId of ["photo-cutout", "paper-collage", "monochrome-manga", "embroidered-patch", "retro-woodcut", "low-poly-3d"]) {
-    const prompt = buildStoreAssetPrompt({ kind: "banner", styleId, themeId: "daily-essentials", packUserPrompt: "a dog" });
-    assert.match(prompt, /avoid a plain flat white background/);
-    assert.doesNotMatch(prompt, /on pure white|Background MUST be solid pure/);
+    for (const kind of ["banner", "reward_guide", "reward_thanks"]) {
+      const prompt = buildStoreAssetPrompt({ kind, styleId, themeId: "daily-essentials", packUserPrompt: "a dog" });
+      assert.match(prompt, /avoid a plain flat white background/);
+      assert.doesNotMatch(prompt, /on pure white|Background MUST be solid pure/);
+    }
   }
 });
 
 test("monochrome banners and covers keep every mood in grayscale", () => {
-  for (const kind of ["banner", "cover"]) for (const mood of ["auto", "cheerful", "cozy", "office", "festive", "playful"]) {
+  for (const kind of ["banner", "cover", "reward_guide", "reward_thanks"]) for (const mood of ["auto", "cheerful", "cozy", "office", "festive", "playful"]) {
     const prompt = buildStoreAssetPrompt({ kind, styleId: "monochrome-manga", themeId: "daily-essentials", packUserPrompt: "a dog", mood });
     assert.match(prompt, /only black, white and gray/);
     if (kind === "banner") assert.match(prompt, /grayscale illustrated background/);
+    else if (kind === "reward_guide") assert.match(prompt, /grayscale illustrated backdrop/);
+    else if (kind === "reward_thanks") assert.match(prompt, /grayscale illustrated scene/);
     else assert.match(prompt, /Background MUST be solid pure #FFFFFF/);
     assert.doesNotMatch(prompt, /colorful|pastel|color palette/);
   }
@@ -274,7 +340,12 @@ function assetRouteFixture(generateAsset, options = {}) {
         return { url: readUrl.split("?")[0], readUrl };
       },
     },
-    "@/lib/ai/factory": { getImageProvider: () => ({ generateAsset }) },
+    "@/lib/ai/factory": {
+      getImageProvider: () => ({
+        generateAsset,
+        supportsTransparentBackground: () => Boolean(options.supportsTransparent),
+      }),
+    },
     "@/lib/prompt/asset-builder": { buildStoreAssetPrompt },
   };
 
@@ -369,4 +440,154 @@ test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, a
   const failJson = await failRes.json();
   assert.equal(failJson.remainingBalance, 50);
   assert.equal(fail.state.refunds, 1);
+});
+
+test("POST /api/packs/[id]/assets maps reward_guide and reward_thanks aspect ratios and opaque backgrounds even when provider supports transparency", async () => {
+  const ctx = { params: Promise.resolve({ id: VALID_UUID }) };
+  const seen = [];
+  const fixture = assetRouteFixture(
+    async (req) => {
+      seen.push(req);
+      return { imageBytes: new Uint8Array([9, 8, 7]), mimeType: "image/png" };
+    },
+    { supportsTransparent: true }
+  );
+
+  for (const [kind, expectedAspectRatio, expectedBackground] of [
+    ["reward_guide", "4:3", "opaque"],
+    ["reward_thanks", "1:1", "opaque"],
+    ["banner", "16:9", "opaque"],
+    ["cover", "1:1", "transparent"],
+    ["icon", "1:1", "transparent"],
+  ]) {
+    const res = await fixture.POST(
+      new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind, platform: "wechat", mood: "cozy" }),
+      }),
+      ctx
+    );
+    assert.equal(res.status, 201, kind);
+    const json = await res.json();
+    assert.equal(json.kind, kind);
+    const req = seen[seen.length - 1];
+    assert.equal(req.kind, kind);
+    assert.equal(req.aspectRatio, expectedAspectRatio, kind);
+    assert.equal(req.background, expectedBackground, kind);
+    assert.equal(Boolean(req.opaqueFallbackPrompt), expectedBackground === "transparent", kind);
+  }
+});
+
+test("MockImageProvider.generateAsset produces landscape 4:3 SVG for reward_guide and square 1:1 SVG for reward_thanks", async () => {
+  const provider = new MockImageProvider();
+
+  const guide = await provider.generateAsset({
+    kind: "reward_guide",
+    prompt: "guide prompt",
+    aspectRatio: "4:3",
+    resolution: "1K",
+    referenceImages: [],
+    background: "opaque",
+  });
+  assert.equal(guide.mimeType, "image/svg+xml");
+  assert.deepEqual(guide.rawMeta, { provider: "mock", kind: "reward_guide" });
+  const guideSvg = new TextDecoder().decode(guide.imageBytes);
+  assert.match(guideSvg, /width="1500" height="1120" viewBox="0 0 1500 1120"/);
+  assert.match(guideSvg, /url\(#guideBg\)/);
+
+  const thanks = await provider.generateAsset({
+    kind: "reward_thanks",
+    prompt: "thanks prompt",
+    aspectRatio: "1:1",
+    resolution: "1K",
+    referenceImages: [],
+    background: "opaque",
+  });
+  assert.equal(thanks.mimeType, "image/svg+xml");
+  assert.deepEqual(thanks.rawMeta, { provider: "mock", kind: "reward_thanks" });
+  const thanksSvg = new TextDecoder().decode(thanks.imageBytes);
+  assert.match(thanksSvg, /width="1024" height="1024" viewBox="0 0 1024 1024"/);
+  assert.match(thanksSvg, /url\(#thanksBg\)/);
+});
+
+test("OpenAIRelayImageProvider.generateAsset handles 4:3 reward_guide and opaque appreciation backgrounds without requesting transparent", async () => {
+  const origFetch = globalThis.fetch;
+  const savedEnv = {
+    AI_IMAGE_PROVIDER: process.env.AI_IMAGE_PROVIDER,
+    AI_IMAGE_API_BASE: process.env.AI_IMAGE_API_BASE,
+    AI_IMAGE_API_KEY: process.env.AI_IMAGE_API_KEY,
+    AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL,
+    AI_IMAGE_FAST_MODEL: process.env.AI_IMAGE_FAST_MODEL,
+    AI_IMAGE_BACKGROUND: process.env.AI_IMAGE_BACKGROUND,
+  };
+  const validPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const pngB64 = Buffer.from(validPng).toString("base64");
+
+  try {
+    process.env.AI_IMAGE_PROVIDER = "openai";
+    process.env.AI_IMAGE_API_BASE = "https://mock-appreciation.local/v1";
+    process.env.AI_IMAGE_API_KEY = "sk-test-appreciation";
+    process.env.AI_IMAGE_MODEL = "gpt-image-1.5";
+    delete process.env.AI_IMAGE_FAST_MODEL;
+    delete process.env.AI_IMAGE_BACKGROUND;
+    clearRelayCapabilityCache();
+
+    const seenBodies = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      seenBodies.push(body);
+      if (body.size === "1536x1024" && seenBodies.length === 1) {
+        return new Response(JSON.stringify({ error: { message: "Invalid value: 1536x1024 for size" } }), {
+          status: 400,
+        });
+      }
+      return Response.json({ data: [{ b64_json: pngB64 }] });
+    };
+
+    const provider = new OpenAIRelayImageProvider();
+
+    // reward_guide: tries 1536x1024 first, falls back to 1024x1024, never requests transparent
+    await provider.generateAsset({
+      kind: "reward_guide",
+      prompt: "appreciation guide",
+      aspectRatio: "4:3",
+      resolution: "1K",
+      referenceImages: [],
+      background: "opaque",
+    });
+    assert.equal(seenBodies[0].size, "1536x1024");
+    assert.equal(seenBodies[0].background, "opaque");
+    assert.equal(seenBodies[1].size, "1024x1024");
+    assert.equal(seenBodies[1].background, "opaque");
+
+    // reward_thanks: uses 1024x1024 and never sends background="transparent" even if caller omits/mis-sets it
+    await provider.generateAsset({
+      kind: "reward_thanks",
+      prompt: "appreciation thanks",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+    });
+    assert.equal(seenBodies[2].size, "1024x1024");
+    assert.equal(seenBodies[2].background, undefined);
+
+    await provider.generateAsset({
+      kind: "reward_thanks",
+      prompt: "appreciation thanks forced opaque",
+      aspectRatio: "1:1",
+      resolution: "1K",
+      referenceImages: [],
+      background: "transparent",
+    });
+    assert.equal(seenBodies[3].size, "1024x1024");
+    assert.equal(seenBodies[3].background, undefined);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRelayCapabilityCache();
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });

@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Coins,
+  Heart,
   Info,
   Loader2,
   RefreshCw,
@@ -33,9 +34,13 @@ import {
 import {
   BANNER_TEMPLATES,
   renderAiBannerCanvas,
+  renderAiRewardGuideCanvas,
+  renderAiRewardThanksCanvas,
   renderStoreCoverCanvas,
   renderStoreIconCanvas,
   renderTemplateBannerCanvas,
+  renderTemplateRewardGuideCanvas,
+  renderTemplateRewardThanksCanvas,
   type BannerTemplateId,
 } from "@/lib/slicer/store-assets";
 import { displayPositionOfCell } from "@/lib/slicer/order";
@@ -80,9 +85,15 @@ interface StoreAssetWorkshopProps {
   iconZoom: number;
   bannerCells: [number, number, number];
   bannerTemplateId: BannerTemplateId;
+  includeAppreciation: boolean;
+  rewardGuideCells: [number, number];
+  rewardThanksCellIndex: number;
+  rewardTemplateId: BannerTemplateId;
   useAiCover: boolean;
   useAiIcon: boolean;
   useAiBanner: boolean;
+  useAiRewardGuide: boolean;
+  useAiRewardThanks: boolean;
   aiAssets: Partial<Record<StoreAssetKind, string>>;
   sizeCheckResult?: StoreSizeCheckResult | null;
   onChangePlatform: (p: StorePlatformId) => void;
@@ -98,6 +109,15 @@ interface StoreAssetWorkshopProps {
   onChangeBannerConfig: (patch: {
     bannerCells?: [number, number, number];
     bannerTemplateId?: BannerTemplateId;
+  }) => void;
+  onChangeIncludeAppreciation: (include: boolean) => void;
+  onChangeRewardGuideConfig: (patch: {
+    rewardGuideCells?: [number, number];
+    rewardTemplateId?: BannerTemplateId;
+  }) => void;
+  onChangeRewardThanksConfig: (patch: {
+    rewardThanksCellIndex?: number;
+    rewardTemplateId?: BannerTemplateId;
   }) => void;
   onChangeUseAi: (kind: StoreAssetKind, useAi: boolean) => void;
   onAiAssetGenerated: (kind: StoreAssetKind, imageUrl: string) => void;
@@ -125,15 +145,24 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     iconZoom,
     bannerCells,
     bannerTemplateId,
+    includeAppreciation,
+    rewardGuideCells,
+    rewardThanksCellIndex,
+    rewardTemplateId,
     useAiCover,
     useAiIcon,
     useAiBanner,
+    useAiRewardGuide,
+    useAiRewardThanks,
     aiAssets,
     onChangePlatform,
     onChangeDiscordMode,
     onChangeCoverCell,
     onChangeIconConfig,
     onChangeBannerConfig,
+    onChangeIncludeAppreciation,
+    onChangeRewardGuideConfig,
+    onChangeRewardThanksConfig,
     onChangeUseAi,
     onAiAssetGenerated,
   } = props;
@@ -152,9 +181,13 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [iconPreviewUrl, setIconPreviewUrl] = useState<string | null>(null);
   const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
+  const [rewardGuidePreviewUrl, setRewardGuidePreviewUrl] = useState<string | null>(null);
+  const [rewardThanksPreviewUrl, setRewardThanksPreviewUrl] = useState<string | null>(null);
   const coverUrlRef = useRef<string | null>(null);
   const iconUrlRef = useRef<string | null>(null);
   const bannerUrlRef = useRef<string | null>(null);
+  const rewardGuideUrlRef = useRef<string | null>(null);
+  const rewardThanksUrlRef = useRef<string | null>(null);
 
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
   const generatingRef = useRef(false);
@@ -164,6 +197,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [bannerPrompt, setBannerPrompt] = useState("");
   const [bannerMood, setBannerMood] = useState<StoreAssetMood>("auto");
   const [editingBannerSlot, setEditingBannerSlot] = useState<0 | 1 | 2 | null>(null);
+  const [rewardGuidePrompt, setRewardGuidePrompt] = useState("");
+  const [rewardGuideMood, setRewardGuideMood] = useState<StoreAssetMood>("auto");
+  const [editingRewardGuideSlot, setEditingRewardGuideSlot] = useState<0 | 1 | null>(null);
+  const [rewardThanksPrompt, setRewardThanksPrompt] = useState("");
+  const [rewardThanksMood, setRewardThanksMood] = useState<StoreAssetMood>("auto");
 
   // Revoke any active preview object URLs on unmount
   useEffect(() => {
@@ -171,9 +209,13 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       revokePreviewUrl(coverUrlRef.current);
       revokePreviewUrl(iconUrlRef.current);
       revokePreviewUrl(bannerUrlRef.current);
+      revokePreviewUrl(rewardGuideUrlRef.current);
+      revokePreviewUrl(rewardThanksUrlRef.current);
       coverUrlRef.current = null;
       iconUrlRef.current = null;
       bannerUrlRef.current = null;
+      rewardGuideUrlRef.current = null;
+      rewardThanksUrlRef.current = null;
     };
   }, []);
 
@@ -338,6 +380,126 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     aiAssets.banner,
   ]);
 
+  // Render Appreciation Guide preview (750x560)
+  useEffect(() => {
+    if (!spec.rewardGuide || !includeAppreciation) {
+      revokePreviewUrl(rewardGuideUrlRef.current);
+      rewardGuideUrlRef.current = null;
+      setRewardGuidePreviewUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const c =
+          useAiRewardGuide && aiAssets.reward_guide
+            ? await renderAiRewardGuideCanvas({
+                aiRewardGuideUrl: aiAssets.reward_guide,
+                width: spec.rewardGuide!.width,
+                height: spec.rewardGuide!.height,
+              })
+            : await renderTemplateRewardGuideCanvas({
+                masterImageUrl,
+                sliceOptions,
+                cellIndices: rewardGuideCells,
+                templateId: rewardTemplateId,
+                width: spec.rewardGuide!.width,
+                height: spec.rewardGuide!.height,
+              });
+        let nextUrl: string;
+        try {
+          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+        if (cancelled) {
+          revokePreviewUrl(nextUrl);
+          return;
+        }
+        const prevUrl = rewardGuideUrlRef.current;
+        rewardGuideUrlRef.current = nextUrl;
+        setRewardGuidePreviewUrl(nextUrl);
+        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
+      } catch {
+        // Ignore transient preview errors
+      }
+    }, 95);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [
+    spec.rewardGuide,
+    includeAppreciation,
+    masterImageUrl,
+    sliceOptions,
+    rewardGuideCells,
+    rewardTemplateId,
+    useAiRewardGuide,
+    aiAssets.reward_guide,
+  ]);
+
+  // Render Appreciation Thanks preview (750x750)
+  useEffect(() => {
+    if (!spec.rewardThanks || !includeAppreciation) {
+      revokePreviewUrl(rewardThanksUrlRef.current);
+      rewardThanksUrlRef.current = null;
+      setRewardThanksPreviewUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const c =
+          useAiRewardThanks && aiAssets.reward_thanks
+            ? await renderAiRewardThanksCanvas({
+                aiRewardThanksUrl: aiAssets.reward_thanks,
+                width: spec.rewardThanks!.width,
+                height: spec.rewardThanks!.height,
+              })
+            : await renderTemplateRewardThanksCanvas({
+                masterImageUrl,
+                sliceOptions,
+                cellIndex: rewardThanksCellIndex,
+                templateId: rewardTemplateId,
+                width: spec.rewardThanks!.width,
+                height: spec.rewardThanks!.height,
+              });
+        let nextUrl: string;
+        try {
+          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+        if (cancelled) {
+          revokePreviewUrl(nextUrl);
+          return;
+        }
+        const prevUrl = rewardThanksUrlRef.current;
+        rewardThanksUrlRef.current = nextUrl;
+        setRewardThanksPreviewUrl(nextUrl);
+        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
+      } catch {
+        // Ignore transient preview errors
+      }
+    }, 100);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [
+    spec.rewardThanks,
+    includeAppreciation,
+    masterImageUrl,
+    sliceOptions,
+    rewardThanksCellIndex,
+    rewardTemplateId,
+    useAiRewardThanks,
+    aiAssets.reward_thanks,
+  ]);
+
   // Warn before accidentally closing tab while an AI store asset generation is in flight
   useEffect(() => {
     if (!generatingKind) return;
@@ -361,7 +523,23 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     setAssetError(null);
     setGeneratingKind(kind);
     const customPrompt =
-      kind === "banner" ? bannerPrompt : kind === "icon" ? iconPrompt : coverPrompt;
+      kind === "banner"
+        ? bannerPrompt
+        : kind === "icon"
+          ? iconPrompt
+          : kind === "reward_guide"
+            ? rewardGuidePrompt
+            : kind === "reward_thanks"
+              ? rewardThanksPrompt
+              : coverPrompt;
+    const mood: StoreAssetMood =
+      kind === "banner"
+        ? bannerMood
+        : kind === "reward_guide"
+          ? rewardGuideMood
+          : kind === "reward_thanks"
+            ? rewardThanksMood
+            : "auto";
 
     try {
       const res = await fetch(`/api/packs/${encodeURIComponent(packId)}/assets`, {
@@ -372,7 +550,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           kind,
           platform,
           userPrompt: customPrompt.trim(),
-          mood: kind === "banner" ? bannerMood : "auto",
+          mood,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -412,6 +590,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     hasAiCover: Boolean(useAiCover && aiAssets.cover),
     hasAiIcon: Boolean(useAiIcon && aiAssets.icon),
     hasAiBanner: Boolean(useAiBanner && aiAssets.banner),
+    includeAppreciation,
+    hasAiRewardGuide: Boolean(useAiRewardGuide && aiAssets.reward_guide),
+    hasAiRewardThanks: Boolean(useAiRewardThanks && aiAssets.reward_thanks),
     discordMode,
     sizeCheckResult: props.sizeCheckResult,
   }, copy);
@@ -491,7 +672,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       )}
 
       {/* Companion Assets Studio */}
-      {(spec.cover || spec.icon || spec.banner) && (
+      {(spec.cover || spec.icon || spec.banner || spec.rewardGuide || spec.rewardThanks) && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black text-[#1E1B2E]">
@@ -945,6 +1126,360 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           : copy("Generate AI Banner ({value0} cr)", { value0: assetCreditCost })}
                     </span>
                   </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* WeChat Appreciation Images (Optional Guide 750x560 + Thanks 750x750) */}
+          {(spec.rewardGuide || spec.rewardThanks) && (
+            <div className="space-y-2.5 rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-black text-[#1E1B2E]">
+                  <Heart className="h-3.5 w-3.5 text-[#E04848]" />
+                  <span>{copy("WeChat Appreciation Images")}</span>
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#1E1B2E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeAppreciation}
+                    onChange={(e) => onChangeIncludeAppreciation(e.target.checked)}
+                    aria-label={copy("Include in bundle")}
+                    className="h-3.5 w-3.5 accent-[#E04848] cursor-pointer"
+                  />
+                  <span>{copy("Include in bundle")}</span>
+                </label>
+              </div>
+              <p className="text-[10px] font-bold leading-relaxed text-[#645E78]">
+                {copy("JPG/GIF/PNG ≤500KB · Match sticker style · No unrelated content")}
+              </p>
+
+              {includeAppreciation && (
+                <div className="space-y-3 pt-1">
+                  {/* D. Appreciation Guide (750x560) */}
+                  {spec.rewardGuide && (
+                    <div className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black">
+                          {copy(spec.rewardGuide.labelEn)}
+                        </span>
+                        <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                          <button
+                            type="button"
+                            onClick={() => onChangeUseAi("reward_guide", false)}
+                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                              !useAiRewardGuide ? "bg-[#FFF3C4]" : "text-[#645E78]"
+                            }`}
+                          >
+                            {copy("Template")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onChangeUseAi("reward_guide", true)}
+                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                              useAiRewardGuide ? "bg-[#B8F2E6]" : "text-[#645E78]"
+                            }`}
+                          >
+                            ✨ AI
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="relative aspect-[750/560] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
+                        {rewardGuidePreviewUrl ? (
+                          <img
+                            src={rewardGuidePreviewUrl}
+                            alt={copy("Appreciation guide preview")}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-xs font-bold text-[#645E78]">
+                            {copy("Rendering preview...")}
+                          </div>
+                        )}
+                      </div>
+
+                      {!useAiRewardGuide ? (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              {BANNER_TEMPLATES.map((tpl) => (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeRewardGuideConfig({ rewardTemplateId: tpl.id })
+                                  }
+                                  title={copy(tpl.en)}
+                                  className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
+                                    rewardTemplateId === tpl.id
+                                      ? "border-[#1E1B2E] scale-110 shadow-[1px_1px_0px_#1E1B2E]"
+                                      : "border-[#1E1B2E]/30"
+                                  }`}
+                                  style={{ backgroundColor: tpl.swatch }}
+                                />
+                              ))}
+                            </div>
+
+                            <div dir="ltr" className="flex items-center gap-1 text-[10px] font-extrabold">
+                              {([0, 1] as const).map((slotPos) => (
+                                <button
+                                  key={slotPos}
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingRewardGuideSlot((cur) =>
+                                      cur === slotPos ? null : slotPos
+                                    )
+                                  }
+                                  className={`rounded-md border px-1.5 py-0.5 cursor-pointer ${
+                                    editingRewardGuideSlot === slotPos
+                                      ? "border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
+                                      : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
+                                  }`}
+                                >
+                                  {copy("#{value0}", {
+                                    value0: displayNumberForCell(rewardGuideCells[slotPos]),
+                                  })}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {editingRewardGuideSlot !== null && (
+                            <div className="flex gap-1 overflow-x-auto rounded-lg border border-[#1E1B2E]/15 bg-[#FFFDF7] p-1.5">
+                              {orderedStickers.map((s, pos) => (
+                                <button
+                                  key={s.index}
+                                  type="button"
+                                  onClick={() => {
+                                    const next: [number, number] = [
+                                      rewardGuideCells[0],
+                                      rewardGuideCells[1],
+                                    ];
+                                    next[editingRewardGuideSlot] = s.index;
+                                    onChangeRewardGuideConfig({ rewardGuideCells: next });
+                                    setEditingRewardGuideSlot(null);
+                                  }}
+                                  className={`h-9 w-9 shrink-0 overflow-hidden rounded-md border p-0.5 cursor-pointer ${
+                                    rewardGuideCells[editingRewardGuideSlot] === s.index
+                                      ? "border-[#E04848] bg-[#FFF0F0]"
+                                      : "border-[#1E1B2E]/20 bg-white"
+                                  }`}
+                                >
+                                  <img
+                                    src={s.dataUrl}
+                                    alt={`#${pos + 1}`}
+                                    className="h-full w-full object-contain"
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap gap-1">
+                            {STORE_ASSET_MOODS.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setRewardGuideMood(m.id)}
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
+                                  rewardGuideMood === m.id
+                                    ? "border-[#1E1B2E] bg-[#FFF3C4]"
+                                    : "border-[#1E1B2E]/20 bg-white text-[#645E78]"
+                                }`}
+                              >
+                                {copy(m.en)}
+                              </button>
+                            ))}
+                          </div>
+
+                          <textarea
+                            dir="auto"
+                            rows={2}
+                            maxLength={400}
+                            value={rewardGuidePrompt}
+                            onChange={(e) => setRewardGuidePrompt(e.target.value)}
+                            placeholder={copy(
+                              "Optional scene direction (e.g. holding a warm coffee cup, inviting pose)"
+                            )}
+                            className="w-full resize-none rounded-xl border border-[#1E1B2E]/25 bg-white px-2.5 py-1.5 text-[11px] font-semibold outline-none focus:border-[#1E1B2E]"
+                          />
+
+                          <button
+                            type="button"
+                            disabled={generatingKind !== null}
+                            onClick={() => handleGenerateAiAsset("reward_guide")}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1.5 text-xs font-black shadow-[2px_2px_0px_#1E1B2E] cursor-pointer disabled:opacity-60"
+                          >
+                            {generatingKind === "reward_guide" ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : aiAssets.reward_guide ? (
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5 text-[#E04848]" />
+                            )}
+                            <span>
+                              {generatingKind === "reward_guide"
+                                ? copy("Generating...")
+                                : aiAssets.reward_guide
+                                  ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
+                                  : copy("Generate AI Guide ({value0} cr)", {
+                                      value0: assetCreditCost,
+                                    })}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* E. Appreciation Thanks (750x750) */}
+                  {spec.rewardThanks && (
+                    <div className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black">
+                          {copy(spec.rewardThanks.labelEn)}
+                        </span>
+                        <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                          <button
+                            type="button"
+                            onClick={() => onChangeUseAi("reward_thanks", false)}
+                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                              !useAiRewardThanks ? "bg-[#FFF3C4]" : "text-[#645E78]"
+                            }`}
+                          >
+                            {copy("Template")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onChangeUseAi("reward_thanks", true)}
+                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                              useAiRewardThanks ? "bg-[#B8F2E6]" : "text-[#645E78]"
+                            }`}
+                          >
+                            ✨ AI
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
+                          {rewardThanksPreviewUrl ? (
+                            <img
+                              src={rewardThanksPreviewUrl}
+                              alt={copy("Appreciation thanks preview")}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full items-center justify-center text-center text-[10px] font-bold text-[#645E78] px-1">
+                              {copy("Rendering preview...")}
+                            </div>
+                          )}
+                        </div>
+
+                        {!useAiRewardThanks ? (
+                          <div className="flex-1 min-w-0 space-y-2">
+                            <div className="flex items-center gap-1.5">
+                              {BANNER_TEMPLATES.map((tpl) => (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeRewardThanksConfig({ rewardTemplateId: tpl.id })
+                                  }
+                                  title={copy(tpl.en)}
+                                  className={`h-5 w-5 rounded-full border-2 cursor-pointer ${
+                                    rewardTemplateId === tpl.id
+                                      ? "border-[#1E1B2E] scale-110 shadow-[1px_1px_0px_#1E1B2E]"
+                                      : "border-[#1E1B2E]/30"
+                                  }`}
+                                  style={{ backgroundColor: tpl.swatch }}
+                                />
+                              ))}
+                            </div>
+                            <div className="flex gap-1 overflow-x-auto pb-0.5">
+                              {orderedStickers.map((s, pos) => (
+                                <button
+                                  key={s.index}
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeRewardThanksConfig({ rewardThanksCellIndex: s.index })
+                                  }
+                                  className={`h-9 w-9 shrink-0 overflow-hidden rounded-md border bg-white p-0.5 cursor-pointer ${
+                                    rewardThanksCellIndex === s.index
+                                      ? "border-[#E04848] ring-1 ring-[#E04848]"
+                                      : "border-[#1E1B2E]/20"
+                                  }`}
+                                  title={`#${pos + 1}`}
+                                >
+                                  <img
+                                    src={s.dataUrl}
+                                    alt={`#${pos + 1}`}
+                                    className="h-full w-full object-contain"
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap gap-1">
+                              {STORE_ASSET_MOODS.map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => setRewardThanksMood(m.id)}
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
+                                    rewardThanksMood === m.id
+                                      ? "border-[#1E1B2E] bg-[#FFF3C4]"
+                                      : "border-[#1E1B2E]/20 bg-white text-[#645E78]"
+                                  }`}
+                                >
+                                  {copy(m.en)}
+                                </button>
+                              ))}
+                            </div>
+                            <textarea
+                              dir="auto"
+                              rows={2}
+                              maxLength={400}
+                              value={rewardThanksPrompt}
+                              onChange={(e) => setRewardThanksPrompt(e.target.value)}
+                              placeholder={copy(
+                                "Optional scene direction (e.g. bowing gratefully with hearts)"
+                              )}
+                              className="w-full resize-none rounded-lg border border-[#1E1B2E]/25 bg-white px-2 py-1 text-[11px] font-semibold outline-none focus:border-[#1E1B2E]"
+                            />
+                            <button
+                              type="button"
+                              disabled={generatingKind !== null}
+                              onClick={() => handleGenerateAiAsset("reward_thanks")}
+                              className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1 text-[11px] font-black cursor-pointer disabled:opacity-60"
+                            >
+                              {generatingKind === "reward_thanks" ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : aiAssets.reward_thanks ? (
+                                <RefreshCw className="h-3 w-3" />
+                              ) : (
+                                <Sparkles className="h-3 w-3 text-[#E04848]" />
+                              )}
+                              <span>
+                                {generatingKind === "reward_thanks"
+                                  ? copy("Generating...")
+                                  : aiAssets.reward_thanks
+                                    ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
+                                    : copy("Generate AI Thanks ({value0} cr)", {
+                                        value0: assetCreditCost,
+                                      })}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

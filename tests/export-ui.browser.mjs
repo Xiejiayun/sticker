@@ -302,6 +302,38 @@ test('exporter: dragging stickers reorders cards, chat ZIP, WeChat bundle, and r
   assert.equal((await inspectFile(page, wechatMain01, 'image/png')).frames[0].red, 180);
   assert.equal((await inspectFile(page, wechatThumb01, 'image/png')).frames[0].red, 180);
 
+  // Verify WeChat appreciation images are included by default with exact dimensions & <=500KB JPEG
+  const guideFile = wechatZip.file('06_赞赏引导图_750x560.jpg');
+  const thanksFile = wechatZip.file('07_赞赏致谢图_750x750.jpg');
+  assert.ok(guideFile, 'WeChat ZIP must include 06_赞赏引导图_750x560.jpg');
+  assert.ok(thanksFile, 'WeChat ZIP must include 07_赞赏致谢图_750x750.jpg');
+  const guideBytes = await guideFile.async('nodebuffer');
+  const thanksBytes = await thanksFile.async('nodebuffer');
+  assert.ok(guideBytes.length > 0 && guideBytes.length <= 500 * 1024, `Guide JPEG size ${guideBytes.length} must be <=500KB`);
+  assert.ok(thanksBytes.length > 0 && thanksBytes.length <= 500 * 1024, `Thanks JPEG size ${thanksBytes.length} must be <=500KB`);
+  assert.deepEqual([guideBytes[0], guideBytes[1]], [0xff, 0xd8], 'Guide file must be valid JPEG');
+  assert.deepEqual([thanksBytes[0], thanksBytes[1]], [0xff, 0xd8], 'Thanks file must be valid JPEG');
+  const readImageDims = (bytes, type) =>
+    page.evaluate(async ({ bytes, type }) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type }));
+      const dims = { width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+      return dims;
+    }, { bytes: [...bytes], type });
+  assert.deepEqual(await readImageDims(guideBytes, 'image/jpeg'), { width: 750, height: 560 });
+  assert.deepEqual(await readImageDims(thanksBytes, 'image/jpeg'), { width: 750, height: 750 });
+  const wechatReadme = await wechatZip.file('投稿指南_README.txt').async('string');
+  assert.match(wechatReadme, /06_赞赏引导图_750x560\.jpg/);
+  assert.match(wechatReadme, /07_赞赏致谢图_750x750\.jpg/);
+
+  // Toggling appreciation images off omits both files from the WeChat bundle
+  await page.getByLabel('Include in bundle').uncheck();
+  const wechatZipNoAppreciation = await JSZip.loadAsync(
+    await download(page, page.getByRole('button', { name: /Export WeChat Sticker Store Bundle/ }))
+  );
+  assert.equal(wechatZipNoAppreciation.file('06_赞赏引导图_750x560.jpg'), null);
+  assert.equal(wechatZipNoAppreciation.file('07_赞赏致谢图_750x750.jpg'), null);
+
   // Reset order restores natural 0..8 order
   await page.getByRole('button', { name: 'Reset order' }).click();
   assert.equal(await page.getByTestId('sticker-card-0').getAttribute('data-sticker-cell'), '0');

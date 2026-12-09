@@ -464,6 +464,30 @@ function drawSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.restore();
 }
 
+function drawHeart(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+  rot = 0
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  const topCurve = size * 0.3;
+  ctx.moveTo(0, topCurve);
+  ctx.bezierCurveTo(0, 0, -size, 0, -size, topCurve);
+  ctx.bezierCurveTo(-size, size * 0.78, 0, size * 1.05, 0, size * 1.32);
+  ctx.bezierCurveTo(0, size * 1.05, size, size * 0.78, size, topCurve);
+  ctx.bezierCurveTo(size, 0, 0, 0, 0, topCurve);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 export async function renderTemplateBannerCanvas(params: {
   masterImageUrl: string;
   sliceOptions: SliceOptions;
@@ -546,14 +570,13 @@ export async function renderTemplateBannerCanvas(params: {
   return canvas;
 }
 
-export async function renderAiBannerCanvas(params: {
-  aiBannerUrl: string;
-  width?: number;
-  height?: number;
+export async function renderAiSceneCanvas(params: {
+  aiImageUrl: string;
+  width: number;
+  height: number;
 }): Promise<HTMLCanvasElement> {
-  const width = params.width ?? 750;
-  const height = params.height ?? 400;
-  const img = await loadStickerImage(params.aiBannerUrl);
+  const { width, height } = params;
+  const img = await loadStickerImage(params.aiImageUrl);
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -565,6 +588,196 @@ export async function renderAiBannerCanvas(params: {
   const dw = Math.round(img.naturalWidth * scale);
   const dh = Math.round(img.naturalHeight * scale);
   ctx.drawImage(img, Math.round((width - dw) / 2), Math.round((height - dh) / 2), dw, dh);
+  return canvas;
+}
+
+export async function renderAiBannerCanvas(params: {
+  aiBannerUrl: string;
+  width?: number;
+  height?: number;
+}): Promise<HTMLCanvasElement> {
+  return renderAiSceneCanvas({
+    aiImageUrl: params.aiBannerUrl,
+    width: params.width ?? 750,
+    height: params.height ?? 400,
+  });
+}
+
+export async function renderAiRewardGuideCanvas(params: {
+  aiRewardGuideUrl: string;
+  width?: number;
+  height?: number;
+}): Promise<HTMLCanvasElement> {
+  return renderAiSceneCanvas({
+    aiImageUrl: params.aiRewardGuideUrl,
+    width: params.width ?? 750,
+    height: params.height ?? 560,
+  });
+}
+
+export async function renderAiRewardThanksCanvas(params: {
+  aiRewardThanksUrl: string;
+  width?: number;
+  height?: number;
+}): Promise<HTMLCanvasElement> {
+  return renderAiSceneCanvas({
+    aiImageUrl: params.aiRewardThanksUrl,
+    width: params.width ?? 750,
+    height: params.height ?? 750,
+  });
+}
+
+export async function renderTemplateRewardGuideCanvas(params: {
+  masterImageUrl: string;
+  sliceOptions: SliceOptions;
+  cellIndices: [number, number];
+  templateId: BannerTemplateId;
+  width?: number;
+  height?: number;
+  preRenderedCanvases?: ReadonlyMap<number, HTMLCanvasElement>;
+}): Promise<HTMLCanvasElement> {
+  const width = params.width ?? 750;
+  const height = params.height ?? 560;
+  const tpl = BANNER_TEMPLATES.find((t) => t.id === params.templateId) ?? BANNER_TEMPLATES[0];
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+
+  const grad = ctx.createLinearGradient(0, 0, width, height);
+  grad.addColorStop(0, tpl.bgStart);
+  grad.addColorStop(1, tpl.bgEnd);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Soft warm stage elements — zero text, zero unrelated graphics
+  ctx.fillStyle = `${tpl.accent}48`;
+  ctx.beginPath();
+  ctx.arc(width * 0.16, height * 0.22, 86, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(width * 0.85, height * 0.24, 72, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+  ctx.beginPath();
+  ctx.ellipse(width * 0.5, height * 0.9, width * 0.48, height * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawHeart(ctx, width * 0.5, height * 0.14, 16, tpl.accent, -0.06);
+  drawHeart(ctx, width * 0.14, height * 0.68, 12, "#FFFFFF", -0.22);
+  drawHeart(ctx, width * 0.86, height * 0.64, 12, "#FFFFFF", 0.2);
+  drawSparkle(ctx, width * 0.26, height * 0.16, 15, "#FFFFFF");
+  drawSparkle(ctx, width * 0.74, height * 0.18, 14, "#FFFFFF");
+  drawSparkle(ctx, width * 0.5, height * 0.27, 11, tpl.swatch);
+
+  const cleanOpts: SliceOptions = {
+    ...params.sliceOptions,
+    removeBackground: true,
+    captionOverlay: undefined,
+  };
+
+  const maxCellIndex = Math.max(0, (params.sliceOptions.gridSize === "4x4" ? 16 : 9) - 1);
+  const clampCell = (idx: number) => Math.max(0, Math.min(maxCellIndex, idx));
+  const placements: Array<{ idx: number; cx: number; cy: number; box: number; rot: number }> = [
+    { idx: clampCell(params.cellIndices[0]), cx: width * 0.31, cy: height * 0.57, box: 280, rot: -0.06 },
+    { idx: clampCell(params.cellIndices[1]), cx: width * 0.69, cy: height * 0.55, box: 292, rot: 0.06 },
+  ];
+
+  for (const p of placements) {
+    const reused = params.preRenderedCanvases?.get(p.idx);
+    const stickerCanvas =
+      reused ??
+      (await renderSingleStickerCanvas(params.masterImageUrl, p.idx, cleanOpts, 360));
+    ctx.save();
+    ctx.translate(p.cx, p.cy);
+    ctx.rotate(p.rot);
+    ctx.shadowColor = "rgba(30, 27, 46, 0.12)";
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 8;
+    ctx.drawImage(stickerCanvas, -p.box / 2, -p.box / 2, p.box, p.box);
+    ctx.restore();
+    if (!reused) {
+      stickerCanvas.width = 0;
+      stickerCanvas.height = 0;
+    }
+  }
+
+  return canvas;
+}
+
+export async function renderTemplateRewardThanksCanvas(params: {
+  masterImageUrl: string;
+  sliceOptions: SliceOptions;
+  cellIndex: number;
+  templateId: BannerTemplateId;
+  width?: number;
+  height?: number;
+  preRenderedCanvases?: ReadonlyMap<number, HTMLCanvasElement>;
+}): Promise<HTMLCanvasElement> {
+  const width = params.width ?? 750;
+  const height = params.height ?? 750;
+  const tpl = BANNER_TEMPLATES.find((t) => t.id === params.templateId) ?? BANNER_TEMPLATES[0];
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+
+  const grad = ctx.createLinearGradient(0, 0, width, height);
+  grad.addColorStop(0, tpl.bgStart);
+  grad.addColorStop(1, tpl.bgEnd);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Celebratory radial medallion & subtle hearts/sparkles — zero text, zero unrelated content
+  ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
+  ctx.beginPath();
+  ctx.arc(width * 0.5, height * 0.5, Math.min(width, height) * 0.37, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = `${tpl.accent}42`;
+  ctx.beginPath();
+  ctx.arc(width * 0.17, height * 0.18, 76, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(width * 0.84, height * 0.82, 84, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawHeart(ctx, width * 0.22, height * 0.24, 18, tpl.accent, -0.22);
+  drawHeart(ctx, width * 0.78, height * 0.22, 16, tpl.swatch, 0.24);
+  drawHeart(ctx, width * 0.2, height * 0.76, 14, "#FFFFFF", -0.18);
+  drawHeart(ctx, width * 0.8, height * 0.72, 15, "#FFFFFF", 0.22);
+  drawSparkle(ctx, width * 0.5, height * 0.11, 18, "#FFFFFF");
+  drawSparkle(ctx, width * 0.84, height * 0.44, 15, "#FFFFFF");
+  drawSparkle(ctx, width * 0.16, height * 0.52, 14, tpl.swatch);
+
+  const cleanOpts: SliceOptions = {
+    ...params.sliceOptions,
+    removeBackground: true,
+    captionOverlay: undefined,
+  };
+
+  const maxCellIndex = Math.max(0, (params.sliceOptions.gridSize === "4x4" ? 16 : 9) - 1);
+  const safeCellIndex = Math.max(0, Math.min(maxCellIndex, params.cellIndex));
+  const reused = params.preRenderedCanvases?.get(safeCellIndex);
+  const stickerCanvas =
+    reused ??
+    (await renderSingleStickerCanvas(params.masterImageUrl, safeCellIndex, cleanOpts, 480));
+  const box = Math.round(Math.min(width, height) * 0.62);
+  ctx.save();
+  ctx.translate(width * 0.5, height * 0.52);
+  ctx.shadowColor = "rgba(30, 27, 46, 0.14)";
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 8;
+  ctx.drawImage(stickerCanvas, -box / 2, -box / 2, box, box);
+  ctx.restore();
+  if (!reused) {
+    stickerCanvas.width = 0;
+    stickerCanvas.height = 0;
+  }
+
   return canvas;
 }
 
@@ -586,11 +799,12 @@ export interface StoreExportResult {
 function buildReadme(
   platform: StorePlatformId,
   stickerCount: number,
-  discordMode: DiscordMode
+  discordMode: DiscordMode,
+  includeAppreciation = true
 ): string {
   const spec = STORE_PLATFORM_SPECS[platform];
   if (platform === "wechat") {
-    return [
+    const lines = [
       "=== 微信表情开放平台 (sticker.weixin.qq.com) 投稿文件对照指南 ===",
       "",
       `1. 01_表情主图_240x240/ : ${stickerCount} 张 PNG (透明底，≤100KB)，对应微信后台「表情主图」`,
@@ -598,9 +812,22 @@ function buildReadme(
       "3. 03_表情封面_240x240.png : 透明底半身/全身封面图 (240×240，≤80KB)",
       "4. 04_聊天页图标_50x50.png : 透明底正面图标 (50×50，≤30KB)",
       "5. 05_详情页横幅_750x400.jpg : 详情页横幅 (750×400 无文字，≤80KB)",
+    ];
+    if (includeAppreciation) {
+      lines.push(
+        "6. 06_赞赏引导图_750x560.jpg : 赞赏金额选择页引导图 (750×560，JPG/GIF/PNG 均支持，≤500KB；与表情风格一致，无无关内容)",
+        "7. 07_赞赏致谢图_750x750.jpg : 赞赏致谢与分享页配图 (750×750，JPG/GIF/PNG 均支持，≤500KB；与表情风格一致，无无关内容)"
+      );
+    } else {
+      lines.push(
+        "（可选）赞赏引导图 / 赞赏致谢图：本次导出未勾选赞赏配图；如需在微信开通赞赏，可在导出面板开启后重新打包。"
+      );
+    }
+    lines.push(
       "",
-      "注意：微信表情专辑要求整套为 16 或 24 张；如当前为 9 张（3×3），可用于「表情单品」投稿。",
-    ].join("\n");
+      "注意：微信表情专辑要求整套为 16 或 24 张；如当前为 9 张（3×3），可用于「表情单品」投稿。"
+    );
+    return lines.join("\n");
   }
   if (platform === "line") {
     return [
@@ -687,13 +914,31 @@ export async function exportStoreSubmissionZip(params: {
   aiCoverUrl?: string | null;
   aiIconUrl?: string | null;
   aiBannerUrl?: string | null;
+  includeAppreciation?: boolean;
+  rewardGuideCells?: [number, number];
+  rewardThanksCellIndex?: number;
+  rewardTemplateId?: BannerTemplateId;
+  useAiRewardGuide?: boolean;
+  useAiRewardThanks?: boolean;
+  aiRewardGuideUrl?: string | null;
+  aiRewardThanksUrl?: string | null;
   cellOrder?: readonly number[];
 }): Promise<StoreExportResult> {
   const spec = STORE_PLATFORM_SPECS[params.platform];
   const dims = params.gridSize === "4x4" ? 4 : 3;
   const count = dims * dims;
+  const maxCellIndex = Math.max(0, count - 1);
   const orderedCells = normalizeStickerOrder(params.cellOrder, count);
   const discordMode = params.discordMode ?? "emoji";
+  const includeAppreciation = params.includeAppreciation ?? true;
+  const clampCell = (idx: number) => Math.max(0, Math.min(maxCellIndex, idx));
+  const rewardGuideCells: [number, number] = params.rewardGuideCells
+    ? [clampCell(params.rewardGuideCells[0]), clampCell(params.rewardGuideCells[1])]
+    : [0, Math.min(1, maxCellIndex)];
+  const rewardThanksCellIndex = clampCell(
+    params.rewardThanksCellIndex ?? Math.min(2, maxCellIndex)
+  );
+  const rewardTemplateId = params.rewardTemplateId ?? params.bannerTemplateId;
 
   const zip = new JSZip();
   let fileCount = 0;
@@ -735,6 +980,23 @@ export async function exportStoreSubmissionZip(params: {
     for (const idx of params.bannerCells) {
       if (canReuseMainForCompanion(idx)) companionReusableIndices.add(idx);
     }
+  }
+  if (
+    includeAppreciation &&
+    spec.rewardGuide &&
+    !(params.useAiRewardGuide && params.aiRewardGuideUrl)
+  ) {
+    for (const idx of rewardGuideCells) {
+      if (canReuseMainForCompanion(idx)) companionReusableIndices.add(idx);
+    }
+  }
+  if (
+    includeAppreciation &&
+    spec.rewardThanks &&
+    !(params.useAiRewardThanks && params.aiRewardThanksUrl) &&
+    canReuseMainForCompanion(rewardThanksCellIndex)
+  ) {
+    companionReusableIndices.add(rewardThanksCellIndex);
   }
 
   const reusedCanvases = new Map<number, HTMLCanvasElement>();
@@ -882,10 +1144,75 @@ export async function exportStoreSubmissionZip(params: {
               height: spec.banner.height,
               preRenderedCanvases: reusedCanvases,
             });
-      const bannerBlob = await encodeJpegWithinBudget(bannerCanvas, spec.banner.maxBytes);
+      const bannerBlob =
+        spec.banner.format === "png"
+          ? await encodePngWithinBudget(bannerCanvas, spec.banner.maxBytes)
+          : await encodeJpegWithinBudget(bannerCanvas, spec.banner.maxBytes);
       bannerCanvas.width = 0;
       bannerCanvas.height = 0;
       addBlob("05_详情页横幅_750x400.jpg", bannerBlob, spec.banner.maxBytes);
+    }
+
+    if (includeAppreciation && spec.rewardGuide) {
+      const guideCanvas =
+        params.useAiRewardGuide && params.aiRewardGuideUrl
+          ? await renderAiRewardGuideCanvas({
+              aiRewardGuideUrl: params.aiRewardGuideUrl,
+              width: spec.rewardGuide.width,
+              height: spec.rewardGuide.height,
+            })
+          : await renderTemplateRewardGuideCanvas({
+              masterImageUrl: params.masterImageUrl,
+              sliceOptions: params.sliceOptions,
+              cellIndices: rewardGuideCells,
+              templateId: rewardTemplateId,
+              width: spec.rewardGuide.width,
+              height: spec.rewardGuide.height,
+              preRenderedCanvases: reusedCanvases,
+            });
+      const guideBlob =
+        spec.rewardGuide.format === "png"
+          ? await encodePngWithinBudget(guideCanvas, spec.rewardGuide.maxBytes)
+          : await encodeJpegWithinBudget(guideCanvas, spec.rewardGuide.maxBytes);
+      guideCanvas.width = 0;
+      guideCanvas.height = 0;
+      const guideExt = spec.rewardGuide.format === "png" ? "png" : "jpg";
+      addBlob(
+        `06_赞赏引导图_${spec.rewardGuide.width}x${spec.rewardGuide.height}.${guideExt}`,
+        guideBlob,
+        spec.rewardGuide.maxBytes
+      );
+    }
+
+    if (includeAppreciation && spec.rewardThanks) {
+      const thanksCanvas =
+        params.useAiRewardThanks && params.aiRewardThanksUrl
+          ? await renderAiRewardThanksCanvas({
+              aiRewardThanksUrl: params.aiRewardThanksUrl,
+              width: spec.rewardThanks.width,
+              height: spec.rewardThanks.height,
+            })
+          : await renderTemplateRewardThanksCanvas({
+              masterImageUrl: params.masterImageUrl,
+              sliceOptions: params.sliceOptions,
+              cellIndex: rewardThanksCellIndex,
+              templateId: rewardTemplateId,
+              width: spec.rewardThanks.width,
+              height: spec.rewardThanks.height,
+              preRenderedCanvases: reusedCanvases,
+            });
+      const thanksBlob =
+        spec.rewardThanks.format === "png"
+          ? await encodePngWithinBudget(thanksCanvas, spec.rewardThanks.maxBytes)
+          : await encodeJpegWithinBudget(thanksCanvas, spec.rewardThanks.maxBytes);
+      thanksCanvas.width = 0;
+      thanksCanvas.height = 0;
+      const thanksExt = spec.rewardThanks.format === "png" ? "png" : "jpg";
+      addBlob(
+        `07_赞赏致谢图_${spec.rewardThanks.width}x${spec.rewardThanks.height}.${thanksExt}`,
+        thanksBlob,
+        spec.rewardThanks.maxBytes
+      );
     }
   } finally {
     for (const canvas of reusedCanvases.values()) {
@@ -896,7 +1223,7 @@ export async function exportStoreSubmissionZip(params: {
   }
 
   const readmeName = params.platform === "wechat" ? "投稿指南_README.txt" : "README.txt";
-  zip.file(readmeName, buildReadme(params.platform, count, discordMode));
+  zip.file(readmeName, buildReadme(params.platform, count, discordMode, includeAppreciation));
 
   const blob = await zip.generateAsync({ type: "blob" });
   const suffix =

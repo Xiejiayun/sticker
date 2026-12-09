@@ -944,7 +944,6 @@
     "me440bc0e": "Verspieltes Meme",
     "m94c87d15": "WeChat-Sticker-Store",
     "m7e9b0504": "Vollständiges Paket",
-    "m968062ac": "240×240 Aufkleber + 120×120 Daumen + Cover + 50×50 Icon + 750×400 Banner",
     "mfc774fa2": "Miniaturansichten (120×120)",
     "m5b347c1b": "Ladenabdeckung (240×240)",
     "m825a6b4c": "Chat-Panel-Symbol (50×50)",
@@ -1963,6 +1962,19 @@
     "mb9d0f49c": "Anderen Look testen",
     "me2c489f6": "Andere Kunststile vergleichen oder neue Entwürfe erstellen?",
     "m69960bb6": "Look",
-    "mc75562b2": "Erstellen"
+    "mc75562b2": "Erstellen",
+    "m2c7a992d": "240×240 Sticker + 120×120 Vorschaubilder + Cover + Icon + 750×400 Banner + Dankesbilder",
+    "m3d319507": "Unterstützungs-Hinweisbild (750×560)",
+    "m56fca549": "Dankeschön-Bild (750×750)",
+    "m69a17e1f": "Alle WeChat-Begleitdateien und Dankesbilder enthalten ({value0})",
+    "m93ea7c38": "WeChat-Dankesbilder",
+    "mdd379412": "Im Paket enthalten",
+    "m7a01b952": "JPG/GIF/PNG ≤500 KB · Passend zum Sticker-Stil · Keine fremden Inhalte",
+    "mf782bb86": "Vorschau des Unterstützungs-Hinweisbilds",
+    "m206bad53": "Vorschau des Dankeschön-Bilds",
+    "m3566a52f": "Optionale Szenenidee (z. B. mit einer warmen Kaffeetasse in einladender Pose)",
+    "m2a70698d": "Optionale Szenenidee (z. B. dankbare Verbeugung mit Herzen)",
+    "mb2f934ad": "KI-Hinweisbild generieren ({value0} Cr)",
+    "m8403f114": "KI-Dankesbild generieren ({value0} Cr)"
   }
 }

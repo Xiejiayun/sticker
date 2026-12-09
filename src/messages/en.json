@@ -944,7 +944,6 @@
     "me440bc0e": "Playful Meme",
     "m94c87d15": "WeChat Sticker Store",
     "m7e9b0504": "Full Bundle",
-    "m968062ac": "240×240 stickers + 120×120 thumbs + Cover + 50×50 Icon + 750×400 Banner",
     "mfc774fa2": "Thumbnails (120×120)",
     "m5b347c1b": "Store Cover (240×240)",
     "m825a6b4c": "Chat Panel Icon (50×50)",
@@ -1963,6 +1962,19 @@
     "mb9d0f49c": "Try Another Look",
     "me2c489f6": "Want to compare other art styles or roll a fresh batch?",
     "m69960bb6": "Look",
-    "mc75562b2": "Generate"
+    "mc75562b2": "Generate",
+    "m2c7a992d": "240×240 stickers + 120×120 thumbs + Cover + Icon + 750×400 Banner + Appreciation Images",
+    "m3d319507": "Appreciation Guide (750×560)",
+    "m56fca549": "Appreciation Thanks (750×750)",
+    "m69a17e1f": "All WeChat companion assets + appreciation images included ({value0})",
+    "m93ea7c38": "WeChat Appreciation Images",
+    "mdd379412": "Include in bundle",
+    "m7a01b952": "JPG/GIF/PNG ≤500KB · Match sticker style · No unrelated content",
+    "mf782bb86": "Appreciation guide preview",
+    "m206bad53": "Appreciation thanks preview",
+    "m3566a52f": "Optional scene direction (e.g. holding a warm coffee cup, inviting pose)",
+    "m2a70698d": "Optional scene direction (e.g. bowing gratefully with hearts)",
+    "mb2f934ad": "Generate AI Guide ({value0} cr)",
+    "m8403f114": "Generate AI Thanks ({value0} cr)"
   }
 }

@@ -944,7 +944,6 @@
     "me440bc0e": "Mème ludique",
     "m94c87d15": "Boutique de stickers WeChat",
     "m7e9b0504": "Forfait complet",
-    "m968062ac": "Autocollants 240×240 + pouces 120×120 + couverture + icône 50×50 + bannière 750×400",
     "mfc774fa2": "Miniatures (120×120)",
     "m5b347c1b": "Couverture de magasin (240×240)",
     "m825a6b4c": "Icône du panneau de discussion (50×50)",
@@ -1963,6 +1962,19 @@
     "mb9d0f49c": "Essayer un autre look",
     "me2c489f6": "Comparer d'autres styles ou générer une nouvelle série ?",
     "m69960bb6": "Look",
-    "mc75562b2": "Générer"
+    "mc75562b2": "Générer",
+    "m2c7a992d": "Stickers 240×240 + miniatures 120×120 + Couverture + Icône + Bannière 750×400 + Visuels de soutien",
+    "m3d319507": "Visuel d’invitation au soutien (750×560)",
+    "m56fca549": "Visuel de remerciement (750×750)",
+    "m69a17e1f": "Tous les visuels WeChat et images de soutien inclus ({value0})",
+    "m93ea7c38": "Visuels de soutien WeChat",
+    "mdd379412": "Inclure dans le pack",
+    "m7a01b952": "JPG/GIF/PNG ≤500 Ko · Même style que les stickers · Sans élément hors sujet",
+    "mf782bb86": "Aperçu du visuel d’invitation au soutien",
+    "m206bad53": "Aperçu du visuel de remerciement",
+    "m3566a52f": "Indication de scène facultative (ex. : tenant un café chaud dans une pose accueillante)",
+    "m2a70698d": "Indication de scène facultative (ex. : saluant avec gratitude entouré de cœurs)",
+    "mb2f934ad": "Générer le visuel d’invitation IA ({value0} cr)",
+    "m8403f114": "Générer le visuel de remerciement IA ({value0} cr)"
   }
 }
