@@ -404,7 +404,7 @@ test("OpenAIRelay: content policy / moderation 400 aborts immediately and NEVER 
         // Must abort on the very first attempt — zero validation fallback retries!
         assert.equal(bodies.length, 1);
 
-        // Next healthy request still sends full 2048x2048, background="transparent", output_format="webp" (cache NOT poisoned).
+        // Next healthy request still sends full 1536x1536, background="transparent", output_format="webp" (cache NOT poisoned).
         blockFirst = false;
         await provider.generateGrid({
           prompt: "safe sticker pack",
@@ -414,7 +414,7 @@ test("OpenAIRelay: content policy / moderation 400 aborts immediately and NEVER 
           referenceImages: [],
         });
         assert.equal(bodies.length, 2);
-        assert.equal(bodies[1].size, "2048x2048");
+        assert.equal(bodies[1].size, "1536x1536");
         assert.equal(bodies[1].background, "transparent");
         assert.equal(bodies[1].output_format, "webp");
       }
