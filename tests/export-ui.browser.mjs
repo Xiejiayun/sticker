@@ -213,6 +213,8 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   await page.goto(new URL('/en/studio',origin).href);
   await page.getByRole('link',{name:'Credits: 100',exact:true}).waitFor();
   await page.locator('#studio-prompt').fill('A round cat (local E2E)');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('studio-stage-3').waitFor();
   await page.getByRole('button',{name:/Generate HD Pack/}).click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(requests.length,1);
@@ -247,6 +249,8 @@ test('studio: dropped POST response recovers completed pack by derived ID withou
   await page.goto(new URL('/en/studio', origin).href);
   await page.getByRole('link', { name: 'Credits: 100', exact: true }).waitFor();
   await page.locator('#studio-prompt').fill('Dropped response cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('studio-stage-3').waitFor();
   await page.getByRole('button', { name: /Generate HD Pack/ }).click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(requests.length, 1);
@@ -316,7 +320,11 @@ test('studio: caption font picker and per-slot rough style previews update live 
   });
 
   await page.goto(new URL('/en/studio', origin).href);
+  await page.locator('#studio-prompt').fill('Arcade cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('studio-stage-3').waitFor();
   await page.getByTestId('caption-font-pixel-arcade').waitFor();
+  await page.getByTestId('toggle-slot-editor-btn').click();
   await page.getByTestId('slot-preview-0').waitFor();
   await page.getByTestId('slot-preview-8').waitFor();
   await page.getByTestId('slot-preview-caption-0').waitFor();
@@ -341,7 +349,6 @@ test('studio: caption font picker and per-slot rough style previews update live 
   assert.equal(await page.getByTestId('slot-preview-caption-0').innerText(), 'SHIP IT!');
 
   // Submitting forwards the selected captionFontId
-  await page.locator('#studio-prompt').fill('Arcade cat');
   await page.getByRole('button', { name: /Generate HD Pack/ }).click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(requests.length, 1);
@@ -434,8 +441,10 @@ test('studio: character lookbook previews 4 styles, refines, locks anchor, appli
   });
 
   await page.goto(new URL('/en/studio', origin).href);
-  await page.getByTestId('character-lookbook-panel').waitFor();
+  await page.getByTestId('studio-stage-1').waitFor();
   await page.locator('#studio-prompt').fill('Orange tabby cat with knit scarf');
+  await page.getByTestId('step1-next-btn').click();
+  await page.getByTestId('character-lookbook-panel').waitFor();
 
   // 1. Run 4-style look preview (2 credits)
   await page.getByTestId('generate-look-btn').click();
@@ -458,9 +467,10 @@ test('studio: character lookbook previews 4 styles, refines, locks anchor, appli
   assert.equal(exploreRequests[1].baseLookUrl, anchorUrl);
   assert.deepEqual(exploreRequests[1].quickTweaks, ['bigger-eyes']);
 
-  // 3. Lock refined look & verify rebate price + locked anchor banner + pack payload
+  // 3. Lock refined look -> auto-advances to Step 3 with context pill, rebate price & pack payload
   await page.getByTestId('lock-look-btn').click();
-  await page.getByTestId('locked-anchor-summary').waitFor();
+  await page.getByTestId('studio-stage-3').waitFor();
+  await page.getByTestId('studio-context-pill').waitFor();
   await page.getByRole('button', { name: /Generate HD Pack \(8 Credits\)/ }).waitFor();
   await page.getByRole('button', { name: /Generate HD Pack \(8 Credits\)/ }).click();
   await page.getByTestId('generation-complete').waitFor();

@@ -427,6 +427,7 @@ test("studio draft persists lockedAnchor & rebateLookId safely with per-user iso
       },
       rebateLookId: "11111111-2222-4333-8444-555555555551",
       rebateAmount: 2,
+      workflowStep: 3,
     },
     storage
   );
@@ -435,6 +436,7 @@ test("studio draft persists lockedAnchor & rebateLookId safely with per-user iso
   assert.equal(read?.lockedAnchor?.url, "https://sticker.example/media/refs/user-a/anchor.webp");
   assert.equal(read?.rebateLookId, "11111111-2222-4333-8444-555555555551");
   assert.equal(read?.rebateAmount, 2);
+  assert.equal(read?.workflowStep, 3);
 
   assert.ok(filterDraftLockedAnchorForUser(read, "user-a"));
   assert.equal(filterDraftLockedAnchorForUser(read, "user-b"), null);

@@ -126,6 +126,8 @@ test("signed-in studio uploads two photos and submits generation without request
       name, mimeType: "image/png", buffer: Buffer.from(png, "base64"),
     }))),
   ]);
+  await page.getByTestId("step1-skip-to-pack-btn").click();
+  await page.getByTestId("studio-stage-3").waitFor();
   await generate.click();
   await page.getByText(/Not enough credits \(needs|积分不足（需要/).waitFor();
   assert.equal(presigns.length, 2);

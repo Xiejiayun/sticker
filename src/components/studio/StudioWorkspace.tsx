@@ -27,6 +27,8 @@ import {
   Shuffle,
   Dices,
   RefreshCw,
+  ArrowLeft,
+  ArrowRight,
   ArrowLeftRight,
   Wand2,
   ClipboardList,
@@ -38,7 +40,10 @@ import {
   ShieldCheck,
   Type,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
+  Pencil,
 } from "lucide-react";
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById, type StyleCategory } from "@/config/styles";
 import {
@@ -88,6 +93,7 @@ import {
   writeStudioDraft,
   type SavedDraftReference,
   type StudioDraft,
+  type StudioWorkflowStep,
 } from "@/lib/studio-draft";
 import type { LookExploreMode } from "@/lib/ai/types";
 import {
@@ -491,9 +497,15 @@ export function StudioWorkspace({
   const [lockingLook, setLockingLook] = useState(false);
   const [lookError, setLookError] = useState<string | null>(null);
 
+  // Focused 3-step progressive studio flow (1: Character & Style, 2: Lookbook Preview, 3: Direct Pack & Generate)
+  const [workflowStep, setWorkflowStep] = useState<StudioWorkflowStep>(() =>
+    isRemix ? 3 : 1
+  );
+  const [showSlotEditor, setShowSlotEditor] = useState<boolean>(() => isRemix);
+  const [stepHint, setStepHint] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const lookbookSectionRef = useRef<HTMLDivElement | null>(null);
-  const expressionsSectionRef = useRef<HTMLElement | null>(null);
+  const studioTopRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const removedRefIdsRef = useRef<Set<string>>(new Set());
   const referencesRef = useRef<UploadedReference[]>(references);
@@ -585,6 +597,16 @@ export function StudioWorkspace({
             ? parsed.rebateAmount
             : lookExploreCost
         );
+      }
+      if (!isRemix && (parsed.workflowStep === 1 || parsed.workflowStep === 2 || parsed.workflowStep === 3)) {
+        const hasDraftSubject = Boolean(
+          (typeof parsed.userPrompt === "string" && parsed.userPrompt.trim()) ||
+            ownedRefs.length > 0 ||
+            ownedAnchor
+        );
+        if (parsed.workflowStep === 1 || hasDraftSubject) {
+          setWorkflowStep(parsed.workflowStep);
+        }
       }
       const urlsToSign = Array.from(
         new Set([
@@ -721,6 +743,7 @@ export function StudioWorkspace({
         : undefined,
       rebateLookId: rebateLookId ?? undefined,
       rebateAmount: rebateLookId && rebateAmount > 0 ? rebateAmount : undefined,
+      workflowStep,
     };
     latestDraftPayloadRef.current = nextDraft;
 
@@ -756,6 +779,7 @@ export function StudioWorkspace({
     lockedAnchor,
     rebateLookId,
     rebateAmount,
+    workflowStep,
   ]);
 
   useEffect(() => {
@@ -954,12 +978,36 @@ export function StudioWorkspace({
     };
   }, [activeJobId, activeJobStatus, userId]);
 
+  function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
+    setStepHint(null);
+    if (nextStep > 1 && !options?.skipValidation) {
+      const hasInput = Boolean(userPrompt.trim() || referencesRef.current.length > 0 || lockedAnchor);
+      if (!hasInput) {
+        setStepHint(
+          copy("Please enter a character description or upload at least 1 reference photo")
+        );
+        return;
+      }
+      if (anyUploading) {
+        setStepHint(copy("Reference photos are still uploading..."));
+        return;
+      }
+    }
+    setWorkflowStep(nextStep);
+    if (typeof window !== "undefined") {
+      studioTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
   function handleSelectTheme(nextThemeId: string) {
     setThemeId(nextThemeId);
     setPoseVariant(0);
     setEditedIndices([]);
     setPlanNotice(null);
     setSlots(buildDefaultSlots(nextThemeId, "4x4", captionMode, 0));
+    if (isCustomThemeId(nextThemeId)) {
+      setShowSlotEditor(true);
+    }
   }
 
   function handleSelectGridSize(nextGrid: GridSize) {
@@ -1986,10 +2034,10 @@ export function StudioWorkspace({
         setRebateLookId(sourceLookId);
         setRebateAmount(lookExploreCost);
       }
-      expressionsSectionRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
+      setWorkflowStep(3);
+      if (typeof window !== "undefined") {
+        studioTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     } catch (err) {
       setLookError(errorCopy(copy, err, "Failed to upload reference image"));
     } finally {
@@ -2261,6 +2309,18 @@ export function StudioWorkspace({
     }
   }
 
+  const hasSubjectInput = Boolean(userPrompt.trim() || references.length > 0 || lockedAnchor);
+  const subjectSummary = useMemo(() => {
+    const trimmed = userPrompt.trim();
+    if (trimmed) return trimmed;
+    if (references.length > 0) {
+      return copy("{value0} reference photo(s)", { value0: references.length });
+    }
+    return copy("Character ready");
+  }, [userPrompt, references.length, copy]);
+  const characterThumbUrl = lockedAnchor?.previewUrl ?? primaryReferenceUrl ?? activeStyle.previewImage;
+  const effectiveShowSlotEditor = showSlotEditor || isCustomTheme || editedIndices.length > 0;
+
   if (activeJob?.status === "COMPLETED") {
     return (
       <PackExporter
@@ -2272,21 +2332,25 @@ export function StudioWorkspace({
           setActiveJob(null);
           setRecoveredNotice(false);
           handleShufflePoses();
+          setWorkflowStep(3);
         }}
       />
     );
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-8 pb-24">
+    <div
+      ref={studioTopRef}
+      className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6 pb-32 scroll-mt-20"
+    >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
             {copy("Sticker Pack Studio")}
           </h1>
-          <p className="text-sm font-medium text-[#645E78]">
-            {copy("Preview & lock your character look first (auto-rebated) → Direct expressions → Generate HD sheet")}
+          <p className="text-xs sm:text-sm font-medium text-[#645E78]">
+            {copy("Focus on one step at a time — we carry your character forward automatically.")}
           </p>
         </div>
 
@@ -2311,33 +2375,85 @@ export function StudioWorkspace({
         )}
       </div>
 
-      {/* 3-Stage Interactive Progress Stepper */}
+      {/* 3-Step Focused Workflow Stepper */}
       <nav
         aria-label={copy("Creation progress")}
         data-testid="studio-workflow-stepper"
-        className="grid grid-cols-3 gap-2 rounded-2xl border-2 border-[#1E1B2E]/15 bg-[#FFFDF7] p-2"
+        className="grid grid-cols-3 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFFDF7] p-1.5 sm:p-2 shadow-[3px_3px_0px_#1E1B2E]"
       >
         <button
           type="button"
-          onClick={() =>
-            lookbookSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-          }
-          className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-extrabold transition-colors cursor-pointer ${
-            lockedAnchor
-              ? "bg-[#E8FAF8] text-[#0F766E] border border-[#0F766E]/35"
-              : "bg-[#FFF3C4] text-[#1E1B2E] border border-[#1E1B2E]/25"
+          data-testid="stepper-step-1"
+          aria-current={!isGenerating && workflowStep === 1 ? "step" : undefined}
+          disabled={isGenerating}
+          onClick={() => navigateToStep(1, { skipValidation: true })}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
+            !isGenerating && workflowStep === 1
+              ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
+              : hasSubjectInput
+                ? "border border-[#0F766E]/35 bg-[#E8FAF8] text-[#0F766E] hover:bg-[#D1F5EF]"
+                : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]"
           }`}
         >
-          {lockedAnchor ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0F766E]" />
+          {hasSubjectInput && (workflowStep > 1 || isGenerating) ? (
+            <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#0F766E]" />
           ) : (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1E1B2E] text-[10px] font-black text-white">
+            <span
+              className={`flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+                !isGenerating && workflowStep === 1
+                  ? "bg-[#1E1B2E] text-white"
+                  : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
+              }`}
+            >
               1
             </span>
           )}
           <div className="min-w-0">
-            <div className="truncate">{copy("1. Look & Lock")}</div>
-            <div className="truncate text-[10px] font-semibold opacity-80">
+            <div className="truncate leading-tight">
+              <span className="sm:hidden">{copy("Character")}</span>
+              <span className="hidden sm:inline">{copy("1. Character & Style")}</span>
+            </div>
+            <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
+              {hasSubjectInput
+                ? copy(activeStyle.nameEn)
+                : copy("Photo or description")}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          data-testid="stepper-step-2"
+          aria-current={!isGenerating && workflowStep === 2 ? "step" : undefined}
+          disabled={isGenerating}
+          onClick={() => navigateToStep(2)}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
+            !isGenerating && workflowStep === 2
+              ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
+              : lockedAnchor
+                ? "border border-[#0F766E]/35 bg-[#E8FAF8] text-[#0F766E] hover:bg-[#D1F5EF]"
+                : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]"
+          }`}
+        >
+          {lockedAnchor ? (
+            <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#0F766E]" />
+          ) : (
+            <span
+              className={`flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+                !isGenerating && workflowStep === 2
+                  ? "bg-[#1E1B2E] text-white"
+                  : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
+              }`}
+            >
+              2
+            </span>
+          )}
+          <div className="min-w-0">
+            <div className="truncate leading-tight">
+              <span className="sm:hidden">{copy("Look")}</span>
+              <span className="hidden sm:inline">{copy("2. Look Preview")}</span>
+            </div>
+            <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
               {lockedAnchor
                 ? copy("Look locked")
                 : copy("Optional · {value0} cr rebated", { value0: lookExploreCost })}
@@ -2347,49 +2463,47 @@ export function StudioWorkspace({
 
         <button
           type="button"
-          onClick={() =>
-            expressionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-          }
-          className="flex items-center gap-2 rounded-xl border border-[#1E1B2E]/12 bg-white px-3 py-2 text-left text-xs font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4]/50 transition-colors cursor-pointer"
-        >
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#8ECAE6] border border-[#1E1B2E] text-[10px] font-black text-[#1E1B2E]">
-            2
-          </span>
-          <div className="min-w-0">
-            <div className="truncate">{copy("2. Expressions")}</div>
-            <div className="truncate text-[10px] font-semibold text-[#645E78]">
-              {`${gridSize} · ${copy("{value0} credits", { value0: currentCost })}`}
-            </div>
-          </div>
-        </button>
-
-        <div
-          className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-extrabold ${
+          data-testid="stepper-step-3"
+          aria-current={isGenerating || workflowStep === 3 ? "step" : undefined}
+          disabled={isGenerating}
+          onClick={() => navigateToStep(3)}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
             isGenerating
-              ? "border border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
-              : "border border-[#1E1B2E]/10 bg-[#FAF8F3] text-[#645E78]"
+              ? "border-2 border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
+              : workflowStep === 3
+                ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
+                : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]"
           }`}
         >
           {isGenerating ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#E04848]" />
+            <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 animate-spin text-[#E04848]" />
           ) : (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#1E1B2E]/25 bg-white text-[10px] font-black">
+            <span
+              className={`flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+                workflowStep === 3
+                  ? "bg-[#1E1B2E] text-white"
+                  : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
+              }`}
+            >
               3
             </span>
           )}
           <div className="min-w-0">
-            <div className="truncate">{copy("3. Slice & Export")}</div>
-            <div className="truncate text-[10px] font-semibold opacity-80">
+            <div className="truncate leading-tight">
+              <span className="sm:hidden">{copy("Generate")}</span>
+              <span className="hidden sm:inline">{copy("3. Direct & Generate")}</span>
+            </div>
+            <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
               {isGenerating
                 ? <GenerationElapsedLabel active={isGenerating} />
-                : copy("Free PNG & ZIP")}
+                : `${gridSize} · ${copy("{value0} credits", { value0: currentCost })}`}
             </div>
           </div>
-        </div>
+        </button>
       </nav>
 
       {/* Remix Banner */}
-      {showRemixBanner && (
+      {showRemixBanner && !isGenerating && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#0F766E]/40 bg-[#E8FAF8] px-4 py-3 text-xs sm:text-sm font-bold text-[#0F766E]">
           <span>
             {copy("✨ Kept your character, captions & slot order, and switched to pose take {value0}/{value1}!", { value0: poseVariant + 1, value1: THEME_POSE_VARIANT_COUNT })}
@@ -2405,11 +2519,129 @@ export function StudioWorkspace({
         </div>
       )}
 
-      {/* Step 1: Subject & Reference Photos */}
+      {/* Step Validation Hint */}
+      {stepHint && !isGenerating && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#FB5607] bg-[#FFF9EC] px-4 py-3 text-xs sm:text-sm font-bold text-[#1E1B2E]">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#FB5607]" />
+            <span>{stepHint}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStepHint(null)}
+            className="shrink-0 rounded-full p-1 hover:bg-[#1E1B2E]/10 cursor-pointer"
+            aria-label={copy("Dismiss")}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Compact Character Memory Pill (carried automatically on Steps 2 & 3 so user never has to remember Step 1) */}
+      {!isGenerating && workflowStep > 1 && (
+        <div
+          data-testid="studio-context-pill"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#1E1B2E]/15 bg-white px-4 py-3 shadow-[2px_2px_0px_rgba(30,27,46,0.08)]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-[#FFFDF7]">
+              <img
+                src={characterThumbUrl}
+                alt={lockedAnchor ? copy("Locked character look") : copy("Character")}
+                className="h-full w-full object-cover"
+              />
+              {lockedAnchor && (
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#1E1B2E] bg-[#0F766E] text-[9px] font-black text-white">
+                  ✓
+                </span>
+              )}
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/20 bg-[#FFF3C4] px-2.5 py-0.5 text-[11px] font-black text-[#1E1B2E]">
+                  <span>{activeStyle.badgeEmoji}</span>
+                  <span>{copy(activeStyle.nameEn)}</span>
+                </span>
+                {lockedAnchor && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>{copy("Look locked")}</span>
+                  </span>
+                )}
+                {activeRebate > 0 && (
+                  <span className="rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
+                    {copy("-{value0} cr rebate", { value0: activeRebate })}
+                  </span>
+                )}
+              </div>
+              <p className="truncate text-xs font-semibold text-[#645E78] max-w-xl">
+                {subjectSummary}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateToStep(1, { skipValidation: true })}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+            >
+              <Pencil className="h-3 w-3" />
+              <span>{copy("Edit Character")}</span>
+            </button>
+            {workflowStep === 3 && (
+              <button
+                type="button"
+                onClick={() => navigateToStep(2, { skipValidation: true })}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-3 py-1.5 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#D1F5EF] transition-colors cursor-pointer"
+              >
+                <Eye className="h-3 w-3" />
+                <span>
+                  {lockedAnchor
+                    ? copy("Change Look")
+                    : copy("Preview Look ({value0} cr)", { value0: lookExploreCost })}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* DEDICATED GENERATION STAGE — Full focus until stickers are ready */}
+      {isGenerating && (
+        <div className="space-y-4" data-testid="studio-generating-stage">
+          <PackProgressCardWithTimer
+            gridSize={gridSize}
+            lockedAnchorPreviewUrl={lockedAnchor?.previewUrl ?? primaryReferenceUrl}
+            styleName={copy(activeStyle.nameEn)}
+          />
+          {activeJob && activeJob.status !== "FAILED" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#1E1B2E]/15 bg-[#FFFDF7] px-5 py-3 text-xs font-bold text-[#645E78]">
+              <div className="flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin text-[#E04848]" />
+                <span>
+                  {activeJob.status === "PENDING"
+                    ? copy("Queued, preparing prompt...")
+                    : copy("Generating your HD 1:1 sticker sheet...")}
+                </span>
+              </div>
+              {recoveredNotice && (
+                <span className="text-[#0F766E]">
+                  {copy("Recovered your original submission without charging twice.")}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* STEP 1: Character & Style (Focused Stage) */}
+      {!isGenerating && workflowStep === 1 && (
+      <div className="space-y-6" data-testid="studio-stage-1">
       <section className="sticker-card p-6 space-y-5">
         <div className="flex items-center gap-2.5">
           <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#FF8FAB] text-xs font-black">
-            1
+            1A
           </span>
           <h2 className="text-lg font-black">
             {copy("Subject & Reference Photos (0–4)")}
@@ -2549,12 +2781,15 @@ export function StudioWorkspace({
               </span>
             </div>
             <textarea
-                  dir="auto"
+              dir="auto"
               id="studio-prompt"
               rows={4}
               maxLength={600}
               value={userPrompt}
-              onChange={(e) => setUserPrompt(e.target.value)}
+              onChange={(e) => {
+                setUserPrompt(e.target.value);
+                if (stepHint) setStepHint(null);
+              }}
               placeholder={
                 copy("e.g., A chubby orange-and-white tabby cat wearing a cozy red knit scarf and round glasses...")
               }
@@ -2568,7 +2803,10 @@ export function StudioWorkspace({
                 <button
                   key={item.labelEn}
                   type="button"
-                  onClick={() => setUserPrompt(copy(item.promptEn))}
+                  onClick={() => {
+                    setUserPrompt(copy(item.promptEn));
+                    setStepHint(null);
+                  }}
                   className="rounded-full bg-[#F4EFE6] px-2.5 py-1 text-[11px] font-bold text-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
                 >
                   {copy(item.labelEn)}
@@ -2584,12 +2822,12 @@ export function StudioWorkspace({
         </div>
       </section>
 
-      {/* Step 2: Curated Art Style */}
+      {/* Step 1B: Curated Art Style */}
       <section className="sticker-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] text-xs font-black">
-              2
+              1B
             </span>
             <h2 className="text-lg font-black">
               {copy("Choose Curated Art Style")}
@@ -2664,9 +2902,12 @@ export function StudioWorkspace({
           })}
         </div>
       </section>
+      </div>
+      )}
 
-      {/* Step 2.5 / Checkpoint: Character Lookbook & Anchor Lock */}
-      <div ref={lookbookSectionRef} className="scroll-mt-20">
+      {/* STEP 2: Character Lookbook & Anchor Lock (Focused Stage) */}
+      {!isGenerating && workflowStep === 2 && (
+      <div data-testid="studio-stage-2">
         <CharacterLookbookPanel
           isAuthenticated={Boolean(session?.user)}
           balance={balance}
@@ -2687,46 +2928,30 @@ export function StudioWorkspace({
           onGenerateLook={handleGenerateLook}
           onLockCandidate={handleLockLookCandidate}
           onUnlockAnchor={() => setLockedAnchor(null)}
-          onProceedToStep2={() =>
-            expressionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-          }
-          onSkipToStep2={() =>
-            expressionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-          }
+          onProceedToStep2={() => navigateToStep(3)}
+          onSkipToStep2={() => navigateToStep(3)}
           exploring={exploringLook}
           exploringMode={exploringMode}
           locking={lockingLook}
           lookError={lookError}
         />
       </div>
+      )}
 
-      {/* Step 3: Grid Layout & Caption Mode */}
-      <section ref={expressionsSectionRef} className="sticker-card p-6 space-y-5 scroll-mt-20">
+      {/* STEP 3: Pack Setup, Expressions & Generate (Focused Stage) */}
+      {!isGenerating && workflowStep === 3 && (
+      <div className="space-y-6" data-testid="studio-stage-3">
+      {/* Pack Format & Captions */}
+      <section className="sticker-card p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
-              3
+              3A
             </span>
             <h2 className="text-lg font-black">
               {copy("Grid Layout & Caption Mode")}
             </h2>
           </div>
-
-          {lockedAnchor && (
-            <div className="flex items-center gap-2 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-3 py-1 text-[11px] font-extrabold text-[#0F766E]">
-              <img
-                src={lockedAnchor.previewUrl}
-                alt={copy("Locked character look")}
-                className="h-5 w-5 rounded-full border border-[#1E1B2E] bg-white object-cover"
-              />
-              <span>{copy("Character Look Locked")}</span>
-              {activeRebate > 0 && (
-                <span className="rounded-full bg-[#FFF3C4] px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E]">
-                  -{activeRebate} {copy("credits")}
-                </span>
-              )}
-            </div>
-          )}
         </div>
 
         <div className="grid gap-6 md:grid-cols-2">
@@ -2922,12 +3147,12 @@ export function StudioWorkspace({
         )}
       </section>
 
-      {/* Step 4: Theme Pack & Per-Slot Action / Caption Editor */}
+      {/* Theme Pack & Optional Per-Slot Editor */}
       <section className="sticker-card p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#B8F2E6] text-xs font-black">
-              4
+              3B
             </span>
             <h2 className="text-lg font-black">
               {copy("Theme Pack & Per-Slot Editor")}
@@ -3228,17 +3453,57 @@ export function StudioWorkspace({
             )}
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/10 bg-[#FAF8F3] px-3.5 py-2 text-[11px] font-semibold text-[#645E78]">
-            <span>
-              {activeTheme.emoji} {copy(activeTheme.descriptionEn)}
-            </span>
-            <span className="text-[#0F766E]">
-              {copy("Edit any pose directly, cycle single slots, or swap from the full library")}
-            </span>
+          <div className="rounded-2xl border border-[#1E1B2E]/12 bg-[#FAF8F3] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[#1E1B2E]">
+                {activeTheme.emoji} {copy(activeTheme.descriptionEn)}
+              </div>
+              <button
+                type="button"
+                data-testid="toggle-slot-editor-btn"
+                aria-expanded={effectiveShowSlotEditor}
+                onClick={() => setShowSlotEditor((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-white px-3.5 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+              >
+                {effectiveShowSlotEditor ? (
+                  <>
+                    <ChevronUp className="h-3.5 w-3.5" />
+                    <span>{copy("Hide Slot Editor")}</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-3.5 w-3.5" />
+                    <span>{copy("Customize All {value0} Slots", { value0: activeSlotCount })}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {!effectiveShowSlotEditor && (
+              <div className="flex flex-wrap gap-1.5">
+                {visibleSlots.map((slot) => (
+                  <span
+                    key={slot.index}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1E1B2E]"
+                  >
+                    <span className="text-[10px] font-black text-[#645E78]">
+                      #{slot.index + 1}
+                    </span>
+                    <span className="max-w-[140px] truncate">
+                      {captionMode !== "none" && slot.caption.trim()
+                        ? slot.caption.trim()
+                        : copy(slot.pose)}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Per-Slot Rough Preview Legend & Surface Toggle */}
+        {/* Per-Slot Rough Preview Legend & Grid (expanded on demand or for Custom theme) */}
+        {effectiveShowSlotEditor && (
+        <>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FFFDF7] px-3.5 py-2 text-[11px] font-semibold text-[#645E78]">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
@@ -3420,6 +3685,8 @@ export function StudioWorkspace({
             );
           })}
         </div>
+        </>
+        )}
 
         {pickerSlotIndex !== null && (
           <SlotActionPickerModal
@@ -3433,6 +3700,8 @@ export function StudioWorkspace({
           />
         )}
       </section>
+      </div>
+      )}
 
       {/* Error Message */}
       {error && (
@@ -3442,18 +3711,11 @@ export function StudioWorkspace({
         </div>
       )}
 
-      {/* Active Generation Result / Progress Card */}
-      {submitting && (
-        <PackProgressCardWithTimer
-          gridSize={gridSize}
-          lockedAnchorPreviewUrl={lockedAnchor?.previewUrl}
-          styleName={copy(activeStyle.nameEn)}
-        />
-      )}
-      {activeJob && (() => {
+      {/* Failed Job Banner */}
+      {activeJob?.status === "FAILED" && (() => {
         const failedHeading = copy("Generation Failed (Credits Auto-Refunded)");
         const failedDetail =
-          activeJob.status === "FAILED" && (activeJob.errorMessage || activeJob.errorCode)
+          activeJob.errorMessage || activeJob.errorCode
             ? errorCopy(
                 copy,
                 activeJob.errorMessage,
@@ -3462,30 +3724,13 @@ export function StudioWorkspace({
               )
             : "";
         return (
-          <section className="sticker-card bg-[#FFFDF7] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                {activeJob.status === "FAILED" ? (
-                  <AlertCircle className="h-6 w-6 text-[#C93636]" />
-                ) : (
-                  <Loader2 className="h-6 w-6 animate-spin text-[#E04848]" />
-                )}
-                <h3 className="text-lg font-black">
-                  {activeJob.status === "PENDING" &&
-                    (copy("Queued, preparing prompt..."))}
-                  {activeJob.status === "PROCESSING" &&
-                    (copy("Generating your HD 1:1 sticker sheet..."))}
-                  {activeJob.status === "FAILED" && failedHeading}
-                </h3>
-              </div>
+          <section className="sticker-card bg-[#FFF0F0] border-[#C93636] p-6 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="h-6 w-6 text-[#C93636]" />
+              <h3 className="text-lg font-black text-[#C93636]">
+                {failedHeading}
+              </h3>
             </div>
-
-            {recoveredNotice && (
-              <p className="text-xs font-bold text-[#0F766E]">
-                {copy("Recovered your original submission without charging twice.")}
-              </p>
-            )}
-
             {failedDetail && failedDetail !== failedHeading && (
               <p className="text-xs font-bold text-[#C93636]">{failedDetail}</p>
             )}
@@ -3493,85 +3738,157 @@ export function StudioWorkspace({
         );
       })()}
 
-      {/* Sticky Bottom Generate Bar */}
+      {/* Context-Aware Sticky Bottom Action Bar (1 Primary Action per Step) */}
+      {!isGenerating && (
       <div className="fixed bottom-4 left-0 right-0 z-30 px-4">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 rounded-full border-2 border-[#1E1B2E] bg-white px-4 sm:px-5 py-2.5 sm:py-3 shadow-[4px_4px_0px_#1E1B2E]">
-          <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
-            {lockedAnchor ? (
-              <img
-                src={lockedAnchor.previewUrl}
-                alt={copy("Locked character look")}
-                className="h-7 w-7 shrink-0 rounded-full border border-[#0F766E] bg-white object-cover"
-              />
-            ) : (
-              <ImageIcon className="h-4 w-4 shrink-0 text-[#E04848]" />
-            )}
-            <span className="truncate">
-              {`${copy("HD 1:1")} · ${gridSize} · ${
-                copy("{value0} credits", { value0: currentCost })
-              }`}
-            </span>
-            {activeRebate > 0 && (
-              <span className="shrink-0 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
-                {copy("-{value0} cr rebate", { value0: activeRebate })}
-              </span>
-            )}
-          </div>
-
-          <div className="ml-auto flex items-center gap-2">
-            {!lockedAnchor && !isGenerating && (
-              <button
-                type="button"
-                onClick={() =>
-                  lookbookSectionRef.current?.scrollIntoView({
-                    behavior: "smooth",
-                    block: "center",
-                  })
-                }
-                className="hidden md:inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
-              >
-                <Eye className="h-3.5 w-3.5 text-[#0F766E]" />
-                <span>{copy("Preview Look ({value0} cr)", { value0: lookExploreCost })}</span>
-              </button>
-            )}
-
-            {hasInsufficientCredits && !isGenerating ? (
-              <Link
-                href="/pricing"
-                className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-[#1E1B2E]"
-              >
-                <Coins className="h-4 w-4 text-[#FB5607]" />
-                <span>
-                  {copy("Low Credits ({value0}/{value1}) · Top Up", { value0: balance, value1: currentCost })}
+        <div
+          data-testid="studio-bottom-bar"
+          className="mx-auto flex max-w-4xl items-center justify-between gap-2.5 rounded-full border-2 border-[#1E1B2E] bg-white px-3.5 sm:px-5 py-2.5 shadow-[4px_4px_0px_#1E1B2E]"
+        >
+          {workflowStep === 1 && (
+            <>
+              <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FFF3C4] border border-[#1E1B2E] text-xs">
+                  {activeStyle.badgeEmoji}
                 </span>
-              </Link>
-            ) : (
+                <span className="truncate">
+                  {copy(activeStyle.nameEn)}
+                </span>
+              </div>
+
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="step1-skip-to-pack-btn"
+                  onClick={() => navigateToStep(3)}
+                  disabled={anyUploading}
+                  className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-3.5 sm:px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer disabled:opacity-55"
+                >
+                  <span>{copy("Direct Pack")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="step1-next-btn"
+                  onClick={() => navigateToStep(2)}
+                  disabled={anyUploading}
+                  className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-55"
+                >
+                  <Eye className="h-4 w-4" />
+                  <span>{copy("Next: Preview Look")}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          )}
+
+          {workflowStep === 2 && (
+            <>
               <button
                 type="button"
-                onClick={handleGenerate}
-                disabled={isGenerating || exploringLook || anyUploading}
-                className="sticker-btn flex items-center gap-2 bg-[#E04848] px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
+                data-testid="step2-back-btn"
+                onClick={() => navigateToStep(1, { skipValidation: true })}
+                disabled={exploringLook || lockingLook}
+                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer disabled:opacity-50"
               >
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>
-                      <GenerationElapsedLabel active={isGenerating} />
-                    </span>
-                  </>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{copy("Back")}</span>
+              </button>
+
+              <div className="hidden md:flex items-center gap-2 text-xs font-bold text-[#645E78] min-w-0">
+                <span className="truncate">
+                  {lockedAnchor
+                    ? copy("Character Look Locked")
+                    : copy("Optional · {value0} cr rebated", { value0: lookExploreCost })}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                data-testid="step2-next-btn"
+                onClick={() => navigateToStep(3)}
+                disabled={exploringLook || lockingLook}
+                className={`sticker-btn inline-flex items-center gap-2 px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-black cursor-pointer disabled:opacity-55 ${
+                  lockedAnchor
+                    ? "bg-[#0F766E] text-white"
+                    : "bg-[#FFF3C4] text-[#1E1B2E]"
+                }`}
+              >
+                <span>
+                  {lockedAnchor
+                    ? copy("Next: Direct Expressions")
+                    : copy("Skip to Expressions")}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </>
+          )}
+
+          {workflowStep === 3 && (
+            <>
+              <button
+                type="button"
+                data-testid="step3-back-btn"
+                onClick={() => navigateToStep(2, { skipValidation: true })}
+                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{copy("Back")}</span>
+              </button>
+
+              <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
+                {lockedAnchor ? (
+                  <img
+                    src={lockedAnchor.previewUrl}
+                    alt={copy("Locked character look")}
+                    className="h-7 w-7 shrink-0 rounded-full border border-[#0F766E] bg-white object-cover"
+                  />
                 ) : (
-                  <>
+                  <ImageIcon className="h-4 w-4 shrink-0 text-[#E04848]" />
+                )}
+                <span className="truncate">
+                  {`${copy("HD 1:1")} · ${gridSize} · ${
+                    copy("{value0} credits", { value0: currentCost })
+                  }`}
+                </span>
+                {activeRebate > 0 && (
+                  <span className="shrink-0 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
+                    {copy("-{value0} cr rebate", { value0: activeRebate })}
+                  </span>
+                )}
+              </div>
+
+              <div className="ml-auto flex items-center gap-2">
+                {hasInsufficientCredits ? (
+                  <Link
+                    href="/pricing"
+                    className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-[#1E1B2E]"
+                  >
+                    <Coins className="h-4 w-4 text-[#FB5607]" />
+                    <span>
+                      {copy("Low Credits ({value0}/{value1}) · Top Up", { value0: balance, value1: currentCost })}
+                    </span>
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="generate-pack-btn"
+                    onClick={handleGenerate}
+                    disabled={isGenerating || exploringLook || anyUploading}
+                    className="sticker-btn flex items-center gap-2 bg-[#E04848] px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
+                  >
                     <Sparkles className="h-4 w-4" />
                     <span>
                       {copy("Generate HD Pack ({value0} Credits)", { value0: currentCost })}
                     </span>
-                  </>
+                  </button>
                 )}
-              </button>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
+      )}
     </div>
   );
 }

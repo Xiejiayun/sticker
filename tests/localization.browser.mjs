@@ -171,9 +171,25 @@ test("Japanese drafts keep their caption language, edited text, curated poses an
   });
 
   await page.goto(new URL("/studio?style=pixel-retro&theme=daily-essentials", origin).href);
+  await page.locator("main textarea").first().fill("サンプル猫 — custom character");
+  imageBytes = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 32;
+    const context = canvas.getContext("2d"); context.fillStyle = "#ff8fab"; context.fillRect(0, 0, 32, 32);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }), "base64");
+  await page.locator('input[type="file"]').setInputFiles({ name: "local-language-fixture.png", mimeType: "image/png", buffer: imageBytes });
+  await page.waitForFunction(({ key, reference }) => {
+    const draft = JSON.parse(sessionStorage.getItem(key) || "null");
+    return draft?.references?.[0]?.url === reference;
+  }, { key: storageKey, reference });
+
+  // Advance to Step 3 (Direct Pack) and expand the slot editor to verify captions & curated poses
+  await page.getByTestId("step1-skip-to-pack-btn").click();
+  await page.getByTestId("studio-stage-3").waitFor();
   const captions = page.getByLabel(japanese("Sticker Captions"), { exact: true });
   await captions.waitFor();
   assert.equal(await captions.inputValue(), "ja");
+  await page.getByTestId("toggle-slot-editor-btn").click();
   const firstCaption = page.getByLabel(japanese("Caption for #{value0}", { value0: 1 }), { exact: true });
   await firstCaption.waitFor();
   assert.equal(await firstCaption.inputValue(), "おはよう");
@@ -193,16 +209,9 @@ test("Japanese drafts keep their caption language, edited text, curated poses an
   assert.equal(await page.locator("html").getAttribute("lang"), "ja", "Caption language is independent of UI language");
   const customCaption = "मेरी बिल्ली 👩🏽‍🚀";
   await page.getByLabel(japanese("Caption for #{value0}", { value0: 2 }), { exact: true }).fill(customCaption);
-  await page.locator("main textarea").first().fill("サンプル猫 — custom character");
-  imageBytes = Buffer.from(await page.evaluate(() => {
-    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 32;
-    const context = canvas.getContext("2d"); context.fillStyle = "#ff8fab"; context.fillRect(0, 0, 32, 32);
-    return canvas.toDataURL("image/png").split(",")[1];
-  }), "base64");
-  await page.locator('input[type="file"]').setInputFiles({ name: "local-language-fixture.png", mimeType: "image/png", buffer: imageBytes });
   await page.waitForFunction(({ key, reference, caption }) => {
     const draft = JSON.parse(sessionStorage.getItem(key) || "null");
-    return draft?.references?.[0]?.url === reference && draft?.slots?.[1]?.caption === caption;
+    return draft?.references?.[0]?.url === reference && draft?.slots?.[1]?.caption === caption && draft?.workflowStep === 3;
   }, { key: storageKey, reference, caption: customCaption });
   const before = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), storageKey);
   assert.equal(before.slots[0].pose, original.pose);
@@ -219,9 +228,11 @@ test("Japanese drafts keep their caption language, edited text, curated poses an
   assert.equal(await page.getByLabel("Sticker Captions", { exact: true }).inputValue(), "ar");
   assert.equal(await page.getByLabel("Caption for #1", { exact: true }).inputValue(), "صباح الخير");
   assert.equal(await page.getByLabel("Caption for #2", { exact: true }).inputValue(), customCaption);
-  assert.equal(await page.locator("main textarea").first().inputValue(), before.userPrompt);
   const after = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), storageKey);
   assert.deepEqual(after, before, "Only the interface language changes; the complete draft survives");
+  await page.getByTestId("stepper-step-1").click();
+  await page.getByTestId("studio-stage-1").waitFor();
+  assert.equal(await page.locator("#studio-prompt").inputValue(), before.userPrompt);
   assert.ok(previewRequests >= 1, "Owned upload previews are re-signed after switching language");
   assert.deepEqual(unexpected, [], "The scenario must never call AI, payments, or other live APIs");
   assert.deepEqual(errors, []);

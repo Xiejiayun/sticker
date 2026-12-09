@@ -1944,6 +1944,25 @@
     "mcda875f6": "The AI provider returned an unreadable image. Please try again.",
     "m9512a022": "Your session origin did not match. Please reload the page and try again.",
     "md6b36e90": "This generation request is already in progress.",
-    "m24899df": "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge."
+    "m24899df": "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge.",
+    "mf5144fff": "{value0} reference photo(s)",
+    "m45c3a9c7": "Character ready",
+    "md3609206": "Focus on one step at a time — we carry your character forward automatically.",
+    "mb5a1b672": "1. Character & Style",
+    "med523a5a": "Photo or description",
+    "m6b47b1e4": "2. Look Preview",
+    "m5680054e": "3. Direct & Generate",
+    "m91079902": "Edit Character",
+    "m89fc468c": "Change Look",
+    "mcbfa4464": "Hide Slot Editor",
+    "me872980d": "Customize All {value0} Slots",
+    "m5428f5d5": "Direct Pack",
+    "md15241d9": "Next: Preview Look",
+    "mc2954bc2": "Back",
+    "mc0527e8c": "Skip to Expressions",
+    "mb9d0f49c": "Try Another Look",
+    "me2c489f6": "Want to compare other art styles or roll a fresh batch?",
+    "m69960bb6": "Look",
+    "mc75562b2": "Generate"
   }
 }
