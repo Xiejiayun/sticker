@@ -1,5 +1,5 @@
 import JSZip from './jszip.js';
-import { encodePngWithinBudget, exportStoreSubmissionZip, renderStoreStickerFile } from './store-assets.js';
+import { encodePngWithinBudget, exportStoreSubmissionZip, renderStoreCoverCanvas, renderStoreStickerFile } from './store-assets.js';
 import { exportSingleStickerPng, exportStickerPackZip, sliceStickerPreview, sliceStickerPreviewCells } from './sticker-processor.js';
 
 // Real browser Canvas/PNG regression checks; no AI, account or backend needed.
@@ -927,6 +927,127 @@ async function run() {
     const cMid = (120 * 240 + 120) * 4;
     assert(classicPx[3] === 0, 'Classic mode outer corner should remain transparent');
     assert(classicPx[cMid + 3] === 255 && classicPx[cMid] === 255, 'Classic mode must not erase pure white foreground on native-alpha sheet');
+  });
+  await test('soft matte removes colored gradient, edge-touching, and stray-alpha opaque backgrounds without leaving color behind', async () => {
+    // 1. Subtle colored gradient background (delta > 24 across cell, which used to trigger uncertain-background)
+    const gradSheet = canvas(900), gCtx = gradSheet.getContext('2d');
+    const grad = gCtx.createLinearGradient(0, 0, 300, 300);
+    grad.addColorStop(0, '#f7e4d4');
+    grad.addColorStop(1, '#dec6b2');
+    gCtx.fillStyle = grad;
+    gCtx.fillRect(0, 0, 900, 900);
+    gCtx.fillStyle = '#1e1b2e';
+    gCtx.beginPath(); gCtx.arc(150, 150, 75, 0, Math.PI * 2); gCtx.fill();
+    gCtx.fillStyle = '#ff6b6b';
+    gCtx.beginPath(); gCtx.arc(150, 150, 65, 0, Math.PI * 2); gCtx.fill();
+
+    const gradOut = await decode(await exportSingleStickerPng(
+      gradSheet.toDataURL('image/png'),
+      0,
+      { gridSize: '3x3', removeBackground: true, tolerance: 36, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' },
+      'wechat'
+    ));
+    const gradPx = pixels(gradOut);
+    assert(gradPx[3] === 0, `Gradient colored background top-left should be cleared (alpha=${gradPx[3]})`);
+    assert(gradPx[(239 * 240 + 239) * 4 + 3] === 0, 'Gradient colored background bottom-right should be cleared');
+    const gMid = (120 * 240 + 120) * 4;
+    assert(gradPx[gMid + 3] === 255 && gradPx[gMid] > 230, 'Foreground center must remain opaque red');
+
+    // 2. Cell where subject touches >35% of the cell perimeter on a colored background (strict 70% border consensus fails)
+    const edgeSheet = canvas(900), eCtx = edgeSheet.getContext('2d');
+    eCtx.fillStyle = '#d9ecff';
+    eCtx.fillRect(0, 0, 900, 900);
+    // Large subject touching the entire bottom edge and most of the right edge of cell 0 (300x300)
+    eCtx.fillStyle = '#22223b';
+    eCtx.fillRect(0, 210, 300, 90);
+    eCtx.fillRect(210, 40, 90, 260);
+    eCtx.fillStyle = '#ffb703';
+    eCtx.fillRect(60, 80, 140, 140);
+
+    const edgeOut = await decode(await exportSingleStickerPng(
+      edgeSheet.toDataURL('image/png'),
+      0,
+      { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'coverage' },
+      'wechat'
+    ));
+    const edgePx = pixels(edgeOut);
+    assert(edgePx[3] === 0, `Edge-touching colored cell corner should be transparent (alpha=${edgePx[3]})`);
+    let remainingBlueBg = 0;
+    for (let o = 0; o < edgePx.length; o += 4) {
+      if (edgePx[o + 3] > 200 && Math.abs(edgePx[o] - 0xd9) <= 8 && Math.abs(edgePx[o + 1] - 0xec) <= 8 && Math.abs(edgePx[o + 2] - 0xff) <= 8) {
+        remainingBlueBg++;
+      }
+    }
+    assert(remainingBlueBg === 0, `Expected colored background to be fully removed, found ${remainingBlueBg} opaque blue pixels`);
+
+    // 3. Opaque colored sheet with an isolated stray alpha=254 pixel must NOT be misclassified as native-alpha
+    const straySheet = canvas(900), sCtx = straySheet.getContext('2d');
+    sCtx.fillStyle = '#e8f5e9';
+    sCtx.fillRect(0, 0, 900, 900);
+    sCtx.fillStyle = '#3a86ff';
+    sCtx.fillRect(90, 90, 120, 120);
+    const strayImg = sCtx.getImageData(0, 0, 900, 900);
+    strayImg.data[(150 * 900 + 150) * 4 + 3] = 254;
+    sCtx.putImageData(strayImg, 0, 0);
+    const strayUrl = straySheet.toDataURL('image/png');
+    for (const matteMode of ['coverage', 'classic']) {
+      const strayOut = await decode(await exportSingleStickerPng(
+        strayUrl,
+        0,
+        { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode },
+        'wechat'
+      ));
+      const strayPx = pixels(strayOut);
+      assert(strayPx[3] === 0, `${matteMode}: opaque colored sheet with stray alpha=254 must clear background (alpha=${strayPx[3]})`);
+      const sMid = (120 * 240 + 120) * 4;
+      assert(strayPx[sMid + 3] >= 250 && strayPx[sMid + 2] > 220, `${matteMode}: blue subject center must stay intact`);
+    }
+
+    // 4. Non-square opaque AI cover asset cuts out its colored background instead of aborting on transparent letterbox margins
+    const aiCover = canvas(480, 320), cCtx = aiCover.getContext('2d');
+    cCtx.fillStyle = '#ffe5ec';
+    cCtx.fillRect(0, 0, 480, 320);
+    cCtx.fillStyle = '#1e1b2e';
+    cCtx.beginPath(); cCtx.arc(240, 160, 95, 0, Math.PI * 2); cCtx.fill();
+    cCtx.fillStyle = '#ff8fab';
+    cCtx.beginPath(); cCtx.arc(240, 160, 85, 0, Math.PI * 2); cCtx.fill();
+    const coverCanvas = await renderStoreCoverCanvas({
+      masterImageUrl: strayUrl,
+      sliceOptions: { gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, matteMode: 'coverage' },
+      coverCellIndex: 0,
+      aiCoverUrl: aiCover.toDataURL('image/png'),
+      size: 240,
+    });
+    const coverPx = pixels(coverCanvas);
+    assert(coverPx[3] === 0, `Non-square AI cover outer corner must be transparent (alpha=${coverPx[3]})`);
+    let remainingPinkBg = 0;
+    for (let o = 0; o < coverPx.length; o += 4) {
+      if (coverPx[o + 3] > 200 && Math.abs(coverPx[o] - 0xff) <= 8 && Math.abs(coverPx[o + 1] - 0xe5) <= 8 && Math.abs(coverPx[o + 2] - 0xec) <= 8) {
+        remainingPinkBg++;
+      }
+    }
+    assert(remainingPinkBg === 0, `Non-square AI cover left ${remainingPinkBg} opaque pink background pixels`);
+
+    // 5. Classic cutout with zoom/offset on colored background uses sheet background color (not #FFFFFF) and zeroes RGB
+    const zoomedColored = await decode(await exportSingleStickerPng(
+      strayUrl,
+      0,
+      {
+        gridSize: '3x3', removeBackground: true, tolerance: 32, whiteBorderPx: 0, smartSeam: false, matteMode: 'classic',
+        cellAdjustments: { 0: { zoom: 0.85, offsetX: 0.08, offsetY: -0.05 } },
+      },
+      'wechat'
+    ));
+    const zcPx = pixels(zoomedColored);
+    assert(zcPx[3] === 0 && zcPx[0] === 0 && zcPx[1] === 0 && zcPx[2] === 0,
+      `Zoomed classic cutout on colored sheet should clear corner to (0,0,0,0), got (${zcPx[0]},${zcPx[1]},${zcPx[2]},${zcPx[3]})`);
+    let remainingGreenBg = 0;
+    for (let o = 0; o < zcPx.length; o += 4) {
+      if (zcPx[o + 3] > 200 && Math.abs(zcPx[o] - 0xe8) <= 8 && Math.abs(zcPx[o + 1] - 0xf5) <= 8 && Math.abs(zcPx[o + 2] - 0xe9) <= 8) {
+        remainingGreenBg++;
+      }
+    }
+    assert(remainingGreenBg === 0, `Zoomed classic cutout left ${remainingGreenBg} opaque green background pixels`);
   });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;

@@ -245,15 +245,15 @@ function fitCutoutOntoSquareCanvas(
   options?: Pick<SliceOptions, "matteMode" | "protectPaleColors" | "pixelEdges" | "tolerance">
 ): HTMLCanvasElement {
   const workSide = Math.min(768, Math.max(targetSize, img.naturalWidth, img.naturalHeight));
-  const work = document.createElement("canvas");
-  work.width = workSide;
-  work.height = workSide;
-  const wCtx = work.getContext("2d", { willReadFrequently: true })!;
   const scale = Math.min(workSide / img.naturalWidth, workSide / img.naturalHeight);
-  const dw = Math.round(img.naturalWidth * scale);
-  const dh = Math.round(img.naturalHeight * scale);
+  const dw = Math.max(1, Math.round(img.naturalWidth * scale));
+  const dh = Math.max(1, Math.round(img.naturalHeight * scale));
+  const work = document.createElement("canvas");
+  work.width = dw;
+  work.height = dh;
+  const wCtx = work.getContext("2d", { willReadFrequently: true })!;
   wCtx.imageSmoothingQuality = "high";
-  wCtx.drawImage(img, Math.round((workSide - dw) / 2), Math.round((workSide - dh) / 2), dw, dh);
+  wCtx.drawImage(img, 0, 0, dw, dh);
   const matteMode = options?.matteMode ?? "coverage";
   const tolerance = options?.tolerance ?? 30;
   removeSolidBackgroundOnCanvas(
@@ -264,7 +264,7 @@ function fitCutoutOntoSquareCanvas(
     Boolean(options?.protectPaleColors)
   );
 
-  const imgData = wCtx.getImageData(0, 0, workSide, workSide);
+  const imgData = wCtx.getImageData(0, 0, dw, dh);
   const bounds = findAlphaBounds(imgData, matteMode === "coverage" ? 1 : 128);
 
   const out = document.createElement("canvas");
@@ -295,7 +295,22 @@ function fitCutoutOntoSquareCanvas(
       pixelEdges
     );
   } else {
-    drawScaledRegion(oCtx, work, 0, 0, workSide, workSide, pad, pad, avail, avail, pixelEdges);
+    const fit = Math.min(avail / dw, avail / dh);
+    const rw = Math.round(dw * fit);
+    const rh = Math.round(dh * fit);
+    drawScaledRegion(
+      oCtx,
+      work,
+      0,
+      0,
+      dw,
+      dh,
+      Math.round((targetSize - rw) / 2),
+      Math.round((targetSize - rh) / 2),
+      rw,
+      rh,
+      pixelEdges
+    );
   }
 
   work.width = 0;

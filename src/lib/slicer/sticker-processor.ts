@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { textDirection } from "./text-direction";
 import type { GridSize } from "@/db/schema";
 import { getGridCellRect } from "./grid";
-import { recoverCoverage, sampleBorder, sampleNeutralPaper, type MatteMode } from './matte';
+import { hasTransparentBackgroundBorder, recoverCoverage, sampleBorder, sampleNeutralPaper, type MatteMode } from './matte';
 import { normalizeStickerOrder } from "./order";
 
 export interface CaptionOverlayOptions {
@@ -452,11 +452,7 @@ function estimateBackgroundColor(
 }
 
 function hasImageNativeAlpha(imageData: ImageData): boolean {
-  const { data } = imageData;
-  for (let offset = 3; offset < data.length; offset += 4) {
-    if (data[offset] < 255) return true;
-  }
-  return false;
+  return hasTransparentBackgroundBorder(imageData);
 }
 
 /**
@@ -467,7 +463,7 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number, prot
   if (hasImageNativeAlpha(imageData)) return;
   const { width: w, height: h, data } = imageData;
   const paper = protectPaleColors ? sampleNeutralPaper(imageData) : null;
-  const [bgR, bgG, bgB] = paper?.color ?? estimateBackgroundColor(data, w, h);
+  const [bgR, bgG, bgB] = paper?.color ?? sampleBorder(imageData) ?? estimateBackgroundColor(data, w, h);
   // Keep the fill wide enough for measured paper noise, but not wide enough to erase a pale neutral object.
   const paperLimit = paper ? Math.min(tolerance, Math.max(tolerance / 4, paper.noise + 2)) : tolerance;
   const brightnessWeight = paperLimit > 0 ? (tolerance / paperLimit) ** 2 : 1;
@@ -512,7 +508,11 @@ function floodFillRemoveBackground(imageData: ImageData, tolerance: number, prot
 
   while (head < tail) {
     const idx = queue[head++];
-    data[idx * 4 + 3] = 0;
+    const o = idx * 4;
+    data[o] = 0;
+    data[o + 1] = 0;
+    data[o + 2] = 0;
+    data[o + 3] = 0;
 
     const x = idx % w;
     const y = (idx - x) / w;
@@ -586,8 +586,14 @@ export function removeSolidBackgroundOnCanvas(
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  if (mode === 'coverage') recoverCoverage(imgData, tolerance, background, protectPaleColors);
-  else floodFillRemoveBackground(imgData, tolerance, protectPaleColors);
+  if (mode === 'coverage') {
+    const status = recoverCoverage(imgData, tolerance, background, protectPaleColors);
+    if (status === 'uncertain-background' && tolerance > 0) {
+      floodFillRemoveBackground(imgData, tolerance, protectPaleColors);
+    }
+  } else {
+    floodFillRemoveBackground(imgData, tolerance, protectPaleColors);
+  }
   ctx.putImageData(imgData, 0, 0);
 }
 
@@ -1140,9 +1146,10 @@ function createCutoutEntry(
   } else if (!hasCropAdjustment) {
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
   } else {
-    // Fill canvas with white fallback for opaque sheets before shifted/zoomed draw so edges remain clean
+    // Fill canvas with sheet background color for opaque sheets before shifted/zoomed draw so edges remain clean
     if (!sheetHasNativeAlpha(img)) {
-      cellCtx.fillStyle = "#FFFFFF";
+      const sheetBg = sheetBackground(img);
+      cellCtx.fillStyle = sheetBg ? `rgb(${sheetBg[0]}, ${sheetBg[1]}, ${sheetBg[2]})` : "#FFFFFF";
       cellCtx.fillRect(0, 0, nativeW, nativeH);
     }
     const cropW = nativeW / zoom;
@@ -1178,7 +1185,10 @@ function createCutoutEntry(
   const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
   if (soft) {
     if (!hasCropAdjustment) {
-      recoverCoverage(imgData, cellTolerance, sheetBackground(img), Boolean(options.protectPaleColors));
+      const status = recoverCoverage(imgData, cellTolerance, sheetBackground(img), Boolean(options.protectPaleColors));
+      if (status === 'uncertain-background' && cellTolerance > 0) {
+        floodFillRemoveBackground(imgData, cellTolerance, Boolean(options.protectPaleColors));
+      }
     }
   } else {
     floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
@@ -1285,7 +1295,8 @@ function processSingleCell(
       cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
     } else {
       if (!sheetHasNativeAlpha(img)) {
-        cellCtx.fillStyle = "#FFFFFF";
+        const sheetBg = sheetBackground(img);
+        cellCtx.fillStyle = sheetBg ? `rgb(${sheetBg[0]}, ${sheetBg[1]}, ${sheetBg[2]})` : "#FFFFFF";
         cellCtx.fillRect(0, 0, nativeW, nativeH);
       }
       const cropW = nativeW / zoom;

@@ -841,8 +841,10 @@ test("OpenAIRelayImageProvider defaults to background=transparent on native mode
     assert.equal(calls[0].body.output_format, "webp");
 
     // 2. On 400 rejecting background, automatically retries at the same size without background
+    //    and switches to opaqueFallbackPrompt so the model paints pure #FFFFFF instead of a colored backdrop.
     await provider.generateGrid({
-      prompt: "sticker grid fallback",
+      prompt: "sticker grid transparent prompt",
+      opaqueFallbackPrompt: "sticker grid solid #FFFFFF fallback prompt",
       aspectRatio: "1:1",
       resolution: "2K",
       gridSize: "3x3",
@@ -850,7 +852,9 @@ test("OpenAIRelayImageProvider defaults to background=transparent on native mode
     });
     assert.equal(calls.length, 3);
     assert.equal(calls[1].body.background, "transparent");
+    assert.equal(calls[1].body.prompt, "sticker grid transparent prompt");
     assert.equal(calls[2].body.background, undefined);
+    assert.equal(calls[2].body.prompt, "sticker grid solid #FFFFFF fallback prompt");
     assert.equal(calls[2].body.size, "1024x1024");
 
     // 3. Store banner asset never requests background="transparent"

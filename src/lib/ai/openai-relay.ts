@@ -13,6 +13,7 @@ import type {
 interface OpenAIImageGenInput {
   signal?: AbortSignal;
   prompt: string;
+  opaqueFallbackPrompt?: string;
   aspectRatio: string;
   resolution: string;
   referenceImages: ReferenceImageInput[];
@@ -408,6 +409,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         : this.nativeTransparentBackground
           ? "transparent"
           : null;
+    let activeReq = req;
     let outputOptions: {
       outputFormat: OpenAIOutputFormat | null;
       outputCompression: number | null;
@@ -422,15 +424,15 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       const hasSmallerCandidate = i < candidates.length - 1;
       const callWithRetry = () =>
         withTransientRetry(
-          () => this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions),
+          () => this.callImagesEndpointOnce(apiBase, apiKey, model, size, activeReq, outputOptions),
           `/images (${size})`,
-          req.signal
+          activeReq.signal
         );
 
       try {
         return await callWithRetry();
       } catch (err) {
-        req.signal?.throwIfAborted();
+        activeReq.signal?.throwIfAborted();
         lastErr = err;
         // Only retry validation fallbacks on 400/422 errors
         if (!isValidationRetryableStatus(err)) {
@@ -449,11 +451,15 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           console.warn(
             `[openai-relay] size=${size} with background=${outputOptions.background} rejected, retrying without background...`
           );
+          const wasTransparent = outputOptions.background === "transparent";
           outputOptions = { ...outputOptions, background: null };
+          if (wasTransparent && activeReq.opaqueFallbackPrompt) {
+            activeReq = { ...activeReq, prompt: activeReq.opaqueFallbackPrompt };
+          }
           try {
             return await callWithRetry();
           } catch (retryErr) {
-            req.signal?.throwIfAborted();
+            activeReq.signal?.throwIfAborted();
             lastErr = retryErr;
             if (!isValidationRetryableStatus(retryErr)) {
               throw retryErr;
@@ -470,7 +476,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           try {
             return await callWithRetry();
           } catch (retryErr) {
-            req.signal?.throwIfAborted();
+            activeReq.signal?.throwIfAborted();
             lastErr = retryErr;
             if (!isValidationRetryableStatus(retryErr)) {
               throw retryErr;
@@ -603,7 +609,10 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         // Only fall back to /chat/completions if the /images endpoint itself is unsupported (404/405)
         if (msg.includes("(404)") || msg.includes("(405)")) {
           console.warn("[openai-relay] /images endpoint unsupported, falling back to /chat/completions");
-          return this.tryChatCompletionsEndpoint(apiBase, apiKey, model, req);
+          const chatReq = req.opaqueFallbackPrompt
+            ? { ...req, prompt: req.opaqueFallbackPrompt }
+            : req;
+          return this.tryChatCompletionsEndpoint(apiBase, apiKey, model, chatReq);
         }
         throw primaryErr;
       }

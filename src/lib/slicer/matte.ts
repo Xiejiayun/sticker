@@ -1,24 +1,141 @@
 export type MatteMode = 'classic' | 'coverage';
 type Color = [number, number, number];
 
-function borderConsensus({ data, width, height }: ImageData) {
+function channelMedian(samples: Color[]): Color {
+  return [0, 1, 2].map((channel) =>
+    samples.map((color) => color[channel]).sort((a, b) => a - b)[Math.floor(samples.length / 2)]
+  ) as Color;
+}
+
+function colorsWithin(a: Color, b: Color, limit: number): boolean {
+  return (
+    Math.abs(a[0] - b[0]) <= limit &&
+    Math.abs(a[1] - b[1]) <= limit &&
+    Math.abs(a[2] - b[2]) <= limit
+  );
+}
+
+/**
+ * Returns true when the image perimeter already carries native transparency
+ * (e.g. a native-alpha PNG/WebP/SVG), rather than a solid opaque background
+ * with an isolated stray alpha<255 pixel.
+ */
+export function hasTransparentBackgroundBorder({ data, width, height }: ImageData): boolean {
+  if (width <= 0 || height <= 0) return false;
+  let totalBorder = 0;
+  let translucentBorder = 0;
+  const check = (col: number, row: number) => {
+    totalBorder++;
+    if (data[(row * width + col) * 4 + 3] < 245) translucentBorder++;
+  };
+  for (let col = 0; col < width; col++) {
+    check(col, 0);
+    if (height > 1) check(col, height - 1);
+  }
+  for (let row = 1; row < height - 1; row++) {
+    check(0, row);
+    if (width > 1) check(width - 1, row);
+  }
+
+  let transparentCorners = 0;
+  const cornerCoords: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [width - 1, 0],
+    [0, height - 1],
+    [width - 1, height - 1],
+  ];
+  for (const [cx, cy] of cornerCoords) {
+    if (data[(cy * width + cx) * 4 + 3] < 128) transparentCorners++;
+  }
+  return transparentCorners >= 2 || (totalBorder > 0 && translucentBorder >= totalBorder * 0.1);
+}
+
+function sampleBorderPoints({ data, width, height }: ImageData, minAlpha = 255) {
   const samples: Color[] = [];
+  const corners: Color[] = [];
   function sample(col: number, row: number) {
     const offset = (row * width + col) * 4;
-    if (data[offset + 3] === 255) samples.push([data[offset], data[offset + 1], data[offset + 2]]);
+    if (data[offset + 3] >= minAlpha) samples.push([data[offset], data[offset + 1], data[offset + 2]]);
   }
   for (let step = 0; step < 32; step++) {
     const col = Math.round((width - 1) * step / 31), row = Math.round((height - 1) * step / 31);
     sample(col, 0); sample(col, height - 1); sample(0, row); sample(width - 1, row);
   }
+  for (const [cx, cy] of [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1]] as const) {
+    const offset = (cy * width + cx) * 4;
+    if (data[offset + 3] >= minAlpha) corners.push([data[offset], data[offset + 1], data[offset + 2]]);
+  }
+  return { samples, corners };
+}
+
+function borderConsensus(image: ImageData) {
+  const { samples } = sampleBorderPoints(image, 255);
   if (!samples.length) return null;
-  const median = [0,1,2].map(channel => samples.map(color => color[channel]).sort((a,b) => a-b)[Math.floor(samples.length / 2)]) as Color;
-  const agree = samples.filter(color => color.every((value, channel) => Math.abs(value - median[channel]) <= 12));
+  const median = channelMedian(samples);
+  const agree = samples.filter((color) => colorsWithin(color, median, 12));
   return agree.length >= samples.length * 0.7 ? { color: median, samples: agree } : null;
 }
 
+function resolveBorderBackground(
+  image: ImageData,
+  tolerance: number,
+  shared?: Color | null
+): { bg: Color; samples: Color[]; strict: boolean } | null {
+  const strict = borderConsensus(image);
+  if (strict) {
+    const local = strict.color;
+    const bg = shared?.every((value, channel) => Math.abs(value - local[channel]) <= 4)
+      ? shared
+      : local;
+    return { bg, samples: strict.samples, strict: true };
+  }
+
+  const { samples, corners } = sampleBorderPoints(image, 245);
+  if (!samples.length) return null;
+
+  if (shared) {
+    const matchRadius = Math.max(18, Math.min(48, Math.round(tolerance * 0.85)));
+    const sharedAgree = samples.filter((color) => colorsWithin(color, shared, matchRadius));
+    const sharedCorners = corners.filter((color) => colorsWithin(color, shared, matchRadius)).length;
+    if (sharedAgree.length >= samples.length * 0.2 || sharedCorners >= 2) {
+      const bg = sharedAgree.length >= 4 ? channelMedian(sharedAgree) : shared;
+      return { bg, samples: sharedAgree.length ? sharedAgree : [shared], strict: false };
+    }
+  }
+
+  const clusterRadius = Math.max(16, Math.min(40, Math.round(tolerance * 0.75)));
+  const seeds: Color[] = [...corners];
+  for (let i = 0; i < samples.length; i += 4) seeds.push(samples[i]);
+
+  let bestAgree: Color[] = [];
+  let bestCornerHits = -1;
+  for (const seed of seeds) {
+    const agree = samples.filter((color) => colorsWithin(color, seed, clusterRadius));
+    const cornerHits = corners.filter((color) => colorsWithin(color, seed, clusterRadius)).length;
+    if (
+      agree.length > bestAgree.length ||
+      (agree.length === bestAgree.length && cornerHits > bestCornerHits)
+    ) {
+      bestAgree = agree;
+      bestCornerHits = cornerHits;
+    }
+  }
+
+  if (!bestAgree.length) return null;
+  const median = channelMedian(bestAgree);
+  const refined = samples.filter((color) => colorsWithin(color, median, clusterRadius));
+  const refinedCorners = corners.filter((color) => colorsWithin(color, median, clusterRadius)).length;
+  if (
+    refined.length >= samples.length * 0.3 ||
+    (refined.length >= samples.length * 0.18 && refinedCorners >= 2)
+  ) {
+    return { bg: median, samples: refined, strict: false };
+  }
+  return null;
+}
+
 export function sampleBorder(image: ImageData): Color | null {
-  return borderConsensus(image)?.color ?? null;
+  return borderConsensus(image)?.color ?? resolveBorderBackground(image, 32)?.bg ?? null;
 }
 
 export function sampleNeutralPaper(image: ImageData) {
@@ -534,24 +651,26 @@ export function recoverCoverage(
   protectPaleColors = false
 ) {
   const { data, width, height } = image;
-  for (let offset = 3; offset < data.length; offset += 4) if (data[offset] < 255) return 'native-alpha';
-  const border = borderConsensus(image);
-  if (!border) return 'uncertain-background';
-  const local = border.color;
-  const bg = shared?.every((value, channel) => Math.abs(value - local[channel]) <= 4) ? shared : local;
+  if (hasTransparentBackgroundBorder(image)) return 'native-alpha';
+  const resolved = resolveBorderBackground(image, tolerance, shared);
+  if (!resolved) return 'uncertain-background';
+  const { bg, samples, strict } = resolved;
   const bg0 = bg[0], bg1 = bg[1], bg2 = bg[2];
-  const residuals = border.samples.map(sample =>
+  const residuals = samples.map(sample =>
     Math.sqrt(sample.reduce((sum, value, channel) => sum + (value - bg[channel]) ** 2, 0) / 3)
   ).sort((left, right) => left - right);
   const borderNoise = residuals[Math.floor((residuals.length - 1) * 0.95)] ?? 0;
-  const paper = protectPaleColors ? sampleNeutralPaper(image) : null;
+  const paper = protectPaleColors && strict ? sampleNeutralPaper(image) : null;
   // Clear real AI/WebP/JPEG background noise (typically 6-18 RMS) without eating pale foregrounds.
   // When protectPaleColors is active on neutral paper, preserve the paper-noise-bounded brightness & hue guard.
+  const rawBgLimit = Math.max(borderNoise + 3, Math.min(tolerance, Math.max(10, tolerance * 0.72)));
   const bgLimit = paper
     ? Math.min(tolerance, Math.max(tolerance / 4, paper.noise + 2))
     : tolerance === 0
       ? 0
-      : Math.max(borderNoise + 3, Math.min(tolerance, Math.max(10, tolerance * 0.72)));
+      : strict
+        ? rawBgLimit
+        : Math.min(Math.max(tolerance, 14), rawBgLimit);
   const toleranceSq = paper ? tolerance * tolerance * 3 : 3 * bgLimit * bgLimit;
   const brightnessWeight = paper && bgLimit > 0 ? (tolerance / bgLimit) ** 2 : 1;
   const diagPureBgSq = tolerance === 0 ? 0 : 3 * Math.min(bgLimit, borderNoise + 6) ** 2;
@@ -564,6 +683,7 @@ export function recoverCoverage(
     return dr * dr + dg * dg + db * db;
   }
   function isBg(offset: number) {
+    if (data[offset + 3] < 20) return true;
     const dr = data[offset] - bg0, dg = data[offset + 1] - bg1, db = data[offset + 2] - bg2;
     const distSq = dr * dr + dg * dg + db * db;
     if (!paper) return distSq <= toleranceSq;
