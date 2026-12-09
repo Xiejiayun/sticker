@@ -2286,7 +2286,9 @@ export function StudioWorkspace({
               ))}
             </div>
             <p className="text-[11px] font-medium text-[#645E78]">
-              {copy("Tip: Art style and pure-white grid layout are locked by presets below—just describe your subject here.")}
+              {references.length > 0
+                ? copy("Photo-first mode: your uploaded photo leads the subject, and your description blends in as outfit, theme, props, or creative fusion.")
+                : copy("Tip: Art style and pure-white grid layout are locked by presets below—just describe your subject here.")}
             </p>
           </div>
         </div>

@@ -189,11 +189,16 @@ const LOOK_ROLE_LABELS: Record<
   "character_anchor" | "character" | "pet" | "outfit" | "prop",
   string
 > = {
-  character_anchor: "BASE CHARACTER LOOK TO MODIFY (preserve identity, style, and layout except requested edits)",
-  character: "original person/character face, hair, and identity reference",
-  pet: "original pet species, fur markings, and appearance reference",
-  outfit: "character clothing and outfit reference",
-  prop: "featured prop or accessory reference",
+  character_anchor:
+    "BASE CHARACTER LOOK TO MODIFY (HIGHEST PRIORITY: preserve identity, style, and layout except requested edits)",
+  character:
+    "original person/character face, hair, and identity reference (PRIMARY VISUAL SUBJECT: faithfully preserve this exact subject's recognizable face, hair/features, and likeness from the photo)",
+  pet:
+    "original pet species, fur markings, and appearance reference (PRIMARY VISUAL SUBJECT: faithfully preserve this exact pet's species, breed, fur markings, ear/face shape, and likeness)",
+  outfit:
+    "character clothing and outfit reference (PRIMARY OUTFIT VISUAL: faithfully reproduce and prominently show these exact garments/accessories on the character)",
+  prop:
+    "featured prop or accessory reference (PRIMARY PROP VISUAL: faithfully reproduce and prominently include this exact item/prop)",
 };
 
 export function buildCharacterLookPrompt(input: BuildCharacterLookPromptInput): string {
@@ -295,19 +300,63 @@ export function buildCharacterLookPrompt(input: BuildCharacterLookPromptInput): 
     );
   }
 
-  if (input.referenceRoles.length > 0) {
-    lines.push(``, `[REFERENCE IMAGES]`);
+  const hasReferences = input.referenceRoles.length > 0;
+  const hasCharacterAnchor = input.referenceRoles.includes("character_anchor");
+  const hasPrimarySubjectRef = input.referenceRoles.some(
+    (role) => role === "character_anchor" || role === "character" || role === "pet"
+  );
+  const trimmedDesc = input.subjectDescription.trim();
+
+  if (hasReferences) {
+    lines.push(``, `[REFERENCE IMAGES — PRIMARY VISUAL SOURCE]`);
     input.referenceRoles.forEach((role, idx) => {
       lines.push(`- Reference Image ${idx + 1}: Use as ${LOOK_ROLE_LABELS[role]}.`);
     });
+    if (hasCharacterAnchor) {
+      lines.push(
+        `- PRIORITY RULE (PHOTO-FIRST): Preserve Reference Image 1 and any user reference photo identity as the PRIMARY visual source, applying only the requested edits.`
+      );
+    } else if (hasPrimarySubjectRef) {
+      lines.push(
+        `- PRIORITY RULE (PHOTO-FIRST): The uploaded reference photo(s) are the PRIMARY visual source of truth for the protagonist. Every quadrant MUST unmistakably depict the exact person, pet, or character from the reference photo(s)—NEVER ignore the photo or substitute an unrelated character.`
+      );
+    } else {
+      lines.push(
+        `- PRIORITY RULE (PHOTO-FIRST): The uploaded reference photo(s) are PRIMARY visual elements that MUST be faithfully reproduced and prominently featured—NEVER ignore or omit them.`
+      );
+    }
   }
 
-  if (input.subjectDescription.trim()) {
-    lines.push(
-      ``,
-      `[CHARACTER / SUBJECT DESCRIPTION]`,
-      input.subjectDescription.trim()
-    );
+  if (trimmedDesc) {
+    if (input.mode === "single_refine" && hasReferences) {
+      lines.push(
+        ``,
+        `[SUPPLEMENTARY DESCRIPTION — SECONDARY CONTEXT ONLY]`,
+        trimmedDesc,
+        `- FUSION RULE (PHOTO PRIMARY + DESCRIPTION SECONDARY): Reference Image 1 and the requested delta edits take priority. Keep the subject identity from the reference photo(s) intact and only use the description above as secondary context combined with the photo.`
+      );
+    } else if (hasPrimarySubjectRef) {
+      lines.push(
+        ``,
+        `[SUPPLEMENTARY DESCRIPTION — SECONDARY TO REFERENCE PHOTO(S), BLEND TOGETHER]`,
+        trimmedDesc,
+        `- FUSION RULE (PHOTO PRIMARY + DESCRIPTION SECONDARY): Keep the main subject from the reference photo(s) as the unmistakable protagonist across all quadrants, and creatively BLEND the description above onto them as secondary styling, costume/cosplay, theme/role, outfit, props, accessories, colors, mood, or companion elements.`,
+        `- CONFLICT RESOLUTION: If the description mentions a different subject, species, character, profession, or concept than the reference photo(s), DO NOT replace or erase the subject in the reference photo. Keep the reference photo's subject as the main hero and creatively fuse the described concept with them (e.g., wearing that theme's costume/outfit/onesie/ears/accessories, styled in that role, or holding/paired with that item or companion) so BOTH the uploaded photo and the description appear clearly together.`
+      );
+    } else if (hasReferences) {
+      lines.push(
+        ``,
+        `[SUPPLEMENTARY DESCRIPTION — COMBINE WITH REFERENCE PHOTO(S)]`,
+        trimmedDesc,
+        `- FUSION RULE (PHOTO PRIMARY + DESCRIPTION SECONDARY): Use the description above for the character/theme context while keeping the uploaded outfit/prop reference photo(s) faithfully reproduced and prominently combined with the character. Never ignore or overwrite the uploaded photo element(s).`
+      );
+    } else {
+      lines.push(
+        ``,
+        `[CHARACTER / SUBJECT DESCRIPTION]`,
+        trimmedDesc
+      );
+    }
   }
 
   return lines.join("\n");

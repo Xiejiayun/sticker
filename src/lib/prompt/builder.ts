@@ -18,10 +18,14 @@ export interface BuildPromptInput {
 const ROLE_LABELS: Record<"character_anchor" | "character" | "pet" | "outfit" | "prop", string> = {
   character_anchor:
     "APPROVED FINAL CHARACTER DESIGN SHEET in the exact target art style (HIGHEST PRIORITY: strictly lock and reproduce this exact character's face, eyes, head-to-body proportions, hair/fur, lineart thickness, shading texture, outfit, accessories, and color palette across ALL cells while only changing poses and facial expressions)",
-  character: "main character face, hair, and identity",
-  pet: "main pet species, fur markings, and appearance",
-  outfit: "character clothing and accessories",
-  prop: "featured prop or item",
+  character:
+    "main character face, hair, and identity (PRIMARY VISUAL SUBJECT: faithfully preserve this exact subject's recognizable face, hair/features, and likeness from the photo across ALL cells)",
+  pet:
+    "main pet species, fur markings, and appearance (PRIMARY VISUAL SUBJECT: faithfully preserve this exact pet's species, breed, fur markings, ear/face shape, and recognizable likeness across ALL cells)",
+  outfit:
+    "character clothing and accessories (PRIMARY OUTFIT VISUAL: faithfully reproduce and prominently show these exact garments/accessories on the character across ALL cells)",
+  prop:
+    "featured prop or item (PRIMARY PROP VISUAL: faithfully reproduce and prominently include this exact item/prop)",
 };
 
 export function buildStickerGridPrompt(input: BuildPromptInput): string {
@@ -44,6 +48,13 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
         `- Render crisp, flat 2D outer edges directly against the pure #FFFFFF background with no soft blur, feathering, or gray outer shading, and keep raised hands, arms, and props cleanly separated from the head and ears so white background is not trapped in closed loops.`,
       ];
 
+  const hasReferences = input.referenceRoles.length > 0;
+  const hasCharacterAnchor = input.referenceRoles.includes("character_anchor");
+  const hasPrimarySubjectRef = input.referenceRoles.some(
+    (role) => role === "character_anchor" || role === "character" || role === "pet"
+  );
+  const trimmedDesc = input.subjectDescription.trim();
+
   const lines: string[] = [
     `Create one finished, high-resolution 1:1 square chat-expression sheet at the requested output resolution, arranged in exactly ${dims} rows and ${dims} columns (${total} distinct expressions total).`,
     `This is final artwork: after generation the sheet will only be sliced into equal cells, not repaired or repainted.`,
@@ -57,19 +68,51 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
     `- Divide the full canvas into equal cells with no extra outer sheet margin. Place exactly one complete expression in each cell.`,
     `- Keep the character, props, motion marks and any caption inside the central 80% of each cell, leaving the same 10% clear safety margin on each side. Nothing may touch an edge or cross into a neighboring cell.`,
     `- Use a consistent character scale and visual center across all cells. Faces, hands and props must be complete, anatomically coherent and readable at chat-icon size.`,
-    `- Keep the exact same character identity, proportions, face, hair/fur, outfit, and color palette across all ${total} stickers.`,
+    hasPrimarySubjectRef
+      ? `- Anchor the protagonist's identity (face, species, hair/fur, and likeness) primarily to the reference photo(s), blending any supplementary description onto them, and keep the exact same character proportions, appearance, outfit, and color palette across all ${total} stickers.`
+      : `- Keep the exact same character identity, proportions, face, hair/fur, outfit, and color palette across all ${total} stickers.`,
     `- Make each requested pose and emotion visibly distinct. Render finished, clean edges and restrained details instead of decorative clutter.`,
   ];
 
-  if (input.referenceRoles.length > 0) {
-    lines.push(``, `[REFERENCE IMAGES]`);
+  if (hasReferences) {
+    lines.push(``, `[REFERENCE IMAGES — PRIMARY VISUAL SOURCE]`);
     input.referenceRoles.forEach((role, idx) => {
       lines.push(`- Reference Image ${idx + 1}: Use as ${ROLE_LABELS[role]}.`);
     });
+    if (hasCharacterAnchor) {
+      lines.push(
+        `- PRIORITY RULE (PHOTO-FIRST): The reference image(s) are the PRIMARY visual anchor. Strictly lock the character design sheet and photo identity across all cells—never discard or replace them.`
+      );
+    } else if (hasPrimarySubjectRef) {
+      lines.push(
+        `- PRIORITY RULE (PHOTO-FIRST): The uploaded reference photo(s) are the PRIMARY visual source of truth for the protagonist. Every sticker MUST unmistakably preserve the exact person, pet, or character from the reference photo(s) translated into the locked art style—NEVER ignore the photo or substitute an unrelated character.`
+      );
+    } else {
+      lines.push(
+        `- PRIORITY RULE (PHOTO-FIRST): The uploaded reference photo(s) are PRIMARY visual elements that MUST be faithfully reproduced and prominently featured across the stickers—NEVER ignore or omit them.`
+      );
+    }
   }
 
-  if (input.subjectDescription.trim()) {
-    lines.push(``, `[CHARACTER / SUBJECT DESCRIPTION]`, input.subjectDescription.trim());
+  if (trimmedDesc) {
+    if (hasPrimarySubjectRef) {
+      lines.push(
+        ``,
+        `[SUPPLEMENTARY DESCRIPTION — SECONDARY TO REFERENCE PHOTO(S), BLEND TOGETHER]`,
+        trimmedDesc,
+        `- FUSION RULE (PHOTO PRIMARY + DESCRIPTION SECONDARY): Keep the main subject from the reference photo(s) as the unmistakable protagonist, and creatively BLEND the description above onto them as secondary styling, costume/cosplay, theme/role, outfit, props, accessories, colors, mood, or companion elements.`,
+        `- CONFLICT RESOLUTION: If the description mentions a different subject, species, character, profession, or concept than the reference photo(s), DO NOT replace or erase the subject in the reference photo. Keep the reference photo's subject as the main hero and creatively fuse the described concept with them (e.g., wearing that theme's costume/outfit/onesie/ears/accessories, styled in that role, or holding/paired with that item or companion) so BOTH the uploaded photo and the description appear clearly together.`
+      );
+    } else if (hasReferences) {
+      lines.push(
+        ``,
+        `[SUPPLEMENTARY DESCRIPTION — COMBINE WITH REFERENCE PHOTO(S)]`,
+        trimmedDesc,
+        `- FUSION RULE (PHOTO PRIMARY + DESCRIPTION SECONDARY): Use the description above for the character/theme context while keeping the uploaded outfit/prop reference photo(s) faithfully reproduced and prominently combined with the character across all cells. Never ignore or overwrite the uploaded photo element(s).`
+      );
+    } else {
+      lines.push(``, `[CHARACTER / SUBJECT DESCRIPTION]`, trimmedDesc);
+    }
   }
 
   lines.push(``, `[CAPTION RULE]`);

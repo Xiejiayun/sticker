@@ -461,6 +461,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Outfit",
   "Pet",
   "Pet photo detected · Try Cute Pet",
+  "Photo-first mode: your uploaded photo leads the subject, and your description blends in as outfit, theme, props, or creative fusion.",
   "Pick Your Favorite Look (Click to Select)",
   "Pick library action for slot {value0}",
   "Planning...",
