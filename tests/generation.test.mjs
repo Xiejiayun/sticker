@@ -988,3 +988,150 @@ test("MockImageProvider defaults to transparent SVG for grids, covers/icons, and
     else process.env.AI_IMAGE_BACKGROUND = savedBg;
   }
 });
+
+test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserves transparent/webp on size-only 400 fallback", async () => {
+  const relaySrc = fs.readFileSync(new URL("../src/lib/ai/openai-relay.ts", import.meta.url), "utf8");
+  const relayCompiled = ts.transpileModule(relaySrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mediaMod = await import("../src/lib/storage/media.ts");
+  const relayMod = { exports: {} };
+  compileFunction(relayCompiled, ["require", "module", "exports"])(
+    (id) => {
+      if (id === "node:buffer") return { Buffer };
+      if (id === "../storage/media") return mediaMod;
+      throw new Error(`Unexpected openai-relay dependency: ${id}`);
+    },
+    relayMod,
+    relayMod.exports
+  );
+  const { OpenAIRelayImageProvider } = relayMod.exports;
+
+  const savedEnv = {
+    AI_IMAGE_PROVIDER: process.env.AI_IMAGE_PROVIDER,
+    AI_IMAGE_API_BASE: process.env.AI_IMAGE_API_BASE,
+    AI_IMAGE_API_KEY: process.env.AI_IMAGE_API_KEY,
+    AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL,
+    AI_IMAGE_BACKGROUND: process.env.AI_IMAGE_BACKGROUND,
+    AI_IMAGE_OUTPUT_FORMAT: process.env.AI_IMAGE_OUTPUT_FORMAT,
+    AI_IMAGE_SIZE: process.env.AI_IMAGE_SIZE,
+    AI_IMAGE_TRANSIENT_RETRIES: process.env.AI_IMAGE_TRANSIENT_RETRIES,
+    AI_IMAGE_RETRY_BASE_DELAY_MS: process.env.AI_IMAGE_RETRY_BASE_DELAY_MS,
+  };
+  const origFetch = globalThis.fetch;
+
+  try {
+    process.env.AI_IMAGE_PROVIDER = "openai";
+    process.env.AI_IMAGE_API_BASE = "https://mock-openai.local/v1";
+    process.env.AI_IMAGE_API_KEY = "test-key";
+    process.env.AI_IMAGE_MODEL = "gpt-image-1";
+    delete process.env.AI_IMAGE_BACKGROUND;
+    delete process.env.AI_IMAGE_OUTPUT_FORMAT;
+    delete process.env.AI_IMAGE_SIZE;
+    process.env.AI_IMAGE_TRANSIENT_RETRIES = "2";
+    process.env.AI_IMAGE_RETRY_BASE_DELAY_MS = "0";
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngB64 = Buffer.from(pngBytes).toString("base64");
+    const provider = new OpenAIRelayImageProvider();
+
+    // 1. Recovers automatically from transient 502 gateway_error + 503 on /images/edits with reference image
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      if (attempts === 1) {
+        return new Response(
+          JSON.stringify({ error: { type: "gateway_error", message: "The upstream service could not be reached." } }),
+          { status: 502 }
+        );
+      }
+      if (attempts === 2) {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      return Response.json({ output_format: "png", data: [{ b64_json: pngB64 }] });
+    };
+
+    const recovered = await provider.generateGrid({
+      prompt: "orange cat stickers",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
+    });
+    assert.equal(attempts, 3);
+    assert.equal(recovered.mimeType, "image/png");
+
+    // 2. Non-transient 401 fails immediately without retrying
+    let authAttempts = 0;
+    globalThis.fetch = async () => {
+      authAttempts++;
+      return new Response("Unauthorized", { status: 401 });
+    };
+    await assert.rejects(
+      () =>
+        provider.generateGrid({
+          prompt: "test",
+          aspectRatio: "1:1",
+          resolution: "2K",
+          gridSize: "3x3",
+          referenceImages: [],
+        }),
+      /Images endpoint failed \(401\)/
+    );
+    assert.equal(authAttempts, 1);
+
+    // 3. Size-only 400 rejection on 2048x2048 skips straight to 1024x1024 while keeping background="transparent" & output_format="webp"
+    const sizeCalls = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      sizeCalls.push(body);
+      if (body.size === "2048x2048") {
+        return new Response(
+          JSON.stringify({ error: { message: "Invalid value: '2048x2048'. Supported size values are '1024x1024'." } }),
+          { status: 400 }
+        );
+      }
+      return Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] });
+    };
+
+    await provider.generateGrid({
+      prompt: "size fallback test",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "3x3",
+      referenceImages: [],
+    });
+    assert.equal(sizeCalls.length, 2);
+    assert.equal(sizeCalls[0].size, "2048x2048");
+    assert.equal(sizeCalls[0].background, "transparent");
+    assert.equal(sizeCalls[1].size, "1024x1024");
+    assert.equal(sizeCalls[1].background, "transparent");
+    assert.equal(sizeCalls[1].output_format, "webp");
+
+    // 4. Aborted signal stops immediately without retrying
+    const controller = new AbortController();
+    let abortAttempts = 0;
+    globalThis.fetch = async () => {
+      abortAttempts++;
+      controller.abort(new Error("user cancelled"));
+      return new Response("Bad Gateway", { status: 502 });
+    };
+    await assert.rejects(() =>
+      provider.generateGrid({
+        signal: controller.signal,
+        prompt: "aborted",
+        aspectRatio: "1:1",
+        resolution: "2K",
+        gridSize: "3x3",
+        referenceImages: [],
+      })
+    );
+    assert.equal(abortAttempts, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

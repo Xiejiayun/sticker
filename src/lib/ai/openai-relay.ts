@@ -84,9 +84,135 @@ function resolveOutputFormatConfig(transparent = false): {
   return { outputFormat, outputCompression };
 }
 
+const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
+const DEFAULT_TRANSIENT_RETRIES = 2;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1200;
+const MAX_RETRY_DELAY_MS = 10_000;
+
+class RelayHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterMs: number | null;
+
+  constructor(message: string, status: number, retryAfterMs: number | null = null) {
+    super(message);
+    this.name = "RelayHttpError";
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Math.max(Number.parseInt(trimmed, 10) * 1000, 0), MAX_RETRY_DELAY_MS);
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isFinite(timestamp)) {
+    return Math.min(Math.max(timestamp - Date.now(), 0), MAX_RETRY_DELAY_MS);
+  }
+  return null;
+}
+
 function isValidationRetryableStatus(err: unknown): boolean {
+  if (err instanceof RelayHttpError) {
+    return err.status === 400 || err.status === 422;
+  }
   const msg = err instanceof Error ? err.message : "";
   return msg.includes("(400)") || msg.includes("(422)");
+}
+
+function isSizeOnlyValidationError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : "";
+  if (!msg) return false;
+  if (/\b(background|output_format|output_compression)\b/i.test(msg)) {
+    return false;
+  }
+  return (
+    /\b(size|dimensions|width|height|resolution)\b/i.test(msg) ||
+    /invalid value[^.\n]*\b\d{3,4}x\d{3,4}\b/i.test(msg)
+  );
+}
+
+export function isTransientRelayError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false;
+  if (err instanceof RelayHttpError) {
+    return TRANSIENT_HTTP_STATUSES.has(err.status);
+  }
+  if (!(err instanceof Error)) return false;
+  if (err.name === "AbortError" || err.name === "TimeoutError") return false;
+  const statusMatch = err.message.match(/\((\d{3})\)/);
+  if (statusMatch) {
+    return TRANSIENT_HTTP_STATUSES.has(Number.parseInt(statusMatch[1], 10));
+  }
+  return /fetch failed|network|econnreset|etimedout|econnrefused|socket|connection closed|terminated/i.test(
+    err.message
+  );
+}
+
+function resolveTransientRetryConfig(): { maxRetries: number; baseDelayMs: number } {
+  const rawRetries = process.env.AI_IMAGE_TRANSIENT_RETRIES?.trim();
+  const parsedRetries = rawRetries ? Number.parseInt(rawRetries, 10) : DEFAULT_TRANSIENT_RETRIES;
+  const maxRetries =
+    Number.isInteger(parsedRetries) && parsedRetries >= 0 && parsedRetries <= 4
+      ? parsedRetries
+      : DEFAULT_TRANSIENT_RETRIES;
+
+  const rawDelay = process.env.AI_IMAGE_RETRY_BASE_DELAY_MS?.trim();
+  const parsedDelay = rawDelay ? Number.parseInt(rawDelay, 10) : DEFAULT_RETRY_BASE_DELAY_MS;
+  const baseDelayMs =
+    Number.isInteger(parsedDelay) && parsedDelay >= 0 && parsedDelay <= MAX_RETRY_DELAY_MS
+      ? parsedDelay
+      : DEFAULT_RETRY_BASE_DELAY_MS;
+
+  return { maxRetries, baseDelayMs };
+}
+
+async function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function withTransientRetry<T>(
+  fn: () => Promise<T>,
+  label: string,
+  signal?: AbortSignal
+): Promise<T> {
+  const { maxRetries, baseDelayMs } = resolveTransientRetryConfig();
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (attempt >= maxRetries || !isTransientRelayError(err, signal)) {
+        throw err;
+      }
+      const retryAfterMs = err instanceof RelayHttpError ? err.retryAfterMs : null;
+      const computedBackoff =
+        baseDelayMs > 0
+          ? Math.min(Math.round(baseDelayMs * Math.pow(2, attempt) * (0.9 + Math.random() * 0.2)), MAX_RETRY_DELAY_MS)
+          : 0;
+      const delayMs = retryAfterMs !== null ? retryAfterMs : computedBackoff;
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[openai-relay] ${label} hit transient error (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delayMs}ms: ${msg}`
+      );
+      attempt++;
+      await abortableDelay(delayMs, signal);
+    }
+  }
 }
 
 function parseDataUrl(
@@ -112,18 +238,28 @@ async function fetchImageFromUrlOrData(
     };
   }
 
-  const imgRes = await fetch(imageUrl, { signal });
-  if (!imgRes.ok) {
-    throw new Error(`Failed to fetch generated image from relay URL (${imgRes.status})`);
-  }
-  const contentType = imgRes.headers.get("content-type");
-  const buf = new Uint8Array(await imgRes.arrayBuffer());
+  return withTransientRetry(
+    async () => {
+      const imgRes = await fetch(imageUrl, { signal });
+      if (!imgRes.ok) {
+        throw new RelayHttpError(
+          `Failed to fetch generated image from relay URL (${imgRes.status})`,
+          imgRes.status,
+          parseRetryAfterMs(imgRes.headers.get("retry-after"))
+        );
+      }
+      const contentType = imgRes.headers.get("content-type");
+      const buf = new Uint8Array(await imgRes.arrayBuffer());
 
-  return {
-    imageBytes: buf,
-    mimeType: resolveImageMimeType(buf, contentType),
-    providerJobId,
-  };
+      return {
+        imageBytes: buf,
+        mimeType: resolveImageMimeType(buf, contentType),
+        providerJobId,
+      };
+    },
+    "image URL download",
+    signal
+  );
 }
 
 /**
@@ -221,7 +357,11 @@ export class OpenAIRelayImageProvider implements ImageProvider {
 
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
-      throw new Error(`Images endpoint failed (${response.status}): ${errText.slice(0, 300)}`);
+      throw new RelayHttpError(
+        `Images endpoint failed (${response.status}): ${errText.slice(0, 300)}`,
+        response.status,
+        parseRetryAfterMs(response.headers.get("retry-after"))
+      );
     }
 
     const payload = (await response.json()) as {
@@ -277,15 +417,32 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       background: requestedBackground,
     };
     let lastErr: unknown;
-    for (const size of candidates) {
+    for (let i = 0; i < candidates.length; i++) {
+      const size = candidates[i];
+      const hasSmallerCandidate = i < candidates.length - 1;
+      const callWithRetry = () =>
+        withTransientRetry(
+          () => this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions),
+          `/images (${size})`,
+          req.signal
+        );
+
       try {
-        return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
+        return await callWithRetry();
       } catch (err) {
         req.signal?.throwIfAborted();
         lastErr = err;
-        // Only retry on 400/422 validation errors
+        // Only retry validation fallbacks on 400/422 errors
         if (!isValidationRetryableStatus(err)) {
           throw err;
+        }
+        // If the relay rejected the size itself, move directly to the next size without
+        // stripping background="transparent" or output_format.
+        if (hasSmallerCandidate && isSizeOnlyValidationError(err)) {
+          console.warn(
+            `[openai-relay] size=${size} unsupported, trying next size while keeping output options...`
+          );
+          continue;
         }
         // If background was sent, retry once at the same size WITHOUT background (some relays/models reject it).
         if (outputOptions.background !== null) {
@@ -294,7 +451,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           );
           outputOptions = { ...outputOptions, background: null };
           try {
-            return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
+            return await callWithRetry();
           } catch (retryErr) {
             req.signal?.throwIfAborted();
             lastErr = retryErr;
@@ -311,7 +468,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           );
           outputOptions = { ...outputOptions, outputFormat: null, outputCompression: null };
           try {
-            return await this.callImagesEndpointOnce(apiBase, apiKey, model, size, req, outputOptions);
+            return await callWithRetry();
           } catch (retryErr) {
             req.signal?.throwIfAborted();
             lastErr = retryErr;
@@ -343,33 +500,43 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     );
     const contentParts: Array<Record<string, unknown>> = [{ type: "text", text: req.prompt }, ...refParts];
 
-    const response = await fetch(`${apiBase}/chat/completions`, {
-      signal: req.signal,
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        modalities: ["image", "text"],
-        image_config: {
-          aspect_ratio: req.aspectRatio,
-          image_size: req.resolution,
-        },
-        messages: [
-          {
-            role: "user",
-            content: contentParts,
+    const response = await withTransientRetry(
+      async () => {
+        const res = await fetch(`${apiBase}/chat/completions`, {
+          signal: req.signal,
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
           },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text().catch(() => "");
-      throw new Error(`Chat completions failed (${response.status}): ${errText.slice(0, 300)}`);
-    }
+          body: JSON.stringify({
+            model,
+            modalities: ["image", "text"],
+            image_config: {
+              aspect_ratio: req.aspectRatio,
+              image_size: req.resolution,
+            },
+            messages: [
+              {
+                role: "user",
+                content: contentParts,
+              },
+            ],
+          }),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          throw new RelayHttpError(
+            `Chat completions failed (${res.status}): ${errText.slice(0, 300)}`,
+            res.status,
+            parseRetryAfterMs(res.headers.get("retry-after"))
+          );
+        }
+        return res;
+      },
+      "/chat/completions",
+      req.signal
+    );
 
     const payload = (await response.json()) as {
       id?: string;
