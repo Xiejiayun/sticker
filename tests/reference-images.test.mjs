@@ -160,8 +160,8 @@ test("OpenAI relay retries once at the same size without output_format when reje
     referenceImages: [],
   });
   assert.deepEqual(seen, [
-    { size: "2048x2048", output_format: "webp", output_compression: 88 },
-    { size: "2048x2048", output_format: undefined, output_compression: undefined },
+    { size: "1536x1536", output_format: "webp", output_compression: 88 },
+    { size: "1536x1536", output_format: undefined, output_compression: undefined },
   ]);
   assert.equal(result.mimeType, "image/webp");
   assert.deepEqual(result.imageBytes, WEBP_BYTES);
@@ -179,7 +179,7 @@ test("OpenAI relay honors AI_IMAGE_OUTPUT_FORMAT=none, 4K vs 2K size candidates,
     assert.equal("output_format" in body, false);
     assert.equal("output_compression" in body, false);
     sizes4K.push(body.size);
-    if (body.size !== "2048x2048") return new Response("bad size", { status: 422 });
+    if (body.size !== "1536x1536") return new Response("bad size", { status: 422 });
     return Response.json({ data: [{ url: "https://cdn.example/out.bin" }] });
   });
 
@@ -188,7 +188,7 @@ test("OpenAI relay honors AI_IMAGE_OUTPUT_FORMAT=none, 4K vs 2K size candidates,
     resolution: "4K",
     referenceImages: [],
   });
-  assert.deepEqual(sizes4K, ["3840x3840", "4096x4096", "2048x2048"]);
+  assert.deepEqual(sizes4K, ["3840x3840", "4096x4096", "1536x1536"]);
   assert.equal(result.mimeType, "image/jpeg");
   assert.deepEqual(result.imageBytes, JPEG_BYTES);
 });

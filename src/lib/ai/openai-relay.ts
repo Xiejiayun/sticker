@@ -196,10 +196,6 @@ function getRelayCapabilities(apiBase: string, model: string): RelayCapabilities
   return fresh;
 }
 
-function isOfficialOpenAIBase(apiBase: string): boolean {
-  return /^https:\/\/api\.openai\.com(\/|$)/i.test(apiBase.trim());
-}
-
 function decodeBase64(b64: string): Uint8Array {
   const cleaned = /\s/.test(b64) ? b64.replace(/\s+/g, "") : b64;
   const buf = Buffer.from(cleaned, "base64");
@@ -324,8 +320,24 @@ function resolveOutputFormatConfig(transparent = false): {
   return { outputFormat, outputCompression };
 }
 
-const OFFICIAL_OPENAI_GPT_IMAGE_RE = /^gpt-image-1(?:\.\d+|-mini)?$/i;
+const OFFICIAL_OPENAI_GPT_IMAGE_RE =
+  /^gpt-image-(?:1(?:\.\d+|-mini)?|2(?:\.5-(?:flare|sunburst))?)(?:-\d{4}-\d{2}-\d{2})?$/i;
 const OFFICIAL_OPENAI_SQUARE_ONLY_RE = /^(?:gpt-image-1(?:\.\d+|-mini)?|dall-e-[23])$/i;
+const DEFAULT_HD_SQUARE_SIZE = "1536x1536";
+
+function normalizeConfiguredSize(raw?: string): string | null | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === "none") return null;
+  if (lower === "2048x2048") {
+    console.warn(
+      `[openai-relay] AI_IMAGE_SIZE=2048x2048 is no longer supported, normalizing to ${DEFAULT_HD_SQUARE_SIZE}`
+    );
+    return DEFAULT_HD_SQUARE_SIZE;
+  }
+  return trimmed;
+}
 
 function resolveImageQuality(
   model: string,
@@ -336,8 +348,9 @@ function resolveImageQuality(
   if (explicit) {
     return explicit === "auto" ? null : explicit;
   }
-  // Only official OpenAI gpt-image-1* models default to slow "high" quality when omitted.
-  // Never inject synthetic `quality` into custom relay aliases (e.g. gpt-image-2.5-flare).
+  // Official OpenAI gpt-image-* models (1, 1.5, 1-mini, 2, 2.5-flare, 2.5-sunburst) default
+  // to slow "auto"/"high" quality when omitted. Defaulting to "medium" for packs and "low"
+  // for 1K quick look previews cuts latency while preserving crisp sticker quality.
   if (OFFICIAL_OPENAI_GPT_IMAGE_RE.test(model)) {
     return isQuickPreview ? "low" : "medium";
   }
@@ -805,25 +818,26 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     sizeCandidates?: string[]
   ): Promise<GenerateGridResult> {
     const caps = getRelayCapabilities(apiBase, model);
-    // Allow explicit override via AI_IMAGE_SIZE for 1:1 grid requests (use "none" to omit `size`)
-    const configuredSize = sizeCandidates ? undefined : process.env.AI_IMAGE_SIZE?.trim();
-    const omitSize = configuredSize?.toLowerCase() === "none";
-    // Official OpenAI gpt-image-1* and dall-e-2/3 models only support 1024x1024 for 1:1 squares
-    // regardless of whether they are called directly or through an OpenAI-compatible relay.
-    // Sending 2048x2048 first wastes a full multipart upload roundtrip on every cold isolate.
-    const isStandardSquareOnlyModel =
-      isOfficialOpenAIBase(apiBase) || OFFICIAL_OPENAI_SQUARE_ONLY_RE.test(model);
+    // Allow explicit override via AI_IMAGE_SIZE for 1:1 grid requests ("none" omits `size`;
+    // deprecated "2048x2048" is automatically normalized to "1536x1536").
+    const normalizedConfiguredSize = sizeCandidates
+      ? undefined
+      : normalizeConfiguredSize(process.env.AI_IMAGE_SIZE);
+    // Official OpenAI gpt-image-1* and dall-e-2/3 models only support 1024x1024 for 1:1 squares.
+    // GPT-Image-2.5 and custom relays default to 1536x1536 (never 2048x2048).
+    const isStandardSquareOnlyModel = OFFICIAL_OPENAI_SQUARE_ONLY_RE.test(model);
     const defaultGridCandidates: Array<string | null> =
       isStandardSquareOnlyModel || req.resolution === "1K"
         ? ["1024x1024"]
         : req.resolution === "4K"
-          ? ["3840x3840", "4096x4096", "2048x2048", "1024x1024"]
-          : ["2048x2048", "1024x1024"];
-    const rawCandidates: Array<string | null> = omitSize
-      ? [null]
-      : configuredSize
-        ? [configuredSize]
-        : sizeCandidates ?? defaultGridCandidates;
+          ? ["3840x3840", "4096x4096", DEFAULT_HD_SQUARE_SIZE, "1024x1024"]
+          : [DEFAULT_HD_SQUARE_SIZE, "1024x1024"];
+    const rawCandidates: Array<string | null> =
+      normalizedConfiguredSize === null
+        ? [null]
+        : normalizedConfiguredSize !== undefined
+          ? [normalizedConfiguredSize]
+          : sizeCandidates ?? defaultGridCandidates;
     const filteredCandidates = rawCandidates.filter(
       (size) => size === null || !caps.rejectedSizes.has(size)
     );
@@ -1132,7 +1146,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       req.aspectRatio === "16:9"
         ? ["1536x1024", "1792x1024", "1024x1024"]
         : req.resolution === "2K"
-          ? ["2048x2048", "1024x1024"]
+          ? [DEFAULT_HD_SQUARE_SIZE, "1024x1024"]
           : ["1024x1024"];
     const preferFastModel = req.resolution === "1K";
     const background: ImageBackgroundMode | null =
