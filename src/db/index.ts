@@ -3,17 +3,19 @@ import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
 import * as schema from "./schema";
 
 let cachedDb: NeonHttpDatabase<typeof schema> | null = null;
+let cachedDatabaseUrl: string | null = null;
 
 export function getDb(): NeonHttpDatabase<typeof schema> {
-  if (cachedDb) return cachedDb;
-
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
     throw new Error("DATABASE_URL environment variable is not set");
   }
 
+  if (cachedDb && cachedDatabaseUrl === databaseUrl) return cachedDb;
+
   const sql = neon(databaseUrl);
   cachedDb = drizzle(sql, { schema });
+  cachedDatabaseUrl = databaseUrl;
   return cachedDb;
 }
 

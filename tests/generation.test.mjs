@@ -143,7 +143,7 @@ function fixture(generate, options = {}) {
         state.pack = {
           id: input.packId,
           userId: input.userId,
-          status: "PENDING",
+          status: input.initialStatus ?? "PENDING",
           gridSize: input.gridSize,
           styleId: input.styleId,
           themeId: input.themeId,
@@ -172,7 +172,10 @@ function fixture(generate, options = {}) {
     "@/lib/r2": {
       isR2Configured: () => true, isOwnedReferenceUrl: (url, userId) => ownedReference(url, userId, "https://sticker.example"),
       referenceExists: async () => options.referenceMissing !== true,
-      getReferenceImage: options.getRef ?? (async () => new Blob(["fixture"], { type: "image/jpeg" })),
+      getReferenceImage: options.getRef ?? (async () => {
+        if (options.referenceMissing) throw new Error("Reference image is no longer available");
+        return new Blob(["fixture"], { type: "image/jpeg" });
+      }),
       uploadBufferToR2: options.uploadBufferToR2 ?? (async ({ key }) => `https://sticker.example/media/${key}`),
       getObjectReadUrl: async url => `${url}?signature=test-only`,
       deleteR2Object: options.deleteR2Object ?? (async () => {}),
@@ -310,7 +313,7 @@ test("leaves balance untouched if atomic pack creation fails", async () => {
   assert.equal(state.pack, null);
 });
 
-test("passes abort signal to enhancer and loads references concurrently", async () => {
+test("passes abort signal to enhancer and reads references once without double head+get", async () => {
   const events = [];
   let releaseEnhance, releaseRef;
   const enhanceGate = new Promise(resolve => { releaseEnhance = resolve; });
@@ -338,11 +341,14 @@ test("passes abort signal to enhancer and loads references concurrently", async 
 
   const pending = post(request());
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(events, ["enhance:start", "ref:start"]);
+  assert.deepEqual(events, ["ref:start"]);
   releaseRef();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(events, ["ref:start", "ref:end", "enhance:start"]);
   releaseEnhance();
   const response = await pending;
   assert.equal(response.status, 201);
+  assert.deepEqual(events, ["ref:start", "ref:end", "enhance:start", "enhance:end"]);
 });
 
 test("POST /api/packs applies poseVariant and custom slot captions", async () => {

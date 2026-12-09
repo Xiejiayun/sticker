@@ -70,6 +70,7 @@ export function SlotActionPickerModal({
   }, [open, onClose]);
 
   const filteredEntries = useMemo(() => {
+    if (!open || targetSlotIndex === null) return [];
     const q = searchQuery.trim().toLowerCase();
     return ALL_ACTION_ENTRIES.filter((entry) => {
       if (themeFilter !== "all" && entry.theme.id !== themeFilter) {
@@ -92,7 +93,7 @@ export function SlotActionPickerModal({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [searchQuery, themeFilter, copy, captionMode]);
+  }, [open, targetSlotIndex, searchQuery, themeFilter, copy, captionMode]);
 
   if (!open || targetSlotIndex === null) return null;
 

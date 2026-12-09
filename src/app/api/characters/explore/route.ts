@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
-import { checkStudioMutation } from "@/lib/studio-request";
+import {
+  checkStudioMutation,
+  classifyGenerationError,
+  runWithWaitUntil,
+} from "@/lib/studio-request";
 import { getLookExploreCreditCost } from "@/config/pricing";
 import { getStylePresetById } from "@/config/styles";
 import { addCredits, getCreditBalance, holdCredits } from "@/lib/credits";
@@ -13,7 +17,6 @@ import {
   isOwnedLookSheetUrl,
   isOwnedReferenceUrl,
   isR2Configured,
-  referenceExists,
   uploadBufferToR2,
 } from "@/lib/r2";
 import { lookSheetKey } from "@/lib/storage/media";
@@ -25,6 +28,56 @@ import {
 } from "@/lib/prompt/look-builder";
 import { getImageProvider } from "@/lib/ai/factory";
 import type { GenerateGridResult, ReferenceImageInput } from "@/lib/ai/types";
+
+function fallbackClassifyError(
+  err: unknown,
+  options: { aborted: boolean; abortedMessage: string; fallbackMessage: string }
+): { status: number; code: string; message: string } {
+  if (typeof classifyGenerationError === "function") {
+    return classifyGenerationError(err, options);
+  }
+  if (options.aborted) {
+    return { status: 504, code: "UPSTREAM_TIMEOUT", message: options.abortedMessage };
+  }
+  const errObj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+  const code = typeof errObj?.code === "string" ? errObj.code : "UPSTREAM_UNAVAILABLE";
+  const rawMessage =
+    typeof errObj?.userMessage === "string"
+      ? errObj.userMessage
+      : err instanceof Error
+        ? err.message
+        : options.fallbackMessage;
+  const message =
+    rawMessage.split(/\r?\n\s*at\s+/)[0].replace(/\s+/g, " ").trim().slice(0, 300) ||
+    options.fallbackMessage;
+  const status =
+    code === "UPSTREAM_TIMEOUT"
+      ? 504
+      : code === "UPSTREAM_RATE_LIMITED"
+        ? 429
+        : code === "UPSTREAM_CONTENT_POLICY"
+          ? 422
+          : code === "REFERENCE_MISSING"
+            ? 400
+            : 502;
+  return { status, code, message };
+}
+
+async function safeRefund<T>(task: () => Promise<T>, label: string): Promise<T | null> {
+  if (typeof runWithWaitUntil === "function") {
+    return runWithWaitUntil(task, label);
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await task();
+    } catch (err) {
+      if (attempt === 0) continue;
+      console.error(`[${label}] Failed:`, err);
+      return null;
+    }
+  }
+  return null;
+}
 
 function extensionForLookMime(
   mimeType: GenerateGridResult["mimeType"]
@@ -128,9 +181,19 @@ export async function POST(request: Request) {
     const ownsBase =
       isOwnedReferenceUrl(data.baseLookUrl, userId) ||
       isOwnedLookSheetUrl(data.baseLookUrl, userId);
-    if (!ownsBase || !(await referenceExists(data.baseLookUrl))) {
+    if (!ownsBase) {
       return NextResponse.json(
-        { error: "Invalid or unavailable base look image" },
+        { error: "Invalid or unavailable base look image", code: "REFERENCE_MISSING" },
+        { status: 400 }
+      );
+    }
+  } else if (data.baseLookUrl) {
+    const ownsBase =
+      isOwnedReferenceUrl(data.baseLookUrl, userId) ||
+      isOwnedLookSheetUrl(data.baseLookUrl, userId);
+    if (!ownsBase) {
+      return NextResponse.json(
+        { error: "Invalid or unavailable base look image", code: "REFERENCE_MISSING" },
         { status: 400 }
       );
     }
@@ -139,18 +202,7 @@ export async function POST(request: Request) {
   for (const ref of data.references) {
     if (!isOwnedReferenceUrl(ref.url, userId)) {
       return NextResponse.json(
-        { error: "Invalid or unavailable reference image" },
-        { status: 400 }
-      );
-    }
-  }
-  if (data.references.length > 0) {
-    const existsList = await Promise.all(
-      data.references.map((ref) => referenceExists(ref.url))
-    );
-    if (existsList.some((exists) => !exists)) {
-      return NextResponse.json(
-        { error: "Invalid or unavailable reference image" },
+        { error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" },
         { status: 400 }
       );
     }
@@ -169,6 +221,48 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+
+  // Read baseLookUrl and user reference blobs directly in ONE parallel pass
+  // (eliminates sequential bucket.head + bucket.get double-reads on R2).
+  const [baseBlobResult, userRefResults] = await Promise.all([
+    data.baseLookUrl
+      ? (isOwnedLookSheetUrl(data.baseLookUrl, userId)
+          ? getLookSheetImage(data.baseLookUrl, userId)
+          : getReferenceImage(data.baseLookUrl, userId)
+        )
+          .then((blob) => ({ ok: true as const, blob }))
+          .catch(() => ({ ok: false as const, blob: null }))
+      : Promise.resolve({ ok: true as const, blob: null }),
+    Promise.all(
+      data.references.map(async (ref) => {
+        try {
+          const blob = await getReferenceImage(ref.url, userId);
+          return { ok: true as const, image: blob, role: ref.role };
+        } catch {
+          return { ok: false as const, image: null, role: ref.role };
+        }
+      })
+    ),
+  ]);
+
+  if (!baseBlobResult.ok) {
+    return NextResponse.json(
+      { error: "Invalid or unavailable base look image", code: "REFERENCE_MISSING" },
+      { status: 400 }
+    );
+  }
+  if (userRefResults.some((item) => !item.ok)) {
+    return NextResponse.json(
+      { error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" },
+      { status: 400 }
+    );
+  }
+
+  const baseBlob = baseBlobResult.blob;
+  const userRefBlobs: ReferenceImageInput[] = userRefResults.map((item) => ({
+    image: item.image!,
+    role: item.role,
+  }));
 
   const creditsCost = getLookExploreCreditCost();
   const lookId = data.clientRequestId
@@ -216,22 +310,10 @@ export async function POST(request: Request) {
       ...data.references.map((r) => r.role),
     ];
 
-    const [enhancedDesc, baseBlob, userRefBlobs] = await Promise.all([
-      data.userPrompt.trim()
-        ? enhanceSubjectDescription(data.userPrompt, signal, { referenceRoles })
-        : Promise.resolve(""),
-      data.baseLookUrl
-        ? isOwnedLookSheetUrl(data.baseLookUrl, userId)
-          ? getLookSheetImage(data.baseLookUrl, userId)
-          : getReferenceImage(data.baseLookUrl, userId)
-        : Promise.resolve(null),
-      Promise.all(
-        data.references.map(async (ref): Promise<ReferenceImageInput> => ({
-          image: await getReferenceImage(ref.url, userId),
-          role: ref.role,
-        }))
-      ),
-    ]);
+    const enhancedDesc = data.userPrompt.trim()
+      ? await enhanceSubjectDescription(data.userPrompt, signal, { referenceRoles })
+      : "";
+    signal.throwIfAborted();
     const prepMs = Date.now() - startedAt;
 
     const allRefs: ReferenceImageInput[] = [
@@ -242,7 +324,10 @@ export async function POST(request: Request) {
     ];
 
     const provider = getImageProvider();
-    const transparentBackground = Boolean(provider.nativeTransparentBackground);
+    const transparentBackground =
+      typeof provider.supportsTransparentBackground === "function"
+        ? Boolean(provider.supportsTransparentBackground({ preferFastModel: true }))
+        : Boolean(provider.nativeTransparentBackground);
     const lookPromptInput = {
       mode: data.mode,
       styleId: primaryStyle.id,
@@ -312,28 +397,33 @@ export async function POST(request: Request) {
       }
     );
   } catch (err) {
-    const message = signal.aborted
-      ? "Look preview timed out or was cancelled. Credits refunded."
-      : err instanceof Error
-        ? err.message
-        : "Look preview generation failed";
-    console.error(`[look:${lookId}] Generation failed:`, err);
+    const classified = fallbackClassifyError(err, {
+      aborted: signal.aborted,
+      abortedMessage: "Look preview timed out or was cancelled. Credits refunded.",
+      fallbackMessage: "Look preview generation failed",
+    });
+    console.error(`[look:${lookId}] Generation failed (${classified.code}):`, err);
 
-    const refundedBalance = await addCredits(
-      userId,
-      creditsCost,
-      "REFUND",
-      lookRefId,
-      `Auto refund for failed character look ${lookId}`
+    const refundedBalance = await safeRefund(
+      () =>
+        addCredits(
+          userId,
+          creditsCost,
+          "REFUND",
+          lookRefId,
+          `Auto refund for failed character look ${lookId}`
+        ),
+      `look:${lookId}:refund`
     );
 
     return NextResponse.json(
       {
-        error: message,
+        error: classified.message,
+        code: classified.code,
         creditsCost,
-        remainingBalance: refundedBalance,
+        remainingBalance: refundedBalance ?? remainingBalance,
       },
-      { status: signal.aborted ? 504 : 502 }
+      { status: classified.status }
     );
   }
 }

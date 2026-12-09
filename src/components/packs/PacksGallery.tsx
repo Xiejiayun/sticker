@@ -90,19 +90,24 @@ async function encodeThumbWebpFromImage(img: HTMLImageElement): Promise<Blob | n
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, 0, 0, width, height);
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, width, height);
 
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((result) => resolve(result), "image/webp", THUMB_WEBP_QUALITY);
-  });
-  if (!blob || blob.type !== "image/webp" || blob.size === 0 || blob.size > THUMB_MAX_BYTES) {
-    return null;
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((result) => resolve(result), "image/webp", THUMB_WEBP_QUALITY);
+    });
+    if (!blob || blob.type !== "image/webp" || blob.size === 0 || blob.size > THUMB_MAX_BYTES) {
+      return null;
+    }
+    return blob;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-  return blob;
 }
 
 function scheduleThumbSelfHeal(packId: string, img: HTMLImageElement) {
@@ -138,6 +143,7 @@ export function PacksGallery() {
   const locale = useLocale();
   const router = useRouter();
   const { data: session, isPending: sessionLoading } = useSession();
+  const userId = session?.user?.id ?? null;
 
   const [packs, setPacks] = useState<PackSummary[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -340,10 +346,15 @@ export function PacksGallery() {
     return copy("Completed");
   }
 
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
+  const hasLoadedOnceRef = useRef(false);
+
   useEffect(() => {
     if (sessionLoading) return;
     setLoadError(null);
-    if (!session?.user) {
+    if (!userId) {
+      hasLoadedOnceRef.current = false;
       setPacks([]);
       setTotalCount(0);
       setFilteredCount(0);
@@ -352,8 +363,11 @@ export function PacksGallery() {
       return;
     }
     let active = true;
-    setLoading(true);
-    fetch(buildPacksUrl())
+    const controller = new AbortController();
+    if (!hasLoadedOnceRef.current) {
+      setLoading(true);
+    }
+    fetch(buildPacksUrl(), { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<{
@@ -366,6 +380,7 @@ export function PacksGallery() {
       .then((data) => {
         if (!Array.isArray(data.packs)) throw new Error("Invalid response");
         if (!active) return;
+        hasLoadedOnceRef.current = true;
         setPacks(data.packs);
         setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
         setTotalCount(typeof data.totalCount === "number" ? data.totalCount : data.packs.length);
@@ -373,19 +388,20 @@ export function PacksGallery() {
           typeof data.filteredCount === "number" ? data.filteredCount : data.packs.length
         );
       })
-      .catch(() => {
-        if (active)
-          setLoadError(
-            copy("Could not load your packs. The service may have reached its resource limit. Please retry later.")
-          );
+      .catch((err) => {
+        if (!active || (err instanceof Error && err.name === "AbortError")) return;
+        setLoadError(
+          copyRef.current("Could not load your packs. The service may have reached its resource limit. Please retry later.")
+        );
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [session?.user, sessionLoading, loadAttempt, statusFilter, debouncedQuery, locale, copy]);
+  }, [userId, sessionLoading, loadAttempt, statusFilter, debouncedQuery, locale]);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return;

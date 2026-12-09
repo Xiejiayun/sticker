@@ -8,8 +8,26 @@ import { UUID_RE } from "@/lib/pack-request-id";
 
 function checkThumbOrigin(request: Request): Response | null {
   const origin = request.headers.get("origin");
-  if (origin !== null && origin !== new URL(process.env.BETTER_AUTH_URL || request.url).origin) {
-    return NextResponse.json({ error: "Cross-origin request not allowed" }, { status: 403 });
+  if (origin === null) return null;
+  const allowed = new Set<string>();
+  try {
+    allowed.add(new URL(request.url).origin);
+  } catch {
+    // Ignore malformed request URL.
+  }
+  for (const candidate of [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_APP_URL]) {
+    if (!candidate) continue;
+    try {
+      allowed.add(new URL(candidate).origin);
+    } catch {
+      // Ignore invalid configured URL.
+    }
+  }
+  if (!allowed.has(origin)) {
+    return NextResponse.json(
+      { error: "Cross-origin request not allowed", code: "ORIGIN_MISMATCH" },
+      { status: 403 }
+    );
   }
   return null;
 }

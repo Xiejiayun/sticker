@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
-import { checkStudioMutation } from "@/lib/studio-request";
+import {
+  checkStudioMutation,
+  classifyGenerationError,
+  runWithWaitUntil,
+} from "@/lib/studio-request";
 import { getDb, stickerPacks } from "@/db";
 import { getStoreAssetCreditCost } from "@/config/pricing";
 import { addCredits, holdCredits } from "@/lib/credits";
@@ -14,6 +18,54 @@ import {
 } from "@/lib/r2";
 import { getImageProvider } from "@/lib/ai/factory";
 import { buildStoreAssetPrompt } from "@/lib/prompt/asset-builder";
+
+function fallbackClassifyAssetError(
+  err: unknown,
+  options: { aborted: boolean; abortedMessage: string; fallbackMessage: string }
+): { status: number; code: string; message: string } {
+  if (typeof classifyGenerationError === "function") {
+    return classifyGenerationError(err, options);
+  }
+  if (options.aborted) {
+    return { status: 504, code: "UPSTREAM_TIMEOUT", message: options.abortedMessage };
+  }
+  const errObj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+  const code = typeof errObj?.code === "string" ? errObj.code : "UPSTREAM_UNAVAILABLE";
+  const rawMessage =
+    typeof errObj?.userMessage === "string"
+      ? errObj.userMessage
+      : err instanceof Error
+        ? err.message
+        : options.fallbackMessage;
+  const message =
+    rawMessage.split(/\r?\n\s*at\s+/)[0].replace(/\s+/g, " ").trim().slice(0, 300) ||
+    options.fallbackMessage;
+  const status =
+    code === "UPSTREAM_TIMEOUT"
+      ? 504
+      : code === "UPSTREAM_RATE_LIMITED"
+        ? 429
+        : code === "UPSTREAM_CONTENT_POLICY"
+          ? 422
+          : 502;
+  return { status, code, message };
+}
+
+async function safeRefundAsset<T>(task: () => Promise<T>, label: string): Promise<T | null> {
+  if (typeof runWithWaitUntil === "function") {
+    return runWithWaitUntil(task, label);
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await task();
+    } catch (err) {
+      if (attempt === 0) continue;
+      console.error(`[${label}] Failed:`, err);
+      return null;
+    }
+  }
+  return null;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -143,8 +195,11 @@ export async function POST(
     const masterBlob = await getPackMasterImage(pack.masterImageUrl, userId);
     const prepMs = Date.now() - startedAt;
     const provider = getImageProvider();
-    const transparentBackground =
-      data.kind !== "banner" && Boolean(provider.nativeTransparentBackground);
+    const supportsNativeTransparent =
+      typeof provider.supportsTransparentBackground === "function"
+        ? Boolean(provider.supportsTransparentBackground({ preferFastModel: true }))
+        : Boolean(provider.nativeTransparentBackground);
+    const transparentBackground = data.kind !== "banner" && supportsNativeTransparent;
     const assetPromptInput = {
       kind: data.kind,
       platform: data.platform,
@@ -206,28 +261,33 @@ export async function POST(
       }
     );
   } catch (err) {
-    const message = signal.aborted
-      ? "Asset generation timed out or was cancelled. Credits refunded."
-      : err instanceof Error
-        ? err.message
-        : "Store asset generation failed";
-    console.error(`[pack:${id}:asset:${data.kind}] Generation failed:`, err);
+    const classified = fallbackClassifyAssetError(err, {
+      aborted: signal.aborted,
+      abortedMessage: "Asset generation timed out or was cancelled. Credits refunded.",
+      fallbackMessage: "Store asset generation failed",
+    });
+    console.error(`[pack:${id}:asset:${data.kind}] Generation failed (${classified.code}):`, err);
 
-    const refundedBalance = await addCredits(
-      userId,
-      creditsCost,
-      "REFUND",
-      refId,
-      `Auto refund for failed store ${data.kind} generation`
+    const refundedBalance = await safeRefundAsset(
+      () =>
+        addCredits(
+          userId,
+          creditsCost,
+          "REFUND",
+          refId,
+          `Auto refund for failed store ${data.kind} generation`
+        ),
+      `pack:${id}:asset:${data.kind}:refund`
     );
 
     return NextResponse.json(
       {
-        error: message,
+        error: classified.message,
+        code: classified.code,
         creditsCost,
-        remainingBalance: refundedBalance,
+        remainingBalance: refundedBalance ?? remainingBalance,
       },
-      { status: signal.aborted ? 504 : 502 }
+      { status: classified.status }
     );
   }
 }

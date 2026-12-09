@@ -30,6 +30,14 @@ const PUBLIC_ERROR_COPY_MESSAGES: readonly string[] = [
   "A reference image is unavailable. Please upload it again.",
   "Wait for your sticker pack to finish before generating store assets.",
   "The original sticker sheet is unavailable. Please reload and try again.",
+  "Generation timed out. Please try again; held credits are auto-refunded.",
+  "The image service is busy right now. Please wait a moment and try again.",
+  "Your prompt or reference photo was flagged by the safety filter. Please adjust it and try again.",
+  "The image service is temporarily unavailable. Please try again shortly.",
+  "The AI provider returned an unreadable image. Please try again.",
+  "Your session origin did not match. Please reload the page and try again.",
+  "This generation request is already in progress.",
+  "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge.",
 ];
 
 /**

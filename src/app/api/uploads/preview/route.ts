@@ -4,13 +4,14 @@ import { getServerSession } from "@/lib/auth";
 import { checkStudioMutation } from "@/lib/studio-request";
 import {
   getObjectReadUrl,
+  isOwnedLookSheetUrl,
   isOwnedReferenceUrl,
   isR2Configured,
   referenceExists,
 } from "@/lib/r2";
 
 const PreviewRequestSchema = z.object({
-  urls: z.array(z.string().url().max(2048)).min(1).max(4),
+  urls: z.array(z.string().url().max(2048)).min(1).max(5),
 });
 
 /**
@@ -44,7 +45,10 @@ export async function POST(request: Request) {
 
   const resolved = await Promise.all(
     uniqueUrls.map(async (url) => {
-      if (!isOwnedReferenceUrl(url, userId)) return null;
+      const owned =
+        isOwnedReferenceUrl(url, userId) ||
+        (typeof isOwnedLookSheetUrl === "function" && isOwnedLookSheetUrl(url, userId));
+      if (!owned) return null;
       const exists = await referenceExists(url).catch(() => false);
       if (!exists) return null;
       const previewUrl = await getObjectReadUrl(url, 3600);

@@ -31,6 +31,8 @@ const TONE_GUIDANCE: Record<ThemePlanTone, string> = {
   polite: "Courteous, warm, friendly, and suitable for colleagues or elders.",
 };
 
+const TRANSIENT_PLANNER_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
+
 function getPlannerConfig() {
   const explicitlyDisabled = process.env.LLM_THEME_PLAN_ENABLED === "false";
   const apiKey = (
@@ -85,6 +87,70 @@ function sanitizeCaptionText(raw: unknown): string {
     .trim());
 }
 
+function resolveSlotCaption(rec: Record<string, unknown>, captionMode: CaptionMode): string {
+  if (captionMode === "none") return "";
+
+  const direct = sanitizeCaptionText(rec.caption);
+  if (direct) return direct;
+
+  const modeLower = captionMode.toLowerCase();
+  const modeNormalized = modeLower.replace(/[^a-z0-9]/g, "");
+  const modePascal = modeLower
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((seg) => seg[0].toUpperCase() + seg.slice(1))
+    .join("");
+  const modeSnake = modeLower.replace(/[^a-z0-9]+/g, "_");
+  const primarySubtag = modeLower.split("-")[0];
+  const primaryPascal = primarySubtag
+    ? primarySubtag[0].toUpperCase() + primarySubtag.slice(1)
+    : "";
+
+  // Check exact locale-suffixed caption keys first (e.g., captionJa, caption_ja, captionZhHant, caption_zh_hant).
+  const candidateKeys = [
+    `caption${modePascal}`,
+    `caption_${modeSnake}`,
+    `caption-${modeLower}`,
+    ...(primaryPascal && primaryPascal !== modePascal
+      ? [`caption${primaryPascal}`, `caption_${primarySubtag}`, `caption-${primarySubtag}`]
+      : []),
+    `text${modePascal}`,
+    `text_${modeSnake}`,
+    "captionText",
+    "caption_text",
+    "text",
+    "label",
+  ];
+
+  for (const key of candidateKeys) {
+    const val = sanitizeCaptionText(rec[key]);
+    if (val) return val;
+  }
+
+  // Case-insensitive scan for any key matching caption*<locale> (e.g., Caption_JA, captionJA, jaCaption).
+  for (const [key, rawVal] of Object.entries(rec)) {
+    const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (
+      normalizedKey === `caption${modeNormalized}` ||
+      normalizedKey === `${modeNormalized}caption` ||
+      (primarySubtag &&
+        (normalizedKey === `caption${primarySubtag}` ||
+          normalizedKey === `${primarySubtag}caption`))
+    ) {
+      const val = sanitizeCaptionText(rawVal);
+      if (val) return val;
+    }
+  }
+
+  // Legacy zh/en cross-fallback (never silently substitute English/Chinese when another language was requested)
+  const captionZh = sanitizeCaptionText(rec.captionZh ?? rec.caption_zh);
+  const captionEn = sanitizeCaptionText(rec.captionEn ?? rec.caption_en);
+  if (captionMode === "zh") return captionZh || captionEn;
+  if (captionMode === "en") return captionEn || captionZh;
+
+  return "";
+}
+
 export function parseThemePlanResponse(
   rawContent: string,
   options: {
@@ -131,14 +197,7 @@ export function parseThemePlanResponse(
     }
 
     const built = buildCustomActionPose(chosenAction, 0);
-    const captionZh = sanitizeCaptionText(rec.captionZh);
-    const captionEn = sanitizeCaptionText(rec.captionEn);
-    const caption =
-      options.captionMode === "none"
-        ? ""
-        : sanitizeCaptionText(rec.caption) || (options.captionMode === "zh"
-          ? captionZh || captionEn
-          : options.captionMode === "en" ? captionEn || captionZh : "");
+    const caption = resolveSlotCaption(rec, options.captionMode);
     if (options.captionMode !== "none" && !caption) {
       throw new Error(`Missing ${options.captionMode} caption at index ${i}`);
     }
@@ -153,6 +212,31 @@ export function parseThemePlanResponse(
   }
 
   return result;
+}
+
+async function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isTransientNetworkError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false;
+  if (!(err instanceof Error)) return false;
+  if (err.name === "AbortError" || err.name === "TimeoutError") return false;
+  return /fetch failed|network|econnreset|etimedout|econnrefused|socket|connection closed|terminated/i.test(
+    err.message
+  );
 }
 
 export async function planCustomThemeSlots(
@@ -197,26 +281,70 @@ export async function planCustomThemeSlots(
     userLines.push(`Character/subject context: ${input.subjectDescription.trim().slice(0, 200)}`);
   }
 
-  const response = await fetch(`${config.apiBase}/chat/completions`, {
-    signal: fetchSignal,
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0.7,
-      max_tokens: count === 16 ? 1800 : 1100,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userLines.join("\n") },
-      ],
-    }),
-  });
+  const basePayload: Record<string, unknown> = {
+    model: config.model,
+    temperature: 0.7,
+    max_tokens: count === 16 ? 1800 : 1100,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userLines.join("\n") },
+    ],
+  };
 
-  if (!response.ok) {
+  const retryDelayRaw = process.env.LLM_THEME_PLAN_RETRY_DELAY_MS?.trim();
+  const parsedRetryDelay = retryDelayRaw ? Number.parseInt(retryDelayRaw, 10) : 350;
+  const retryDelayMs =
+    Number.isInteger(parsedRetryDelay) && parsedRetryDelay >= 0 && parsedRetryDelay <= 5_000
+      ? parsedRetryDelay
+      : 350;
+
+  let includeResponseFormat = true;
+  let transientRetried = false;
+
+  const invokePlanner = async (): Promise<Response> => {
+    const payload = includeResponseFormat
+      ? { ...basePayload, response_format: { type: "json_object" } }
+      : basePayload;
+    return fetch(`${config.apiBase}/chat/completions`, {
+      signal: fetchSignal,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  };
+
+  let response: Response;
+  while (true) {
+    try {
+      response = await invokePlanner();
+    } catch (err) {
+      fetchSignal.throwIfAborted();
+      if (!transientRetried && isTransientNetworkError(err, fetchSignal)) {
+        transientRetried = true;
+        await abortableDelay(retryDelayMs, fetchSignal);
+        continue;
+      }
+      throw err;
+    }
+
+    if (response.ok) {
+      break;
+    }
+
+    if (includeResponseFormat && (response.status === 400 || response.status === 422)) {
+      includeResponseFormat = false;
+      continue;
+    }
+
+    if (!transientRetried && TRANSIENT_PLANNER_STATUSES.has(response.status)) {
+      transientRetried = true;
+      await abortableDelay(retryDelayMs, fetchSignal);
+      continue;
+    }
+
     throw new Error(`Theme planner upstream error (HTTP ${response.status})`);
   }
 

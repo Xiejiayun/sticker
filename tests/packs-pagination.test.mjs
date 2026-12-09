@@ -137,8 +137,13 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
     const res = await packsRoute.GET(new Request(`https://sticker.example/api/packs?${qs}`));
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.equal(body.totalCount, 60);
-    assert.equal(body.filteredCount, 60);
+    if (!cursor) {
+      assert.equal(body.totalCount, 60);
+      assert.equal(body.filteredCount, 60);
+    } else {
+      assert.equal(body.totalCount, undefined);
+      assert.equal(body.filteredCount, undefined);
+    }
     for (const pack of body.packs) {
       if (pack.masterImageUrl) {
         assert.equal(
