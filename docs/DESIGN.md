@@ -155,7 +155,7 @@ flowchart LR
     OpenNext["OpenNext Next.js API Routes (/api/*)"]
     R2["Cloudflare R2 私有桶 (STICKER_IMAGES)"]
     DB["Neon PostgreSQL (Drizzle ORM + Better Auth)"]
-    AI["可插拔 AI Provider (mock / openai-relay / gemini-relay) + LLM"]
+    AI["可插拔 AI Provider (mock / openai / openai-relay) + LLM"]
     Pay["支付适配层 (Stripe Checkout & Webhook)"]
 
     Browser -->|"公共页 GET/HEAD"| Edge
@@ -180,7 +180,7 @@ flowchart LR
 | **数据库与认证** | Neon PostgreSQL (`@neondatabase/serverless`) · Drizzle ORM · Better Auth | HTTP Serverless Driver 兼容 Workers；仅开放 Google OAuth |
 | **国际化** | `next-intl` v4 + 自研 `copyKey` 静态目录 | Cookie + `Accept-Language` 无前缀 12 语切换 |
 | **端侧图像处理** | HTML5 Canvas · 自定义 PNG/WebP 编码与压缩 · JSZip | 覆盖率透明抠图、孔洞清理、2D EDT 白边、渐进缩放、8 平台打包 |
-| **AI 与支付** | OpenAI / Gemini 中转适配器 + 可选 LLM · Stripe SDK | 支持 `mock` 零成本全流程本地调试 |
+| **AI 与支付** | OpenAI `/images/*` 适配器 + 可选 LLM · Stripe SDK | 支持 `mock` 零成本全流程本地调试 |
 
 ### 3.3 边缘静态路由与性能边界
 
@@ -288,8 +288,7 @@ flowchart LR
    - 结合 `MarketProfile.typographyAndSafetyHint` 注入繁简约束、日文大字、韩文圆体、阿拉伯文 RTL（且不反转网格坐标）及天城文简洁词指令。
 3. **可插拔 AI Provider（`src/lib/ai/`）**：
    - `mock`：默认生成透明底合成宫格/物料/定妆照 SVG（可用 `AI_IMAGE_BACKGROUND=opaque` 切回纯白底；Banner 始终为彩色插画底），零成本完整跑通上传、扣费、切图与导出。
-   - `openai-relay`：兼容 OpenRouter / OneAPI / OpenAI 图像编辑与对话接口（OpenAI edits 传 multipart 文件，chat 传内联图；线上常用 2048×2048 / 2K，支持 `AI_IMAGE_RESOLUTION=4K` 配置，中转可按能力回退尺寸；OpenAI `/images/*` 原生透明模型如 `gpt-image-*` 默认传 `background="transparent"` 输出真透明通道并自动将 `jpeg` 转为 `webp`，可用 `AI_IMAGE_BACKGROUND=opaque` 关闭）。
-   - `gemini-relay`：兼容 Google Gemini 官方或中转 `v1beta` API。
+   - `openai` / `openai-relay`：标准 OpenAI `/images/generations`（纯文字）与 `/images/edits`（multipart 传参考图）图像生成适配器；`gpt-image-1*` 默认直连 `1024×1024`（成套 `quality="medium"`、1K 定妆 `quality="low"`）并默认传 `background="transparent"` 与 `output_format="webp"`（可用 `AI_IMAGE_BACKGROUND=opaque`、`AI_IMAGE_QUALITY`、`AI_IMAGE_SIZE` 覆写），支持单次超时、能力缓存、`AI_IMAGE_FAST_MODEL` 与 `AI_IMAGE_FALLBACK_MODEL` 自动容灾。
    - **AI 主题策划（`src/lib/prompt/theme-planner.ts`）**：支持独立配置 `LLM_THEME_PLAN_*`（缺省回退至 `LLM_ENHANCE_*`），输出界面语言动作说明 + 目标配文语言地道短句，并自动注入区域文化指导与安全约束。
 
 ### 5.3 私有 Cloudflare R2 存储架构与运维安全（`cloudflare/media.js` & `src/lib/r2.ts`）
@@ -420,7 +419,7 @@ flowchart LR
 | **Better Auth** | 必需 | 免费（本地生成 32+ 字符密钥） | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `NEXT_PUBLIC_APP_URL` |
 | **Google OAuth** | 必需 | 免费（回调 `/api/auth/callback/google`） | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | **Cloudflare Workers + 私有 R2** | 上线必需（本地自动模拟） | Workers 10万次/天；R2 10GB + 零出站费 | `R2_SIGNING_SECRET`（≥32 字符；桶绑定为 `STICKER_IMAGES`） |
-| **AI 生图 Provider** | 正式生图必需（本地用 `mock`） | 按量计费（`mock` 免费） | `AI_IMAGE_PROVIDER` (`mock`\|`openai-relay`\|`gemini-relay`), `AI_IMAGE_API_BASE`, `AI_IMAGE_API_KEY`, `AI_IMAGE_MODEL`, `AI_IMAGE_RESOLUTION` (`2K`\|`4K`) |
+| **AI 生图 Provider** | 正式生图必需（本地用 `mock`） | 按量计费（`mock` 免费） | `AI_IMAGE_PROVIDER` (`mock`\|`openai`\|`openai-relay`), `AI_IMAGE_API_BASE`, `AI_IMAGE_API_KEY`, `AI_IMAGE_MODEL`, `AI_IMAGE_QUALITY`, `AI_IMAGE_RESOLUTION` (`1K`\|`2K`\|`4K`) |
 | **LLM 润色与主题策划** | 可选 | 按 Token 计费 | `LLM_ENHANCE_ENABLED`, `LLM_ENHANCE_API_BASE/KEY/MODEL`, `LLM_THEME_PLAN_*` |
 | **Turnstile 与访问控制** | 可选（按需开启） | 免费 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`, `AUTH_ACCESS_ALLOWLIST` |
 | **积分规则** | 可选（有默认值） | — | `CREDITS_SIGNUP_BONUS`, `CREDITS_VIP_EMAILS`, `CREDITS_VIP_SIGNUP_BONUS`, `CREDITS_COST_3X3`, `CREDITS_COST_4X4`, `CREDITS_COST_STORE_ASSET` |
