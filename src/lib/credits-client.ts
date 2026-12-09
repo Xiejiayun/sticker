@@ -47,7 +47,7 @@ export function getCachedCreditsBalance(userId?: string | null): number | null {
 }
 
 export function getCachedIsAdmin(userId?: string | null): boolean {
-  if (userId && cachedUserId && cachedUserId !== userId) {
+  if (!userId || cachedUserId !== userId) {
     return false;
   }
   return cachedIsAdmin;
@@ -84,6 +84,10 @@ export function setCachedBalance(balance: number | null, userId?: string | null)
   }
   cachedBalance = balance;
   if (userId !== undefined) {
+    if (cachedUserId && cachedUserId !== userId) {
+      cachedIsAdmin = false;
+      notifyAdminListeners(false);
+    }
     cachedUserId = userId;
   }
   cachedAt = Date.now();

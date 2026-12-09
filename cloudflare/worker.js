@@ -10,6 +10,15 @@ function redirect(url, status = 307, extraHeaders = {}) {
   });
 }
 
+function hasSessionCookie(request) {
+  return /session_token=/i.test(request.headers.get("cookie") ?? "");
+}
+
+async function forwardToOpenNext(request, env, ctx) {
+  const { default: worker } = await import("../.open-next/worker.js");
+  return worker.fetch(request, env, ctx);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -19,7 +28,7 @@ export default {
     if (
       request.method === "GET" &&
       url.pathname === "/api/auth/get-session" &&
-      !/session_token=/i.test(request.headers.get("cookie") ?? "")
+      !hasSessionCookie(request)
     ) {
       return new Response("null", {
         status: 200,
@@ -32,8 +41,7 @@ export default {
     }
     // Keep authorization, cookies, mutations and all API responses in Next/Better Auth.
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-      const { default: worker } = await import("../.open-next/worker.js");
-      return worker.fetch(request, env, ctx);
+      return forwardToOpenNext(request, env, ctx);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -70,6 +78,21 @@ export default {
         return new Response("Invalid pack ID", { status: 400 });
       }
       return redirect(url);
+    }
+
+    if (path === "/admin") {
+      if (path !== url.pathname) {
+        url.pathname = path;
+        return redirect(url, 308);
+      }
+      // Fast-path unauthenticated requests to 404 without waking the SSR worker.
+      if (!hasSessionCookie(request)) {
+        return new Response("Not found", {
+          status: 404,
+          headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+      return forwardToOpenNext(request, env, ctx);
     }
 
     if (pages.includes(path)) {

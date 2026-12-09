@@ -71,7 +71,7 @@ export function Navbar() {
     { href: "/studio", label: t("nav.studio") },
     { href: "/packs", label: t("nav.packs") },
     { href: "/pricing", label: t("nav.pricing") },
-    ...(isAdmin
+    ...(session?.user && isAdmin
       ? [{ href: "/admin", label: locale.startsWith("zh") ? "管理后台" : "Admin", isAdminLink: true }]
       : []),
   ];
@@ -99,6 +99,7 @@ export function Navbar() {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={"isAdminLink" in item && item.isAdminLink ? false : undefined}
                 aria-current={active ? "page" : undefined}
                 className={`inline-flex items-center gap-1 rounded-full border-2 px-3.5 py-1 transition-colors ${
                   active
@@ -170,6 +171,7 @@ export function Navbar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={"isAdminLink" in item && item.isAdminLink ? false : undefined}
                   aria-current={active ? "page" : undefined}
                   onClick={() => setMenuOpen(false)}
                   className={`rounded-xl border-2 px-4 py-2.5 text-sm font-extrabold transition-colors ${
