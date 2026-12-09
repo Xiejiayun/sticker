@@ -994,7 +994,7 @@ test("MockImageProvider defaults to transparent SVG for grids, covers/icons, and
   }
 });
 
-test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserves transparent/webp on size-only 400 fallback", async () => {
+test("OpenAIRelayImageProvider fails fast on 502/503 without retrying and preserves transparent/webp on size-only 400 fallback", async () => {
   const relaySrc = fs.readFileSync(new URL("../src/lib/ai/openai-relay.ts", import.meta.url), "utf8");
   const relayCompiled = ts.transpileModule(relaySrc, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -1010,7 +1010,7 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
     relayMod,
     relayMod.exports
   );
-  const { OpenAIRelayImageProvider } = relayMod.exports;
+  const { OpenAIRelayImageProvider, clearRelayCapabilityCache } = relayMod.exports;
 
   const savedEnv = {
     AI_IMAGE_PROVIDER: process.env.AI_IMAGE_PROVIDER,
@@ -1020,12 +1020,11 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
     AI_IMAGE_BACKGROUND: process.env.AI_IMAGE_BACKGROUND,
     AI_IMAGE_OUTPUT_FORMAT: process.env.AI_IMAGE_OUTPUT_FORMAT,
     AI_IMAGE_SIZE: process.env.AI_IMAGE_SIZE,
-    AI_IMAGE_TRANSIENT_RETRIES: process.env.AI_IMAGE_TRANSIENT_RETRIES,
-    AI_IMAGE_RETRY_BASE_DELAY_MS: process.env.AI_IMAGE_RETRY_BASE_DELAY_MS,
   };
   const origFetch = globalThis.fetch;
 
   try {
+    clearRelayCapabilityCache();
     process.env.AI_IMAGE_PROVIDER = "openai";
     process.env.AI_IMAGE_API_BASE = "https://mock-openai.local/v1";
     process.env.AI_IMAGE_API_KEY = "test-key";
@@ -1033,38 +1032,50 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
     delete process.env.AI_IMAGE_BACKGROUND;
     delete process.env.AI_IMAGE_OUTPUT_FORMAT;
     delete process.env.AI_IMAGE_SIZE;
-    process.env.AI_IMAGE_TRANSIENT_RETRIES = "2";
-    process.env.AI_IMAGE_RETRY_BASE_DELAY_MS = "0";
 
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const pngB64 = Buffer.from(pngBytes).toString("base64");
     const provider = new OpenAIRelayImageProvider();
 
-    // 1. Recovers automatically from transient 502 gateway_error + 503 on /images/edits with reference image
-    let attempts = 0;
+    // 1. Upstream 502/503 fails immediately after a single attempt (no transient retries)
+    let gatewayAttempts = 0;
     globalThis.fetch = async () => {
-      attempts++;
-      if (attempts === 1) {
-        return new Response(
-          JSON.stringify({ error: { type: "gateway_error", message: "The upstream service could not be reached." } }),
-          { status: 502 }
-        );
-      }
-      if (attempts === 2) {
-        return new Response("Service Unavailable", { status: 503 });
-      }
-      return Response.json({ output_format: "png", data: [{ b64_json: pngB64 }] });
+      gatewayAttempts++;
+      return new Response(
+        JSON.stringify({ error: { type: "gateway_error", message: "The upstream service could not be reached." } }),
+        { status: 502 }
+      );
     };
+    await assert.rejects(
+      () =>
+        provider.generateGrid({
+          prompt: "orange cat stickers",
+          aspectRatio: "1:1",
+          resolution: "2K",
+          gridSize: "3x3",
+          referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
+        }),
+      /Images endpoint failed \(502\)/
+    );
+    assert.equal(gatewayAttempts, 1);
 
-    const recovered = await provider.generateGrid({
-      prompt: "orange cat stickers",
-      aspectRatio: "1:1",
-      resolution: "2K",
-      gridSize: "3x3",
-      referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
-    });
-    assert.equal(attempts, 3);
-    assert.equal(recovered.mimeType, "image/png");
+    let unavailableAttempts = 0;
+    globalThis.fetch = async () => {
+      unavailableAttempts++;
+      return new Response("Service Unavailable", { status: 503 });
+    };
+    await assert.rejects(
+      () =>
+        provider.generateGrid({
+          prompt: "orange cat stickers",
+          aspectRatio: "1:1",
+          resolution: "2K",
+          gridSize: "3x3",
+          referenceImages: [],
+        }),
+      /Images endpoint failed \(503\)/
+    );
+    assert.equal(unavailableAttempts, 1);
 
     // 2. Non-transient 401 fails immediately without retrying
     let authAttempts = 0;
@@ -1147,6 +1158,7 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
     );
     assert.equal(abortAttempts, 1);
   } finally {
+    clearRelayCapabilityCache();
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {
       if (v === undefined) delete process.env[k];
@@ -1155,7 +1167,7 @@ test("OpenAIRelayImageProvider retries transient 502 gateway errors and preserve
   }
 });
 
-test("OpenAIRelayImageProvider uses fast gpt-image defaults, per-attempt timeout failover, images-only routing, and fast model routing", async () => {
+test("OpenAIRelayImageProvider allows slow 80s /images/edits to succeed in one shot without per-attempt cutoff, and keeps fast gpt-image defaults", async (t) => {
   const relaySrc = fs.readFileSync(new URL("../src/lib/ai/openai-relay.ts", import.meta.url), "utf8");
   const relayCompiled = ts.transpileModule(relaySrc, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -1179,12 +1191,8 @@ test("OpenAIRelayImageProvider uses fast gpt-image defaults, per-attempt timeout
     "AI_IMAGE_API_KEY",
     "AI_IMAGE_MODEL",
     "AI_IMAGE_FAST_MODEL",
-    "AI_IMAGE_FALLBACK_MODEL",
     "AI_IMAGE_QUALITY",
     "AI_IMAGE_SIZE",
-    "AI_IMAGE_ATTEMPT_TIMEOUT_MS",
-    "AI_IMAGE_TRANSIENT_RETRIES",
-    "AI_IMAGE_RETRY_BASE_DELAY_MS",
     "AI_IMAGE_BACKGROUND",
     "AI_IMAGE_OUTPUT_FORMAT",
   ];
@@ -1198,8 +1206,6 @@ test("OpenAIRelayImageProvider uses fast gpt-image defaults, per-attempt timeout
     process.env.AI_IMAGE_API_BASE = "https://mock-relay.local/v1";
     process.env.AI_IMAGE_API_KEY = "test-key";
     process.env.AI_IMAGE_MODEL = "gpt-image-1.5";
-    process.env.AI_IMAGE_TRANSIENT_RETRIES = "1";
-    process.env.AI_IMAGE_RETRY_BASE_DELAY_MS = "0";
 
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const pngB64 = Buffer.from(pngBytes).toString("base64");
@@ -1256,32 +1262,50 @@ test("OpenAIRelayImageProvider uses fast gpt-image defaults, per-attempt timeout
     );
     assert.deepEqual(strictUrls, ["https://mock-relay.local/v1/images/generations"]);
 
-    // 3. Per-attempt timeout aborts hung upstream early and fails over to AI_IMAGE_FALLBACK_MODEL
-    clearRelayCapabilityCache();
-    process.env.AI_IMAGE_ATTEMPT_TIMEOUT_MS = "100";
-    process.env.AI_IMAGE_TRANSIENT_RETRIES = "0";
-    process.env.AI_IMAGE_FALLBACK_MODEL = "gpt-image-1-mini";
-    const failoverModels = [];
-    globalThis.fetch = async (_url, init) => {
-      const body = JSON.parse(String(init?.body ?? "{}"));
-      failoverModels.push(body.model);
-      if (body.model === "gpt-image-1.5") {
-        return new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true });
-        });
-      }
-      return Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] });
+    // 3. Regression check: an 80-second /images/edits call must NOT be aborted at 55s and must succeed in 1 attempt.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const callerController = new AbortController();
+    let editAttempts = 0;
+    let passedSignal;
+    globalThis.fetch = async (url, init) => {
+      editAttempts++;
+      passedSignal = init?.signal;
+      assert.equal(String(url), "https://mock-relay.local/v1/images/edits");
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolve(Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] }));
+        }, 80_000);
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(init.signal.reason ?? new Error("Aborted"));
+          },
+          { once: true }
+        );
+      });
     };
-    const failoverRes = await provider.generateGrid({
-      prompt: "timeout failover",
+
+    const pendingSlowEdit = provider.generateGrid({
+      signal: callerController.signal,
+      prompt: "slow 80s edit",
       aspectRatio: "1:1",
       resolution: "2K",
-      gridSize: "3x3",
-      referenceImages: [],
+      gridSize: "4x4",
+      referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
     });
-    assert.equal(failoverRes.mimeType, "image/png");
-    assert.deepEqual(failoverModels, ["gpt-image-1.5", "gpt-image-1-mini"]);
+    // Advance past the old 55s cutoff; request must still be active and untouched
+    t.mock.timers.tick(55_000);
+    assert.equal(editAttempts, 1);
+    assert.equal(passedSignal, callerController.signal);
+    assert.equal(passedSignal.aborted, false);
+    // Complete at 80s in one shot
+    t.mock.timers.tick(25_000);
+    const slowEditResult = await pendingSlowEdit;
+    assert.equal(editAttempts, 1);
+    assert.equal(slowEditResult.mimeType, "image/png");
   } finally {
+    t.mock.timers.reset();
     clearRelayCapabilityCache();
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {
