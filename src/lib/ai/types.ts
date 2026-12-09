@@ -1,5 +1,6 @@
 export type StoreAssetKind = "cover" | "banner" | "icon";
 export type ImageBackgroundMode = "transparent" | "opaque";
+export type ImageQualityMode = "low" | "medium" | "high" | "auto";
 export type LookExploreMode = "style_grid_2x2" | "variant_grid_2x2" | "single_refine";
 
 export interface ReferenceImageInput {
@@ -12,11 +13,12 @@ export interface GenerateGridRequest {
   signal?: AbortSignal;
   prompt: string;
   aspectRatio: "1:1";
-  resolution: "2K" | "4K";
+  resolution: "1K" | "2K" | "4K";
   gridSize: "3x3" | "4x4";
   referenceImages: ReferenceImageInput[];
   slotsPreview?: Array<{ index: number; caption: string }>;
   background?: ImageBackgroundMode;
+  quality?: ImageQualityMode;
   opaqueFallbackPrompt?: string;
 }
 
@@ -28,6 +30,7 @@ export interface GenerateAssetRequest {
   resolution: "1K" | "2K";
   referenceImages: ReferenceImageInput[];
   background?: ImageBackgroundMode;
+  quality?: ImageQualityMode;
   opaqueFallbackPrompt?: string;
 }
 
@@ -40,6 +43,7 @@ export interface GenerateLookRequest {
   referenceImages: ReferenceImageInput[];
   candidateLabels?: string[];
   background?: ImageBackgroundMode;
+  quality?: ImageQualityMode;
   opaqueFallbackPrompt?: string;
 }
 

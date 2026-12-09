@@ -35,7 +35,7 @@ const THUMB_MAX_DIMENSION = 480;
 const THUMB_WEBP_QUALITY = 78;
 
 function storage() {
-  const { env } = getCloudflareContext();
+  const { env, ctx } = getCloudflareContext();
   const isDev = process.env.NODE_ENV === "development";
   const secret =
     env.R2_SIGNING_SECRET ||
@@ -55,6 +55,7 @@ function storage() {
     secret,
     origin,
     images,
+    ctx,
     fallbackOrigin: isDev ? env.NEXT_PUBLIC_APP_URL : undefined,
   };
 }
@@ -316,7 +317,7 @@ export async function createPresignedUploadUrl(params: {
 export async function uploadBufferToR2(params: {
   key: string; body: Uint8Array; contentType: string;
 }): Promise<string> {
-  const { bucket, origin, images } = storage();
+  const { bucket, origin, images, ctx } = storage();
   let targetKey = params.key;
   let body = params.body;
   let contentType = params.contentType;
@@ -339,20 +340,29 @@ export async function uploadBufferToR2(params: {
     }
   }
 
-  await bucket.put(targetKey, body, {
+  const putMaster = bucket.put(targetKey, body, {
     httpMetadata: {
       contentType,
       cacheControl: mediaCacheControlForKey(targetKey),
     },
   });
-  if (isMaster) {
-    await maybeGeneratePackThumb({
+
+  if (isMaster && images && contentType !== "image/svg+xml" && body.byteLength > 0) {
+    const thumbTask = maybeGeneratePackThumb({
       images,
       bucket,
       masterKey: targetKey,
       body,
       contentType,
     });
+    if (ctx && typeof ctx.waitUntil === "function") {
+      await putMaster;
+      ctx.waitUntil(thumbTask);
+    } else {
+      await Promise.all([putMaster, thumbTask]);
+    }
+  } else {
+    await putMaster;
   }
   return imageUrl(targetKey, origin);
 }

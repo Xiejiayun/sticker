@@ -139,7 +139,9 @@ export async function POST(
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(3 * 60 * 1000)]);
 
   try {
+    const startedAt = Date.now();
     const masterBlob = await getPackMasterImage(pack.masterImageUrl, userId);
+    const prepMs = Date.now() - startedAt;
     const provider = getImageProvider();
     const transparentBackground =
       data.kind !== "banner" && Boolean(provider.nativeTransparentBackground);
@@ -160,6 +162,7 @@ export async function POST(
       ? buildStoreAssetPrompt({ ...assetPromptInput, transparentBackground: false })
       : undefined;
 
+    const aiStartedAt = Date.now();
     const result = await provider.generateAsset({
       signal,
       kind: data.kind,
@@ -171,8 +174,10 @@ export async function POST(
         ? { background: "transparent" as const, opaqueFallbackPrompt }
         : {}),
     });
+    const aiMs = Date.now() - aiStartedAt;
 
     signal.throwIfAborted();
+    const storageStartedAt = Date.now();
     const uploaded = await uploadPackStoreAsset({
       userId,
       packId: id,
@@ -180,6 +185,11 @@ export async function POST(
       body: result.imageBytes,
       contentType: result.mimeType,
     });
+    const storageMs = Date.now() - storageStartedAt;
+    const totalMs = Date.now() - startedAt;
+    console.info(
+      `[pack:${id}:asset:${data.kind}] Completed prep=${prepMs}ms ai=${aiMs}ms storage=${storageMs}ms total=${totalMs}ms`
+    );
 
     return NextResponse.json(
       {
@@ -188,7 +198,12 @@ export async function POST(
         creditsCost,
         remainingBalance,
       },
-      { status: 201 }
+      {
+        status: 201,
+        headers: {
+          "Server-Timing": `prep;dur=${prepMs}, ai;dur=${aiMs}, storage;dur=${storageMs}, total;dur=${totalMs}`,
+        },
+      }
     );
   } catch (err) {
     const message = signal.aborted

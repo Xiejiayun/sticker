@@ -18,16 +18,43 @@ const PHOTO_SUBJECT_FUSION_SYSTEM_PROMPT =
 const PHOTO_ITEM_FUSION_SYSTEM_PROMPT =
   "The user has uploaded reference photo(s) of specific outfit/prop item(s) that MUST be faithfully preserved and prominently featured. Convert the user's text into a concise English visual description (2 sentences max) describing the character/subject and complementary details that naturally combine with the uploaded outfit/prop reference photo(s), without contradicting or replacing the uploaded items. Do NOT mention art style, background, or sticker layout. Output only the visual description.";
 
-export function buildEnhancerSystemPrompt(
-  referenceRoles: readonly SubjectReferenceRole[] = []
-): string {
-  if (referenceRoles.length === 0) {
-    return TEXT_PRIMARY_SYSTEM_PROMPT;
+const DEFAULT_ENHANCE_TIMEOUT_MS = 4_500;
+const ENHANCE_CACHE_MAX_ENTRIES = 256;
+const ENHANCE_CACHE_TTL_MS = 30 * 60 * 1000;
+
+const enhanceCache = new Map<string, { value: string; expiresAt: number }>();
+
+export function clearEnhancerCache(): void {
+  enhanceCache.clear();
+}
+
+function resolveEnhanceTimeoutMs(): number {
+  const raw = process.env.LLM_ENHANCE_TIMEOUT_MS?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isInteger(parsed) && parsed >= 200 && parsed <= 30_000) {
+      return parsed;
+    }
   }
+  return DEFAULT_ENHANCE_TIMEOUT_MS;
+}
+
+function promptVariantForRoles(referenceRoles: readonly SubjectReferenceRole[] = []): string {
+  if (referenceRoles.length === 0) return "text";
   const hasPrimarySubjectRef = referenceRoles.some(
     (role) => role === "character_anchor" || role === "character" || role === "pet"
   );
-  return hasPrimarySubjectRef
+  return hasPrimarySubjectRef ? "photo_subject" : "photo_item";
+}
+
+export function buildEnhancerSystemPrompt(
+  referenceRoles: readonly SubjectReferenceRole[] = []
+): string {
+  const variant = promptVariantForRoles(referenceRoles);
+  if (variant === "text") {
+    return TEXT_PRIMARY_SYSTEM_PROMPT;
+  }
+  return variant === "photo_subject"
     ? PHOTO_SUBJECT_FUSION_SYSTEM_PROMPT
     : PHOTO_ITEM_FUSION_SYSTEM_PROMPT;
 }
@@ -38,7 +65,8 @@ export function buildEnhancerSystemPrompt(
  * When reference photos are provided, preserves the uploaded photo(s) as primary
  * and frames the user's text as supplementary styling/creative fusion instead of
  * inventing a replacement character identity.
- * Falls back to the original description whenever disabled or on any error.
+ * Caches repeated lookups per isolate and bounds latency with a fast timeout,
+ * falling back to the original description whenever disabled or on any error.
  */
 export async function enhanceSubjectDescription(
   rawDescription: string,
@@ -60,11 +88,19 @@ export async function enhanceSubjectDescription(
     return trimmed;
   }
 
-  const systemPrompt = buildEnhancerSystemPrompt(options?.referenceRoles);
+  const variant = promptVariantForRoles(options?.referenceRoles);
+  const cacheKey = `${apiBase}::${model}::${variant}::${trimmed}`;
+  const now = Date.now();
+  const cached = enhanceCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
 
+  const systemPrompt = buildEnhancerSystemPrompt(options?.referenceRoles);
+  const timeoutMs = resolveEnhanceTimeoutMs();
   const fetchSignal = signal
-    ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-    : AbortSignal.timeout(15_000);
+    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
 
   try {
     const response = await fetch(`${apiBase}/chat/completions`, {
@@ -99,7 +135,15 @@ export async function enhanceSubjectDescription(
       choices?: Array<{ message?: { content?: string } }>;
     };
     const enhanced = data.choices?.[0]?.message?.content?.trim();
-    return enhanced || trimmed;
+    if (enhanced) {
+      if (enhanceCache.size >= ENHANCE_CACHE_MAX_ENTRIES) {
+        const oldestKey = enhanceCache.keys().next().value;
+        if (oldestKey) enhanceCache.delete(oldestKey);
+      }
+      enhanceCache.set(cacheKey, { value: enhanced, expiresAt: Date.now() + ENHANCE_CACHE_TTL_MS });
+      return enhanced;
+    }
+    return trimmed;
   } catch (err) {
     console.warn("[prompt-enhancer] Falling back to raw description:", err);
     return trimmed;

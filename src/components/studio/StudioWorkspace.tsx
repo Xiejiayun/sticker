@@ -302,7 +302,7 @@ function canvasToBlob(
 
 async function compressReferenceImage(
   file: File,
-  maxDim = 1024
+  maxDim = 768
 ): Promise<{ blob: Blob; mimeType: "image/webp" | "image/jpeg" }> {
   const bitmap = await createImageBitmap(file);
   try {
@@ -319,12 +319,12 @@ async function compressReferenceImage(
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(bitmap, 0, 0, width, height);
 
-    const webpBlob = await canvasToBlob(canvas, "image/webp", 0.80);
+    const webpBlob = await canvasToBlob(canvas, "image/webp", 0.78);
     if (webpBlob && webpBlob.type === "image/webp") {
       return { blob: webpBlob, mimeType: "image/webp" };
     }
 
-    const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.82);
+    const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.80);
     if (!jpegBlob) throw new Error("Image compression failed");
     return { blob: jpegBlob, mimeType: "image/jpeg" };
   } finally {
@@ -1174,7 +1174,7 @@ export function StudioWorkspace({
     const prepared = await Promise.all(
       placeholders.map(async (entry) => {
         try {
-          const { blob, mimeType } = await compressReferenceImage(entry.file, 1024);
+          const { blob, mimeType } = await compressReferenceImage(entry.file, 768);
           const sha256 = await computeBlobSha256Hex(blob);
 
           if (removedRefIdsRef.current.has(entry.tempId)) {
@@ -1225,65 +1225,66 @@ export function StudioWorkspace({
       })
     );
 
-    // Phase 2: eagerly presign & upload in selection order so canonical URLs persist
-    // to sessionStorage immediately (surviving locale switches / reloads) and match
-    // deterministic upload ordering.
-    for (const item of prepared) {
-      if (!item) continue;
-      if (removedRefIdsRef.current.has(item.tempId)) {
-        removedRefIdsRef.current.delete(item.tempId);
-        revokePreviewUrl(item.previewUrl);
-        continue;
-      }
-
-      try {
-        const uploaded = await uploadPendingReference({
-          id: item.tempId,
-          previewUrl: item.previewUrl,
-          url: "",
-          mimeType: item.mimeType,
-          role: item.role,
-          uploading: true,
-          blob: item.blob,
-          sha256: item.sha256,
-          isLocalPreview: true,
-        });
-
+    // Phase 2: eagerly presign & upload all selected references in parallel
+    // while preserving deterministic selection order via tempId mapping in React state.
+    await Promise.all(
+      prepared.map(async (item) => {
+        if (!item) return;
         if (removedRefIdsRef.current.has(item.tempId)) {
           removedRefIdsRef.current.delete(item.tempId);
           revokePreviewUrl(item.previewUrl);
-          continue;
+          return;
         }
 
-        setReferences((prev) => {
-          const exists = prev.some((ref) => ref.id === item.tempId);
-          if (!exists) {
-            revokePreviewUrl(item.previewUrl);
-            return prev;
-          }
-          return prev.map((ref) => {
-            if (ref.id !== item.tempId) return ref;
-            if (uploaded.replacedLocalPreview) {
-              revokePreviewUrl(ref.previewUrl);
-            }
-            return {
-              ...ref,
-              url: uploaded.url,
-              previewUrl: uploaded.previewUrl,
-              mimeType: uploaded.mimeType,
-              uploading: false,
-              blob: undefined,
-              isLocalPreview: uploaded.replacedLocalPreview ? false : ref.isLocalPreview,
-            };
+        try {
+          const uploaded = await uploadPendingReference({
+            id: item.tempId,
+            previewUrl: item.previewUrl,
+            url: "",
+            mimeType: item.mimeType,
+            role: item.role,
+            uploading: true,
+            blob: item.blob,
+            sha256: item.sha256,
+            isLocalPreview: true,
           });
-        });
-      } catch (err) {
-        removedRefIdsRef.current.delete(item.tempId);
-        revokePreviewUrl(item.previewUrl);
-        setError(errorCopy(copy, err, "Failed to upload reference image"));
-        setReferences((prev) => prev.filter((ref) => ref.id !== item.tempId));
-      }
-    }
+
+          if (removedRefIdsRef.current.has(item.tempId)) {
+            removedRefIdsRef.current.delete(item.tempId);
+            revokePreviewUrl(item.previewUrl);
+            return;
+          }
+
+          setReferences((prev) => {
+            const exists = prev.some((ref) => ref.id === item.tempId);
+            if (!exists) {
+              revokePreviewUrl(item.previewUrl);
+              return prev;
+            }
+            return prev.map((ref) => {
+              if (ref.id !== item.tempId) return ref;
+              if (uploaded.replacedLocalPreview) {
+                revokePreviewUrl(ref.previewUrl);
+              }
+              return {
+                ...ref,
+                url: uploaded.url,
+                previewUrl: uploaded.previewUrl,
+                mimeType: uploaded.mimeType,
+                uploading: false,
+                blob: undefined,
+                isLocalPreview: uploaded.replacedLocalPreview ? false : ref.isLocalPreview,
+              };
+            });
+          });
+        } catch (err) {
+          removedRefIdsRef.current.delete(item.tempId);
+          revokePreviewUrl(item.previewUrl);
+          setError(errorCopy(copy, err, "Failed to upload reference image"));
+          setReferences((prev) => prev.filter((ref) => ref.id !== item.tempId));
+        }
+      })
+    );
   }
 
   function removeReference(id: string) {

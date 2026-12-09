@@ -210,6 +210,7 @@ export async function POST(request: Request) {
   ]);
 
   try {
+    const startedAt = Date.now();
     const referenceRoles: Array<"character_anchor" | "character" | "pet" | "outfit" | "prop"> = [
       ...(data.baseLookUrl ? (["character_anchor"] as const) : []),
       ...data.references.map((r) => r.role),
@@ -231,6 +232,7 @@ export async function POST(request: Request) {
         }))
       ),
     ]);
+    const prepMs = Date.now() - startedAt;
 
     const allRefs: ReferenceImageInput[] = [
       ...(baseBlob
@@ -258,6 +260,7 @@ export async function POST(request: Request) {
       ? buildCharacterLookPrompt({ ...lookPromptInput, transparentBackground: false })
       : undefined;
 
+    const aiStartedAt = Date.now();
     const result = await provider.generateLook({
       signal,
       mode: data.mode,
@@ -270,8 +273,10 @@ export async function POST(request: Request) {
         ? { background: "transparent" as const, opaqueFallbackPrompt }
         : {}),
     });
+    const aiMs = Date.now() - aiStartedAt;
 
     signal.throwIfAborted();
+    const storageStartedAt = Date.now();
     const ext = extensionForLookMime(result.mimeType);
     const canonicalSheetUrl = await uploadBufferToR2({
       key: lookSheetKey(userId, lookId, ext),
@@ -279,6 +284,11 @@ export async function POST(request: Request) {
       contentType: result.mimeType,
     });
     const sheetImageUrl = await getObjectReadUrl(canonicalSheetUrl);
+    const storageMs = Date.now() - storageStartedAt;
+    const totalMs = Date.now() - startedAt;
+    console.info(
+      `[look:${lookId}] Completed mode=${data.mode} refs=${allRefs.length} prep=${prepMs}ms ai=${aiMs}ms storage=${storageMs}ms total=${totalMs}ms`
+    );
 
     return NextResponse.json(
       {
@@ -294,7 +304,12 @@ export async function POST(request: Request) {
         rebateAmount: creditsCost,
         remainingBalance,
       },
-      { status: 201 }
+      {
+        status: 201,
+        headers: {
+          "Server-Timing": `prep;dur=${prepMs}, ai;dur=${aiMs}, storage;dur=${storageMs}, total;dur=${totalMs}`,
+        },
+      }
     );
   } catch (err) {
     const message = signal.aborted
