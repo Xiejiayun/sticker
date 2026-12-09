@@ -17,6 +17,7 @@ export interface GenerateGridRequest {
   referenceImages: ReferenceImageInput[];
   slotsPreview?: Array<{ index: number; caption: string }>;
   background?: ImageBackgroundMode;
+  opaqueFallbackPrompt?: string;
 }
 
 export interface GenerateAssetRequest {
@@ -27,6 +28,7 @@ export interface GenerateAssetRequest {
   resolution: "1K" | "2K";
   referenceImages: ReferenceImageInput[];
   background?: ImageBackgroundMode;
+  opaqueFallbackPrompt?: string;
 }
 
 export interface GenerateLookRequest {
@@ -38,6 +40,7 @@ export interface GenerateLookRequest {
   referenceImages: ReferenceImageInput[];
   candidateLabels?: string[];
   background?: ImageBackgroundMode;
+  opaqueFallbackPrompt?: string;
 }
 
 export interface GenerateGridResult {

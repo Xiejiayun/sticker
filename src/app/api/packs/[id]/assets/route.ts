@@ -143,7 +143,7 @@ export async function POST(
     const provider = getImageProvider();
     const transparentBackground =
       data.kind !== "banner" && Boolean(provider.nativeTransparentBackground);
-    const prompt = buildStoreAssetPrompt({
+    const assetPromptInput = {
       kind: data.kind,
       platform: data.platform,
       styleId: pack.styleId,
@@ -151,8 +151,14 @@ export async function POST(
       packUserPrompt: pack.userPrompt,
       customUserPrompt: data.userPrompt,
       mood: data.mood,
+    };
+    const prompt = buildStoreAssetPrompt({
+      ...assetPromptInput,
       transparentBackground,
     });
+    const opaqueFallbackPrompt = transparentBackground
+      ? buildStoreAssetPrompt({ ...assetPromptInput, transparentBackground: false })
+      : undefined;
 
     const result = await provider.generateAsset({
       signal,
@@ -161,7 +167,9 @@ export async function POST(
       aspectRatio: data.kind === "banner" ? "16:9" : "1:1",
       resolution: "1K",
       referenceImages: [{ image: masterBlob, role: "character" }],
-      ...(transparentBackground ? { background: "transparent" as const } : {}),
+      ...(transparentBackground
+        ? { background: "transparent" as const, opaqueFallbackPrompt }
+        : {}),
     });
 
     signal.throwIfAborted();
