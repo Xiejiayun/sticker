@@ -197,6 +197,7 @@ function getBaseCutoutCacheKey(
   const matteMode = options.matteMode ?? "classic";
   const protectPaleColors = Boolean(options.protectPaleColors);
   const pixelEdges = Boolean(options.pixelEdges);
+  const smartSeam = Boolean(options.smartSeam);
   return [
     imageId,
     options.gridSize,
@@ -205,6 +206,7 @@ function getBaseCutoutCacheKey(
     Math.round(sy),
     Math.round(sw),
     Math.round(sh),
+    smartSeam ? 1 : 0,
     matteMode,
     protectPaleColors ? 1 : 0,
     pixelEdges ? 1 : 0,
@@ -220,7 +222,8 @@ function getOrCreateBaseCoverageCutout(
   sh: number,
   options: SliceOptions,
   cellIndex: number,
-  cellTolerance: number
+  cellTolerance: number,
+  geometry?: SmartCellGeometry
 ): HTMLCanvasElement {
   const key = getBaseCutoutCacheKey(img, sx, sy, sw, sh, options, cellIndex, cellTolerance);
   let map = baseCutoutCacheByImage.get(img);
@@ -245,6 +248,18 @@ function getOrCreateBaseCoverageCutout(
   ctx.imageSmoothingEnabled = !options.pixelEdges;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+  if (geometry?.neighborBleedMask) {
+    applyNeighborBleedMaskToCanvas(
+      source,
+      img,
+      Math.round(sx),
+      Math.round(sy),
+      nativeW,
+      nativeH,
+      geometry,
+      sheetHasNativeAlpha(img)
+    );
+  }
   removeSolidBackgroundOnCanvas(
     source,
     cellTolerance,
@@ -252,6 +267,18 @@ function getOrCreateBaseCoverageCutout(
     sheetBackground(img),
     Boolean(options.protectPaleColors)
   );
+  if (geometry?.neighborBleedMask) {
+    applyNeighborBleedMaskToCanvas(
+      source,
+      img,
+      Math.round(sx),
+      Math.round(sy),
+      nativeW,
+      nativeH,
+      geometry,
+      true
+    );
+  }
 
   while (map.size >= MAX_CUTOUT_CACHE_PER_IMAGE) {
     const oldestKey = map.keys().next().value;
@@ -282,6 +309,7 @@ function getCutoutCacheKey(
   const matteMode = options.matteMode ?? "classic";
   const protectPaleColors = Boolean(options.protectPaleColors);
   const pixelEdges = Boolean(options.pixelEdges);
+  const smartSeam = Boolean(options.smartSeam);
   return [
     imageId,
     options.gridSize,
@@ -290,6 +318,7 @@ function getCutoutCacheKey(
     Math.round(sy),
     Math.round(sw),
     Math.round(sh),
+    smartSeam ? 1 : 0,
     cellRemoveBg ? 1 : 0,
     matteMode,
     protectPaleColors ? 1 : 0,
@@ -872,12 +901,123 @@ function findNonBgBounds(
 interface SeamBounds {
   xBounds: number[];
   yBounds: number[];
+  /**
+   * Row-specific vertical divider overrides: `rowXBounds[r][c]` is the vertical cut
+   * between column `c - 1` and column `c` inside row `r`.
+   * Falls back to `xBounds[c]` when the global column seam is already clean, and adapts
+   * independently per row when an individual row has wide/shifted stickers that spill across
+   * the nominal or global vertical divider.
+   */
+  rowXBounds: number[][];
+  /**
+   * Column-specific horizontal divider overrides: `colYBounds[c][r]` is the horizontal cut
+   * between row `r - 1` and row `r` inside column `c`.
+   */
+  colYBounds: number[][];
 }
 
 const seamCache = new WeakMap<HTMLImageElement, Partial<Record<GridSize, SeamBounds>>>();
 
-export function computeSmartGridSeams(img: HTMLImageElement, gridSize: GridSize): SeamBounds {
-  const existing = seamCache.get(img)?.[gridSize];
+/**
+ * Finds the lowest-energy 1D cut inside `[minCoord, maxCoord]` across a 1D pixel-energy profile.
+ * Prefers true background gaps (zero/near-zero energy) and places the cut inside the clean
+ * valley closest to `nominalCoord` while keeping a safe padding away from adjacent sticker edges.
+ */
+function findBestSeamInRange(
+  energyProfile: Float64Array,
+  minCoord: number,
+  maxCoord: number,
+  nominalCoord: number,
+  centerBias: number
+): { coord: number; energy: number } {
+  let bestCleanCoord = -1;
+  let bestCleanScore = Infinity;
+  let runStart = -1;
+  for (let p = minCoord; p <= maxCoord + 1; p++) {
+    const isClean = p <= maxCoord && energyProfile[p] === 0;
+    if (isClean && runStart === -1) {
+      runStart = p;
+    } else if (!isClean && runStart !== -1) {
+      const runEnd = p - 1;
+      const runWidth = runEnd - runStart + 1;
+      const edgePad = Math.min(Math.floor((runWidth - 1) / 2), 3);
+      const safeStart = runStart + edgePad;
+      const safeEnd = runEnd - edgePad;
+      const candidate = Math.max(safeStart, Math.min(safeEnd, nominalCoord));
+      const distPenalty = Math.abs(candidate - nominalCoord);
+      const narrowPenalty = runWidth <= 2 ? 12 : runWidth <= 4 ? 4 : 0;
+      const score = distPenalty + narrowPenalty;
+      if (score < bestCleanScore) {
+        bestCleanScore = score;
+        bestCleanCoord = candidate;
+      }
+      runStart = -1;
+    }
+  }
+  if (bestCleanCoord !== -1) {
+    return { coord: bestCleanCoord, energy: 0 };
+  }
+
+  let bestCoord = nominalCoord;
+  let bestScore = Infinity;
+  let bestEnergy = energyProfile[nominalCoord] ?? 0;
+  for (let p = minCoord; p <= maxCoord; p++) {
+    const energy = energyProfile[p];
+    const score = energy + Math.abs(p - nominalCoord) * centerBias;
+    if (score < bestScore) {
+      bestScore = score;
+      bestCoord = p;
+      bestEnergy = energy;
+    }
+  }
+  return { coord: bestCoord, energy: bestEnergy };
+}
+
+/**
+ * Checks whether a 1D energy profile has substantive foreground content on BOTH sides
+ * of `cutCoord` within `[leftLimit, rightLimit]`. Prevents an adaptive local seam from
+ * sliding past an entire sticker into its far-side gutter.
+ */
+function hasContentOnBothSides(
+  profile: Float64Array,
+  leftLimit: number,
+  rightLimit: number,
+  cutCoord: number
+): boolean {
+  let leftEnergy = 0;
+  let rightEnergy = 0;
+  for (let p = leftLimit; p < cutCoord; p++) leftEnergy += profile[p];
+  for (let p = cutCoord + 1; p <= rightLimit; p++) rightEnergy += profile[p];
+  return leftEnergy > 0 && rightEnergy > 0;
+}
+
+/**
+ * Computes a 2D cell-ownership mask over a probe-resolution foreground mask so that when
+ * two neighboring stickers overlap in 1D projection (e.g. a wide reclining foot on the lower
+ * side of cell (r, c+1) extending past the x-coordinate of cell (r, c)'s head/ear, or vice versa),
+ * each 4-connected component (or curved seam) is still cleanly attributed to its owning cell.
+ */
+interface SmartCellGeometry {
+  rect: { x: number; y: number; width: number; height: number };
+  /**
+   * Optional per-cell exclusion mask at probe resolution (`aw x ah`), set to 1 for pixels
+   * owned by a *neighboring* cell's connected component that encroached into this cell's
+   * bounding rectangle. Only present when non-rectangular / interlocking overlap occurs.
+   */
+  neighborBleedMask?: Uint8Array;
+  probeWidth?: number;
+  probeHeight?: number;
+}
+
+interface SmartGridLayout {
+  seams: SeamBounds;
+  cells: SmartCellGeometry[];
+}
+
+const smartLayoutCache = new WeakMap<HTMLImageElement, Partial<Record<GridSize, SmartGridLayout>>>();
+
+function computeSmartGridLayout(img: HTMLImageElement, gridSize: GridSize): SmartGridLayout {
+  const existing = smartLayoutCache.get(img)?.[gridSize];
   if (existing) return existing;
 
   const dims = gridSize === "4x4" ? 4 : 3;
@@ -886,99 +1026,669 @@ export function computeSmartGridSeams(img: HTMLImageElement, gridSize: GridSize)
 
   const xBounds = Array.from({ length: dims + 1 }, (_, i) => Math.floor((i * w) / dims));
   const yBounds = Array.from({ length: dims + 1 }, (_, i) => Math.floor((i * h) / dims));
+  const makeFallback = (): SmartGridLayout => {
+    const seams: SeamBounds = {
+      xBounds,
+      yBounds,
+      rowXBounds: Array.from({ length: dims }, () => [...xBounds]),
+      colYBounds: Array.from({ length: dims }, () => [...yBounds]),
+    };
+    const cells: SmartCellGeometry[] = Array.from({ length: dims * dims }, (_, idx) => ({
+      rect: getGridCellRect(w, h, gridSize, idx),
+    }));
+    return { seams, cells };
+  };
 
   const maxSide = 512;
   const aw = Math.min(maxSide, w);
   const ah = Math.min(maxSide, h);
   if (aw < dims * 4 || ah < dims * 4) {
-    return { xBounds, yBounds };
+    return makeFallback();
   }
 
   const probe = document.createElement("canvas");
   probe.width = aw;
   probe.height = ah;
   const ctx = probe.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return { xBounds, yBounds };
+  if (!ctx) return makeFallback();
   ctx.drawImage(img, 0, 0, aw, ah);
-  const { data } = ctx.getImageData(0, 0, aw, ah);
-  const [bgR, bgG, bgB] = estimateBackgroundColor(data, aw, ah);
+  const probeImg = ctx.getImageData(0, 0, aw, ah);
+  const { data } = probeImg;
+  const nativeAlpha = hasImageNativeAlpha(probeImg);
+  const [bgR, bgG, bgB] = nativeAlpha
+    ? [0, 0, 0]
+    : (sampleBorder(probeImg) ?? estimateBackgroundColor(data, aw, ah));
 
-  // Compute optimal vertical interior cuts within +/- 5% of nominal grid line
-  const xWindow = Math.max(2, Math.round(aw * 0.05));
-  for (let c = 1; c < dims; c++) {
-    const nominalAx = Math.round((c * aw) / dims);
-    let bestAx = nominalAx;
-    let bestScore = Infinity;
-    const minAx = Math.max(1, nominalAx - xWindow);
-    const maxAx = Math.min(aw - 2, nominalAx + xWindow);
-
-    for (let ax = minAx; ax <= maxAx; ax++) {
-      let energy = 0;
-      for (let ay = 0; ay < ah; ay++) {
-        const o = (ay * aw + ax) * 4;
-        if (data[o + 3] < 40) continue;
-        const dist = Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB);
-        if (dist > 36) energy += dist;
-      }
-      // Subtle center bias so uniform white margins keep exact nominal split
-      const score = energy + Math.abs(ax - nominalAx) * 1.5;
-      if (score < bestScore) {
-        bestScore = score;
-        bestAx = ax;
-      }
+  // Per-pixel foreground energy at probe resolution.
+  // On native-alpha sheets, ANY visible pixel (even white clouds/shoes/highlights) has alpha >= 24
+  // and must contribute energy so seams never slice through pale/white sticker parts.
+  const fgEnergy = new Uint16Array(aw * ah);
+  for (let i = 0; i < aw * ah; i++) {
+    const o = i * 4;
+    const a = data[o + 3];
+    if (nativeAlpha) {
+      fgEnergy[i] = a >= 24 ? a : 0;
+    } else if (a >= 40) {
+      const dist =
+        Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB);
+      fgEnergy[i] = dist > 36 ? dist : 0;
     }
-    xBounds[c] = Math.round((bestAx / aw) * w);
   }
 
-  // Compute optimal horizontal interior cuts within +/- 5% of nominal grid line
-  const yWindow = Math.max(2, Math.round(ah * 0.05));
+  // 1. Global vertical & horizontal interior cuts within +/- 6% of nominal grid lines
+  const globalXWindow = Math.max(2, Math.round(aw * 0.06));
+  const xProfile = new Float64Array(aw);
+  for (let ax = 0; ax < aw; ax++) {
+    let energy = 0;
+    for (let ay = 0; ay < ah; ay++) energy += fgEnergy[ay * aw + ax];
+    xProfile[ax] = energy;
+  }
+  const globalAx = Array.from({ length: dims + 1 }, (_, i) => Math.round((i * aw) / dims));
+  for (let c = 1; c < dims; c++) {
+    const nominalAx = Math.round((c * aw) / dims);
+    const minAx = Math.max(1, nominalAx - globalXWindow);
+    const maxAx = Math.min(aw - 2, nominalAx + globalXWindow);
+    const best = findBestSeamInRange(xProfile, minAx, maxAx, nominalAx, 1.5);
+    globalAx[c] = best.coord;
+    xBounds[c] = Math.round((best.coord / aw) * w);
+  }
+
+  const globalYWindow = Math.max(2, Math.round(ah * 0.06));
+  const yProfile = new Float64Array(ah);
+  for (let ay = 0; ay < ah; ay++) {
+    let energy = 0;
+    const rowOff = ay * aw;
+    for (let ax = 0; ax < aw; ax++) energy += fgEnergy[rowOff + ax];
+    yProfile[ay] = energy;
+  }
+  const globalAy = Array.from({ length: dims + 1 }, (_, i) => Math.round((i * ah) / dims));
   for (let r = 1; r < dims; r++) {
     const nominalAy = Math.round((r * ah) / dims);
-    let bestAy = nominalAy;
-    let bestScore = Infinity;
-    const minAy = Math.max(1, nominalAy - yWindow);
-    const maxAy = Math.min(ah - 2, nominalAy + yWindow);
+    const minAy = Math.max(1, nominalAy - globalYWindow);
+    const maxAy = Math.min(ah - 2, nominalAy + globalYWindow);
+    const best = findBestSeamInRange(yProfile, minAy, maxAy, nominalAy, 1.5);
+    globalAy[r] = best.coord;
+    yBounds[r] = Math.round((best.coord / ah) * h);
+  }
 
-    for (let ay = minAy; ay <= maxAy; ay++) {
-      let energy = 0;
-      for (let ax = 0; ax < aw; ax++) {
-        const o = (ay * aw + ax) * 4;
-        if (data[o + 3] < 40) continue;
-        const dist = Math.abs(data[o] - bgR) + Math.abs(data[o + 1] - bgG) + Math.abs(data[o + 2] - bgB);
-        if (dist > 36) energy += dist;
+  // 2. Per-row adaptive vertical seams: within each row band [yStart, yEnd), allow each interior
+  // vertical divider to shift up to +/- 38% of one cell width when a wide or off-center pose
+  // (e.g. a reclining sticker in cell 15/16) crosses the nominal/global column line while a clean
+  // background gap exists between the two adjacent stickers in that row.
+  // Note: when checking whether a global seam is already clean, also require a 1px buffer on
+  // each side (`[nominalAx - 1 .. nominalAx + 1]`) so a seam grazing a sticker outline still
+  // centers cleanly in the true inter-cell gutter.
+  const cellProbeW = aw / dims;
+  const localXWindow = Math.max(globalXWindow, Math.round(cellProbeW * 0.38));
+  const minCellProbeW = Math.max(4, Math.round(cellProbeW * 0.5));
+  const rowAxGrid: number[][] = [];
+  const rowXBounds: number[][] = [];
+  const rowProfile = new Float64Array(aw);
+
+  for (let r = 0; r < dims; r++) {
+    const yStart = globalAy[r];
+    const yEnd = globalAy[r + 1];
+    rowProfile.fill(0);
+    for (let ay = yStart; ay < yEnd; ay++) {
+      const rowOff = ay * aw;
+      for (let ax = 0; ax < aw; ax++) rowProfile[ax] += fgEnergy[rowOff + ax];
+    }
+
+    const rowAx = [...globalAx];
+    for (let c = 1; c < dims; c++) {
+      const nominalAx = globalAx[c];
+      const leftCellStart = rowAx[c - 1];
+      const rightCellNominalEnd = Math.round(((c + 1) * aw) / dims);
+      const lowerBound = Math.max(1, leftCellStart + minCellProbeW, nominalAx - localXWindow);
+      const upperBound = Math.min(aw - 2, rightCellNominalEnd - minCellProbeW, nominalAx + localXWindow);
+      if (lowerBound > upperBound) continue;
+      if (
+        rowProfile[nominalAx] === 0 &&
+        (nominalAx <= 0 || rowProfile[nominalAx - 1] === 0) &&
+        (nominalAx >= aw - 1 || rowProfile[nominalAx + 1] === 0)
+      ) {
+        continue;
       }
-      const score = energy + Math.abs(ay - nominalAy) * 1.5;
-      if (score < bestScore) {
-        bestScore = score;
-        bestAy = ay;
+      const best = findBestSeamInRange(rowProfile, lowerBound, upperBound, nominalAx, 1.5);
+      const nominalBandEnergy =
+        rowProfile[nominalAx] +
+        (nominalAx > 0 ? rowProfile[nominalAx - 1] : 0) +
+        (nominalAx < aw - 1 ? rowProfile[nominalAx + 1] : 0);
+      if (
+        (best.energy === 0 || best.energy < nominalBandEnergy * 0.7) &&
+        hasContentOnBothSides(rowProfile, leftCellStart, rightCellNominalEnd - 1, best.coord)
+      ) {
+        rowAx[c] = best.coord;
       }
     }
-    yBounds[r] = Math.round((bestAy / ah) * h);
+    rowAxGrid.push(rowAx);
+    rowXBounds.push(rowAx.map((ax, i) => (i === 0 ? 0 : i === dims ? w : Math.round((ax / aw) * w))));
+  }
+
+  // 3. Per-column adaptive horizontal seams: symmetric protection for tall/shifted poses across rows.
+  const cellProbeH = ah / dims;
+  const localYWindow = Math.max(globalYWindow, Math.round(cellProbeH * 0.38));
+  const minCellProbeH = Math.max(4, Math.round(cellProbeH * 0.5));
+  const colAyGrid: number[][] = [];
+  const colYBounds: number[][] = [];
+  const colProfile = new Float64Array(ah);
+
+  for (let c = 0; c < dims; c++) {
+    const xStart = globalAx[c];
+    const xEnd = globalAx[c + 1];
+    colProfile.fill(0);
+    for (let ay = 0; ay < ah; ay++) {
+      const rowOff = ay * aw;
+      let energy = 0;
+      for (let ax = xStart; ax < xEnd; ax++) energy += fgEnergy[rowOff + ax];
+      colProfile[ay] = energy;
+    }
+
+    const colAy = [...globalAy];
+    for (let r = 1; r < dims; r++) {
+      const nominalAy = globalAy[r];
+      const topCellStart = colAy[r - 1];
+      const bottomCellNominalEnd = Math.round(((r + 1) * ah) / dims);
+      const lowerBound = Math.max(1, topCellStart + minCellProbeH, nominalAy - localYWindow);
+      const upperBound = Math.min(ah - 2, bottomCellNominalEnd - minCellProbeH, nominalAy + localYWindow);
+      if (lowerBound > upperBound) continue;
+      if (
+        colProfile[nominalAy] === 0 &&
+        (nominalAy <= 0 || colProfile[nominalAy - 1] === 0) &&
+        (nominalAy >= ah - 1 || colProfile[nominalAy + 1] === 0)
+      ) {
+        continue;
+      }
+      const best = findBestSeamInRange(colProfile, lowerBound, upperBound, nominalAy, 1.5);
+      const nominalBandEnergy =
+        colProfile[nominalAy] +
+        (nominalAy > 0 ? colProfile[nominalAy - 1] : 0) +
+        (nominalAy < ah - 1 ? colProfile[nominalAy + 1] : 0);
+      if (
+        (best.energy === 0 || best.energy < nominalBandEnergy * 0.7) &&
+        hasContentOnBothSides(colProfile, topCellStart, bottomCellNominalEnd - 1, best.coord)
+      ) {
+        colAy[r] = best.coord;
+      }
+    }
+    colAyGrid.push(colAy);
+    colYBounds.push(colAy.map((ay, i) => (i === 0 ? 0 : i === dims ? h : Math.round((ay / ah) * h))));
+  }
+
+  // 4. Connected-component bleed resolution at probe resolution:
+  // If ANY adaptive rectangle boundary STILL cuts through foreground pixels (for example when
+  // two adjacent stickers interlock horizontally at different y-heights, or a foot/prop crosses
+  // beyond even the adaptive straight seam), run 8-connected component labeling on the probe
+  // foreground mask to assign each contiguous component to the cell containing the majority
+  // of its pixels, expand the owning cell's crop rectangle to include its full component, and
+  // mask out foreign neighbor components that entered this cell's bounding box.
+  const cellProbeRects = Array.from({ length: dims * dims }, (_, idx) => {
+    const col = idx % dims;
+    const row = Math.floor(idx / dims);
+    return {
+      x0: rowAxGrid[row][col],
+      x1: rowAxGrid[row][col + 1],
+      y0: colAyGrid[col][row],
+      y1: colAyGrid[col][row + 1],
+    };
+  });
+
+  let anyBoundaryCut = false;
+  for (let idx = 0; idx < cellProbeRects.length && !anyBoundaryCut; idx++) {
+    const col = idx % dims;
+    const row = Math.floor(idx / dims);
+    const pr = cellProbeRects[idx];
+    // Check right interior seam of this cell (+/- 1 probe pixel around the cut so even a seam
+    // grazing a foreground contour or a 1px gap next to a neighbor's limb triggers component
+    // bleed inspection).
+    if (col < dims - 1) {
+      const axMin = Math.max(0, pr.x1 - 1);
+      const axMax = Math.min(aw - 1, pr.x1 + 1);
+      for (let ay = pr.y0; ay < pr.y1 && !anyBoundaryCut; ay++) {
+        const rowOff = ay * aw;
+        for (let ax = axMin; ax <= axMax; ax++) {
+          if (fgEnergy[rowOff + ax] > 0) {
+            anyBoundaryCut = true;
+            break;
+          }
+        }
+      }
+    }
+    // Check bottom interior seam of this cell (+/- 1 probe pixel)
+    if (!anyBoundaryCut && row < dims - 1) {
+      const ayMin = Math.max(0, pr.y1 - 1);
+      const ayMax = Math.min(ah - 1, pr.y1 + 1);
+      for (let ay = ayMin; ay <= ayMax && !anyBoundaryCut; ay++) {
+        const rowOff = ay * aw;
+        for (let ax = pr.x0; ax < pr.x1; ax++) {
+          if (fgEnergy[rowOff + ax] > 0) {
+            anyBoundaryCut = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const cells: SmartCellGeometry[] = Array.from({ length: dims * dims }, (_, idx) => {
+    const col = idx % dims;
+    const row = Math.floor(idx / dims);
+    const rx0 = rowXBounds[row][col];
+    const rx1 = rowXBounds[row][col + 1];
+    const ry0 = colYBounds[col][row];
+    const ry1 = colYBounds[col][row + 1];
+    return {
+      rect: {
+        x: rx0,
+        y: ry0,
+        width: Math.max(1, rx1 - rx0),
+        height: Math.max(1, ry1 - ry0),
+      },
+    };
+  });
+
+  if (anyBoundaryCut) {
+    const count = aw * ah;
+    const compId = new Int32Array(count).fill(-1);
+    const queue = new Int32Array(count);
+    const compStats: Array<{
+      id: number;
+      area: number;
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      ownerCell: number;
+      ownerArea: number;
+      touchesCells: Set<number>;
+    }> = [];
+
+    const cellOfProbePixel = (ax: number, ay: number): number => {
+      // First check exact membership in the adaptive cell rectangles (respecting both
+      // row-adaptive x seams and column-adaptive y seams).
+      for (let ci = 0; ci < cellProbeRects.length; ci++) {
+        const pr = cellProbeRects[ci];
+        if (ax >= pr.x0 && ax < pr.x1 && ay >= pr.y0 && ay < pr.y1) {
+          return ci;
+        }
+      }
+      // Fallback to global row + row-adaptive column for tiny seam-corner transition pockets
+      let r = dims - 1;
+      for (let ri = 0; ri < dims; ri++) {
+        if (ay < globalAy[ri + 1]) {
+          r = ri;
+          break;
+        }
+      }
+      const rowAx = rowAxGrid[r];
+      let c = dims - 1;
+      for (let ci = 0; ci < dims; ci++) {
+        if (ax < rowAx[ci + 1]) {
+          c = ci;
+          break;
+        }
+      }
+      return r * dims + c;
+    };
+
+    const cellVotes = new Int32Array(dims * dims);
+    for (let p = 0; p < count; p++) {
+      if (fgEnergy[p] === 0 || compId[p] !== -1) continue;
+      const id = compStats.length;
+      compId[p] = id;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = p;
+      let minX = aw, maxX = -1, minY = ah, maxY = -1;
+      cellVotes.fill(0);
+      const touchesCells = new Set<number>();
+
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % aw;
+        const cy = (cur - cx) / aw;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+        const cell = cellOfProbePixel(cx, cy);
+        cellVotes[cell]++;
+        touchesCells.add(cell);
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= ah) continue;
+          const rowOff = ny * aw;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            if (nx < 0 || nx >= aw) continue;
+            const np = rowOff + nx;
+            if (fgEnergy[np] > 0 && compId[np] === -1) {
+              compId[np] = id;
+              queue[tail++] = np;
+            }
+          }
+        }
+      }
+
+      let ownerCell = -1;
+      let ownerArea = -1;
+      for (let ci = 0; ci < dims * dims; ci++) {
+        if (cellVotes[ci] > ownerArea) {
+          ownerArea = cellVotes[ci];
+          ownerCell = ci;
+        }
+      }
+      compStats.push({
+        id,
+        area: tail,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        ownerCell,
+        ownerArea,
+        touchesCells,
+      });
+    }
+
+    // Re-evaluate small detached components (e.g. a floating motion puff, sparkle, or detached
+    // limb tip <= 8% of cell area) that sit across a seam or close to a crossing main subject:
+    // if a small component sits within 8% of a cell width of a different cell's large subject
+    // and much further from its own cell's main subject, keep its ownership with the cell whose
+    // main subject is nearest so detached floating accents move together with their character.
+    const mainCompByCell = new Array<typeof compStats[number] | null>(dims * dims).fill(null);
+    for (const comp of compStats) {
+      const cur = mainCompByCell[comp.ownerCell];
+      if (!cur || comp.area > cur.area) {
+        mainCompByCell[comp.ownerCell] = comp;
+      }
+    }
+
+    // Only treat a cross-seam component as a single-cell sticker spilling into a neighbor when
+    // it has a clear dominant owner (>= 65% of its pixels lie inside one cell) AND isn't a fused
+    // mega-blob spanning >= 1.45 cells in width or height (so two touching stickers aren't stolen).
+    const maxSingleCompW = Math.round(cellProbeW * 1.45);
+    const maxSingleCompH = Math.round(cellProbeH * 1.45);
+    const crossingComps = compStats.filter(
+      (comp) =>
+        comp.touchesCells.size > 1 &&
+        comp.ownerArea / comp.area >= 0.65 &&
+        comp.maxX - comp.minX + 1 <= maxSingleCompW &&
+        comp.maxY - comp.minY + 1 <= maxSingleCompH
+    );
+
+    // For a small detached component strictly inside a victim cell's adaptive rect that was
+    // actually separated from an adjacent cell's main subject by a thin dark/transparent seam
+    // (or floating right next to a neighbor's crossing foot/limb), check if it lies right on
+    // the outer border of its cell and is far from its own cell's main component while touching
+    // or within 2px of a crossing neighbor's main component.
+    const maxDetachedEdgeArea = Math.round(cellProbeW * cellProbeH * 0.08);
+    const detachedReassigned: Array<{ comp: typeof compStats[number]; fromCell: number; toCell: number }> = [];
+    for (const comp of compStats) {
+      if (comp.touchesCells.size !== 1 || comp.area > maxDetachedEdgeArea) continue;
+      const cellIdx = comp.ownerCell;
+      const mainSelf = mainCompByCell[cellIdx];
+      if (!mainSelf || mainSelf.id === comp.id) continue;
+      const pr = cellProbeRects[cellIdx];
+      const touchesRight = comp.maxX >= pr.x1 - 2;
+      const touchesLeft = comp.minX <= pr.x0 + 1;
+      const touchesBottom = comp.maxY >= pr.y1 - 2;
+      const touchesTop = comp.minY <= pr.y0 + 1;
+      if (!touchesRight && !touchesLeft && !touchesBottom && !touchesTop) continue;
+
+      // Distance from this small edge component's bbox to its own cell's main component bbox
+      const boxDist = (a: typeof comp, b: typeof comp) => {
+        const dx = Math.max(0, a.minX - b.maxX, b.minX - a.maxX);
+        const dy = Math.max(0, a.minY - b.maxY, b.minY - a.maxY);
+        return Math.hypot(dx, dy);
+      };
+      const distSelf = boxDist(comp, mainSelf);
+      if (distSelf < Math.max(6, cellProbeW * 0.08)) continue;
+
+      const col = cellIdx % dims;
+      const row = Math.floor(cellIdx / dims);
+      const neighborCandidates: number[] = [];
+      if (touchesRight && col < dims - 1) neighborCandidates.push(row * dims + col + 1);
+      if (touchesLeft && col > 0) neighborCandidates.push(row * dims + col - 1);
+      if (touchesBottom && row < dims - 1) neighborCandidates.push((row + 1) * dims + col);
+      if (touchesTop && row > 0) neighborCandidates.push((row - 1) * dims + col);
+
+      for (const nIdx of neighborCandidates) {
+        const mainNeighbor = mainCompByCell[nIdx];
+        if (!mainNeighbor) continue;
+        const distNeighbor = boxDist(comp, mainNeighbor);
+        if (distNeighbor <= 3 && distNeighbor * 3 < distSelf) {
+          comp.ownerCell = nIdx;
+          comp.touchesCells.add(nIdx);
+          detachedReassigned.push({ comp, fromCell: cellIdx, toCell: nIdx });
+          break;
+        }
+      }
+    }
+
+    const allMovedComps = [...crossingComps, ...detachedReassigned.map((d) => d.comp)];
+
+    if (allMovedComps.length > 0) {
+      const bleedCompsByVictim = new Map<number, Set<number>>();
+      const padProbe = 2;
+
+      for (const comp of allMovedComps) {
+        const owner = comp.ownerCell;
+        // Expand owner cell's source rect to include the full spilled component (clamped to sheet)
+        const sx0 = Math.max(0, Math.floor(((comp.minX - padProbe) / aw) * w));
+        const sy0 = Math.max(0, Math.floor(((comp.minY - padProbe) / ah) * h));
+        const sx1 = Math.min(w, Math.ceil(((comp.maxX + 1 + padProbe) / aw) * w));
+        const sy1 = Math.min(h, Math.ceil(((comp.maxY + 1 + padProbe) / ah) * h));
+        const r = cells[owner].rect;
+        const nx0 = Math.min(r.x, sx0);
+        const ny0 = Math.min(r.y, sy0);
+        const nx1 = Math.max(r.x + r.width, sx1);
+        const ny1 = Math.max(r.y + r.height, sy1);
+        cells[owner].rect = {
+          x: nx0,
+          y: ny0,
+          width: Math.max(1, nx1 - nx0),
+          height: Math.max(1, ny1 - ny0),
+        };
+
+        // Record this component as foreign bleed inside every victim cell it encroached into
+        for (const victim of comp.touchesCells) {
+          if (victim === owner) continue;
+          let set = bleedCompsByVictim.get(victim);
+          if (!set) {
+            set = new Set<number>();
+            bleedCompsByVictim.set(victim, set);
+          }
+          set.add(comp.id);
+        }
+      }
+
+      // Also check whether a small floating/detached neighbor accent (e.g., a sparkle, steam
+      // puff, or motion line positioned beside a crossing subject) sits within the expanded
+      // overlap zone: any component whose majority belongs to a different cell is masked out.
+      const expandedOwners = new Set<number>(allMovedComps.map((c) => c.ownerCell));
+      for (const owner of expandedOwners) {
+        const oRect = cells[owner].rect;
+        const pMinX = Math.max(0, Math.floor((oRect.x / w) * aw));
+        const pMaxX = Math.min(aw - 1, Math.ceil(((oRect.x + oRect.width) / w) * aw));
+        const pMinY = Math.max(0, Math.floor((oRect.y / h) * ah));
+        const pMaxY = Math.min(ah - 1, Math.ceil(((oRect.y + oRect.height) / h) * ah));
+        for (const other of compStats) {
+          if (other.ownerCell === owner) continue;
+          if (
+            other.maxX >= pMinX &&
+            other.minX <= pMaxX &&
+            other.maxY >= pMinY &&
+            other.minY <= pMaxY
+          ) {
+            let set = bleedCompsByVictim.get(owner);
+            if (!set) {
+              set = new Set<number>();
+              bleedCompsByVictim.set(owner, set);
+            }
+            set.add(other.id);
+          }
+        }
+      }
+
+      // Compute a safe 1-probe-pixel guard around components owned by each cell so dilation of
+      // foreign neighbor masks NEVER erodes the cell's own anti-aliased outline.
+      for (const [cellIdx, foreignIds] of bleedCompsByVictim.entries()) {
+        const mask = new Uint8Array(count);
+        const ownNear = new Uint8Array(count);
+        for (let p = 0; p < count; p++) {
+          const cid = compId[p];
+          if (cid === -1) continue;
+          if (foreignIds.has(cid)) {
+            mask[p] = 1;
+          } else if (compStats[cid].ownerCell === cellIdx) {
+            const px = p % aw;
+            const py = (p - px) / aw;
+            for (let dy = -1; dy <= 1; dy++) {
+              const ny = py + dy;
+              if (ny < 0 || ny >= ah) continue;
+              const nRow = ny * aw;
+              for (let dx = -1; dx <= 1; dx++) {
+                const nx = px + dx;
+                if (nx < 0 || nx >= aw) continue;
+                ownNear[nRow + nx] = 1;
+              }
+            }
+          }
+        }
+        // Dilate exclusion mask by 2 probe pixels so anti-aliased fringes of the foreign
+        // neighbor component are also cleanly stripped without touching the cell's own subject.
+        const dilated = new Uint8Array(mask);
+        for (let iter = 0; iter < 2; iter++) {
+          const srcMask = iter === 0 ? mask : new Uint8Array(dilated);
+          for (let py = 0; py < ah; py++) {
+            const rowOff = py * aw;
+            for (let px = 0; px < aw; px++) {
+              const p = rowOff + px;
+              if (!srcMask[p]) continue;
+              for (let dy = -1; dy <= 1; dy++) {
+                const ny = py + dy;
+                if (ny < 0 || ny >= ah) continue;
+                const nRow = ny * aw;
+                for (let dx = -1; dx <= 1; dx++) {
+                  const nx = px + dx;
+                  if (nx < 0 || nx >= aw) continue;
+                  const np = nRow + nx;
+                  if (ownNear[np]) continue;
+                  dilated[np] = 1;
+                }
+              }
+            }
+          }
+        }
+        cells[cellIdx].neighborBleedMask = dilated;
+        cells[cellIdx].probeWidth = aw;
+        cells[cellIdx].probeHeight = ah;
+      }
+    }
   }
 
   probe.width = 0;
   probe.height = 0;
 
-  const entry = seamCache.get(img) ?? {};
-  entry[gridSize] = { xBounds, yBounds };
-  seamCache.set(img, entry);
-  return { xBounds, yBounds };
+  const seams: SeamBounds = { xBounds, yBounds, rowXBounds, colYBounds };
+  const layout: SmartGridLayout = { seams, cells };
+  const layoutEntry = smartLayoutCache.get(img) ?? {};
+  layoutEntry[gridSize] = layout;
+  smartLayoutCache.set(img, layoutEntry);
+
+  const seamEntry = seamCache.get(img) ?? {};
+  seamEntry[gridSize] = seams;
+  seamCache.set(img, seamEntry);
+  return layout;
+}
+
+export function computeSmartGridSeams(img: HTMLImageElement, gridSize: GridSize): SeamBounds {
+  return computeSmartGridLayout(img, gridSize).seams;
+}
+
+function resolveCellGeometry(
+  img: HTMLImageElement,
+  options: SliceOptions,
+  cellIndex: number
+): SmartCellGeometry {
+  if (!options.smartSeam) {
+    return {
+      rect: getGridCellRect(img.naturalWidth, img.naturalHeight, options.gridSize, cellIndex),
+    };
+  }
+  const layout = computeSmartGridLayout(img, options.gridSize);
+  return (
+    layout.cells[cellIndex] ?? {
+      rect: getGridCellRect(img.naturalWidth, img.naturalHeight, options.gridSize, cellIndex),
+    }
+  );
 }
 
 function resolveCellRect(img: HTMLImageElement, options: SliceOptions, cellIndex: number) {
-  if (!options.smartSeam) {
-    return getGridCellRect(img.naturalWidth, img.naturalHeight, options.gridSize, cellIndex);
+  return resolveCellGeometry(img, options, cellIndex).rect;
+}
+
+/**
+ * Erases pixels inside `canvas` that belong to a neighboring cell's encroaching connected
+ * component (mapped from the sheet-level probe exclusion mask). For native-alpha or cutout
+ * canvases, clears pixels to transparent `(0,0,0,0)`; for opaque non-cutout crops, paints
+ * the detected sheet background color so no dark hole appears.
+ */
+function applyNeighborBleedMaskToCanvas(
+  canvas: HTMLCanvasElement,
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  geometry: SmartCellGeometry,
+  transparentFill: boolean
+): void {
+  const mask = geometry.neighborBleedMask;
+  const aw = geometry.probeWidth;
+  const ah = geometry.probeHeight;
+  if (!mask || !aw || !ah) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w <= 0 || h <= 0) return;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const { data } = imgData;
+  const natW = Math.max(1, img.naturalWidth);
+  const natH = Math.max(1, img.naturalHeight);
+  const bg = transparentFill ? null : (sheetBackground(img) ?? [255, 255, 255]);
+  const fillR = bg ? bg[0] : 0;
+  const fillG = bg ? bg[1] : 0;
+  const fillB = bg ? bg[2] : 0;
+  const fillA = transparentFill ? 0 : 255;
+
+  let modified = false;
+  for (let y = 0; y < h; y++) {
+    const sheetY = sy + ((y + 0.5) / h) * sh;
+    const py = Math.max(0, Math.min(ah - 1, Math.floor((sheetY / natH) * ah)));
+    const probeRow = py * aw;
+    const dstRow = y * w;
+    for (let x = 0; x < w; x++) {
+      const sheetX = sx + ((x + 0.5) / w) * sw;
+      const px = Math.max(0, Math.min(aw - 1, Math.floor((sheetX / natW) * aw)));
+      if (!mask[probeRow + px]) continue;
+      const o = (dstRow + x) * 4;
+      data[o] = fillR;
+      data[o + 1] = fillG;
+      data[o + 2] = fillB;
+      data[o + 3] = fillA;
+      modified = true;
+    }
   }
-  const dims = options.gridSize === "4x4" ? 4 : 3;
-  const col = cellIndex % dims;
-  const row = Math.floor(cellIndex / dims);
-  const { xBounds, yBounds } = computeSmartGridSeams(img, options.gridSize);
-  return {
-    x: xBounds[col],
-    y: yBounds[row],
-    width: Math.max(1, xBounds[col + 1] - xBounds[col]),
-    height: Math.max(1, yBounds[row + 1] - yBounds[row]),
-  };
+  if (modified) {
+    ctx.putImageData(imgData, 0, 0);
+  }
 }
 
 /**
@@ -1412,7 +2122,8 @@ function createCutoutEntry(
   cellTolerance: number,
   zoom: number,
   offsetX: number,
-  offsetY: number
+  offsetY: number,
+  geometry?: SmartCellGeometry
 ): CutoutCacheEntry {
   const hasCropAdjustment = zoom !== 1 || offsetX !== 0 || offsetY !== 0;
   const nativeW = Math.max(1, Math.round(sw));
@@ -1438,7 +2149,8 @@ function createCutoutEntry(
       sh,
       options,
       cellIndex,
-      cellTolerance
+      cellTolerance,
+      geometry
     );
     if (hasCropAdjustment) {
       cellCtx.drawImage(
@@ -1454,6 +2166,18 @@ function createCutoutEntry(
     alreadyMatted = true;
   } else if (!hasCropAdjustment) {
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+    if (geometry?.neighborBleedMask) {
+      applyNeighborBleedMaskToCanvas(
+        cellCanvas,
+        img,
+        Math.round(sx),
+        Math.round(sy),
+        nativeW,
+        nativeH,
+        geometry,
+        sheetHasNativeAlpha(img)
+      );
+    }
   } else {
     // Fill canvas with sheet background color for opaque sheets before shifted/zoomed draw so edges remain clean
     if (!sheetHasNativeAlpha(img)) {
@@ -1491,10 +2215,23 @@ function createCutoutEntry(
     }
   }
 
-  const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
+  let imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
   if (!alreadyMatted) {
     floodFillRemoveBackground(imgData, cellTolerance, options.protectPaleColors);
     cellCtx.putImageData(imgData, 0, 0);
+    if (!hasCropAdjustment && geometry?.neighborBleedMask) {
+      applyNeighborBleedMaskToCanvas(
+        cellCanvas,
+        img,
+        Math.round(sx),
+        Math.round(sy),
+        nativeW,
+        nativeH,
+        geometry,
+        true
+      );
+      imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
+    }
   }
   const bounds = findAlphaBounds(imgData, soft ? 1 : 128);
 
@@ -1534,7 +2271,8 @@ function getOrCreateCutoutEntry(
   cellTolerance: number,
   zoom: number,
   offsetX: number,
-  offsetY: number
+  offsetY: number,
+  geometry?: SmartCellGeometry
 ): CutoutCacheEntry {
   const key = getCutoutCacheKey(
     img,
@@ -1565,7 +2303,8 @@ function getOrCreateCutoutEntry(
     cellTolerance,
     zoom,
     offsetX,
-    offsetY
+    offsetY,
+    geometry
   );
   setCachedCutout(img, key, entry);
   return entry;
@@ -1579,7 +2318,8 @@ function processSingleCell(
   sh: number,
   targetSize: number | { width: number; height: number } | null,
   options: SliceOptions,
-  cellIndex = 0
+  cellIndex = 0,
+  geometry?: SmartCellGeometry
 ): HTMLCanvasElement {
   const adj = options.cellAdjustments?.[cellIndex];
   const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
@@ -1609,6 +2349,18 @@ function processSingleCell(
 
     if (!hasCropAdjustment) {
       cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+      if (geometry?.neighborBleedMask) {
+        applyNeighborBleedMaskToCanvas(
+          cellCanvas,
+          img,
+          Math.round(sx),
+          Math.round(sy),
+          nativeW,
+          nativeH,
+          geometry,
+          sheetHasNativeAlpha(img)
+        );
+      }
     } else {
       if (!sheetHasNativeAlpha(img)) {
         const sheetBg = sheetBackground(img);
@@ -1642,6 +2394,18 @@ function processSingleCell(
           dstW,
           dstH
         );
+        if (geometry?.neighborBleedMask) {
+          applyNeighborBleedMaskToCanvas(
+            cellCanvas,
+            img,
+            desiredSx,
+            desiredSy,
+            cropW,
+            cropH,
+            geometry,
+            sheetHasNativeAlpha(img)
+          );
+        }
       }
     }
 
@@ -1770,7 +2534,8 @@ function processSingleCell(
     cellTolerance,
     1,
     0,
-    0
+    0,
+    geometry
   );
   const { canvas: cutoutCanvas, bounds, nativeW, nativeH } = cutout;
   const cropOriginX = cutout.cropOriginX ?? 0;
@@ -2024,7 +2789,8 @@ async function renderPreviewCell(
   options: SliceOptions,
   index: number
 ): Promise<ProcessedSticker> {
-  const cell = resolveCellRect(img, options, index);
+  const geometry = resolveCellGeometry(img, options, index);
+  const cell = geometry.rect;
   const cacheKey = getPreviewUrlCacheKey(
     img,
     cell.x,
@@ -2040,7 +2806,7 @@ async function renderPreviewCell(
     return { index, dataUrl: cached.url, width: cached.width, height: cached.height };
   }
 
-  const canvas = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, 384, options, index);
+  const canvas = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, 384, options, index, geometry);
   const width = canvas.width;
   const height = canvas.height;
   try {
@@ -2169,7 +2935,8 @@ export async function exportStickerPackZip(
     const batchEntries = await Promise.all(
       batchPositions.map(async (exportPos) => {
         const cellIndex = orderedCells[exportPos];
-        const cell = resolveCellRect(img, options, cellIndex);
+        const geometry = resolveCellGeometry(img, options, cellIndex);
+        const cell = geometry.rect;
         const canvas = processSingleCell(
           img,
           cell.x,
@@ -2178,7 +2945,8 @@ export async function exportStickerPackZip(
           cell.height,
           targetSize,
           options,
-          cellIndex
+          cellIndex,
+          geometry
         );
 
         const { blob, ext } = await encodeCanvasForPreset(canvas, preset);
@@ -2207,7 +2975,8 @@ export async function exportStickerPackZip(
   // Include platform companion icon assets (Tray / Main / Tab) from first ordered cell
   if (preset === "whatsapp" || preset === "line") {
     const firstCellIndex = orderedCells[0] ?? 0;
-    const firstCell = resolveCellRect(img, options, firstCellIndex);
+    const firstGeometry = resolveCellGeometry(img, options, firstCellIndex);
+    const firstCell = firstGeometry.rect;
     const companionSpecs =
       preset === "whatsapp"
         ? [{ name: "tray_icon_96x96.png", width: 96, height: 96 }]
@@ -2224,7 +2993,8 @@ export async function exportStickerPackZip(
         firstCell.height,
         { width: spec.width, height: spec.height },
         { ...options, captionOverlay: undefined },
-        firstCellIndex
+        firstCellIndex,
+        firstGeometry
       );
       const blob = await canvasToBlob(c, "image/png");
       releaseCanvas(c);
@@ -2245,7 +3015,8 @@ export async function renderSingleStickerCanvas(
   targetSize: number | { width: number; height: number } | null = null
 ): Promise<HTMLCanvasElement> {
   const img = await loadStickerImage(masterImageUrl);
-  const cell = resolveCellRect(img, options, cellIndex);
+  const geometry = resolveCellGeometry(img, options, cellIndex);
+  const cell = geometry.rect;
   return processSingleCell(
     img,
     cell.x,
@@ -2254,7 +3025,8 @@ export async function renderSingleStickerCanvas(
     cell.height,
     targetSize,
     options,
-    cellIndex
+    cellIndex,
+    geometry
   );
 }
 
@@ -2355,7 +3127,8 @@ export async function exportSingleStickerFile(
   preset: ExportPreset
 ): Promise<{ blob: Blob; ext: "png" | "webp" }> {
   const img = await loadStickerImage(masterImageUrl);
-  const cell = resolveCellRect(img, options, cellIndex);
+  const geometry = resolveCellGeometry(img, options, cellIndex);
+  const cell = geometry.rect;
   const presetDims = getExportPresetDimensions(preset);
   const targetSize =
     presetDims.width && presetDims.height
@@ -2370,7 +3143,8 @@ export async function exportSingleStickerFile(
     cell.height,
     targetSize,
     options,
-    cellIndex
+    cellIndex,
+    geometry
   );
 
   const encoded = await encodeCanvasForPreset(canvas, preset);
@@ -2389,7 +3163,8 @@ export async function exportSingleStickerPng(
   preset: ExportPreset
 ): Promise<Blob> {
   const img = await loadStickerImage(masterImageUrl);
-  const cell = resolveCellRect(img, options, cellIndex);
+  const geometry = resolveCellGeometry(img, options, cellIndex);
+  const cell = geometry.rect;
   const presetDims = getExportPresetDimensions(preset);
   const targetSize =
     presetDims.width && presetDims.height
@@ -2404,7 +3179,8 @@ export async function exportSingleStickerPng(
     cell.height,
     targetSize,
     options,
-    cellIndex
+    cellIndex,
+    geometry
   );
 
   const blob = await canvasToBlob(canvas, "image/png");
