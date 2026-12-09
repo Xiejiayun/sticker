@@ -311,7 +311,7 @@ function createSlicerTestEnv(options = {}) {
     globals
   );
 
-  return { counters, processor, storeAssets, registerSheet, FakeCanvas };
+  return { counters, processor, storeAssets, registerSheet, imageRegistry, FakeCanvas };
 }
 
 function decodePngRgba(pngBytes) {
@@ -691,4 +691,109 @@ test("errorCopy maps persisted DB FAILED errorMessage strings from AIProviderErr
       );
     }
   }
+});
+
+test("computeSmartGridSeams adapts per-row seams and isolates interlocking neighbor spillover between cell 14 and cell 15", async () => {
+  const { processor, imageRegistry } = createSlicerTestEnv();
+  const side = 512; // 4x4 grid -> 128px per cell, nominal col 2/3 seam at x = 384
+  const fillRect = (pixels, x0, y0, w, h, r, g, b, a = 255) => {
+    for (let y = Math.max(0, y0); y < Math.min(side, y0 + h); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(side, x0 + w); x++) {
+        const o = (y * side + x) * 4;
+        pixels[o] = r;
+        pixels[o + 1] = g;
+        pixels[o + 2] = b;
+        pixels[o + 3] = a;
+      }
+    }
+  };
+
+  // Case 1: Native-alpha sheet where rows 0..2 align tightly around x=384,
+  // while row 3 has cell 15's white-and-blue shoe spilling left across x=384 to x=364.
+  const url1 = "https://mock.local/row-spillover-native-alpha.png";
+  const px1 = new Uint8ClampedArray(side * side * 4); // transparent background
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      fillRect(px1, c * 128 + 10, r * 128 + 12, 106, 100, 70, 110, 240, 255);
+    }
+  }
+  fillRect(px1, 10, 396, 100, 100, 70, 110, 240, 255);
+  fillRect(px1, 138, 396, 100, 100, 70, 110, 240, 255);
+  // Cell 14 (green): x=[270..346], y=[396..500]
+  fillRect(px1, 270, 396, 76, 104, 30, 150, 60, 255);
+  // Cell 15 (red body + white shoe sticking left across nominal seam x=384 to x=364)
+  fillRect(px1, 390, 400, 108, 96, 220, 40, 40, 255);
+  fillRect(px1, 364, 456, 30, 36, 255, 255, 255, 255);
+  imageRegistry.set(url1, { width: side, height: side, pixels: px1 });
+
+  const img1 = await processor.loadStickerImage(url1);
+  const seams1 = processor.computeSmartGridSeams(img1, "4x4");
+  assert.ok(
+    seams1.rowXBounds[3][3] > 346 && seams1.rowXBounds[3][3] < 364,
+    `Row 3 col 2/3 seam should adapt into clean gap (346..364), got ${seams1.rowXBounds[3][3]}`
+  );
+  // Global seam stays near nominal x=384 for rows 0..2
+  assert.ok(
+    Math.abs(seams1.rowXBounds[0][3] - 384) <= 6,
+    `Row 0 seam should stay near nominal 384, got ${seams1.rowXBounds[0][3]}`
+  );
+
+  const opts = {
+    gridSize: "4x4",
+    removeBackground: false,
+    tolerance: 32,
+    whiteBorderPx: 0,
+    smartSeam: true,
+    autoCenter: true,
+    matteMode: "coverage",
+  };
+  const c14 = await processor.renderSingleStickerCanvas(url1, 14, opts, 240);
+  const c15 = await processor.renderSingleStickerCanvas(url1, 15, opts, 240);
+  const d14 = c14.getContext("2d").getImageData(0, 0, 240, 240).data;
+  const d15 = c15.getContext("2d").getImageData(0, 0, 240, 240).data;
+  let whiteIn14 = 0, whiteIn15 = 0;
+  for (let o = 0; o < d14.length; o += 4) {
+    if (d14[o + 3] > 128 && d14[o] > 240 && d14[o + 1] > 240 && d14[o + 2] > 240) whiteIn14++;
+    if (d15[o + 3] > 128 && d15[o] > 240 && d15[o + 1] > 240 && d15[o + 2] > 240) whiteIn15++;
+  }
+  assert.equal(whiteIn14, 0, "Cell 14 must contain zero white shoe bleed from cell 15");
+  assert.ok(whiteIn15 > 200, `Cell 15 must retain its protruding white shoe (${whiteIn15} px)`);
+
+  // Case 2: Interlocking row 3 on opaque white background where no straight vertical cut exists
+  // (cell 14 upper-right arm reaches x=378 at y=398..418; cell 15 lower-left blue shoe reaches x=360 at y=462..496).
+  const url2 = "https://mock.local/interlocking-white-bg.png";
+  const px2 = new Uint8ClampedArray(side * side * 4);
+  px2.fill(255);
+  for (let i = 0; i < 14; i++) {
+    const c = i % 4, r = Math.floor(i / 4);
+    fillRect(px2, c * 128 + 14, r * 128 + 14, 100, 100, 70, 110, 240, 255);
+  }
+  // Cell 14 (green) + protruding upper-right arm to x=378
+  fillRect(px2, 270, 398, 80, 100, 30, 150, 60, 255);
+  fillRect(px2, 345, 398, 33, 20, 30, 150, 60, 255);
+  // Cell 15 (red) + protruding lower-left blue shoe to x=360
+  fillRect(px2, 392, 400, 106, 98, 220, 40, 40, 255);
+  fillRect(px2, 360, 462, 34, 34, 25, 110, 200, 255);
+  imageRegistry.set(url2, { width: side, height: side, pixels: px2 });
+
+  const opts2 = { ...opts, removeBackground: true };
+  const ic14 = await processor.renderSingleStickerCanvas(url2, 14, opts2, 240);
+  const ic15 = await processor.renderSingleStickerCanvas(url2, 15, opts2, 240);
+  const id14 = ic14.getContext("2d").getImageData(0, 0, 240, 240).data;
+  const id15 = ic15.getContext("2d").getImageData(0, 0, 240, 240).data;
+  let blueIn14 = 0, greenIn14 = 0, blueIn15 = 0, greenIn15 = 0;
+  for (let o = 0; o < id14.length; o += 4) {
+    if (id14[o + 3] > 128) {
+      if (id14[o + 2] > 160 && id14[o] < 60) blueIn14++;
+      if (id14[o + 1] > 120 && id14[o] < 60) greenIn14++;
+    }
+    if (id15[o + 3] > 128) {
+      if (id15[o + 2] > 160 && id15[o] < 60) blueIn15++;
+      if (id15[o + 1] > 120 && id15[o] < 60) greenIn15++;
+    }
+  }
+  assert.ok(greenIn14 > 5000, `Interlocking cell 14 must preserve green body (${greenIn14})`);
+  assert.equal(blueIn14, 0, `Interlocking cell 14 must have zero blue shoe bleed (got ${blueIn14})`);
+  assert.ok(blueIn15 > 400, `Interlocking cell 15 must retain protruding blue shoe (${blueIn15})`);
+  assert.equal(greenIn15, 0, `Interlocking cell 15 must have zero green arm bleed (got ${greenIn15})`);
 });

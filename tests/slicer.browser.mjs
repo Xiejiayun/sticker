@@ -1049,6 +1049,148 @@ async function run() {
     }
     assert(remainingGreenBg === 0, `Zoomed classic cutout left ${remainingGreenBg} opaque green background pixels`);
   });
+  await test('smartSeam separates wide bottom-row sticker spillover without bleeding into penultimate cell (white & native-alpha sheets)', async () => {
+    // Reproduces the real 4x4 failure mode:
+    // - Upper rows (rows 0..2) occupy standard column boundaries around x=1152 (cols 2 & 3 on 1536x1536),
+    //   locking any global column seam near x=1152.
+    // - In row 3 (bottom row), cell 14 (penultimate, col 2) is a compact upright sticker ending at x=1060,
+    //   while cell 15 (last, col 3) is a wide reclining sticker whose left shoe/sole extends left to x=1100
+    //   (well across the nominal x=1152 seam!).
+    for (const nativeAlpha of [false, true]) {
+      const sheet = canvas(1536, 1536), ctx = sheet.getContext('2d');
+      if (!nativeAlpha) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 1536, 1536);
+      }
+      // Draw rows 0..2 centered in each 384x384 cell so column 2 reaches x=1124 and column 3 starts at x=1178
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 4; c++) {
+          ctx.fillStyle = '#4c6ef5';
+          ctx.fillRect(c * 384 + 26, r * 384 + 40, 330, 300);
+        }
+      }
+      // Row 3, cols 0 & 1 normal
+      for (let c = 0; c < 2; c++) {
+        ctx.fillStyle = '#4c6ef5';
+        ctx.fillRect(c * 384 + 40, 3 * 384 + 40, 300, 300);
+      }
+      // Row 3, col 2 (cell 14, penultimate): upright green subject occupying x=[810..1055], y=[1195..1490]
+      ctx.fillStyle = '#2b8a3e';
+      ctx.fillRect(810, 1195, 245, 295);
+      // Row 3, col 3 (cell 15, last): wide red reclining body occupying x=[1170..1490], y=[1210..1490],
+      // PLUS its white-and-blue shoe sticking left across x=1152 to x=1102..1180, y=[1370..1470]!
+      ctx.fillStyle = '#e03131';
+      ctx.fillRect(1170, 1210, 320, 280);
+      ctx.fillStyle = '#1971c2';
+      ctx.fillRect(1102, 1370, 78, 100);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(1110, 1385, 42, 70);
+
+      const url = sheet.toDataURL('image/png');
+      const opts = {
+        gridSize: '4x4',
+        removeBackground: !nativeAlpha,
+        tolerance: 32,
+        whiteBorderPx: 0,
+        smartSeam: true,
+        autoCenter: true,
+        matteMode: 'coverage',
+      };
+
+      const cell14 = await decode(await exportSingleStickerPng(url, 14, opts, 'wechat'));
+      const cell15 = await decode(await exportSingleStickerPng(url, 15, opts, 'wechat'));
+      const px14 = pixels(cell14);
+      const px15 = pixels(cell15);
+
+      let green14 = 0, blue14 = 0, red14 = 0;
+      for (let o = 0; o < px14.length; o += 4) {
+        if (px14[o + 3] < 128) continue;
+        if (px14[o + 1] > 100 && px14[o] < 80 && px14[o + 2] < 100) green14++;
+        if (px14[o + 2] > 140 && px14[o] < 80) blue14++;
+        if (px14[o] > 180 && px14[o + 1] < 80) red14++;
+      }
+      let blue15 = 0, red15 = 0, white15 = 0, green15 = 0;
+      for (let o = 0; o < px15.length; o += 4) {
+        if (px15[o + 3] < 128) continue;
+        if (px15[o + 1] > 100 && px15[o] < 80 && px15[o + 2] < 100) green15++;
+        if (px15[o + 2] > 140 && px15[o] < 80) blue15++;
+        if (px15[o] > 180 && px15[o + 1] < 80) red15++;
+        if (px15[o] > 235 && px15[o + 1] > 235 && px15[o + 2] > 235) white15++;
+      }
+
+      const mode = nativeAlpha ? 'native-alpha' : 'white-bg';
+      assert(green14 > 15000, `${mode}: cell 14 must preserve its green subject (${green14})`);
+      assert(blue14 === 0 && red14 === 0, `${mode}: cell 14 must have ZERO bleed from cell 15's shoe/body (blue=${blue14}, red=${red14})`);
+      assert(red15 > 15000, `${mode}: cell 15 must preserve its red body (${red15})`);
+      assert(blue15 > 1000 && white15 > 500, `${mode}: cell 15 must keep its entire protruding blue/white shoe (blue=${blue15}, white=${white15})`);
+      assert(green15 === 0, `${mode}: cell 15 must have ZERO bleed from cell 14 (green=${green15})`);
+    }
+  });
+  await test('smartSeam isolates interlocking adjacent stickers via component bleed masking when no straight vertical seam exists', async () => {
+    // Hardest case: in row 3, cell 14's upper-right ear/accent reaches x=1138 (y=1200..1260),
+    // while cell 15's lower-left shoe reaches x=1085 (y=1380..1480). No straight vertical line
+    // can separate x=1138 (cell 14) from x=1085 (cell 15), yet the two stickers are separate
+    // connected components! Component-level bleed masking must give cell 14 its full upper-right
+    // subject with zero blue shoe, and cell 15 its full blue shoe with zero green ear.
+    for (const nativeAlpha of [false, true]) {
+      const sheet = canvas(1536, 1536), ctx = sheet.getContext('2d');
+      if (!nativeAlpha) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 1536, 1536);
+      }
+      for (let i = 0; i < 14; i++) {
+        const c = i % 4, r = Math.floor(i / 4);
+        ctx.fillStyle = '#4c6ef5';
+        ctx.fillRect(c * 384 + 45, r * 384 + 45, 290, 290);
+      }
+      // Cell 14 (green): body x=[810..1050], y=[1195..1490], plus upper-right arm reaching x=1138 at y=[1200..1260]
+      ctx.fillStyle = '#2b8a3e';
+      ctx.fillRect(810, 1195, 240, 295);
+      ctx.fillRect(1040, 1200, 98, 60);
+      // Cell 15 (red + blue shoe): body x=[1175..1495], y=[1205..1490], plus lower-left blue shoe reaching x=1085 at y=[1385..1475]
+      ctx.fillStyle = '#e03131';
+      ctx.fillRect(1175, 1205, 320, 285);
+      ctx.fillStyle = '#1971c2';
+      ctx.fillRect(1085, 1385, 95, 90);
+
+      const url = sheet.toDataURL('image/png');
+      const opts = {
+        gridSize: '4x4',
+        removeBackground: !nativeAlpha,
+        tolerance: 32,
+        whiteBorderPx: 0,
+        smartSeam: true,
+        autoCenter: true,
+        matteMode: 'coverage',
+      };
+
+      const cell14 = await decode(await exportSingleStickerPng(url, 14, opts, 'wechat'));
+      const cell15 = await decode(await exportSingleStickerPng(url, 15, opts, 'wechat'));
+      const px14 = pixels(cell14);
+      const px15 = pixels(cell15);
+
+      let green14 = 0, blue14 = 0, red14 = 0;
+      for (let o = 0; o < px14.length; o += 4) {
+        if (px14[o + 3] < 128) continue;
+        if (px14[o + 1] > 100 && px14[o] < 80 && px14[o + 2] < 100) green14++;
+        if (px14[o + 2] > 140 && px14[o] < 80) blue14++;
+        if (px14[o] > 180 && px14[o + 1] < 80) red14++;
+      }
+      let green15 = 0, blue15 = 0, red15 = 0;
+      for (let o = 0; o < px15.length; o += 4) {
+        if (px15[o + 3] < 128) continue;
+        if (px15[o + 1] > 100 && px15[o] < 80 && px15[o + 2] < 100) green15++;
+        if (px15[o + 2] > 140 && px15[o] < 80) blue15++;
+        if (px15[o] > 180 && px15[o + 1] < 80) red15++;
+      }
+
+      const mode = nativeAlpha ? 'native-alpha' : 'white-bg';
+      assert(green14 > 15000, `${mode}: interlocking cell 14 must preserve its green subject (${green14})`);
+      assert(blue14 === 0 && red14 === 0, `${mode}: interlocking cell 14 must mask out cell 15's shoe completely (blue=${blue14}, red=${red14})`);
+      assert(red15 > 15000 && blue15 > 1500, `${mode}: interlocking cell 15 must keep its entire body and protruding shoe (red=${red15}, blue=${blue15})`);
+      assert(green15 === 0, `${mode}: interlocking cell 15 must mask out cell 14's arm completely (green=${green15})`);
+    }
+  });
   document.title = `PASS ${passed} slicer browser checks`;
   output.textContent += `\n${passed} checks passed. No AI or production APIs called.`;
 }
