@@ -1424,12 +1424,9 @@ export function StudioWorkspace({
       })
     );
 
-    // Phase 2: eagerly presign & upload all selected references in parallel while
-    // deduplicating identical SHA-256 uploads within the same batch so R2 never races on duplicate PUTs.
-    const inFlightBySha = new Map<
-      string,
-      Promise<Awaited<ReturnType<typeof uploadPendingReference>>>
-    >();
+    // Phase 2: eagerly presign & upload all selected references in parallel.
+    // Server-side SHA-256 dedup (`alreadyExists: true`) and `putRes.status === 409` handling
+    // in `uploadPendingReference` safely handle identical files without client-side coalescing.
     await Promise.all(
       prepared.map(async (item) => {
         if (!item) return;
@@ -1440,7 +1437,7 @@ export function StudioWorkspace({
         }
 
         try {
-          const uploadInput: UploadedReference = {
+          const uploaded = await uploadPendingReference({
             id: item.tempId,
             previewUrl: item.previewUrl,
             url: "",
@@ -1450,22 +1447,7 @@ export function StudioWorkspace({
             blob: item.blob,
             sha256: item.sha256,
             isLocalPreview: true,
-          };
-          let uploadPromise: Promise<Awaited<ReturnType<typeof uploadPendingReference>>>;
-          if (item.sha256 && inFlightBySha.has(item.sha256)) {
-            uploadPromise = inFlightBySha.get(item.sha256)!.then((shared) => ({
-              ...shared,
-              id: item.tempId,
-              role: item.role,
-              previewUrl: shared.replacedLocalPreview ? shared.previewUrl : item.previewUrl,
-            }));
-          } else {
-            uploadPromise = uploadPendingReference(uploadInput);
-            if (item.sha256) {
-              inFlightBySha.set(item.sha256, uploadPromise);
-            }
-          }
-          const uploaded = await uploadPromise;
+          });
 
           if (removedRefIdsRef.current.has(item.tempId)) {
             removedRefIdsRef.current.delete(item.tempId);
