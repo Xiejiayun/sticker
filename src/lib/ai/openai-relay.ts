@@ -129,6 +129,9 @@ function resolveOutputFormatConfig(transparent = false): {
   return { outputFormat, outputCompression };
 }
 
+const OFFICIAL_OPENAI_GPT_IMAGE_RE = /^gpt-image-1(?:\.\d+|-mini)?$/i;
+const OFFICIAL_OPENAI_SQUARE_ONLY_RE = /^(?:gpt-image-1(?:\.\d+|-mini)?|dall-e-[23])$/i;
+
 function resolveImageQuality(
   model: string,
   reqQuality?: ImageQualityMode,
@@ -138,23 +141,40 @@ function resolveImageQuality(
   if (explicit) {
     return explicit === "auto" ? null : explicit;
   }
-  // OpenAI gpt-image-* defaults to "high" quality when omitted (~60-120s per image).
-  // Defaulting to "medium" for packs (~12-25s) and "low" for 1K quick look previews (~5-8s)
-  // delivers a 3x-10x speedup while preserving crisp sticker quality.
-  if (/^gpt-image/i.test(model)) {
+  // Only official OpenAI gpt-image-1* models default to slow "high" quality when omitted.
+  // Never inject synthetic `quality` into custom relay aliases (e.g. gpt-image-2.5-flare).
+  if (OFFICIAL_OPENAI_GPT_IMAGE_RE.test(model)) {
     return isQuickPreview ? "low" : "medium";
   }
   return null;
 }
 
+function summarizeReferences(refs: ReferenceImageInput[]): string {
+  if (refs.length === 0) return "0";
+  const details = refs.map((ref) => {
+    const kb = Math.max(1, Math.round(ref.image.size / 1024));
+    return `${ref.image.type || "unknown"},${kb}KB`;
+  });
+  return `${refs.length}(${details.join(";")})`;
+}
+
 class RelayHttpError extends Error {
   readonly status: number;
+  readonly responseBody: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, responseBody = "") {
     super(message);
     this.name = "RelayHttpError";
     this.status = status;
+    this.responseBody = responseBody;
   }
+}
+
+function getRelayErrorText(err: unknown): string {
+  if (err instanceof RelayHttpError) {
+    return err.responseBody;
+  }
+  return err instanceof Error ? err.message : "";
 }
 
 function isValidationRetryableStatus(err: unknown): boolean {
@@ -166,7 +186,7 @@ function isValidationRetryableStatus(err: unknown): boolean {
 }
 
 function isSizeOnlyValidationError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : "";
+  const msg = getRelayErrorText(err);
   if (!msg) return false;
   if (/\b(background|output_format|output_compression|quality)\b/i.test(msg)) {
     return false;
@@ -178,7 +198,7 @@ function isSizeOnlyValidationError(err: unknown): boolean {
 }
 
 function isQualityValidationError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : "";
+  const msg = getRelayErrorText(err);
   return /\bquality\b/i.test(msg);
 }
 
@@ -240,7 +260,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     apiBase: string,
     apiKey: string,
     model: string,
-    size: string,
+    size: string | null,
     req: OpenAIImageGenInput,
     outputOptions?: {
       outputFormat: OpenAIOutputFormat | null;
@@ -253,14 +273,19 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     const outputFormat = outputOptions?.outputFormat ?? null;
     const outputCompression = outputOptions?.outputCompression ?? null;
     const background = outputOptions?.background ?? null;
+    const isEdits = req.referenceImages.length > 0;
+    const endpointPath = isEdits ? "/images/edits" : "/images/generations";
+    const startedAt = Date.now();
 
     let response: Response;
 
-    if (req.referenceImages.length > 0) {
+    if (isEdits) {
       const form = new FormData();
       form.append("model", model);
       form.append("prompt", req.prompt);
-      form.append("size", size);
+      if (size) {
+        form.append("size", size);
+      }
       if (quality) {
         form.append("quality", quality);
       }
@@ -296,9 +321,11 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       const body: Record<string, unknown> = {
         model,
         prompt: req.prompt,
-        size,
         n: 1,
       };
+      if (size) {
+        body.size = size;
+      }
       if (quality) {
         body.quality = quality;
       }
@@ -323,10 +350,33 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     }
 
     if (!response.ok) {
+      const elapsedMs = Date.now() - startedAt;
       const errText = await response.text().catch(() => "");
+      const requestId =
+        response.headers.get("x-request-id") ||
+        response.headers.get("cf-ray") ||
+        response.headers.get("x-amzn-requestid") ||
+        "";
+      const diagParts = [
+        endpointPath,
+        `model=${model}`,
+        `size=${size ?? "omitted"}`,
+        ...(quality ? [`quality=${quality}`] : []),
+        ...(background ? [`bg=${background}`] : []),
+        ...(outputFormat ? [`fmt=${outputFormat}`] : []),
+        ...(isEdits ? [`refs=${summarizeReferences(req.referenceImages)}`] : []),
+        `promptChars=${req.prompt.length}`,
+        `${elapsedMs}ms`,
+        ...(requestId ? [`reqId=${requestId}`] : []),
+      ];
+      const diagSummary = diagParts.join(" ");
+      console.warn(
+        `[openai-relay] Request failed (${response.status}) [${diagSummary}]: ${errText.slice(0, 300)}`
+      );
       throw new RelayHttpError(
-        `Images endpoint failed (${response.status}): ${errText.slice(0, 300)}`,
-        response.status
+        `Images endpoint failed (${response.status}) [${diagSummary}]: ${errText.slice(0, 300)}`,
+        response.status,
+        errText
       );
     }
 
@@ -359,23 +409,28 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     sizeCandidates?: string[]
   ): Promise<GenerateGridResult> {
     const caps = getRelayCapabilities(apiBase, model);
-    // Allow explicit override via AI_IMAGE_SIZE for 1:1 grid requests
+    // Allow explicit override via AI_IMAGE_SIZE for 1:1 grid requests (use "none" to omit `size`)
     const configuredSize = sizeCandidates ? undefined : process.env.AI_IMAGE_SIZE?.trim();
+    const omitSize = configuredSize?.toLowerCase() === "none";
     // Official OpenAI gpt-image-1* and dall-e-2/3 models only support 1024x1024 for 1:1 squares
     // regardless of whether they are called directly or through an OpenAI-compatible relay.
     // Sending 2048x2048 first wastes a full multipart upload roundtrip on every cold isolate.
     const isStandardSquareOnlyModel =
-      isOfficialOpenAIBase(apiBase) || /^(?:gpt-image-1(?:\.\d+|-mini)?|dall-e-[23])$/i.test(model);
-    const defaultGridCandidates =
+      isOfficialOpenAIBase(apiBase) || OFFICIAL_OPENAI_SQUARE_ONLY_RE.test(model);
+    const defaultGridCandidates: Array<string | null> =
       isStandardSquareOnlyModel || req.resolution === "1K"
         ? ["1024x1024"]
         : req.resolution === "4K"
           ? ["3840x3840", "4096x4096", "2048x2048", "1024x1024"]
           : ["2048x2048", "1024x1024"];
-    const rawCandidates = configuredSize
-      ? [configuredSize]
-      : sizeCandidates ?? defaultGridCandidates;
-    const filteredCandidates = rawCandidates.filter((size) => !caps.rejectedSizes.has(size));
+    const rawCandidates: Array<string | null> = omitSize
+      ? [null]
+      : configuredSize
+        ? [configuredSize]
+        : sizeCandidates ?? defaultGridCandidates;
+    const filteredCandidates = rawCandidates.filter(
+      (size) => size === null || !caps.rejectedSizes.has(size)
+    );
     const candidates =
       filteredCandidates.length > 0
         ? filteredCandidates
@@ -426,7 +481,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         }
         // If the relay rejected the size itself, remember it and move directly to the next size
         // without stripping background="transparent", output_format, or quality.
-        if (hasSmallerCandidate && isSizeOnlyValidationError(err)) {
+        if (hasSmallerCandidate && size !== null && isSizeOnlyValidationError(err)) {
           caps.rejectedSizes.add(size);
           console.warn(
             `[openai-relay] size=${size} unsupported, caching and trying next size while keeping output options...`
@@ -506,7 +561,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
             }
           }
         }
-        if (hasSmallerCandidate) {
+        if (hasSmallerCandidate && size !== null) {
           caps.rejectedSizes.add(size);
         }
         console.warn(`[openai-relay] size=${size} rejected, trying next size...`);

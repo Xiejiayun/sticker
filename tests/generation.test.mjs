@@ -1304,6 +1304,46 @@ test("OpenAIRelayImageProvider allows slow 80s /images/edits to succeed in one s
     const slowEditResult = await pendingSlowEdit;
     assert.equal(editAttempts, 1);
     assert.equal(slowEditResult.mimeType, "image/png");
+
+    // 4. Custom relay alias (e.g. gpt-image-2.5-flare) must NOT receive synthetic quality,
+    //    supports AI_IMAGE_SIZE=none to omit `size`, and includes full non-secret diagnostics on failure.
+    t.mock.timers.reset();
+    clearRelayCapabilityCache();
+    process.env.AI_IMAGE_MODEL = "gpt-image-2.5-flare";
+    process.env.AI_IMAGE_SIZE = "none";
+    let seenForm = null;
+    globalThis.fetch = async (url, init) => {
+      seenForm = await new Request(url, init).formData();
+      return new Response("upstream rejected edit", {
+        status: 502,
+        headers: { "x-request-id": "req-aerial-123" },
+      });
+    };
+    await assert.rejects(
+      () =>
+        provider.generateGrid({
+          prompt: "aerial edit test",
+          aspectRatio: "1:1",
+          resolution: "2K",
+          gridSize: "3x3",
+          referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
+        }),
+      (err) => {
+        assert.match(err.message, /Images endpoint failed \(502\)/);
+        assert.match(err.message, /\/images\/edits/);
+        assert.match(err.message, /model=gpt-image-2\.5-flare/);
+        assert.match(err.message, /size=omitted/);
+        assert.match(err.message, /refs=1\(image\/png,1KB\)/);
+        assert.match(err.message, /reqId=req-aerial-123/);
+        assert.doesNotMatch(err.message, /quality=/);
+        assert.doesNotMatch(err.message, /test-key/);
+        return true;
+      }
+    );
+    assert.equal(seenForm.get("quality"), null);
+    assert.equal(seenForm.get("size"), null);
+    assert.equal(seenForm.get("model"), "gpt-image-2.5-flare");
+    delete process.env.AI_IMAGE_SIZE;
   } finally {
     t.mock.timers.reset();
     clearRelayCapabilityCache();
