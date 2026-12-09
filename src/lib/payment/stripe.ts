@@ -69,7 +69,7 @@ export class StripePaymentProvider implements PaymentProvider {
 
     const signature = req.headers.get("stripe-signature");
     if (!signature) {
-      return null;
+      throw new Error("Missing stripe-signature header");
     }
 
     const rawBody = await req.text();
@@ -82,20 +82,42 @@ export class StripePaymentProvider implements PaymentProvider {
       Stripe.createSubtleCryptoProvider()
     );
 
-    if (event.type !== "checkout.session.completed") {
+    if (
+      event.type !== "checkout.session.completed" &&
+      event.type !== "checkout.session.async_payment_succeeded" &&
+      event.type !== "checkout.session.expired"
+    ) {
       return null;
     }
 
     const session = event.data.object as Stripe.Checkout.Session;
+    if (session.mode && session.mode !== "payment") {
+      return null;
+    }
     const orderId = session.metadata?.orderId;
     if (!orderId) {
       return null;
     }
 
+    if (event.type === "checkout.session.expired") {
+      return {
+        orderId,
+        externalId: session.id,
+        paid: false,
+        expired: true,
+        userId: session.metadata?.userId ?? null,
+      };
+    }
+
     return {
       orderId,
       externalId: session.id,
-      paid: session.payment_status === "paid",
+      paid:
+        event.type === "checkout.session.async_payment_succeeded" ||
+        session.payment_status === "paid",
+      amountCents: typeof session.amount_total === "number" ? session.amount_total : null,
+      currency: typeof session.currency === "string" ? session.currency : null,
+      userId: session.metadata?.userId ?? null,
     };
   }
 }

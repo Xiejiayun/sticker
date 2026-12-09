@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { detectImageMimeType } from "../storage/media";
+import { MAX_MASTER_BYTES, detectImageMimeType } from "../storage/media";
 import type {
   AIProviderErrorCode,
   GenerateAssetRequest,
@@ -130,11 +130,11 @@ export function isOpenAIModelTransparentCapable(
   const provider = (env.AI_IMAGE_PROVIDER || "").trim().toLowerCase();
   const trimmedModel = model.trim();
   if (!trimmedModel) return false;
-  if (/^dall-e/i.test(trimmedModel)) return false;
+  if (/(?:^|\/)dall-e/i.test(trimmedModel)) return false;
   if (/(?:^|\/)(?:gemini|imagen|flux|sdxl|stable-diffusion|midjourney|ideogram|claude)/i.test(trimmedModel)) {
     return false;
   }
-  const usesImagesApi = provider === "openai" || /^gpt-image/i.test(trimmedModel);
+  const usesImagesApi = provider === "openai" || /(?:^|\/)gpt-image/i.test(trimmedModel);
   return usesImagesApi;
 }
 
@@ -172,8 +172,12 @@ export function clearRelayCapabilityCache(): void {
   relayCapabilityCache.clear();
 }
 
-function getRelayCapabilities(apiBase: string, model: string): RelayCapabilities {
-  const key = `${apiBase}::${model}`;
+function getRelayCapabilities(
+  apiBase: string,
+  model: string,
+  endpoint: "edits" | "generations"
+): RelayCapabilities {
+  const key = `${apiBase}::${model}::${endpoint}`;
   const now = Date.now();
   const existing = relayCapabilityCache.get(key);
   if (existing && now - existing.updatedAt < CAPABILITY_CACHE_TTL_MS) {
@@ -321,8 +325,9 @@ function resolveOutputFormatConfig(transparent = false): {
 }
 
 const OFFICIAL_OPENAI_GPT_IMAGE_RE =
-  /^gpt-image-(?:1(?:\.\d+|-mini)?|2(?:\.5-(?:flare|sunburst))?)(?:-\d{4}-\d{2}-\d{2})?$/i;
-const OFFICIAL_OPENAI_SQUARE_ONLY_RE = /^(?:gpt-image-1(?:\.\d+|-mini)?|dall-e-[23])$/i;
+  /(?:^|\/)gpt-image-(?:1(?:\.\d+|-mini)?|2(?:\.5-(?:flare|sunburst))?)(?:-\d{4}-\d{2}-\d{2})?$/i;
+const OFFICIAL_OPENAI_SQUARE_ONLY_RE = /(?:^|\/)(?:gpt-image-1(?:\.\d+|-mini)?|dall-e-[23])$/i;
+const OFFICIAL_OPENAI_FLARE_RE = /(?:^|\/)gpt-image-2\.5-(?:flare|sunburst)(?:-\d{4}-\d{2}-\d{2})?$/i;
 const DEFAULT_HD_SQUARE_SIZE = "1536x1536";
 
 function normalizeConfiguredSize(raw?: string): string | null | undefined {
@@ -409,6 +414,9 @@ function isAuthOrBillingError(err: unknown): boolean {
 }
 
 function isValidationRetryableStatus(err: unknown): boolean {
+  if (err instanceof AIProviderError) {
+    return false;
+  }
   if (err instanceof RelayHttpError) {
     return err.status === 400 || err.status === 422;
   }
@@ -597,10 +605,156 @@ export function parseDataUrl(
   return { bytes, mimeType };
 }
 
+function isBlockedRelayDownloadHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").trim().toLowerCase();
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".internal") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1"
+  ) {
+    return true;
+  }
+  // Block IPv4 private, loopback, link-local, CGNAT, and unspecified ranges.
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  // Block IPv6 ULA (fc00::/7), link-local (fe80::/10), IPv4-mapped loopback/private (::ffff:...).
+  if (host.includes(":")) {
+    if (
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe8") ||
+      host.startsWith("fe9") ||
+      host.startsWith("fea") ||
+      host.startsWith("feb") ||
+      host.startsWith("::ffff:")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertSafeRelayImageUrl(imageUrl: string, apiBase?: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(imageUrl);
+  } catch {
+    throw new AIProviderError({
+      code: "UPSTREAM_INVALID_IMAGE",
+      message: "Relay returned a malformed image URL",
+      status: 502,
+      retryable: false,
+    });
+  }
+
+  let sameOriginAsApiBase = false;
+  if (apiBase) {
+    try {
+      sameOriginAsApiBase = new URL(apiBase).origin === parsed.origin;
+    } catch {
+      sameOriginAsApiBase = false;
+    }
+  }
+
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && sameOriginAsApiBase)) {
+    throw new AIProviderError({
+      code: "UPSTREAM_INVALID_IMAGE",
+      message: `Relay returned disallowed image URL protocol (${parsed.protocol})`,
+      status: 502,
+      retryable: false,
+    });
+  }
+
+  if (!sameOriginAsApiBase && isBlockedRelayDownloadHost(parsed.hostname)) {
+    throw new AIProviderError({
+      code: "UPSTREAM_INVALID_IMAGE",
+      message: "Relay returned a disallowed private or loopback image URL",
+      status: 502,
+      retryable: false,
+    });
+  }
+
+  return parsed;
+}
+
+async function readBoundedResponseBytes(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const rawLength = response.headers.get("content-length");
+  if (rawLength !== null) {
+    const declared = Number(rawLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new AIProviderError({
+        code: "UPSTREAM_INVALID_IMAGE",
+        message: `Relay image download exceeds ${maxBytes} bytes limit`,
+        status: 502,
+        retryable: false,
+      });
+    }
+  }
+
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new AIProviderError({
+        code: "UPSTREAM_INVALID_IMAGE",
+        message: `Relay image download exceeds ${maxBytes} bytes limit`,
+        status: 502,
+        retryable: false,
+      });
+    }
+    return buf;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new AIProviderError({
+          code: "UPSTREAM_INVALID_IMAGE",
+          message: `Relay image download exceeds ${maxBytes} bytes limit`,
+          status: 502,
+          retryable: false,
+        });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
+
 async function fetchImageFromUrlOrData(
   imageUrl: string,
   providerJobId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  apiBase?: string
 ): Promise<GenerateGridResult> {
   const parsedData = parseDataUrl(imageUrl);
   if (parsedData) {
@@ -611,16 +765,20 @@ async function fetchImageFromUrlOrData(
     };
   }
 
-  const imgRes = await fetch(imageUrl, { signal });
+  const safeUrl = assertSafeRelayImageUrl(imageUrl, apiBase);
+  const imgRes = await fetch(safeUrl.toString(), { signal, redirect: "error" });
   if (!imgRes.ok) {
-    const errText = await imgRes.text().catch(() => "");
-    throw new RelayHttpError(
-      `Failed to fetch generated image from relay URL (${imgRes.status})`,
-      imgRes.status,
-      errText
-    );
+    // Throw AIProviderError directly (not RelayHttpError) so a 400/422 on image download
+    // NEVER re-triggers /images/generations or /images/edits parameter fallback retries!
+    throw new AIProviderError({
+      code: imgRes.status >= 500 ? "UPSTREAM_UNAVAILABLE" : "UPSTREAM_INVALID_IMAGE",
+      message: `Failed to fetch generated image from relay URL (${imgRes.status})`,
+      status: 502,
+      retryable: false,
+    });
   }
-  const buf = new Uint8Array(await imgRes.arrayBuffer());
+  const maxBytes = typeof MAX_MASTER_BYTES === "number" ? MAX_MASTER_BYTES : 25 * 1024 * 1024;
+  const buf = await readBoundedResponseBytes(imgRes, maxBytes);
   const mimeType = validateAndDetectImageMime(buf, "Relay image URL download", {
     requireMagicBytes: true,
   });
@@ -753,6 +911,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       const requestId =
         response.headers.get("x-request-id") ||
         response.headers.get("cf-ray") ||
+        response.headers.get("x-github-request-id") ||
         response.headers.get("x-amzn-requestid") ||
         "";
       const diagParts = [
@@ -778,10 +937,23 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       );
     }
 
-    const payload = (await response.json()) as {
+    let payload: {
       output_format?: string;
       data?: Array<{ b64_json?: string; url?: string }>;
     };
+    try {
+      payload = (await response.json()) as {
+        output_format?: string;
+        data?: Array<{ b64_json?: string; url?: string }>;
+      };
+    } catch {
+      throw new AIProviderError({
+        code: "UPSTREAM_INVALID_IMAGE",
+        message: `Images endpoint (${endpointPath}) returned malformed JSON`,
+        status: 502,
+        retryable: false,
+      });
+    }
 
     const item = payload.data?.[0];
     if (item?.b64_json) {
@@ -799,7 +971,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       };
     }
     if (item?.url) {
-      return fetchImageFromUrlOrData(item.url, undefined, req.signal);
+      return fetchImageFromUrlOrData(item.url, undefined, req.signal, apiBase);
     }
 
     throw new AIProviderError({
@@ -817,19 +989,21 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     req: OpenAIImageGenInput,
     sizeCandidates?: string[]
   ): Promise<GenerateGridResult> {
-    const caps = getRelayCapabilities(apiBase, model);
+    const endpointKind = req.referenceImages.length > 0 ? "edits" : "generations";
+    const caps = getRelayCapabilities(apiBase, model, endpointKind);
     // Allow explicit override via AI_IMAGE_SIZE for 1:1 grid requests ("none" omits `size`;
     // deprecated "2048x2048" is automatically normalized to "1536x1536").
     const normalizedConfiguredSize = sizeCandidates
       ? undefined
       : normalizeConfiguredSize(process.env.AI_IMAGE_SIZE);
     // Official OpenAI gpt-image-1* and dall-e-2/3 models only support 1024x1024 for 1:1 squares.
-    // GPT-Image-2.5 and custom relays default to 1536x1536 (never 2048x2048).
+    // GPT-Image-2.5 Flare/Sunburst cap at 8,294,400 px (so 3840x3840 / 4096x4096 are invalid).
     const isStandardSquareOnlyModel = OFFICIAL_OPENAI_SQUARE_ONLY_RE.test(model);
+    const isFlareModel = OFFICIAL_OPENAI_FLARE_RE.test(model);
     const defaultGridCandidates: Array<string | null> =
       isStandardSquareOnlyModel || req.resolution === "1K"
         ? ["1024x1024"]
-        : req.resolution === "4K"
+        : req.resolution === "4K" && !isFlareModel
           ? ["3840x3840", "4096x4096", DEFAULT_HD_SQUARE_SIZE, "1024x1024"]
           : [DEFAULT_HD_SQUARE_SIZE, "1024x1024"];
     const rawCandidates: Array<string | null> =
@@ -1096,11 +1270,9 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           currentErr = attempt.err;
         }
 
-        if (
-          hasSmallerCandidate &&
-          size !== null &&
-          !isContentPolicyOrPromptError(getRelayErrorText(currentErr))
-        ) {
+        // Only cache a rejected size if the error explicitly indicates size/dimension rejection,
+        // preventing generic/reference-image 400s from poisoning HD size selection for 30 minutes.
+        if (hasSmallerCandidate && size !== null && isSizeOnlyValidationError(currentErr)) {
           caps.rejectedSizes.add(size);
         }
         console.warn(`[openai-relay] size=${size ?? "omitted"} rejected, trying next size...`);
@@ -1124,7 +1296,12 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     const model = req.preferFastModel && fastModel ? fastModel : configuredModel;
 
     if (!apiKey) {
-      throw new Error("AI_IMAGE_API_KEY is not configured for openai-relay provider");
+      throw new AIProviderError({
+        code: "UPSTREAM_UNAVAILABLE",
+        message: "AI image provider is not configured",
+        status: 503,
+        retryable: false,
+      });
     }
 
     try {

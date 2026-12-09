@@ -11,6 +11,7 @@ import { getStylePresetById } from "@/config/styles";
 import { addCredits, getCreditBalance, holdCredits } from "@/lib/credits";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import {
+  deleteR2Object,
   getLookSheetImage,
   getObjectReadUrl,
   getReferenceImage,
@@ -302,6 +303,7 @@ export async function POST(request: Request) {
     request.signal,
     AbortSignal.timeout(3 * 60 * 1000),
   ]);
+  let uploadedCanonicalSheetUrl: string | null = null;
 
   try {
     const startedAt = Date.now();
@@ -368,6 +370,7 @@ export async function POST(request: Request) {
       body: result.imageBytes,
       contentType: result.mimeType,
     });
+    uploadedCanonicalSheetUrl = canonicalSheetUrl;
     const sheetImageUrl = await getObjectReadUrl(canonicalSheetUrl);
     const storageMs = Date.now() - storageStartedAt;
     const totalMs = Date.now() - startedAt;
@@ -403,6 +406,12 @@ export async function POST(request: Request) {
       fallbackMessage: "Look preview generation failed",
     });
     console.error(`[look:${lookId}] Generation failed (${classified.code}):`, err);
+
+    if (uploadedCanonicalSheetUrl && typeof deleteR2Object === "function") {
+      await deleteR2Object(uploadedCanonicalSheetUrl).catch((cleanupErr) => {
+        console.warn(`[look:${lookId}] Orphan look sheet cleanup failed:`, cleanupErr);
+      });
+    }
 
     const refundedBalance = await safeRefund(
       () =>

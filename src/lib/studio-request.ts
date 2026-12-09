@@ -1,6 +1,12 @@
 export function isAllowedStudioOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
-  if (origin === null) return true;
+  if (origin === null) {
+    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+    if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+      return false;
+    }
+    return true;
+  }
 
   const allowed = new Set<string>();
   try {
@@ -241,4 +247,103 @@ export async function runWithWaitUntil<T>(
   }
 
   return exec;
+}
+
+export interface RateLimitRule {
+  limit: number;
+  windowMs: number;
+}
+
+export interface RateLimitDecision {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+}
+
+interface RateLimitBucket {
+  timestamps: number[];
+  lastSeen: number;
+}
+
+const MAX_RATE_LIMIT_BUCKETS = 2048;
+const rateLimitBuckets = new Map<string, RateLimitBucket>();
+
+export function clearRateLimitBuckets(): void {
+  rateLimitBuckets.clear();
+}
+
+function pruneStaleRateLimitBuckets(now: number, maxWindowMs: number): void {
+  if (rateLimitBuckets.size < MAX_RATE_LIMIT_BUCKETS) return;
+  for (const [key, entry] of rateLimitBuckets.entries()) {
+    if (now - entry.lastSeen > maxWindowMs) {
+      rateLimitBuckets.delete(key);
+    }
+    if (rateLimitBuckets.size < MAX_RATE_LIMIT_BUCKETS * 0.75) break;
+  }
+  while (rateLimitBuckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+    const oldestKey = rateLimitBuckets.keys().next().value;
+    if (!oldestKey) break;
+    rateLimitBuckets.delete(oldestKey);
+  }
+}
+
+export function consumeRateLimit(
+  bucketKey: string,
+  rule: RateLimitRule,
+  now = Date.now()
+): RateLimitDecision {
+  if (process.env.DISABLE_RATE_LIMIT === "true" || rule.limit <= 0 || rule.windowMs <= 0) {
+    return { allowed: true, remaining: rule.limit, retryAfterSeconds: 0 };
+  }
+  const cutoff = now - rule.windowMs;
+  let entry = rateLimitBuckets.get(bucketKey);
+  if (!entry) {
+    pruneStaleRateLimitBuckets(now, rule.windowMs);
+    entry = { timestamps: [], lastSeen: now };
+    rateLimitBuckets.set(bucketKey, entry);
+  } else {
+    rateLimitBuckets.delete(bucketKey);
+    rateLimitBuckets.set(bucketKey, entry);
+  }
+  const fresh = entry.timestamps.filter((ts) => ts > cutoff);
+  entry.timestamps = fresh;
+  entry.lastSeen = now;
+  if (fresh.length >= rule.limit) {
+    const oldestInWindow = fresh[0] ?? now;
+    const retryAfterMs = Math.max(1000, oldestInWindow + rule.windowMs - now);
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: Math.ceil(retryAfterMs / 1000),
+    };
+  }
+  fresh.push(now);
+  return {
+    allowed: true,
+    remaining: Math.max(0, rule.limit - fresh.length),
+    retryAfterSeconds: 0,
+  };
+}
+
+export function checkUserRateLimit(
+  scope: string,
+  userId: string,
+  rule: RateLimitRule
+): Response | null {
+  const decision = consumeRateLimit(`${scope}:${userId}`, rule);
+  if (decision.allowed) return null;
+  return Response.json(
+    {
+      error: "Too many requests. Please slow down and try again shortly.",
+      code: "RATE_LIMITED",
+      retryAfterSeconds: decision.retryAfterSeconds,
+    },
+    {
+      status: 429,
+      headers: {
+        "Retry-After": String(decision.retryAfterSeconds),
+        "Cache-Control": "no-store",
+      },
+    }
+  );
 }

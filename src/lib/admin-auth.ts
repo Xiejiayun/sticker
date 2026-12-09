@@ -54,12 +54,21 @@ export function checkAdminMutation(
   request: Request,
   options?: { requireJson?: boolean }
 ): NextResponse | null {
-  const expectedOrigin = new URL(process.env.BETTER_AUTH_URL || request.url).origin;
+  let expectedOrigin: string | null = null;
+  for (const candidate of [process.env.BETTER_AUTH_URL, request.url]) {
+    if (!candidate) continue;
+    try {
+      expectedOrigin = new URL(candidate).origin;
+      break;
+    } catch {
+      // Fall through to next candidate
+    }
+  }
   const origin = request.headers.get("origin");
-  if (origin !== null && origin !== expectedOrigin) {
+  if (origin !== null && (!expectedOrigin || origin !== expectedOrigin)) {
     return adminJson({ error: "Cross-origin request not allowed" }, { status: 403 });
   }
-  const secFetchSite = request.headers.get("sec-fetch-site");
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
   if (origin === null && secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
     return adminJson({ error: "Cross-site request not allowed" }, { status: 403 });
   }

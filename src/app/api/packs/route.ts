@@ -274,21 +274,51 @@ export async function GET(request: Request) {
   const nextCursor =
     hasMore && lastRow ? encodePackCursor(lastRow.createdAtCursor, lastRow.id) : null;
 
+  const nowMs = Date.now();
   const packs = await Promise.all(
     pageRows.map(async (row) => {
+      let status = row.status;
+      const createdAtMs =
+        row.createdAt instanceof Date
+          ? row.createdAt.getTime()
+          : typeof row.createdAt === "string"
+            ? Date.parse(row.createdAt)
+            : NaN;
+      if (
+        (status === "PENDING" || status === "PROCESSING") &&
+        Number.isFinite(createdAtMs) &&
+        nowMs - createdAtMs > STALE_PACK_MS &&
+        typeof failPackAndRefundCredits === "function"
+      ) {
+        const healed = await fallbackRunWithWaitUntil(
+          () =>
+            failPackAndRefundCredits({
+              packId: row.id,
+              userId: session.user.id,
+              creditsCost: row.creditsCost,
+              errorMessage: STALE_PACK_ERROR_MESSAGE,
+              refundNote: `Auto refund for timed out pack ${row.id}`,
+            }),
+          `pack:${row.id}:stale-refund`
+        );
+        if (healed?.refunded) {
+          status = "FAILED";
+        }
+      }
+
       let masterImageUrl: string | null = null;
       let thumbImageUrl: string | null = null;
       if (row.masterImageUrl) {
         [masterImageUrl, thumbImageUrl] = await Promise.all([
-          getObjectReadUrl(row.masterImageUrl),
+          getObjectReadUrl(row.masterImageUrl).catch(() => null),
           typeof getPackThumbReadUrl === "function"
-            ? getPackThumbReadUrl(row.masterImageUrl)
+            ? getPackThumbReadUrl(row.masterImageUrl).catch(() => null)
             : Promise.resolve(null),
         ]);
       }
       return {
         id: row.id,
-        status: row.status,
+        status,
         gridSize: row.gridSize,
         styleId: row.styleId,
         themeId: row.themeId,

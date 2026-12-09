@@ -5,9 +5,12 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
+import { checkStudioMutation, checkUserRateLimit } from "@/lib/studio-request";
 import { getCreditPackageById } from "@/config/pricing";
 import { getDb, paymentOrders } from "@/db";
 import { getPaymentProvider } from "@/lib/payment/factory";
+
+const CHECKOUT_RATE_LIMIT = { limit: 15, windowMs: 60_000 };
 
 const CheckoutSchema = z.object({
   packageId: z.string().min(1),
@@ -15,9 +18,15 @@ const CheckoutSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const session = await getServerSession(request.headers);
+  const session = await getServerSession(request.headers, { disableCookieCache: true });
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const mutationFailure = checkStudioMutation(request);
+  if (mutationFailure) return mutationFailure;
+  if (typeof checkUserRateLimit === "function") {
+    const rateLimited = checkUserRateLimit("billing-checkout", session.user.id, CHECKOUT_RATE_LIMIT);
+    if (rateLimited) return rateLimited;
   }
 
   const body = await request.json().catch(() => null);
@@ -76,12 +85,16 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ checkoutUrl: checkout.checkoutUrl, orderId });
   } catch (err) {
+    console.error(`[billing/checkout:${orderId}] Failed to create checkout session:`, err);
     await db
       .update(paymentOrders)
       .set({ status: "FAILED" })
-      .where(eq(paymentOrders.id, orderId));
+      .where(eq(paymentOrders.id, orderId))
+      .catch(() => {});
 
-    const message = err instanceof Error ? err.message : "Failed to create checkout session";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to create checkout session" },
+      { status: 500 }
+    );
   }
 }

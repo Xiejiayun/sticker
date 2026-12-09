@@ -15,7 +15,9 @@ export const DEFAULT_TOP_N = 20;
 const MEDIA_PREFIX = "/media/";
 
 const REF_KEY_RE = /^refs\/([^/]+)\/([^/]+)$/;
+const LOOK_SHEET_KEY_RE = /^looks\/([^/]+)\/([^/]+)\/sheet\.([A-Za-z0-9]+)$/i;
 const PACK_MASTER_KEY_RE = /^packs\/([^/]+)\/([^/]+)\/master\.([A-Za-z0-9]+)$/i;
+const PACK_THUMB_KEY_RE = /^packs\/([^/]+)\/([^/]+)\/thumb\.([A-Za-z0-9]+)$/i;
 const PACK_ASSET_KEY_RE = /^packs\/([^/]+)\/([^/]+)\/assets\/(.+)$/;
 const PACK_GENERIC_KEY_RE = /^packs\/([^/]+)\/([^/]+)\/(.+)$/;
 
@@ -281,7 +283,7 @@ export function anonymizeUserId(userId) {
 export function redactR2Key(key, knownUserIds = null) {
   if (typeof key !== "string") return "";
   const parts = key.split("/");
-  if ((parts[0] === "refs" || parts[0] === "packs") && parts.length >= 3 && parts[1]) {
+  if ((parts[0] === "refs" || parts[0] === "packs" || parts[0] === "looks") && parts.length >= 3 && parts[1]) {
     parts[1] = anonymizeUserId(parts[1]);
   }
   if (knownUserIds && knownUserIds.size > 0) {
@@ -342,6 +344,18 @@ export function inspectKeyStructure(key) {
     };
   }
 
+  const thumbMatch = PACK_THUMB_KEY_RE.exec(key);
+  if (thumbMatch) {
+    return {
+      objectClass: "pack_thumb",
+      prefix: "packs/.../thumb.*",
+      userId: thumbMatch[1],
+      packId: thumbMatch[2],
+      assetName: `thumb.${thumbMatch[3]}`,
+      extension,
+    };
+  }
+
   const assetMatch = PACK_ASSET_KEY_RE.exec(key);
   if (assetMatch) {
     return {
@@ -350,6 +364,18 @@ export function inspectKeyStructure(key) {
       userId: assetMatch[1],
       packId: assetMatch[2],
       assetName: assetMatch[3],
+      extension,
+    };
+  }
+
+  const lookMatch = LOOK_SHEET_KEY_RE.exec(key);
+  if (lookMatch) {
+    return {
+      objectClass: "look_sheet",
+      prefix: "looks/.../sheet.*",
+      userId: lookMatch[1],
+      packId: null,
+      assetName: lookMatch[2],
       extension,
     };
   }
@@ -549,7 +575,7 @@ export function classifyR2Object(obj, dbIndex = null) {
         reconciliationCategory = "orphan_master";
       }
     }
-  } else if (structure.objectClass === "pack_store_asset") {
+  } else if (structure.objectClass === "pack_store_asset" || structure.objectClass === "pack_thumb") {
     const pack = structure.packId ? dbIndex.packsById.get(structure.packId) : null;
     if (!pack || (pack.userId && pack.userId !== structure.userId)) {
       reconciliationCategory = "orphan_store_asset";
@@ -560,7 +586,7 @@ export function classifyR2Object(obj, dbIndex = null) {
       packStatus = pack.status;
       reconciliationCategory = "active_store_asset";
     }
-  } else if (structure.objectClass === "reference") {
+  } else if (structure.objectClass === "reference" || structure.objectClass === "look_sheet") {
     const citingPacks = dbIndex.referencedRefKeys.get(key);
     if (citingPacks && citingPacks.length > 0) {
       reconciliationCategory = "referenced_ref";

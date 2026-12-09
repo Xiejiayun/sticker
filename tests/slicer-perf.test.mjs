@@ -462,7 +462,8 @@ test("cutout cache hits on whiteBorderPx, captionOverlay, and targetSize changes
   stats = processor.getCutoutCacheStats();
   assert.equal(stats.misses, 5);
 
-  // Changing crop adjustment (zoom/offset) -> cache MISS
+  // Changing crop adjustment (zoom/offset) reuses the unshifted cutout cache (HIT)
+  // because zoom/offset are applied at output placement so tight-cropping never cancels framing.
   await processor.renderSingleStickerCanvas(
     sheetUrl,
     0,
@@ -470,7 +471,8 @@ test("cutout cache hits on whiteBorderPx, captionOverlay, and targetSize changes
     240
   );
   stats = processor.getCutoutCacheStats();
-  assert.equal(stats.misses, 6);
+  assert.equal(stats.misses, 5);
+  assert.equal(stats.hits, 4);
 });
 
 test("cutout cache enforces bounded LRU capacity (max 32 per image) and evicts oldest entries cleanly", async () => {

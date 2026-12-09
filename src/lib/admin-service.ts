@@ -40,6 +40,10 @@ import { UUID_RE } from "@/lib/pack-request-id";
 
 export const STUCK_PACK_MINUTES = 10;
 
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, "\\$&");
+}
+
 export function parseUserAgentSummary(ua: string | null | undefined): string {
   if (!ua) return "—";
   let browser = "Browser";
@@ -420,10 +424,10 @@ export async function listAdminUsers(params: {
   const pageSize = clampPageSize(params.pageSize ?? 20, 20, 50);
   const offset = (page - 1) * pageSize;
   const search = params.search?.trim() ?? "";
-  const searchPattern = search ? `%${search}%` : null;
+  const searchPattern = search ? `%${escapeLikePattern(search)}%` : null;
 
   const whereClause = searchPattern
-    ? sql`where (u.email ilike ${searchPattern} or u.name ilike ${searchPattern} or u.id = ${search})`
+    ? sql`where (u.email ilike ${searchPattern} escape '\\' or u.name ilike ${searchPattern} escape '\\' or u.id = ${search})`
     : sql``;
 
   const orderClause = (() => {
@@ -894,14 +898,14 @@ export async function listAdminPacks(params: {
 
   const search = params.search?.trim() ?? "";
   if (search) {
-    const pattern = `%${search}%`;
+    const pattern = `%${escapeLikePattern(search)}%`;
     if (UUID_RE.test(search)) {
       conditions.push(
-        sql`(sp.id = ${search}::uuid or u.email ilike ${pattern} or sp.user_prompt ilike ${pattern})`
+        sql`(sp.id = ${search}::uuid or u.email ilike ${pattern} escape '\\' or sp.user_prompt ilike ${pattern} escape '\\')`
       );
     } else {
       conditions.push(
-        sql`(u.email ilike ${pattern} or u.name ilike ${pattern} or sp.style_id ilike ${pattern} or sp.theme_id ilike ${pattern} or sp.user_prompt ilike ${pattern})`
+        sql`(u.email ilike ${pattern} escape '\\' or u.name ilike ${pattern} escape '\\' or sp.style_id ilike ${pattern} escape '\\' or sp.theme_id ilike ${pattern} escape '\\' or sp.user_prompt ilike ${pattern} escape '\\')`
       );
     }
   }
@@ -1093,15 +1097,36 @@ export async function adminDeletePack(packId: string): Promise<
   let unreferencedRefUrls: string[] = [];
   let retainedSharedReferences = 0;
   if (ownRefUrls.length > 0) {
-    const otherPacks = await db
-      .select({ referenceImages: stickerPacks.referenceImages })
-      .from(stickerPacks)
-      .where(and(eq(stickerPacks.userId, pack.userId), ne(stickerPacks.id, packId)));
+    let sharedUrls: Set<string>;
+    if (typeof db.execute === "function" && typeof sql === "function") {
+      const urlList = sql.join(
+        ownRefUrls.map((url) => sql`${url}`),
+        sql`, `
+      );
+      const sharedResult = await db.execute<{ url: string }>(sql`
+        select distinct elem->>'url' as url
+        from ${stickerPacks} sp,
+             jsonb_array_elements(sp.reference_keys) as elem
+        where sp.user_id = ${pack.userId}
+          and sp.id <> ${packId}::uuid
+          and elem->>'url' in (${urlList})
+      `);
+      sharedUrls = new Set(
+        sharedResult.rows
+          .map((row) => row.url)
+          .filter((url): url is string => typeof url === "string")
+      );
+    } else {
+      const otherPacks = await db
+        .select({ referenceImages: stickerPacks.referenceImages })
+        .from(stickerPacks)
+        .where(and(eq(stickerPacks.userId, pack.userId), ne(stickerPacks.id, packId)));
 
-    const sharedUrls = new Set<string>();
-    for (const other of otherPacks) {
-      for (const ref of other.referenceImages ?? []) {
-        if (typeof ref?.url === "string") sharedUrls.add(ref.url);
+      sharedUrls = new Set<string>();
+      for (const other of otherPacks) {
+        for (const ref of other.referenceImages ?? []) {
+          if (typeof ref?.url === "string") sharedUrls.add(ref.url);
+        }
       }
     }
 
@@ -1159,9 +1184,9 @@ export async function listAdminOrders(params: {
   }
   const search = params.search?.trim() ?? "";
   if (search) {
-    const pattern = `%${search}%`;
+    const pattern = `%${escapeLikePattern(search)}%`;
     conditions.push(
-      sql`(u.email ilike ${pattern} or u.name ilike ${pattern} or po.package_id ilike ${pattern} or coalesce(po.external_id, '') ilike ${pattern})`
+      sql`(u.email ilike ${pattern} escape '\\' or u.name ilike ${pattern} escape '\\' or po.package_id ilike ${pattern} escape '\\' or coalesce(po.external_id, '') ilike ${pattern} escape '\\')`
     );
   }
   const whereClause =
@@ -1261,9 +1286,9 @@ export async function listAdminLedger(params: {
   }
   const search = params.search?.trim() ?? "";
   if (search) {
-    const pattern = `%${search}%`;
+    const pattern = `%${escapeLikePattern(search)}%`;
     conditions.push(
-      sql`(u.email ilike ${pattern} or u.name ilike ${pattern} or coalesce(cl.note, '') ilike ${pattern} or coalesce(cl.ref_id, '') ilike ${pattern})`
+      sql`(u.email ilike ${pattern} escape '\\' or u.name ilike ${pattern} escape '\\' or coalesce(cl.note, '') ilike ${pattern} escape '\\' or coalesce(cl.ref_id, '') ilike ${pattern} escape '\\')`
     );
   }
   const whereClause =

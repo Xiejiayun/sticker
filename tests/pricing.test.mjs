@@ -12,6 +12,7 @@ import ts from "typescript";
 import * as schema from "../src/db/schema.ts";
 import * as pricing from "../src/config/pricing.ts";
 import * as accessControl from "../src/lib/access-control.ts";
+import * as studioRequest from "../src/lib/studio-request.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
 
 const require = createRequire(import.meta.url);
@@ -106,6 +107,7 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
     "@/i18n/copy": { createCopy },
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth": { getServerSession: async () => (activeUser ? { user: activeUser } : null) },
+    "@/lib/studio-request": studioRequest,
     "@/config/pricing": pricing,
     "@/db": db,
     "@/lib/payment/factory": {
@@ -124,6 +126,7 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
     "@/config/pricing": pricing,
     "@/db": db,
     "@/lib/auth": { getServerSession: async () => (activeUser ? { user: activeUser } : null) },
+    "@/lib/studio-request": studioRequest,
     "@/lib/credits": credits,
     "@/lib/pack-request-id": packRequestId,
   });

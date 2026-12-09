@@ -348,9 +348,14 @@ export async function planCustomThemeSlots(
     throw new Error(`Theme planner upstream error (HTTP ${response.status})`);
   }
 
-  const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
+  let data: { choices?: Array<{ message?: { content?: string } }> };
+  try {
+    data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+  } catch {
+    throw new Error("Theme planner returned invalid JSON response");
+  }
   const content = data.choices?.[0]?.message?.content;
   if (!content) {
     throw new Error("Theme planner returned empty response");

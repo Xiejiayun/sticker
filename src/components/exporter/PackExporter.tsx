@@ -806,12 +806,7 @@ export function PackExporter({
     if (!pack?.masterImageUrl || !navigator.share) return;
     setError(null);
     try {
-      const { blob, ext } = await exportSingleStickerFile(
-        pack.masterImageUrl,
-        index,
-        sliceOptions,
-        getSingleExportPreset()
-      );
+      const { blob, ext } = await renderDownload(index);
       const mimeType = ext === "webp" ? "image/webp" : "image/png";
       const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       const file = new File(

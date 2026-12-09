@@ -140,11 +140,13 @@ export async function GET(
   }
 
   const [masterImageUrl, referenceImages] = await Promise.all([
-    pack.masterImageUrl ? getObjectReadUrl(pack.masterImageUrl) : Promise.resolve(null),
+    pack.masterImageUrl
+      ? getObjectReadUrl(pack.masterImageUrl).catch(() => null)
+      : Promise.resolve(null),
     Promise.all(
       (pack.referenceImages ?? []).map(async (ref) => ({
         ...ref,
-        previewUrl: await getObjectReadUrl(ref.url),
+        previewUrl: await getObjectReadUrl(ref.url).catch(() => null),
       }))
     ),
   ]);
@@ -158,14 +160,51 @@ export async function GET(
   });
 }
 
+function checkDeleteOrigin(request: Request): Response | null {
+  const origin = request.headers.get("origin");
+  if (origin === null) {
+    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+    if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+      return NextResponse.json(
+        { error: "Cross-origin request not allowed", code: "ORIGIN_MISMATCH" },
+        { status: 403 }
+      );
+    }
+    return null;
+  }
+  const allowed = new Set<string>();
+  try {
+    allowed.add(new URL(request.url).origin);
+  } catch {
+    // Ignore malformed request URL.
+  }
+  for (const candidate of [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_APP_URL]) {
+    if (!candidate) continue;
+    try {
+      allowed.add(new URL(candidate).origin);
+    } catch {
+      // Ignore invalid configured URL.
+    }
+  }
+  if (!allowed.has(origin)) {
+    return NextResponse.json(
+      { error: "Cross-origin request not allowed", code: "ORIGIN_MISMATCH" },
+      { status: 403 }
+    );
+  }
+  return null;
+}
+
 export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(request.headers);
+  const session = await getServerSession(request.headers, { disableCookieCache: true });
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const originFailure = checkDeleteOrigin(request);
+  if (originFailure) return originFailure;
 
   const { id } = await context.params;
   if (!UUID_RE.test(id)) {
@@ -177,6 +216,8 @@ export async function DELETE(
     .select({
       id: stickerPacks.id,
       status: stickerPacks.status,
+      creditsCost: stickerPacks.creditsCost,
+      createdAt: stickerPacks.createdAt,
       masterImageUrl: stickerPacks.masterImageUrl,
       referenceImages: stickerPacks.referenceImages,
     })
@@ -188,12 +229,30 @@ export async function DELETE(
     return NextResponse.json({ error: "Pack not found" }, { status: 404 });
   }
 
-  const pack = rows[0];
+  let pack = rows[0];
   if (pack.status === "PENDING" || pack.status === "PROCESSING") {
-    return NextResponse.json(
-      { error: "Cannot delete a pack while generation is in progress" },
-      { status: 409 }
-    );
+    const createdAtMs =
+      pack.createdAt instanceof Date
+        ? pack.createdAt.getTime()
+        : typeof pack.createdAt === "string"
+          ? Date.parse(pack.createdAt)
+          : NaN;
+    if (Number.isFinite(createdAtMs) && Date.now() - createdAtMs > STALE_PACK_MS) {
+      const healed = await safeRefundStalePack({
+        packId: pack.id,
+        userId: session.user.id,
+        creditsCost: pack.creditsCost ?? 0,
+      });
+      if (healed?.refunded) {
+        pack = { ...pack, status: "FAILED" };
+      }
+    }
+    if (pack.status === "PENDING" || pack.status === "PROCESSING") {
+      return NextResponse.json(
+        { error: "Cannot delete a pack while generation is in progress" },
+        { status: 409 }
+      );
+    }
   }
 
   // Protect reference images shared with any other pack owned by this user;

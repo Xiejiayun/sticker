@@ -21,6 +21,7 @@ const PHOTO_ITEM_FUSION_SYSTEM_PROMPT =
 const DEFAULT_ENHANCE_TIMEOUT_MS = 4_500;
 const ENHANCE_CACHE_MAX_ENTRIES = 256;
 const ENHANCE_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_ENHANCED_DESC_CHARS = 600;
 
 const enhanceCache = new Map<string, { value: string; expiresAt: number }>();
 
@@ -134,7 +135,8 @@ export async function enhanceSubjectDescription(
     const data = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
-    const enhanced = data.choices?.[0]?.message?.content?.trim();
+    const enhancedRaw = data.choices?.[0]?.message?.content?.trim();
+    const enhanced = enhancedRaw ? enhancedRaw.slice(0, MAX_ENHANCED_DESC_CHARS).trim() : "";
     if (enhanced) {
       if (enhanceCache.size >= ENHANCE_CACHE_MAX_ENTRIES) {
         const oldestKey = enhanceCache.keys().next().value;

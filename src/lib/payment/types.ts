@@ -25,6 +25,10 @@ export interface VerifiedPaymentEvent {
   orderId: string;
   externalId: string;
   paid: boolean;
+  expired?: boolean;
+  amountCents?: number | null;
+  currency?: string | null;
+  userId?: string | null;
 }
 
 export interface PaymentProvider {

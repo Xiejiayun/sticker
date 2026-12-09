@@ -3,7 +3,7 @@ import { truncateCaption } from "@/config/captions.mjs";
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -124,8 +124,16 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload }),
     [actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload]);
   const [result, setResult] = useState<{ request: typeof request; url?: string; error?: string } | null>(null);
+  const activeUrlRef = useRef<string | null>(null);
   const current = result?.request === request ? result : null;
-  const previewUrl = current?.url;
+  // Keep previous rendered frame visible while sliders debounce-rerender for the same sticker & mode
+  // so dragging Zoom/Offset/Tolerance/Border never flashes an empty box.
+  const sameSurface =
+    result !== null &&
+    result.request.stickerIndex === request.stickerIndex &&
+    result.request.actual === request.actual &&
+    result.request.masterImageUrl === request.masterImageUrl;
+  const previewUrl = sameSurface ? result.url : undefined;
   const fileError = current?.error;
   const rendering = !current;
 
@@ -151,15 +159,33 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   }, [stickerIndex, totalCount, onClose, onSelectIndex, onPrevious, onNext]);
 
   useEffect(() => {
+    return () => {
+      if (activeUrlRef.current) {
+        revokePreviewUrl(activeUrlRef.current);
+        activeUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const { actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload } = request;
     if (stickerIndex === null) return;
     let cancelled = false;
-    let fileUrl = '';
+    const commitUrl = (nextUrl: string) => {
+      const prevUrl = activeUrlRef.current;
+      activeUrlRef.current = nextUrl;
+      setResult({ request, url: nextUrl });
+      if (prevUrl && prevUrl !== nextUrl) {
+        revokePreviewUrl(prevUrl);
+      }
+    };
     const timer = setTimeout(async () => {
       try {
         if (actual) {
           const { blob } = await renderDownload(stickerIndex);
-          if (!cancelled) { fileUrl = URL.createObjectURL(blob); setResult({ request, url: fileUrl }); }
+          if (cancelled) return;
+          const nextUrl = URL.createObjectURL(blob);
+          commitUrl(nextUrl);
           return;
         }
         const canvas = await renderSingleStickerCanvas(
@@ -179,8 +205,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           revokePreviewUrl(previewObjectUrl);
           return;
         }
-        fileUrl = previewObjectUrl;
-        setResult({ request, url: previewObjectUrl });
+        commitUrl(previewObjectUrl);
       } catch (error) {
         if (!cancelled) setResult({ request, error: error instanceof Error ? error.message : 'Preview failed' });
       }
@@ -188,7 +213,6 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
     return () => {
       cancelled = true;
-      if (fileUrl) revokePreviewUrl(fileUrl);
       clearTimeout(timer);
     };
   }, [request]);

@@ -890,6 +890,12 @@ export function recoverCoverage(
       }
     }
 
+    // At tolerance === 0, only exact background pixels (layer=1) are cleared; skip aggressive
+    // edge decontamination so strict 0-tolerance cutouts do not erode adjacent anti-aliased edges.
+    if (tolerance === 0) {
+      return 'recovered';
+    }
+
     const maxFitErrorSq = 3 * Math.max(paper ? 9 : 12, tolerance * (paper ? 0.34 : 0.55)) ** 2;
     const bgNoiseSq = tolerance === 0 ? 0 : 3 * (borderNoise + 2) ** 2;
     const solvedAlpha = new Float32Array(tail).fill(1);
