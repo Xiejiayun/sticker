@@ -1102,16 +1102,16 @@ test("OpenAIRelayImageProvider fails fast on 502/503 without retrying and preser
     );
     assert.equal(authAttempts, 1);
 
-    // 3. Size-only 400 rejection on a non-gpt-image relay model skips straight to 1024x1024 while keeping
-    //    background="transparent" & output_format="webp", and caches the rejected size for subsequent calls.
+    // 3. Size-only 400 rejection on a non-gpt-image-1 relay model skips straight from 1536x1536 to 1024x1024
+    //    while keeping background="transparent" & output_format="webp", and caches the rejected size for subsequent calls.
     process.env.AI_IMAGE_MODEL = "custom-relay-hd";
     const sizeCalls = [];
     globalThis.fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body ?? "{}"));
       sizeCalls.push(body);
-      if (body.size === "2048x2048") {
+      if (body.size === "1536x1536") {
         return new Response(
-          JSON.stringify({ error: { message: "Invalid value: '2048x2048'. Supported size values are '1024x1024'." } }),
+          JSON.stringify({ error: { message: "Invalid value: '1536x1536'. Supported size values are '1024x1024'." } }),
           { status: 400 }
         );
       }
@@ -1126,13 +1126,13 @@ test("OpenAIRelayImageProvider fails fast on 502/503 without retrying and preser
       referenceImages: [],
     });
     assert.equal(sizeCalls.length, 2);
-    assert.equal(sizeCalls[0].size, "2048x2048");
+    assert.equal(sizeCalls[0].size, "1536x1536");
     assert.equal(sizeCalls[0].background, "transparent");
     assert.equal(sizeCalls[1].size, "1024x1024");
     assert.equal(sizeCalls[1].background, "transparent");
     assert.equal(sizeCalls[1].output_format, "webp");
 
-    // Second call hits capability cache and skips 2048x2048 immediately (only 1 network call).
+    // Second call hits capability cache and skips 1536x1536 immediately (only 1 network call).
     await provider.generateGrid({
       prompt: "size cache hit test",
       aspectRatio: "1:1",
@@ -1311,11 +1311,45 @@ test("OpenAIRelayImageProvider allows slow 80s /images/edits to succeed in one s
     assert.equal(editAttempts, 1);
     assert.equal(slowEditResult.mimeType, "image/png");
 
-    // 4. Custom relay alias (e.g. gpt-image-2.5-flare) must NOT receive synthetic quality,
-    //    supports AI_IMAGE_SIZE=none to omit `size`, and includes full non-secret diagnostics on failure.
+    // 4. Official gpt-image-2.5-flare defaults to 1536x1536 + quality=medium, normalizes deprecated
+    //    AI_IMAGE_SIZE=2048x2048 to 1536x1536, honors AI_IMAGE_SIZE=none, and emits non-secret diagnostics.
     t.mock.timers.reset();
     clearRelayCapabilityCache();
     process.env.AI_IMAGE_MODEL = "gpt-image-2.5-flare";
+    delete process.env.AI_IMAGE_SIZE;
+    let seenDefaultForm = null;
+    globalThis.fetch = async (url, init) => {
+      seenDefaultForm = await new Request(url, init).formData();
+      return Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] });
+    };
+    await provider.generateGrid({
+      prompt: "flare default test",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "4x4",
+      referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
+    });
+    assert.equal(seenDefaultForm.get("size"), "1536x1536");
+    assert.equal(seenDefaultForm.get("quality"), "medium");
+
+    // Deprecated AI_IMAGE_SIZE=2048x2048 is normalized to 1536x1536 (never sent as 2048x2048)
+    process.env.AI_IMAGE_SIZE = "2048x2048";
+    let seenNormalizedForm = null;
+    globalThis.fetch = async (url, init) => {
+      seenNormalizedForm = await new Request(url, init).formData();
+      return Response.json({ output_format: "webp", data: [{ b64_json: pngB64 }] });
+    };
+    await provider.generateGrid({
+      prompt: "flare clamp 2048 test",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      gridSize: "4x4",
+      referenceImages: [{ image: new Blob([pngBytes], { type: "image/png" }), role: "character" }],
+    });
+    assert.equal(seenNormalizedForm.get("size"), "1536x1536");
+
+    // AI_IMAGE_SIZE=none omits `size`, and custom non-official model omits `quality`
+    process.env.AI_IMAGE_MODEL = "custom-relay-model";
     process.env.AI_IMAGE_SIZE = "none";
     let seenForm = null;
     globalThis.fetch = async (url, init) => {
@@ -1337,7 +1371,7 @@ test("OpenAIRelayImageProvider allows slow 80s /images/edits to succeed in one s
       (err) => {
         assert.match(err.message, /Images endpoint failed \(502\)/);
         assert.match(err.message, /\/images\/edits/);
-        assert.match(err.message, /model=gpt-image-2\.5-flare/);
+        assert.match(err.message, /model=custom-relay-model/);
         assert.match(err.message, /size=omitted/);
         assert.match(err.message, /refs=1\(image\/png,1KB\)/);
         assert.match(err.message, /reqId=req-aerial-123/);
@@ -1348,7 +1382,7 @@ test("OpenAIRelayImageProvider allows slow 80s /images/edits to succeed in one s
     );
     assert.equal(seenForm.get("quality"), null);
     assert.equal(seenForm.get("size"), null);
-    assert.equal(seenForm.get("model"), "gpt-image-2.5-flare");
+    assert.equal(seenForm.get("model"), "custom-relay-model");
     delete process.env.AI_IMAGE_SIZE;
   } finally {
     t.mock.timers.reset();
