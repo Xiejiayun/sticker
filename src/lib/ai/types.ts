@@ -1,4 +1,4 @@
-export type StoreAssetKind = "cover" | "banner" | "icon";
+export type StoreAssetKind = "cover" | "banner" | "icon" | "reward_guide" | "reward_thanks";
 export type ImageBackgroundMode = "transparent" | "opaque";
 export type ImageQualityMode = "low" | "medium" | "high" | "auto";
 export type LookExploreMode = "style_grid_2x2" | "variant_grid_2x2" | "single_refine";
@@ -26,7 +26,7 @@ export interface GenerateAssetRequest {
   signal?: AbortSignal;
   kind: StoreAssetKind;
   prompt: string;
-  aspectRatio: "1:1" | "16:9";
+  aspectRatio: "1:1" | "16:9" | "4:3";
   resolution: "1K" | "2K";
   referenceImages: ReferenceImageInput[];
   background?: ImageBackgroundMode;

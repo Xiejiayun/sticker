@@ -241,6 +241,8 @@ const ROUTE_REACHABILITY = {
           spec.cover?.labelEn,
           spec.icon?.labelEn,
           spec.banner?.labelEn,
+          spec.rewardGuide?.labelEn,
+          spec.rewardThanks?.labelEn,
         ].filter(Boolean)
       ),
     ],
@@ -286,6 +288,8 @@ const ROUTE_REACHABILITY = {
           spec.cover?.labelEn,
           spec.icon?.labelEn,
           spec.banner?.labelEn,
+          spec.rewardGuide?.labelEn,
+          spec.rewardThanks?.labelEn,
         ].filter(Boolean)
       ),
     ],

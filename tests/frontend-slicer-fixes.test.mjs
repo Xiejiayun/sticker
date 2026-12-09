@@ -117,9 +117,25 @@ function createSlicerTestEnv(options = {}) {
       this.fillStyle = "#ffffff";
       this.imageSmoothingEnabled = true;
       this.imageSmoothingQuality = "high";
+      this.shadowColor = "transparent";
+      this.shadowBlur = 0;
+      this.shadowOffsetY = 0;
     }
     save() {}
     restore() {}
+    translate() {}
+    rotate() {}
+    beginPath() {}
+    closePath() {}
+    moveTo() {}
+    quadraticCurveTo() {}
+    bezierCurveTo() {}
+    arc() {}
+    ellipse() {}
+    fill() {}
+    createLinearGradient() {
+      return { addColorStop() {} };
+    }
     fillRect(x, y, w, h) {
       const cw = this.canvas._width;
       const ch = this.canvas._height;
@@ -796,4 +812,101 @@ test("computeSmartGridSeams adapts per-row seams and isolates interlocking neigh
   assert.equal(blueIn14, 0, `Interlocking cell 14 must have zero blue shoe bleed (got ${blueIn14})`);
   assert.ok(blueIn15 > 400, `Interlocking cell 15 must retain protruding blue shoe (${blueIn15})`);
   assert.equal(greenIn15, 0, `Interlocking cell 15 must have zero green arm bleed (got ${greenIn15})`);
+});
+
+test("WeChat store specs, checklist, and ZIP export include appreciation guide (750x560) and thanks (750x750) by default and omit when toggled off", async () => {
+  const wechat = platformSpecs.STORE_PLATFORM_SPECS.wechat;
+  assert.deepEqual(
+    { width: wechat.rewardGuide?.width, height: wechat.rewardGuide?.height, maxBytes: wechat.rewardGuide?.maxBytes },
+    { width: 750, height: 560, maxBytes: 500 * 1024 }
+  );
+  assert.deepEqual(
+    { width: wechat.rewardThanks?.width, height: wechat.rewardThanks?.height, maxBytes: wechat.rewardThanks?.maxBytes },
+    { width: 750, height: 750, maxBytes: 500 * 1024 }
+  );
+
+  const checklistWith = platformSpecs.evaluatePlatformChecklist({
+    platform: "wechat",
+    stickerCount: 16,
+    removeBackground: true,
+    includeAppreciation: true,
+  });
+  const checklistWithout = platformSpecs.evaluatePlatformChecklist({
+    platform: "wechat",
+    stickerCount: 16,
+    removeBackground: true,
+    includeAppreciation: false,
+  });
+  assert.match(checklistWith.find((i) => i.id === "companions")?.labelEn ?? "", /appreciation images/i);
+  assert.doesNotMatch(checklistWithout.find((i) => i.id === "companions")?.labelEn ?? "", /appreciation images/i);
+
+  const recordedCanvases = new Map();
+  const { storeAssets, registerSheet } = createSlicerTestEnv({
+    blobSizeFor(canvas, mime) {
+      recordedCanvases.set(`${canvas.width}x${canvas.height}:${mime}`, {
+        width: canvas.width,
+        height: canvas.height,
+        mime,
+      });
+      return Math.min(40 * 1024, Math.max(512, Math.round((canvas.width * canvas.height) / 32)));
+    },
+  });
+  const sheetUrl = "https://mock.local/wechat-appreciation.png";
+  registerSheet(sheetUrl, 192, 3);
+
+  const baseParams = {
+    packId: "pack-wechat-appreciation",
+    masterImageUrl: sheetUrl,
+    gridSize: "3x3",
+    sliceOptions: {
+      gridSize: "3x3",
+      removeBackground: true,
+      matteMode: "coverage",
+      tolerance: 32,
+      whiteBorderPx: 0,
+      smartSeam: false,
+      autoCenter: true,
+    },
+    platform: "wechat",
+    coverCellIndex: 0,
+    iconCellIndex: 0,
+    iconHeadCrop: true,
+    iconFocusX: 0,
+    iconFocusY: 0,
+    iconZoom: 1.1,
+    bannerCells: [0, 1, 2],
+    bannerTemplateId: "sunny-pop",
+    useAiCover: false,
+    useAiIcon: false,
+    useAiBanner: false,
+  };
+
+  // Default export includes both appreciation images + README entries
+  const JSZip = require("jszip");
+  const withResult = await storeAssets.exportStoreSubmissionZip(baseParams);
+  assert.equal(withResult.allWithinLimits, true);
+  // 9 main + 9 thumbs + cover + icon + banner + guide + thanks = 23 files
+  assert.equal(withResult.fileCount, 23);
+  const zipWith = await JSZip.loadAsync(await withResult.blob.arrayBuffer());
+  assert.ok(zipWith.file("06_赞赏引导图_750x560.jpg"), "WeChat ZIP must include 06_赞赏引导图_750x560.jpg");
+  assert.ok(zipWith.file("07_赞赏致谢图_750x750.jpg"), "WeChat ZIP must include 07_赞赏致谢图_750x750.jpg");
+  assert.ok(recordedCanvases.has("750x560:image/jpeg"), "Guide image must be rendered at 750x560 JPEG");
+  assert.ok(recordedCanvases.has("750x750:image/jpeg"), "Thanks image must be rendered at 750x750 JPEG");
+  const readmeWith = await zipWith.file("投稿指南_README.txt").async("string");
+  assert.match(readmeWith, /06_赞赏引导图_750x560\.jpg/);
+  assert.match(readmeWith, /07_赞赏致谢图_750x750\.jpg/);
+
+  // Toggling includeAppreciation=false omits both appreciation files and updates README
+  const withoutResult = await storeAssets.exportStoreSubmissionZip({
+    ...baseParams,
+    includeAppreciation: false,
+  });
+  assert.equal(withoutResult.allWithinLimits, true);
+  assert.equal(withoutResult.fileCount, 21);
+  const zipWithout = await JSZip.loadAsync(await withoutResult.blob.arrayBuffer());
+  assert.equal(zipWithout.file("06_赞赏引导图_750x560.jpg"), null);
+  assert.equal(zipWithout.file("07_赞赏致谢图_750x750.jpg"), null);
+  const readmeWithout = await zipWithout.file("投稿指南_README.txt").async("string");
+  assert.doesNotMatch(readmeWithout, /06_赞赏引导图_750x560\.jpg/);
+  assert.doesNotMatch(readmeWithout, /07_赞赏致谢图_750x750\.jpg/);
 });

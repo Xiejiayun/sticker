@@ -197,7 +197,7 @@ export async function listPackStoreAssets(
   const listed = await bucket.list({ prefix });
   const assets: Partial<Record<StoreAssetKind, string>> = {};
   for (const obj of listed.objects) {
-    const match = obj.key.match(/\/assets\/(cover|banner|icon)\.(png|webp|jpg|svg)$/);
+    const match = obj.key.match(/\/assets\/(cover|banner|icon|reward_guide|reward_thanks)\.(png|webp|jpg|svg)$/);
     if (!match) continue;
     const kind = match[1] as StoreAssetKind;
     const url = imageUrl(obj.key, origin);

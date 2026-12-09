@@ -75,10 +75,12 @@ test("buildReferenceKey, extensionForMime, validObjectKey and ownedPackMaster su
     assert.equal(ownedPackMaster(imageUrl(masterKey, origin), "user-a", origin), true, masterKey);
     assert.equal(mediaCacheControlForKey(masterKey), "private, max-age=3600, immutable");
 
-    const assetKey = `packs/user-a/11111111-2222-4333-8444-555555555555/assets/cover.${ext}`;
-    assert.equal(validObjectKey(assetKey), true, assetKey);
-    assert.equal(ownedPackMaster(imageUrl(assetKey, origin), "user-a", origin), false);
-    assert.equal(mediaCacheControlForKey(assetKey), "private, max-age=60");
+    for (const kind of ["cover", "reward_guide", "reward_thanks"]) {
+      const assetKey = `packs/user-a/11111111-2222-4333-8444-555555555555/assets/${kind}.${ext}`;
+      assert.equal(validObjectKey(assetKey), true, assetKey);
+      assert.equal(ownedPackMaster(imageUrl(assetKey, origin), "user-a", origin), false);
+      assert.equal(mediaCacheControlForKey(assetKey), "private, max-age=60");
+    }
   }
   assert.equal(mediaCacheControlForKey(shaKey), "private, max-age=3600, immutable");
   assert.equal(validObjectKey("packs/user-a/11111111-2222-4333-8444-555555555555/master.gif"), false);
@@ -352,6 +354,19 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
   assert.equal(jpegAsset.url, `${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/assets/banner.jpg`);
   assert.equal(puts[1].options.httpMetadata.cacheControl, "private, max-age=60");
   assert.equal(puts[1].options.httpMetadata.contentType, "image/jpeg");
+
+  // listPackStoreAssets lists cover/banner/icon as well as reward_guide & reward_thanks
+  listed.push(
+    { key: "packs/user-a/11111111-2222-4333-8444-555555555555/assets/banner.jpg" },
+    { key: "packs/user-a/11111111-2222-4333-8444-555555555555/assets/reward_guide.png" },
+    { key: "packs/user-a/11111111-2222-4333-8444-555555555555/assets/reward_thanks.webp" },
+    { key: "packs/user-a/11111111-2222-4333-8444-555555555555/assets/ignored.png" }
+  );
+  const storeAssets = await r2NoImages.listPackStoreAssets("user-a", "11111111-2222-4333-8444-555555555555");
+  assert.match(storeAssets.banner, /\/assets\/banner\.jpg\?/);
+  assert.match(storeAssets.reward_guide, /\/assets\/reward_guide\.png\?/);
+  assert.match(storeAssets.reward_thanks, /\/assets\/reward_thanks\.webp\?/);
+  assert.equal("ignored" in storeAssets, false);
 
   // referenceExists accepts both raw key and full URL; buildObjectUrl builds full URL
   assert.equal(r2NoImages.buildObjectUrl(masterKey), masterUrl);

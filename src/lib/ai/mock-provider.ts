@@ -216,6 +216,72 @@ export class MockImageProvider implements ImageProvider {
         <path d="M 555 170 L 570 205 L 605 220 L 570 235 L 555 270 L 540 235 L 505 220 L 540 205 Z" fill="#FFFFFF" stroke="#1E1B2E" stroke-width="6"/>
         <path d="M 965 150 L 976 178 L 1004 189 L 976 200 L 965 228 L 954 200 L 926 189 L 954 178 Z" fill="#FFD166" stroke="#1E1B2E" stroke-width="6"/>
       </svg>`;
+    } else if (req.kind === "reward_guide") {
+      svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1120" viewBox="0 0 1500 1120">
+        <defs>
+          <linearGradient id="guideBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#FFF5D6"/>
+            <stop offset="55%" stop-color="#FFE4EC"/>
+            <stop offset="100%" stop-color="#D8F3FF"/>
+          </linearGradient>
+        </defs>
+        <rect width="1500" height="1120" fill="url(#guideBg)"/>
+        <circle cx="220" cy="210" r="110" fill="#FFD166" opacity="0.55"/>
+        <circle cx="1280" cy="240" r="90" fill="#FF8FAB" opacity="0.4"/>
+        <ellipse cx="750" cy="1020" rx="820" ry="210" fill="#FFFFFF" opacity="0.6"/>
+        <g transform="translate(560, 580)">
+          <ellipse cx="0" cy="220" rx="150" ry="82" fill="#B8F2E6" stroke="#1E1B2E" stroke-width="18"/>
+          <circle cx="-135" cy="-155" r="64" fill="#FFB703" stroke="#1E1B2E" stroke-width="18"/>
+          <circle cx="135" cy="-155" r="64" fill="#FFB703" stroke="#1E1B2E" stroke-width="18"/>
+          <circle r="198" fill="#FFB703" stroke="#1E1B2E" stroke-width="20"/>
+          <ellipse cx="-82" cy="26" rx="28" ry="15" fill="#FF6B6B" opacity="0.65"/>
+          <ellipse cx="82" cy="26" rx="28" ry="15" fill="#FF6B6B" opacity="0.65"/>
+          <circle cx="-62" cy="-24" r="22" fill="#1E1B2E"/>
+          <circle cx="62" cy="-24" r="22" fill="#1E1B2E"/>
+          <circle cx="-54" cy="-32" r="8" fill="#FFFFFF"/>
+          <circle cx="70" cy="-32" r="8" fill="#FFFFFF"/>
+          <path d="M -42 40 Q 0 84 42 40" fill="none" stroke="#1E1B2E" stroke-width="18" stroke-linecap="round"/>
+        </g>
+        <g transform="translate(990, 610)">
+          <circle cx="-102" cy="-118" r="48" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="16"/>
+          <circle cx="102" cy="-118" r="48" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="16"/>
+          <circle r="154" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="18"/>
+          <ellipse cx="-62" cy="18" rx="22" ry="12" fill="#FF6B6B" opacity="0.6"/>
+          <ellipse cx="62" cy="18" rx="22" ry="12" fill="#FF6B6B" opacity="0.6"/>
+          <path d="M -52 -16 Q -34 -36 -16 -16 M 16 -16 Q 34 -36 52 -16 M -30 28 Q 0 58 30 28" fill="none" stroke="#1E1B2E" stroke-width="15" stroke-linecap="round"/>
+        </g>
+        <path d="M 780 390 C 780 340, 850 340, 850 390 C 850 435, 780 475, 780 495 C 780 475, 710 435, 710 390 C 710 340, 780 340, 780 390 Z" fill="#FF5D8F" stroke="#1E1B2E" stroke-width="14" stroke-linejoin="round"/>
+        <path d="M 330 290 L 346 330 L 386 346 L 346 362 L 330 402 L 314 362 L 274 346 L 314 330 Z" fill="#FFFFFF" stroke="#1E1B2E" stroke-width="8"/>
+        <path d="M 1170 290 L 1184 322 L 1216 336 L 1184 350 L 1170 382 L 1156 350 L 1124 336 L 1156 322 Z" fill="#FFD166" stroke="#1E1B2E" stroke-width="8"/>
+      </svg>`;
+    } else if (req.kind === "reward_thanks") {
+      svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+        <defs>
+          <linearGradient id="thanksBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#FFE6EE"/>
+            <stop offset="50%" stop-color="#FFF5CC"/>
+            <stop offset="100%" stop-color="#D7F7EC"/>
+          </linearGradient>
+        </defs>
+        <rect width="1024" height="1024" fill="url(#thanksBg)"/>
+        <circle cx="512" cy="512" r="390" fill="#FFFFFF" opacity="0.45"/>
+        <circle cx="205" cy="215" r="36" fill="#FFD166" opacity="0.85"/>
+        <circle cx="835" cy="255" r="28" fill="#FF8FAB" opacity="0.75"/>
+        <circle cx="215" cy="785" r="26" fill="#8ECAE6" opacity="0.8"/>
+        <g transform="translate(512, 535)">
+          <ellipse cx="0" cy="225" rx="170" ry="88" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="20"/>
+          <circle cx="-158" cy="-180" r="72" fill="#FFB703" stroke="#1E1B2E" stroke-width="20"/>
+          <circle cx="158" cy="-180" r="72" fill="#FFB703" stroke="#1E1B2E" stroke-width="20"/>
+          <circle cy="-24" r="228" fill="#FFB703" stroke="#1E1B2E" stroke-width="22"/>
+          <ellipse cx="-96" cy="18" rx="34" ry="18" fill="#FF6B6B" opacity="0.65"/>
+          <ellipse cx="96" cy="18" rx="34" ry="18" fill="#FF6B6B" opacity="0.65"/>
+          <path d="M -82 -34 Q -56 -68 -30 -34 M 30 -34 Q 56 -68 82 -34 M -54 38 Q 0 96 54 38" fill="none" stroke="#1E1B2E" stroke-width="20" stroke-linecap="round"/>
+          <path d="M 0 132 C 0 86, 68 86, 68 132 C 68 178, 0 218, 0 238 C 0 218, -68 178, -68 132 C -68 86, 0 86, 0 132 Z" fill="#FF5D8F" stroke="#1E1B2E" stroke-width="16" stroke-linejoin="round"/>
+        </g>
+        <path d="M 225 320 L 243 364 L 287 382 L 243 400 L 225 444 L 207 400 L 163 382 L 207 364 Z" fill="#FFD166" stroke="#1E1B2E" stroke-width="10"/>
+        <path d="M 810 315 L 826 353 L 864 369 L 826 385 L 810 423 L 794 385 L 756 369 L 794 353 Z" fill="#FFFFFF" stroke="#1E1B2E" stroke-width="10"/>
+        <path d="M 795 720 L 809 752 L 841 766 L 809 780 L 795 812 L 781 780 L 749 766 L 781 752 Z" fill="#FF8FAB" stroke="#1E1B2E" stroke-width="9"/>
+      </svg>`;
     } else if (req.kind === "icon") {
       const bgRect = this.shouldUseTransparentBackground(req.background)
         ? ""

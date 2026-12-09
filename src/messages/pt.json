@@ -944,7 +944,6 @@
     "me440bc0e": "Meme brincalhão",
     "m94c87d15": "Loja de figurinhas do WeChat",
     "m7e9b0504": "Pacote completo",
-    "m968062ac": "Adesivos 240×240 + polegares 120×120 + capa + ícone 50×50 + banner 750×400",
     "mfc774fa2": "Miniaturas (120×120)",
     "m5b347c1b": "Capa de Loja (240×240)",
     "m825a6b4c": "Ícone do painel de bate-papo (50×50)",
@@ -1963,6 +1962,19 @@
     "mb9d0f49c": "Testar outro visual",
     "me2c489f6": "Quer comparar outros estilos ou gerar novas opções?",
     "m69960bb6": "Visual",
-    "mc75562b2": "Gerar"
+    "mc75562b2": "Gerar",
+    "m2c7a992d": "Adesivos 240×240 + miniaturas 120×120 + Capa + Ícone + Banner 750×400 + Imagens de agradecimento",
+    "m3d319507": "Guia de agradecimento (750×560)",
+    "m56fca549": "Imagem de agradecimento (750×750)",
+    "m69a17e1f": "Todos os recursos do WeChat e imagens de agradecimento incluídos ({value0})",
+    "m93ea7c38": "Imagens de agradecimento do WeChat",
+    "mdd379412": "Incluir no pacote",
+    "m7a01b952": "JPG/GIF/PNG ≤500KB · Mesmo estilo dos adesivos · Sem conteúdo alheio",
+    "mf782bb86": "Prévia do guia de agradecimento",
+    "m206bad53": "Prévia da imagem de agradecimento",
+    "m3566a52f": "Direção de cena opcional (ex.: segurando um café quente em pose acolhedora)",
+    "m2a70698d": "Direção de cena opcional (ex.: curvando-se em agradecimento com corações)",
+    "mb2f934ad": "Gerar guia com IA ({value0} cr)",
+    "m8403f114": "Gerar agradecimento com IA ({value0} cr)"
   }
 }

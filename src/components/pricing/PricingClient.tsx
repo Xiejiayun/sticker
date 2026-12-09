@@ -109,8 +109,8 @@ export function PricingClient({
     if (note.startsWith("Character lookbook ")) return copy("Pack Generation");
     const refund = note.match(/^Auto refund for failed (?:pack|character look) ([\w-]+)$/);
     if (refund) return `${copy("Auto Refund")} · ${refund[1]}`;
-    if (/^Generate store (cover|icon|banner) \([\w-]+\) for pack [\w-]+$/.test(note)) return copy("Store assets");
-    if (/^Auto refund for failed store (cover|icon|banner) generation$/.test(note)) return `${copy("Auto Refund")} · ${copy("Store assets")}`;
+    if (/^Generate store (cover|icon|banner|reward_guide|reward_thanks) \([\w-]+\) for pack [\w-]+$/.test(note)) return copy("Store assets");
+    if (/^Auto refund for failed store (cover|icon|banner|reward_guide|reward_thanks) generation$/.test(note)) return `${copy("Auto Refund")} · ${copy("Store assets")}`;
     // Historical or manually authored notes retain their original wording.
     return note;
   }

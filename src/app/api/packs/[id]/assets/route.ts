@@ -72,7 +72,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const GenerateAssetSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
-  kind: z.enum(["cover", "banner", "icon"]),
+  kind: z.enum(["cover", "banner", "icon", "reward_guide", "reward_thanks"]),
   platform: z.string().max(40).optional().default("wechat"),
   userPrompt: z.string().max(400).optional().default(""),
   mood: z
@@ -213,7 +213,10 @@ export async function POST(
       typeof provider.supportsTransparentBackground === "function"
         ? Boolean(provider.supportsTransparentBackground({ preferFastModel: true }))
         : Boolean(provider.nativeTransparentBackground);
-    const transparentBackground = data.kind !== "banner" && supportsNativeTransparent;
+    const isTransparentAsset = data.kind === "cover" || data.kind === "icon";
+    const transparentBackground = isTransparentAsset && supportsNativeTransparent;
+    const aspectRatio =
+      data.kind === "banner" ? "16:9" : data.kind === "reward_guide" ? "4:3" : "1:1";
     const assetPromptInput = {
       kind: data.kind,
       platform: data.platform,
@@ -236,12 +239,11 @@ export async function POST(
       signal,
       kind: data.kind,
       prompt,
-      aspectRatio: data.kind === "banner" ? "16:9" : "1:1",
+      aspectRatio,
       resolution: "1K",
       referenceImages: [{ image: masterBlob, role: "character" }],
-      ...(transparentBackground
-        ? { background: "transparent" as const, opaqueFallbackPrompt }
-        : {}),
+      background: transparentBackground ? "transparent" : "opaque",
+      ...(transparentBackground ? { opaqueFallbackPrompt } : {}),
     });
     const aiMs = Date.now() - aiStartedAt;
 

@@ -944,7 +944,6 @@
     "me440bc0e": "Meme yang Lucu",
     "m94c87d15": "Toko Stiker WeChat",
     "m7e9b0504": "Paket Lengkap",
-    "m968062ac": "Stiker 240×240 + jempol 120×120 + Sampul + Ikon 50×50 + Spanduk 750×400",
     "mfc774fa2": "Gambar kecil (120×120)",
     "m5b347c1b": "Penutup Toko (240×240)",
     "m825a6b4c": "Ikon Panel Obrolan (50×50)",
@@ -1963,6 +1962,19 @@
     "mb9d0f49c": "Coba Tampilan Lain",
     "me2c489f6": "Ingin membandingkan gaya lain atau membuat batch baru?",
     "m69960bb6": "Tampilan",
-    "mc75562b2": "Buat"
+    "mc75562b2": "Buat",
+    "m2c7a992d": "Stiker 240×240 + thumbnail 120×120 + Sampul + Ikon + Spanduk 750×400 + Gambar Apresiasi",
+    "m3d319507": "Gambar Panduan Apresiasi (750×560)",
+    "m56fca549": "Gambar Terima Kasih Apresiasi (750×750)",
+    "m69a17e1f": "Semua aset pendamping WeChat dan gambar apresiasi disertakan ({value0})",
+    "m93ea7c38": "Gambar Apresiasi WeChat",
+    "mdd379412": "Sertakan dalam paket",
+    "m7a01b952": "JPG/GIF/PNG ≤500KB · Sesuai gaya stiker · Tanpa konten tak terkait",
+    "mf782bb86": "Pratinjau gambar panduan apresiasi",
+    "m206bad53": "Pratinjau gambar terima kasih apresiasi",
+    "m3566a52f": "Arahan adegan opsional (mis. memegang cangkir kopi hangat dengan pose ramah)",
+    "m2a70698d": "Arahan adegan opsional (mis. membungkuk penuh terima kasih dengan hati)",
+    "mb2f934ad": "Buat Panduan AI ({value0} cr)",
+    "m8403f114": "Buat Terima Kasih AI ({value0} cr)"
   }
 }

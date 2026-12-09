@@ -134,6 +134,7 @@ function createMockBrowserEnv(options = {}) {
     moveTo() {}
     lineTo() {}
     quadraticCurveTo() {}
+    bezierCurveTo() {}
     arc() {}
     ellipse() {}
     fill() {}
@@ -581,15 +582,15 @@ test("WeChat 4x4 exportStoreSubmissionZip cuts each cell ONCE (16 misses, not 37
     useAiBanner: false,
   });
 
-  // 16 main stickers + 16 thumbs + cover + icon + banner = 35 binary files (+ README)
-  assert.equal(res.fileCount, 35);
+  // 16 main stickers + 16 thumbs + cover + icon + banner + guide + thanks = 37 binary files (+ README)
+  assert.equal(res.fileCount, 37);
   assert.equal(res.allWithinLimits, true);
 
   const stats = processor.getCutoutCacheStats();
   assert.equal(
     stats.misses,
     16,
-    `Expected exactly 16 cutouts for 4x4 WeChat bundle (not 37!), got ${stats.misses}`
+    `Expected exactly 16 cutouts for 4x4 WeChat bundle (not 39!), got ${stats.misses}`
   );
   assert.equal(stats.hits, 0, "Companion assets & thumbnails should reuse already-rendered canvases without extra renders");
 });
@@ -724,10 +725,10 @@ test("WeChat 4x4 exportStoreSubmissionZip with captionOverlay enabled still reus
     useAiBanner: false,
   });
 
-  assert.equal(res.fileCount, 35);
+  assert.equal(res.fileCount, 37);
   const stats = processor.getCutoutCacheStats();
   assert.equal(stats.misses, 16, "Even with captions enabled, BG removal runs at most once per cell (16 misses)");
-  assert.ok(stats.hits >= 16, "Thumbnails + cover + icon + banner must all hit cutout cache");
+  assert.ok(stats.hits >= 16, "Thumbnails + cover + icon + banner + appreciation must all hit cutout cache");
 });
 
 test("computeDirtyPreviewCells invalidates all cells when captionOverlay.fontId changes", () => {

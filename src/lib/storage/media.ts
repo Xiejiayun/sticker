@@ -8,7 +8,7 @@ export const DEFAULT_READ_URL_TTL_SECONDS = 3600;
 export const MAX_READ_URL_TTL_SECONDS = 7200;
 export const MAX_UPLOAD_URL_TTL_SECONDS = 600;
 
-export type StoreAssetKind = "cover" | "banner" | "icon";
+export type StoreAssetKind = "cover" | "banner" | "icon" | "reward_guide" | "reward_thanks";
 export type DetectedImageMimeType = "image/png" | "image/webp" | "image/jpeg";
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
@@ -18,7 +18,7 @@ const PACK_ID_RE = /^[a-f0-9-]+$/;
 const PACK_MASTER_KEY_RE = /^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg|svg)$/;
 const LOOK_SHEET_KEY_RE = /^looks\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/sheet\.(png|webp|jpg|svg)$/;
 const OBJECT_KEY_RE = new RegExp(
-  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp|assets\\/(cover|banner|icon)\\.(png|webp|jpg|svg)))$`
+  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp|assets\\/(cover|banner|icon|reward_guide|reward_thanks)\\.(png|webp|jpg|svg)))$`
 );
 const IMMUTABLE_KEY_RE = new RegExp(
   `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp))$`

@@ -944,7 +944,6 @@
     "me440bc0e": "Meme juguetón",
     "m94c87d15": "Tienda de stickers de WeChat",
     "m7e9b0504": "Paquete completo",
-    "m968062ac": "Pegatinas de 240×240 + pulgares de 120×120 + portada + icono de 50×50 + banner de 750×400",
     "mfc774fa2": "Miniaturas (120×120)",
     "m5b347c1b": "Cubierta de tienda (240×240)",
     "m825a6b4c": "Ícono del panel de chat (50×50)",
@@ -1963,6 +1962,19 @@
     "mb9d0f49c": "Probar otro look",
     "me2c489f6": "¿Quieres comparar otros estilos o generar un nuevo lote?",
     "m69960bb6": "Look",
-    "mc75562b2": "Generar"
+    "mc75562b2": "Generar",
+    "m2c7a992d": "Stickers 240×240 + miniaturas 120×120 + Portada + Icono + Banner 750×400 + Imágenes de agradecimiento",
+    "m3d319507": "Imagen de invitación de apoyo (750×560)",
+    "m56fca549": "Imagen de agradecimiento (750×750)",
+    "m69a17e1f": "Todos los recursos de WeChat e imágenes de agradecimiento incluidos ({value0})",
+    "m93ea7c38": "Imágenes de agradecimiento de WeChat",
+    "mdd379412": "Incluir en el paquete",
+    "m7a01b952": "JPG/GIF/PNG ≤500KB · Mismo estilo que los stickers · Sin contenido ajeno",
+    "mf782bb86": "Vista previa de la imagen de invitación de apoyo",
+    "m206bad53": "Vista previa de la imagen de agradecimiento",
+    "m3566a52f": "Indicación de escena opcional (p. ej., sosteniendo un café caliente en pose acogedora)",
+    "m2a70698d": "Indicación de escena opcional (p. ej., haciendo una reverencia agradecida con corazones)",
+    "mb2f934ad": "Generar guía con IA ({value0} cr)",
+    "m8403f114": "Generar agradecimiento con IA ({value0} cr)"
   }
 }

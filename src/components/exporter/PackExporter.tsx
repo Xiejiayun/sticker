@@ -263,9 +263,19 @@ export function PackExporter({
     matchingInitialPack?.gridSize === "4x4" ? [0, 4, 6] : [0, 1, 2]
   );
   const [bannerTemplateId, setBannerTemplateId] = useState<BannerTemplateId>("sunny-pop");
+  const [includeAppreciation, setIncludeAppreciation] = useState(true);
+  const [rewardGuideCells, setRewardGuideCells] = useState<[number, number]>(() =>
+    matchingInitialPack?.gridSize === "4x4" ? [0, 5] : [0, 1]
+  );
+  const [rewardThanksCellIndex, setRewardThanksCellIndex] = useState(() =>
+    matchingInitialPack?.gridSize === "4x4" ? 6 : 2
+  );
+  const [rewardTemplateId, setRewardTemplateId] = useState<BannerTemplateId>("warm-stage");
   const [useAiCover, setUseAiCover] = useState(false);
   const [useAiIcon, setUseAiIcon] = useState(false);
   const [useAiBanner, setUseAiBanner] = useState(false);
+  const [useAiRewardGuide, setUseAiRewardGuide] = useState(false);
+  const [useAiRewardThanks, setUseAiRewardThanks] = useState(false);
   const [aiAssets, setAiAssets] = useState<Partial<Record<StoreAssetKind, string>>>({});
   const [assetCreditCost, setAssetCreditCost] = useState(5);
   const assetsLoadedForPackRef = useRef<string | null>(null);
@@ -333,6 +343,10 @@ export function PackExporter({
         setBannerCells((prev) =>
           prev[0] === 0 && prev[1] === 1 && prev[2] === 2 ? [0, 4, 6] : prev
         );
+        setRewardGuideCells((prev) =>
+          prev[0] === 0 && prev[1] === 1 ? [0, 5] : prev
+        );
+        setRewardThanksCellIndex((prev) => (prev === 2 ? 6 : prev));
       }
       setLoadError(null);
       setLoading(false);
@@ -415,6 +429,8 @@ export function PackExporter({
       setUseAiCover(false);
       setUseAiIcon(false);
       setUseAiBanner(false);
+      setUseAiRewardGuide(false);
+      setUseAiRewardThanks(false);
     }
   }, [packId]);
 
@@ -423,6 +439,19 @@ export function PackExporter({
     setStickerOrder((prev) =>
       prev.length === packGridCount ? normalizeStickerOrder(prev, packGridCount) : defaultStickerOrder(packGridCount)
     );
+    const maxIdx = packGridCount - 1;
+    setCoverCellIndex((prev) => Math.max(0, Math.min(maxIdx, prev)));
+    setIconCellIndex((prev) => Math.max(0, Math.min(maxIdx, prev)));
+    setBannerCells((prev) => [
+      Math.max(0, Math.min(maxIdx, prev[0])),
+      Math.max(0, Math.min(maxIdx, prev[1])),
+      Math.max(0, Math.min(maxIdx, prev[2])),
+    ]);
+    setRewardGuideCells((prev) => [
+      Math.max(0, Math.min(maxIdx, prev[0])),
+      Math.max(0, Math.min(maxIdx, prev[1])),
+    ]);
+    setRewardThanksCellIndex((prev) => Math.max(0, Math.min(maxIdx, prev)));
   }, [packId, packGridCount]);
 
   // Reset custom order, per-cell adjustments, and overlay captions whenever switching to a different pack
@@ -436,6 +465,18 @@ export function PackExporter({
       setOverlayCaptions(
         nextInitial ? nextInitial.slotsConfig.map((s) => s.caption) : []
       );
+      setCoverCellIndex(0);
+      setIconCellIndex(0);
+      setBannerCells(nextCount === 16 ? [0, 4, 6] : [0, 1, 2]);
+      setIncludeAppreciation(true);
+      setRewardGuideCells(nextCount === 16 ? [0, 5] : [0, 1]);
+      setRewardThanksCellIndex(nextCount === 16 ? 6 : 2);
+      setRewardTemplateId("warm-stage");
+      setUseAiCover(false);
+      setUseAiIcon(false);
+      setUseAiBanner(false);
+      setUseAiRewardGuide(false);
+      setUseAiRewardThanks(false);
       setCellAdjustments({});
       setPolishIndex(null);
       setDraggingPos(null);
@@ -466,6 +507,8 @@ export function PackExporter({
           if (data.assets.cover) setUseAiCover(true);
           if (data.assets.icon) setUseAiIcon(true);
           if (data.assets.banner) setUseAiBanner(true);
+          if (data.assets.reward_guide) setUseAiRewardGuide(true);
+          if (data.assets.reward_thanks) setUseAiRewardThanks(true);
         }
       } catch {
         // Optional endpoint failure should not block slicing
@@ -556,9 +599,15 @@ export function PackExporter({
     iconZoom,
     bannerCells,
     bannerTemplateId,
+    includeAppreciation,
+    rewardGuideCells,
+    rewardThanksCellIndex,
+    rewardTemplateId,
     useAiCover,
     useAiIcon,
     useAiBanner,
+    useAiRewardGuide,
+    useAiRewardThanks,
     aiAssets,
   ]);
 
@@ -714,6 +763,14 @@ export function PackExporter({
           aiCoverUrl: aiAssets.cover,
           aiIconUrl: aiAssets.icon,
           aiBannerUrl: aiAssets.banner,
+          includeAppreciation,
+          rewardGuideCells,
+          rewardThanksCellIndex,
+          rewardTemplateId,
+          useAiRewardGuide,
+          useAiRewardThanks,
+          aiRewardGuideUrl: aiAssets.reward_guide,
+          aiRewardThanksUrl: aiAssets.reward_thanks,
           cellOrder: effectiveOrder,
         });
         setLastStoreResult(result);
@@ -1690,9 +1747,15 @@ export function PackExporter({
                   iconZoom={iconZoom}
                   bannerCells={bannerCells}
                   bannerTemplateId={bannerTemplateId}
+                  includeAppreciation={includeAppreciation}
+                  rewardGuideCells={rewardGuideCells}
+                  rewardThanksCellIndex={rewardThanksCellIndex}
+                  rewardTemplateId={rewardTemplateId}
                   useAiCover={useAiCover}
                   useAiIcon={useAiIcon}
                   useAiBanner={useAiBanner}
+                  useAiRewardGuide={useAiRewardGuide}
+                  useAiRewardThanks={useAiRewardThanks}
                   aiAssets={aiAssets}
                   sizeCheckResult={
                     lastStoreResult
@@ -1724,16 +1787,35 @@ export function PackExporter({
                       setBannerTemplateId(patch.bannerTemplateId);
                     setUseAiBanner(false);
                   }}
+                  onChangeIncludeAppreciation={setIncludeAppreciation}
+                  onChangeRewardGuideConfig={(patch) => {
+                    if (patch.rewardGuideCells !== undefined)
+                      setRewardGuideCells(patch.rewardGuideCells);
+                    if (patch.rewardTemplateId !== undefined)
+                      setRewardTemplateId(patch.rewardTemplateId);
+                    setUseAiRewardGuide(false);
+                  }}
+                  onChangeRewardThanksConfig={(patch) => {
+                    if (patch.rewardThanksCellIndex !== undefined)
+                      setRewardThanksCellIndex(patch.rewardThanksCellIndex);
+                    if (patch.rewardTemplateId !== undefined)
+                      setRewardTemplateId(patch.rewardTemplateId);
+                    setUseAiRewardThanks(false);
+                  }}
                   onChangeUseAi={(kind, val) => {
                     if (kind === "cover") setUseAiCover(val);
                     else if (kind === "icon") setUseAiIcon(val);
-                    else setUseAiBanner(val);
+                    else if (kind === "banner") setUseAiBanner(val);
+                    else if (kind === "reward_guide") setUseAiRewardGuide(val);
+                    else if (kind === "reward_thanks") setUseAiRewardThanks(val);
                   }}
                   onAiAssetGenerated={(kind, imageUrl) => {
                     setAiAssets((prev) => ({ ...prev, [kind]: imageUrl }));
                     if (kind === "cover") setUseAiCover(true);
                     else if (kind === "icon") setUseAiIcon(true);
-                    else setUseAiBanner(true);
+                    else if (kind === "banner") setUseAiBanner(true);
+                    else if (kind === "reward_guide") setUseAiRewardGuide(true);
+                    else if (kind === "reward_thanks") setUseAiRewardThanks(true);
                     if (session?.user?.id) {
                       void fetchCreditsBalanceSummary({ userId: session.user.id, force: true });
                     }

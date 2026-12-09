@@ -116,6 +116,28 @@ export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string
       `- NO square frames, NO borders, NO opaque scene backdrop blobs, NO inner white separator halos, NO hands/props cutting off awkwardly, NO grid.`,
       `- ABSOLUTELY ZERO text, NO letters, NO numbers, NO watermarks.`
     );
+  } else if (input.kind === "reward_guide") {
+    lines.push(
+      ``,
+      `[TASK: WECHAT STICKER STORE APPRECIATION GUIDE IMAGE (4:3 LANDSCAPE, 750x560)]`,
+      `- Shown on the WeChat appreciation / tip amount selection page to warmly encourage users to support the creator.`,
+      `- Create an adorable, welcoming, upbeat 4:3 horizontal illustration featuring 1 to 2 charming, inviting, enthusiastic poses of the exact character from Reference Image 1 (such as sparkling hopeful eyes, joyful cheering, or offering a little heart, flower, or gift gesture).`,
+      `- Mood & Scene: ${moodDirection}.`,
+      `- Use a cohesive, charming ${monochrome ? "grayscale" : "colorful"} illustrated backdrop matching the sticker pack's exact art style and world that stands out cleanly against a light app UI (avoid a plain flat white background).`,
+      `- Keep clean, balanced visual framing with the character centered nicely and safe breathing room around the edges for a 750x560 crop.`,
+      `- CRITICAL COMPLIANCE RULE: Strictly stay on-character and on-pack. ABSOLUTELY NO unrelated content, NO unrelated characters, brands, or third-party IPs, NO app UI mockups, NO QR codes, NO money/currency symbols or payment logos, NO off-style clutter, and ABSOLUTELY NO TEXT ANYWHERE IN THE IMAGE (zero Chinese characters, zero English words, zero letters, zero numbers, zero logos, zero watermarks).`
+    );
+  } else if (input.kind === "reward_thanks") {
+    lines.push(
+      ``,
+      `[TASK: WECHAT STICKER STORE APPRECIATION THANK-YOU IMAGE (1:1 SQUARE, 750x750)]`,
+      `- Shown on the WeChat appreciation thank-you and share page after a user sends a tip, crafted to delight supporters and inspire sharing.`,
+      `- Create a heartwarming, joyful 1:1 square celebration illustration featuring an expressive, deeply grateful pose of the exact character from Reference Image 1 (such as a happy bow, hugging a heart or bouquet, surrounded by stars, sparkles, or celebratory ribbons).`,
+      `- Mood & Scene: ${moodDirection}.`,
+      `- Use a rich, cohesive ${monochrome ? "grayscale" : "colorful"} illustrated scene matching the sticker pack's exact art style and world (avoid a plain flat white background).`,
+      `- Keep clean, balanced 1:1 square framing with the character well-centered and comfortable edge margins for 750x750 display and sharing.`,
+      `- CRITICAL COMPLIANCE RULE: Strictly stay on-character and on-pack. ABSOLUTELY NO unrelated content, NO unrelated characters, brands, or third-party IPs, NO app UI mockups, NO QR codes, NO off-style clutter, and ABSOLUTELY NO TEXT ANYWHERE IN THE IMAGE (zero Chinese characters, zero English words, zero letters, zero numbers, zero logos, zero watermarks).`
+    );
   } else {
     lines.push(
       ``,

@@ -38,6 +38,8 @@ export interface StorePlatformSpec {
   cover?: PlatformCompanionSpec;
   icon?: PlatformCompanionSpec;
   banner?: PlatformCompanionSpec;
+  rewardGuide?: PlatformCompanionSpec;
+  rewardThanks?: PlatformCompanionSpec;
 }
 
 export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = {
@@ -47,8 +49,8 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
     nameEn: "WeChat Sticker Store",
     badgeZh: "全套物料",
     badgeEn: "Full Bundle",
-    summaryZh: "240×240 主图 + 120×120 缩略图 + 封面 + 50×50 图标 + 750×400 无字横幅",
-    summaryEn: "240×240 stickers + 120×120 thumbs + Cover + 50×50 Icon + 750×400 Banner",
+    summaryZh: "240×240 主图 + 120×120 缩略图 + 封面 + 图标 + 750×400 横幅 + 750×560/750×750 赞赏图",
+    summaryEn: "240×240 stickers + 120×120 thumbs + Cover + Icon + 750×400 Banner + Appreciation Images",
     stickerWidth: 240,
     stickerHeight: 240,
     stickerFormat: "png",
@@ -90,6 +92,24 @@ export const STORE_PLATFORM_SPECS: Record<StorePlatformId, StorePlatformSpec> = 
       requiresTransparency: false,
       labelZh: "详情页横幅 (750×400 无字)",
       labelEn: "Detail Banner (750×400 No Text)",
+    },
+    rewardGuide: {
+      width: 750,
+      height: 560,
+      maxBytes: 500 * 1024,
+      format: "jpg",
+      requiresTransparency: false,
+      labelZh: "赞赏引导图 (750×560)",
+      labelEn: "Appreciation Guide (750×560)",
+    },
+    rewardThanks: {
+      width: 750,
+      height: 750,
+      maxBytes: 500 * 1024,
+      format: "jpg",
+      requiresTransparency: false,
+      labelZh: "赞赏致谢图 (750×750)",
+      labelEn: "Appreciation Thanks (750×750)",
     },
   },
   line: {
@@ -254,6 +274,9 @@ export function evaluatePlatformChecklist(input: {
   hasAiCover?: boolean;
   hasAiIcon?: boolean;
   hasAiBanner?: boolean;
+  includeAppreciation?: boolean;
+  hasAiRewardGuide?: boolean;
+  hasAiRewardThanks?: boolean;
   discordMode?: DiscordMode;
   sizeCheckResult?: StoreSizeCheckResult | null;
 }, copy: (message: string, values?: Record<string, string | number>) => string = (message, values = {}) =>
@@ -361,11 +384,19 @@ export function evaluatePlatformChecklist(input: {
 
   // 4. Companion assets check
   if (input.platform === "wechat") {
+    const includeAppreciation = input.includeAppreciation ?? true;
+    const rewardGuideTagZh = input.hasAiRewardGuide ? "AI精绘" : "模板";
+    const rewardThanksTagZh = input.hasAiRewardThanks ? "AI精绘" : "模板";
+    const bannerSummaryEn = input.hasAiBanner ? copy("AI Banner") : copy("No-text template");
     items.push({
       id: "companions",
       status: "pass",
-      labelZh: `配套齐备：120×120 缩略图 · 封面(${input.hasAiCover ? "AI精绘" : "贴纸"}) · 图标(${input.hasAiIcon ? "AI精绘" : "裁切"}) · 无字横幅(${input.hasAiBanner ? "AI精绘" : "模板"})`,
-      labelEn: copy("All WeChat companion assets included ({value0})", { value0: input.hasAiBanner ? copy("AI Banner") : copy("No-text template") }),
+      labelZh: includeAppreciation
+        ? `配套齐备：120×120 缩略图 · 封面(${input.hasAiCover ? "AI精绘" : "贴纸"}) · 图标(${input.hasAiIcon ? "AI精绘" : "裁切"}) · 无字横幅(${input.hasAiBanner ? "AI精绘" : "模板"}) · 赞赏引导(${rewardGuideTagZh}) · 赞赏致谢(${rewardThanksTagZh})`
+        : `配套齐备：120×120 缩略图 · 封面(${input.hasAiCover ? "AI精绘" : "贴纸"}) · 图标(${input.hasAiIcon ? "AI精绘" : "裁切"}) · 无字横幅(${input.hasAiBanner ? "AI精绘" : "模板"})`,
+      labelEn: includeAppreciation
+        ? copy("All WeChat companion assets + appreciation images included ({value0})", { value0: bannerSummaryEn })
+        : copy("All WeChat companion assets included ({value0})", { value0: bannerSummaryEn }),
     });
   } else if (spec.cover || spec.icon) {
     const partsZh: string[] = [];
