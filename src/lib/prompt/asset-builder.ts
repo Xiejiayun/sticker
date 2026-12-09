@@ -82,7 +82,12 @@ export function buildStoreAssetPrompt(input: BuildStoreAssetPromptInput): string
   }
 
   if (input.packUserPrompt.trim()) {
-    lines.push(``, `[ORIGINAL CHARACTER DESCRIPTION]`, input.packUserPrompt.trim());
+    lines.push(
+      ``,
+      `[ORIGINAL CHARACTER DESCRIPTION — SECONDARY CONTEXT]`,
+      input.packUserPrompt.trim(),
+      `- Always follow Reference Image 1 as the PRIMARY visual source of truth for the character's actual identity and appearance; treat the text above as secondary context only.`
+    );
   }
 
   const transparentBg = Boolean(input.transparentBackground);

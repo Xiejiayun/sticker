@@ -454,8 +454,9 @@ export async function POST(request: Request) {
         .set({ status: "PROCESSING", updatedAt: new Date() })
         .where(eq(stickerPacks.id, packId));
 
+      const referenceRoles = data.references.map((r) => r.role);
       const [enhancedDesc, resolvedRefs] = await Promise.all([
-        enhanceSubjectDescription(data.userPrompt, signal),
+        enhanceSubjectDescription(data.userPrompt, signal, { referenceRoles }),
         Promise.all(
           data.references.map(async (ref): Promise<ReferenceImageInput> => ({
             image: await getReferenceImage(ref.url, userId),
@@ -472,7 +473,7 @@ export async function POST(request: Request) {
         captionFontId: data.captionFontId,
         subjectDescription: enhancedDesc,
         slots: slotsConfig,
-        referenceRoles: data.references.map((r) => r.role),
+        referenceRoles,
       };
       const finalPrompt = buildStickerGridPrompt({
         ...promptInput,

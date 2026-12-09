@@ -319,8 +319,9 @@ test("passes abort signal to enhancer and loads references concurrently", async 
   const { post } = fixture(
     async () => ({ imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" }),
     {
-      enhance: async (value, signal) => {
+      enhance: async (value, signal, options) => {
         assert.ok(signal instanceof AbortSignal);
+        assert.deepEqual(options?.referenceRoles, ["character"]);
         events.push("enhance:start");
         await enhanceGate;
         events.push("enhance:end");

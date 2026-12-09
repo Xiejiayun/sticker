@@ -446,3 +446,124 @@ test("buildStickerGridPrompt switches background guidance cleanly when transpare
   assert.match(transparentPrompt, /do NOT draw a fake checkerboard pattern/);
   assert.doesNotMatch(transparentPrompt, /Solid pure #FFFFFF white background/);
 });
+
+test("buildStickerGridPrompt treats uploaded photos as primary and blends descriptions as secondary, while keeping text-only description primary", () => {
+  // 1. Uploaded character photo + unrelated description -> photo primary + creative fusion + conflict resolution
+  const photoPlusDifferentDesc = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "zh",
+    subjectDescription: "a cool orange tabby cat astronaut holding a guitar",
+    referenceRoles: ["character"],
+    slots: [{ index: 0, pose: "waving", caption: "嗨" }],
+  });
+  assert.match(photoPlusDifferentDesc, /\[REFERENCE IMAGES — PRIMARY VISUAL SOURCE\]/);
+  assert.match(photoPlusDifferentDesc, /PRIMARY VISUAL SUBJECT/);
+  assert.match(photoPlusDifferentDesc, /PRIORITY RULE \(PHOTO-FIRST\)/);
+  assert.match(
+    photoPlusDifferentDesc,
+    /\[SUPPLEMENTARY DESCRIPTION — SECONDARY TO REFERENCE PHOTO\(S\), BLEND TOGETHER\]/
+  );
+  assert.match(photoPlusDifferentDesc, /FUSION RULE \(PHOTO PRIMARY \+ DESCRIPTION SECONDARY\)/);
+  assert.match(photoPlusDifferentDesc, /CONFLICT RESOLUTION/);
+  assert.match(photoPlusDifferentDesc, /DO NOT replace or erase the subject in the reference photo/);
+  assert.match(photoPlusDifferentDesc, /a cool orange tabby cat astronaut holding a guitar/);
+  assert.doesNotMatch(photoPlusDifferentDesc, /\[CHARACTER \/ SUBJECT DESCRIPTION\]/);
+
+  // 2. Uploaded outfit/prop-only photo + description -> preserves uploaded item prominently and fuses with description
+  const itemPhotoPlusDesc = buildStickerGridPrompt({
+    styleId: "flat-vector",
+    gridSize: "3x3",
+    captionMode: "none",
+    subjectDescription: "cheerful shiba inu",
+    referenceRoles: ["outfit", "prop"],
+    slots: [{ index: 0, pose: "waving", caption: "" }],
+  });
+  assert.match(itemPhotoPlusDesc, /\[REFERENCE IMAGES — PRIMARY VISUAL SOURCE\]/);
+  assert.match(itemPhotoPlusDesc, /PRIMARY OUTFIT VISUAL/);
+  assert.match(itemPhotoPlusDesc, /PRIMARY PROP VISUAL/);
+  assert.match(itemPhotoPlusDesc, /\[SUPPLEMENTARY DESCRIPTION — COMBINE WITH REFERENCE PHOTO\(S\)\]/);
+  assert.match(itemPhotoPlusDesc, /Never ignore or overwrite the uploaded photo element\(s\)/);
+
+  // 3. No uploaded photo -> description stays primary without photo-first override
+  const textOnly = buildStickerGridPrompt({
+    styleId: "chibi-handdrawn",
+    gridSize: "3x3",
+    captionMode: "none",
+    subjectDescription: "a chubby orange tabby cat wearing a red scarf",
+    referenceRoles: [],
+    slots: [{ index: 0, pose: "waving", caption: "" }],
+  });
+  assert.match(textOnly, /\[CHARACTER \/ SUBJECT DESCRIPTION\]/);
+  assert.match(textOnly, /a chubby orange tabby cat wearing a red scarf/);
+  assert.doesNotMatch(textOnly, /REFERENCE IMAGES|PHOTO-FIRST|SUPPLEMENTARY DESCRIPTION/);
+});
+
+test("enhanceSubjectDescription adapts system prompt for photo-primary fusion vs text-only", async () => {
+  const enhancerSrc = fs.readFileSync(new URL("../src/lib/prompt/enhancer.ts", import.meta.url), "utf8");
+  const enhancerCompiled = ts.transpileModule(enhancerSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const enhancerMod = { exports: {} };
+  compileFunction(enhancerCompiled, ["require", "module", "exports"])(
+    (id) => {
+      throw new Error(`Unexpected enhancer dependency: ${id}`);
+    },
+    enhancerMod,
+    enhancerMod.exports
+  );
+  const { buildEnhancerSystemPrompt, enhanceSubjectDescription } = enhancerMod.exports;
+
+  const textSys = buildEnhancerSystemPrompt([]);
+  const subjectPhotoSys = buildEnhancerSystemPrompt(["character"]);
+  const petPhotoSys = buildEnhancerSystemPrompt(["pet"]);
+  const itemPhotoSys = buildEnhancerSystemPrompt(["outfit"]);
+
+  assert.match(textSys, /concise English visual sheet/);
+  assert.doesNotMatch(textSys, /PRIMARY visual source of truth/);
+
+  assert.match(subjectPhotoSys, /PRIMARY visual source of truth/);
+  assert.match(subjectPhotoSys, /supplementary styling and creative-fusion note/);
+  assert.match(subjectPhotoSys, /Do NOT invent a different face, gender, species/);
+  assert.equal(petPhotoSys, subjectPhotoSys);
+
+  assert.match(itemPhotoSys, /specific outfit\/prop item\(s\)/);
+  assert.match(itemPhotoSys, /without contradicting or replacing the uploaded items/);
+
+  const saved = {
+    LLM_ENHANCE_ENABLED: process.env.LLM_ENHANCE_ENABLED,
+    LLM_ENHANCE_API_KEY: process.env.LLM_ENHANCE_API_KEY,
+    LLM_ENHANCE_API_BASE: process.env.LLM_ENHANCE_API_BASE,
+  };
+  const origFetch = globalThis.fetch;
+  const seenSystemPrompts = [];
+  process.env.LLM_ENHANCE_ENABLED = "true";
+  process.env.LLM_ENHANCE_API_KEY = "test-key";
+  process.env.LLM_ENHANCE_API_BASE = "https://enhancer.example/v1";
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    seenSystemPrompts.push(body.messages[0].content);
+    return Response.json({
+      choices: [{ message: { content: "enhanced output" } }],
+    });
+  };
+  try {
+    assert.equal(
+      await enhanceSubjectDescription("宇航员小猫", undefined, { referenceRoles: ["character"] }),
+      "enhanced output"
+    );
+    assert.equal(
+      await enhanceSubjectDescription("宇航员小猫", undefined, { referenceRoles: [] }),
+      "enhanced output"
+    );
+    assert.equal(seenSystemPrompts.length, 2);
+    assert.equal(seenSystemPrompts[0], subjectPhotoSys);
+    assert.equal(seenSystemPrompts[1], textSys);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

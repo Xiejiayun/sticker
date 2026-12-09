@@ -1,12 +1,49 @@
+export type SubjectReferenceRole =
+  | "character_anchor"
+  | "character"
+  | "pet"
+  | "outfit"
+  | "prop";
+
+export interface EnhanceSubjectOptions {
+  referenceRoles?: readonly SubjectReferenceRole[];
+}
+
+const TEXT_PRIMARY_SYSTEM_PROMPT =
+  "You convert a user's short character/pet description into a concise English visual sheet (2-3 sentences max) covering species/gender, hairstyle/fur, outfit, key accessories, and color palette. Do NOT mention art style, background, or sticker layout. Output only the visual description.";
+
+const PHOTO_SUBJECT_FUSION_SYSTEM_PROMPT =
+  "The user has uploaded reference photo(s) that are the PRIMARY visual source of truth for the main subject's identity (face, species, hair/fur, and likeness). Convert the user's text into a concise English supplementary styling and creative-fusion note (1-2 sentences max) to COMBINE with the subject from the reference photo(s). Preserve the user's requested outfit, costume/cosplay, theme/role, accessories, props, colors, mood, or companion elements. If the text describes a different character, species, persona, or object than a photo subject, frame it as a creative fusion applied to the reference photo's subject (for example: wearing that theme's costume/outfit/onesie/ears/accessories, styled in that role, or paired with that prop/companion) rather than replacing the reference subject. Do NOT invent a different face, gender, species, skin tone, or hairstyle/fur that could override the reference photo. Do NOT mention art style, background, or sticker layout. Output only the supplementary description.";
+
+const PHOTO_ITEM_FUSION_SYSTEM_PROMPT =
+  "The user has uploaded reference photo(s) of specific outfit/prop item(s) that MUST be faithfully preserved and prominently featured. Convert the user's text into a concise English visual description (2 sentences max) describing the character/subject and complementary details that naturally combine with the uploaded outfit/prop reference photo(s), without contradicting or replacing the uploaded items. Do NOT mention art style, background, or sticker layout. Output only the visual description.";
+
+export function buildEnhancerSystemPrompt(
+  referenceRoles: readonly SubjectReferenceRole[] = []
+): string {
+  if (referenceRoles.length === 0) {
+    return TEXT_PRIMARY_SYSTEM_PROMPT;
+  }
+  const hasPrimarySubjectRef = referenceRoles.some(
+    (role) => role === "character_anchor" || role === "character" || role === "pet"
+  );
+  return hasPrimarySubjectRef
+    ? PHOTO_SUBJECT_FUSION_SYSTEM_PROMPT
+    : PHOTO_ITEM_FUSION_SYSTEM_PROMPT;
+}
+
 /**
  * Optional LLM prompt enhancer.
- * Translates casual Chinese/English user descriptions into concise visual traits
- * for stronger character consistency across grid cells.
+ * Translates casual Chinese/English user descriptions into concise visual traits.
+ * When reference photos are provided, preserves the uploaded photo(s) as primary
+ * and frames the user's text as supplementary styling/creative fusion instead of
+ * inventing a replacement character identity.
  * Falls back to the original description whenever disabled or on any error.
  */
 export async function enhanceSubjectDescription(
   rawDescription: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: EnhanceSubjectOptions
 ): Promise<string> {
   const trimmed = rawDescription.trim();
   if (!trimmed || signal?.aborted) return trimmed;
@@ -22,6 +59,8 @@ export async function enhanceSubjectDescription(
   if (!enabled || !apiKey) {
     return trimmed;
   }
+
+  const systemPrompt = buildEnhancerSystemPrompt(options?.referenceRoles);
 
   const fetchSignal = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
@@ -42,8 +81,7 @@ export async function enhanceSubjectDescription(
         messages: [
           {
             role: "system",
-            content:
-              "You convert a user's short character/pet description into a concise English visual sheet (2-3 sentences max) covering species/gender, hairstyle/fur, outfit, key accessories, and color palette. Do NOT mention art style, background, or sticker layout. Output only the visual description.",
+            content: systemPrompt,
           },
           {
             role: "user",

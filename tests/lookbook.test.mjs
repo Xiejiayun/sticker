@@ -72,6 +72,9 @@ test("look-builder picks 4 diverse compare styles and builds prompts for all 3 l
   assert.match(stylePrompt, /Soft Watercolor/);
   assert.match(stylePrompt, /Meme Doodle/);
   assert.match(stylePrompt, /Reference Image 1: Use as original pet/);
+  assert.match(stylePrompt, /PRIORITY RULE \(PHOTO-FIRST\)/);
+  assert.match(stylePrompt, /FUSION RULE \(PHOTO PRIMARY \+ DESCRIPTION SECONDARY\)/);
+  assert.match(stylePrompt, /CONFLICT RESOLUTION/);
 
   const variantPrompt = lookBuilder.buildCharacterLookPrompt({
     mode: "variant_grid_2x2",
@@ -81,6 +84,8 @@ test("look-builder picks 4 diverse compare styles and builds prompts for all 3 l
   });
   assert.match(variantPrompt, /SAME locked art style/);
   assert.match(variantPrompt, /QUADRANT DESIGN VARIATIONS/);
+  assert.match(variantPrompt, /\[CHARACTER \/ SUBJECT DESCRIPTION\]/);
+  assert.doesNotMatch(variantPrompt, /PHOTO-FIRST|SUPPLEMENTARY DESCRIPTION/);
 
   const refinePrompt = lookBuilder.buildCharacterLookPrompt({
     mode: "single_refine",
@@ -92,6 +97,7 @@ test("look-builder picks 4 diverse compare styles and builds prompts for all 3 l
   });
   assert.match(refinePrompt, /NOT a grid/);
   assert.match(refinePrompt, /Reference Image 1: Use as BASE CHARACTER LOOK TO MODIFY/);
+  assert.match(refinePrompt, /SUPPLEMENTARY DESCRIPTION — SECONDARY CONTEXT ONLY/);
   assert.match(refinePrompt, /Change scarf to mint green/);
   assert.match(refinePrompt, /eyes noticeably larger/);
 
@@ -274,6 +280,7 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
     uploads: [],
     shouldFailProvider: false,
     lastGenerateReq: null,
+    enhanceCalls: [],
   };
 
   const route = loadTs("src/app/api/characters/explore/route.ts", {
@@ -312,7 +319,12 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
       getObjectReadUrl: async (url) => `${url}?signature=signed`,
     },
     "@/lib/storage/media": media,
-    "@/lib/prompt/enhancer": { enhanceSubjectDescription: async (s) => s },
+    "@/lib/prompt/enhancer": {
+      enhanceSubjectDescription: async (s, _signal, options) => {
+        state.enhanceCalls.push({ text: s, referenceRoles: options?.referenceRoles ?? [] });
+        return s;
+      },
+    },
     "@/lib/prompt/look-builder": lookBuilder,
     "@/lib/ai/factory": {
       getImageProvider: () => ({
@@ -368,6 +380,11 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
   assert.equal(state.lastGenerateReq.aspectRatio, "1:1");
   assert.equal(state.lastGenerateReq.background, "transparent");
   assert.match(state.lastGenerateReq.prompt, /True transparent background \(RGBA alpha=0\)/);
+  assert.match(state.lastGenerateReq.prompt, /FUSION RULE \(PHOTO PRIMARY \+ DESCRIPTION SECONDARY\)/);
+  assert.deepEqual(state.enhanceCalls[0], {
+    text: "Orange cat wearing glasses",
+    referenceRoles: ["pet"],
+  });
   assert.equal(state.uploads.length, 1);
 
   // 4. Provider failure auto-refunds credits cleanly

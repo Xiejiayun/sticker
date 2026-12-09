@@ -210,9 +210,14 @@ export async function POST(request: Request) {
   ]);
 
   try {
+    const referenceRoles: Array<"character_anchor" | "character" | "pet" | "outfit" | "prop"> = [
+      ...(data.baseLookUrl ? (["character_anchor"] as const) : []),
+      ...data.references.map((r) => r.role),
+    ];
+
     const [enhancedDesc, baseBlob, userRefBlobs] = await Promise.all([
       data.userPrompt.trim()
-        ? enhanceSubjectDescription(data.userPrompt, signal)
+        ? enhanceSubjectDescription(data.userPrompt, signal, { referenceRoles })
         : Promise.resolve(""),
       data.baseLookUrl
         ? isOwnedLookSheetUrl(data.baseLookUrl, userId)
