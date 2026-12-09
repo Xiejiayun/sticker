@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
@@ -10,6 +11,9 @@ import * as schema from "../src/db/schema.ts";
 import * as pricing from "../src/config/pricing.ts";
 import * as accessControl from "../src/lib/access-control.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
+import * as localeUtils from "../src/i18n/locales.ts";
+import { checkTurnstile } from "../src/lib/turnstile.ts";
+import publicRoutes from "../cloudflare/public-routes.json" with { type: "json" };
 
 const require = createRequire(import.meta.url);
 const { generateDrizzleJson, generateMigration } = require("drizzle-kit/api");
@@ -568,4 +572,266 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
   const ordersJson = await ordersRes.json();
   assert.equal(ordersJson.orders.length, 1);
   assert.equal(ordersJson.orders[0].externalId, "cs_live_test_1");
+});
+
+test("cloudflare/worker.js returns 404 for anonymous /admin without loading SSR and forwards cookie-bearing /admin to OpenNext", async () => {
+  const staticRoutes = Object.fromEntries(
+    localeUtils.supportedLocales.flatMap((locale) =>
+      publicRoutes.pages.map((page) => [`/${locale}${page}`, `/__pages/${locale}${page}`])
+    )
+  );
+  const rawSource = fs.readFileSync(new URL("../cloudflare/worker.js", import.meta.url), "utf8");
+  const matches = rawSource.match(/await import\("\.\.\/\.open-next\/worker\.js"\)/g) ?? [];
+  assert.equal(matches.length, 1, "worker.js should have a single OpenNext dynamic import helper");
+
+  const patchedSource = rawSource.replace(
+    'await import("../.open-next/worker.js")',
+    "await __loadOpenNextWorker()"
+  );
+  const { outputText } = ts.transpileModule(patchedSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  });
+
+  const forwarded = [];
+  const mod = { exports: {} };
+  compileFunction(outputText, ["require", "module", "exports", "__loadOpenNextWorker"])(
+    (id) => {
+      if (id === "../.open-next/static-routes.json") return staticRoutes;
+      if (id === "./public-routes.json") return publicRoutes;
+      if (id === "../src/i18n/locales.ts") return localeUtils;
+      if (id === "./media.js") return { serveMedia: async () => new Response("media") };
+      throw new Error(`Unexpected Worker dependency: ${id}`);
+    },
+    mod,
+    mod.exports,
+    async () => ({
+      default: {
+        fetch: async (req) => {
+          forwarded.push({
+            path: new URL(req.url).pathname,
+            search: new URL(req.url).search,
+            rsc: req.headers.get("RSC"),
+            cookie: req.headers.get("cookie"),
+          });
+          return new Response("<html>admin</html>", { status: 200 });
+        },
+      },
+    })
+  );
+  const worker = mod.exports.default;
+
+  // 1. Anonymous GET /admin -> 404 at edge without loading OpenNext
+  for (const cookie of [null, "", "NEXT_LOCALE=zh"]) {
+    const headers = cookie !== null ? { Cookie: cookie } : {};
+    const res = await worker.fetch(new Request(`${ORIGIN}/admin`, { headers }), {}, {});
+    assert.equal(res.status, 404);
+    assert.equal(res.headers.get("Cache-Control"), "private, no-store");
+  }
+  assert.equal(forwarded.length, 0);
+
+  // 2. /zh/admin redirects to /admin and sets NEXT_LOCALE=zh
+  const localeRedirect = await worker.fetch(new Request(`${ORIGIN}/zh/admin`), {}, {});
+  assert.equal(localeRedirect.status, 307);
+  assert.equal(new URL(localeRedirect.headers.get("location")).pathname, "/admin");
+  assert.match(localeRedirect.headers.get("set-cookie") || "", /NEXT_LOCALE=zh;/);
+  assert.equal(forwarded.length, 0);
+
+  // 3. /admin/ redirects 308 to /admin
+  const trailingRedirect = await worker.fetch(new Request(`${ORIGIN}/admin/`), {}, {});
+  assert.equal(trailingRedirect.status, 308);
+  assert.equal(new URL(trailingRedirect.headers.get("location")).pathname, "/admin");
+  assert.equal(forwarded.length, 0);
+
+  // 4. Cookie-bearing GET /admin (HTML and RSC) forwards to OpenNext
+  const htmlRes = await worker.fetch(
+    new Request(`${ORIGIN}/admin`, {
+      headers: { Cookie: "NEXT_LOCALE=zh; __Secure-better-auth.session_token=tok.sig" },
+    }),
+    {},
+    {}
+  );
+  assert.equal(htmlRes.status, 200);
+
+  const rscRes = await worker.fetch(
+    new Request(`${ORIGIN}/admin?_rsc=abc123`, {
+      headers: {
+        RSC: "1",
+        Cookie: "NEXT_LOCALE=zh; better-auth.session_token=tok.sig",
+      },
+    }),
+    {},
+    {}
+  );
+  assert.equal(rscRes.status, 200);
+  assert.equal(forwarded.length, 2);
+  assert.equal(forwarded[0].path, "/admin");
+  assert.equal(forwarded[1].rsc, "1");
+});
+
+test("real Better Auth getServerSession with disableCookieCache verifies live admin DB session and enforces non-admin isolation", async (t) => {
+  const googleClientId = "test-admin-google-client";
+  setEnv(t, {
+    NODE_ENV: "test",
+    DATABASE_URL: "pglite://test-admin",
+    BETTER_AUTH_URL: ORIGIN,
+    BETTER_AUTH_SECRET: crypto.randomUUID(),
+    GOOGLE_CLIENT_ID: googleClientId,
+    GOOGLE_CLIENT_SECRET: "test-admin-google-secret",
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: undefined,
+    TURNSTILE_SECRET: undefined,
+    AUTH_ACCESS_ALLOWLIST: undefined,
+    ADMIN_EMAILS: undefined,
+  });
+
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const ddl = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema));
+  await pg.exec(ddl.join(";\n"));
+
+  const db = { ...schema, getDb: () => drizzle(pg, { schema }) };
+  const credits = load("src/lib/credits.ts", {
+    "@/db": db,
+    "@/config/pricing": pricing,
+    "@/lib/access-control": accessControl,
+  });
+  const authMod = load("src/lib/auth.ts", {
+    "@/db": db,
+    "@/db/schema": schema,
+    "@/lib/access-control": accessControl,
+    "@/lib/credits": credits,
+    "@/lib/turnstile": { checkTurnstile },
+  });
+  const adminAuth = load("src/lib/admin-auth.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/lib/auth": authMod,
+    "@/lib/access-control": accessControl,
+  });
+  const creditsRoute = load("src/app/api/credits/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/config/pricing": pricing,
+    "@/db": db,
+    "@/lib/auth": authMod,
+    "@/lib/credits": credits,
+    "@/lib/pack-request-id": packRequestId,
+  });
+
+  const auth = authMod.getAuth();
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const kid = "admin-test-kid";
+  const publicJwk = { ...publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" };
+  const signIdToken = (claims) => {
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid })).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: "https://accounts.google.com",
+        aud: googleClientId,
+        iat: now,
+        exp: now + 3600,
+        email_verified: true,
+        ...claims,
+      })
+    ).toString("base64url");
+    const signer = createSign("RSA-SHA256");
+    signer.update(`${header}.${payload}`);
+    signer.end();
+    return `${header}.${payload}.${signer.sign(privateKey).toString("base64url")}`;
+  };
+
+  const codeToProfile = new Map();
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const href = typeof url === "string" ? url : url.toString();
+    if (href === "https://www.googleapis.com/oauth2/v3/certs") {
+      return Response.json({ keys: [publicJwk] });
+    }
+    if (href === "https://oauth2.googleapis.com/token") {
+      const params = new URLSearchParams(typeof init?.body === "string" ? init.body : init?.body?.toString() || "");
+      const code = params.get("code");
+      const profile = codeToProfile.get(code);
+      return Response.json({
+        access_token: `access-${code}`,
+        token_type: "Bearer",
+        expires_in: 3600,
+        id_token: signIdToken(profile),
+      });
+    }
+    throw new Error(`Unexpected fetch URL: ${href}`);
+  });
+
+  function extractCookieHeader(headers) {
+    const raw =
+      typeof headers.getSetCookie === "function"
+        ? headers.getSetCookie()
+        : [headers.get("set-cookie")].filter(Boolean);
+    return raw.map((c) => c.split(";")[0]).filter((c) => !c.endsWith("=")).join("; ");
+  }
+
+  async function signIn(profile) {
+    const start = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/sign-in/social`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({ provider: "google", callbackURL: "/studio", errorCallbackURL: "/auth" }),
+      })
+    );
+    const { url } = await start.json();
+    const state = new URL(url).searchParams.get("state");
+    const code = `code-${crypto.randomUUID()}`;
+    codeToProfile.set(code, profile);
+    const cb = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/callback/google?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, {
+        method: "GET",
+        headers: { "cf-connecting-ip": "203.0.113.77" },
+      })
+    );
+    assert.equal(cb.status, 302);
+    const baseCookie = extractCookieHeader(cb.headers);
+    const getSessRes = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/get-session`, {
+        method: "GET",
+        headers: { cookie: baseCookie, origin: ORIGIN },
+      })
+    );
+    const cacheCookie = extractCookieHeader(getSessRes.headers);
+    return [baseCookie, cacheCookie].filter(Boolean).join("; ");
+  }
+
+  // 1. Admin signs in: cf-connecting-ip is captured, /api/credits returns isAdmin: true,
+  //    and getAdminSession (with disableCookieCache: true) succeeds
+  const adminCookie = await signIn({
+    sub: "g-admin-live",
+    email: "furnace2026@gmail.com",
+    name: "Admin Live",
+  });
+  const adminSession = await adminAuth.getAdminSession(new Headers({ cookie: adminCookie }));
+  assert.equal(adminSession?.user?.email, "furnace2026@gmail.com");
+  assert.equal(adminSession?.session?.ipAddress, "203.0.113.77");
+
+  const adminCreditsRes = await creditsRoute.GET(
+    new Request(`${ORIGIN}/api/credits?summary=1`, { headers: { cookie: adminCookie } })
+  );
+  assert.equal((await adminCreditsRes.json()).isAdmin, true);
+
+  // 2. Non-admin (furnace09@gmail.com) signs in: /api/credits returns isAdmin: false,
+  //    and getAdminSession returns null
+  const nonAdminCookie = await signIn({
+    sub: "g-vip-live",
+    email: "furnace09@gmail.com",
+    name: "VIP NonAdmin",
+  });
+  const nonAdminCreditsRes = await creditsRoute.GET(
+    new Request(`${ORIGIN}/api/credits?summary=1`, { headers: { cookie: nonAdminCookie } })
+  );
+  assert.equal((await nonAdminCreditsRes.json()).isAdmin, false);
+  assert.equal(await adminAuth.getAdminSession(new Headers({ cookie: nonAdminCookie })), null);
+
+  // 3. Revoke admin session in DB: getAdminSession immediately returns null even while
+  //    the signed session_data cookie cache is still attached
+  await pg.exec(`DELETE FROM session WHERE id = '${adminSession.session.id}';`);
+  const afterRevoke = await adminAuth.getAdminSession(new Headers({ cookie: adminCookie }));
+  assert.equal(afterRevoke, null);
 });
