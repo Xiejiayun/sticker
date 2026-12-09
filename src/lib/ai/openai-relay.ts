@@ -147,93 +147,14 @@ function resolveImageQuality(
   return null;
 }
 
-const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
-const DEFAULT_TRANSIENT_RETRIES = 1;
-const DEFAULT_RETRY_BASE_DELAY_MS = 400;
-const MAX_RETRY_DELAY_MS = 10_000;
-const DEFAULT_ATTEMPT_TIMEOUT_1K_MS = 40_000;
-const DEFAULT_ATTEMPT_TIMEOUT_HD_MS = 55_000;
-const MIN_ATTEMPT_TIMEOUT_MS = 100;
-const MAX_ATTEMPT_TIMEOUT_MS = 180_000;
-
 class RelayHttpError extends Error {
   readonly status: number;
-  readonly retryAfterMs: number | null;
 
-  constructor(message: string, status: number, retryAfterMs: number | null = null) {
+  constructor(message: string, status: number) {
     super(message);
     this.name = "RelayHttpError";
     this.status = status;
-    this.retryAfterMs = retryAfterMs;
   }
-}
-
-class AttemptTimeoutError extends Error {
-  readonly timeoutMs: number;
-
-  constructor(label: string, timeoutMs: number) {
-    super(`${label} timed out after ${timeoutMs}ms`);
-    this.name = "AttemptTimeoutError";
-    this.timeoutMs = timeoutMs;
-  }
-}
-
-function resolveAttemptTimeoutMs(resolution: string): number {
-  const raw = process.env.AI_IMAGE_ATTEMPT_TIMEOUT_MS?.trim();
-  if (raw) {
-    const parsed = Number.parseInt(raw, 10);
-    if (
-      Number.isInteger(parsed) &&
-      parsed >= MIN_ATTEMPT_TIMEOUT_MS &&
-      parsed <= MAX_ATTEMPT_TIMEOUT_MS
-    ) {
-      return parsed;
-    }
-  }
-  return resolution === "1K" ? DEFAULT_ATTEMPT_TIMEOUT_1K_MS : DEFAULT_ATTEMPT_TIMEOUT_HD_MS;
-}
-
-async function runWithAttemptTimeout<T>(
-  fn: (attemptSignal: AbortSignal) => Promise<T>,
-  label: string,
-  timeoutMs: number,
-  outerSignal?: AbortSignal
-): Promise<T> {
-  outerSignal?.throwIfAborted();
-  const attemptController = new AbortController();
-  const timer = setTimeout(() => {
-    attemptController.abort(new AttemptTimeoutError(label, timeoutMs));
-  }, timeoutMs);
-  const combinedSignal = outerSignal
-    ? AbortSignal.any([outerSignal, attemptController.signal])
-    : attemptController.signal;
-
-  try {
-    return await fn(combinedSignal);
-  } catch (err) {
-    if (outerSignal?.aborted) {
-      throw err;
-    }
-    if (attemptController.signal.aborted) {
-      throw new AttemptTimeoutError(label, timeoutMs);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function parseRetryAfterMs(headerValue: string | null): number | null {
-  if (!headerValue) return null;
-  const trimmed = headerValue.trim();
-  if (/^\d+$/.test(trimmed)) {
-    return Math.min(Math.max(Number.parseInt(trimmed, 10) * 1000, 0), MAX_RETRY_DELAY_MS);
-  }
-  const timestamp = Date.parse(trimmed);
-  if (Number.isFinite(timestamp)) {
-    return Math.min(Math.max(timestamp - Date.now(), 0), MAX_RETRY_DELAY_MS);
-  }
-  return null;
 }
 
 function isValidationRetryableStatus(err: unknown): boolean {
@@ -261,91 +182,6 @@ function isQualityValidationError(err: unknown): boolean {
   return /\bquality\b/i.test(msg);
 }
 
-export function isTransientRelayError(err: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return false;
-  if (err instanceof AttemptTimeoutError) return true;
-  if (err instanceof RelayHttpError) {
-    return TRANSIENT_HTTP_STATUSES.has(err.status);
-  }
-  if (!(err instanceof Error)) return false;
-  if (err.name === "AbortError" || err.name === "TimeoutError") return false;
-  const statusMatch = err.message.match(/\((\d{3})\)/);
-  if (statusMatch) {
-    return TRANSIENT_HTTP_STATUSES.has(Number.parseInt(statusMatch[1], 10));
-  }
-  return /fetch failed|network|econnreset|etimedout|econnrefused|socket|connection closed|terminated/i.test(
-    err.message
-  );
-}
-
-function resolveTransientRetryConfig(): { maxRetries: number; baseDelayMs: number } {
-  const rawRetries = process.env.AI_IMAGE_TRANSIENT_RETRIES?.trim();
-  const parsedRetries = rawRetries ? Number.parseInt(rawRetries, 10) : DEFAULT_TRANSIENT_RETRIES;
-  const maxRetries =
-    Number.isInteger(parsedRetries) && parsedRetries >= 0 && parsedRetries <= 4
-      ? parsedRetries
-      : DEFAULT_TRANSIENT_RETRIES;
-
-  const rawDelay = process.env.AI_IMAGE_RETRY_BASE_DELAY_MS?.trim();
-  const parsedDelay = rawDelay ? Number.parseInt(rawDelay, 10) : DEFAULT_RETRY_BASE_DELAY_MS;
-  const baseDelayMs =
-    Number.isInteger(parsedDelay) && parsedDelay >= 0 && parsedDelay <= MAX_RETRY_DELAY_MS
-      ? parsedDelay
-      : DEFAULT_RETRY_BASE_DELAY_MS;
-
-  return { maxRetries, baseDelayMs };
-}
-
-async function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
-  signal?.throwIfAborted();
-  if (ms <= 0) return;
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-async function withTransientRetry<T>(
-  fn: () => Promise<T>,
-  label: string,
-  signal?: AbortSignal
-): Promise<T> {
-  const { maxRetries, baseDelayMs } = resolveTransientRetryConfig();
-  let attempt = 0;
-  while (true) {
-    try {
-      return await fn();
-    } catch (err) {
-      signal?.throwIfAborted();
-      if (attempt >= maxRetries || !isTransientRelayError(err, signal)) {
-        throw err;
-      }
-      const retryAfterMs = err instanceof RelayHttpError ? err.retryAfterMs : null;
-      const computedBackoff =
-        baseDelayMs > 0
-          ? Math.min(
-              Math.round(baseDelayMs * Math.pow(2, attempt) * (0.9 + Math.random() * 0.2)),
-              MAX_RETRY_DELAY_MS
-            )
-          : 0;
-      const delayMs = retryAfterMs !== null ? retryAfterMs : computedBackoff;
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(
-        `[openai-relay] ${label} hit transient error (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delayMs}ms: ${msg}`
-      );
-      attempt++;
-      await abortableDelay(delayMs, signal);
-    }
-  }
-}
-
 function parseDataUrl(
   dataUrl: string
 ): { bytes: Uint8Array; mimeType: RasterMimeType } | null {
@@ -369,41 +205,29 @@ async function fetchImageFromUrlOrData(
     };
   }
 
-  return withTransientRetry(
-    async () =>
-      runWithAttemptTimeout(
-        async (attemptSignal) => {
-          const imgRes = await fetch(imageUrl, { signal: attemptSignal });
-          if (!imgRes.ok) {
-            throw new RelayHttpError(
-              `Failed to fetch generated image from relay URL (${imgRes.status})`,
-              imgRes.status,
-              parseRetryAfterMs(imgRes.headers.get("retry-after"))
-            );
-          }
-          const contentType = imgRes.headers.get("content-type");
-          const buf = new Uint8Array(await imgRes.arrayBuffer());
+  const imgRes = await fetch(imageUrl, { signal });
+  if (!imgRes.ok) {
+    throw new RelayHttpError(
+      `Failed to fetch generated image from relay URL (${imgRes.status})`,
+      imgRes.status
+    );
+  }
+  const contentType = imgRes.headers.get("content-type");
+  const buf = new Uint8Array(await imgRes.arrayBuffer());
 
-          return {
-            imageBytes: buf,
-            mimeType: resolveImageMimeType(buf, contentType),
-            providerJobId,
-          };
-        },
-        "image URL download",
-        25_000,
-        signal
-      ),
-    "image URL download",
-    signal
-  );
+  return {
+    imageBytes: buf,
+    mimeType: resolveImageMimeType(buf, contentType),
+    providerJobId,
+  };
 }
 
 /**
  * OpenAI-compatible `/images/generations` & `/images/edits` image generation adapter.
- * Features per-attempt deadlines, isolate-level relay capability caching,
- * model-aware fast quality defaults, optional fast/fallback model routing,
- * and automatic WebP + native transparency negotiation.
+ * Sends a single direct upstream request governed only by the caller's signal and
+ * upstream timeout (no artificial per-attempt cutoff or transient retry loops),
+ * with isolate-level parameter/size capability caching, model-aware fast quality
+ * defaults, and automatic WebP + native transparency negotiation.
  */
 export class OpenAIRelayImageProvider implements ImageProvider {
   readonly name = "openai-relay";
@@ -425,115 +249,106 @@ export class OpenAIRelayImageProvider implements ImageProvider {
       quality: string | null;
     }
   ): Promise<GenerateGridResult> {
-    const attemptTimeoutMs = resolveAttemptTimeoutMs(req.resolution);
     const quality = outputOptions?.quality ?? null;
     const outputFormat = outputOptions?.outputFormat ?? null;
     const outputCompression = outputOptions?.outputCompression ?? null;
     const background = outputOptions?.background ?? null;
 
-    return runWithAttemptTimeout(
-      async (attemptSignal) => {
-        let response: Response;
+    let response: Response;
 
-        if (req.referenceImages.length > 0) {
-          const form = new FormData();
-          form.append("model", model);
-          form.append("prompt", req.prompt);
-          form.append("size", size);
-          if (quality) {
-            form.append("quality", quality);
-          }
-          if (background) {
-            form.append("background", background);
-          }
-          if (outputFormat) {
-            form.append("output_format", outputFormat);
-            if (outputCompression !== null && (outputFormat === "webp" || outputFormat === "jpeg")) {
-              form.append("output_compression", String(outputCompression));
-            }
-          }
-          form.append("n", "1");
-
-          for (let i = 0; i < req.referenceImages.length; i++) {
-            const ref = req.referenceImages[i];
-            const ext =
-              ref.image.type === "image/png"
-                ? "png"
-                : ref.image.type === "image/webp"
-                  ? "webp"
-                  : "jpg";
-            form.append("image[]", ref.image, `ref_${i + 1}.${ext}`);
-          }
-
-          response = await fetch(`${apiBase}/images/edits`, {
-            signal: attemptSignal,
-            method: "POST",
-            headers: { Authorization: `Bearer ${apiKey}` },
-            body: form,
-          });
-        } else {
-          const body: Record<string, unknown> = {
-            model,
-            prompt: req.prompt,
-            size,
-            n: 1,
-          };
-          if (quality) {
-            body.quality = quality;
-          }
-          if (background) {
-            body.background = background;
-          }
-          if (outputFormat) {
-            body.output_format = outputFormat;
-            if (outputCompression !== null && (outputFormat === "webp" || outputFormat === "jpeg")) {
-              body.output_compression = outputCompression;
-            }
-          }
-          response = await fetch(`${apiBase}/images/generations`, {
-            signal: attemptSignal,
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${apiKey}`,
-            },
-            body: JSON.stringify(body),
-          });
+    if (req.referenceImages.length > 0) {
+      const form = new FormData();
+      form.append("model", model);
+      form.append("prompt", req.prompt);
+      form.append("size", size);
+      if (quality) {
+        form.append("quality", quality);
+      }
+      if (background) {
+        form.append("background", background);
+      }
+      if (outputFormat) {
+        form.append("output_format", outputFormat);
+        if (outputCompression !== null && (outputFormat === "webp" || outputFormat === "jpeg")) {
+          form.append("output_compression", String(outputCompression));
         }
+      }
+      form.append("n", "1");
 
-        if (!response.ok) {
-          const errText = await response.text().catch(() => "");
-          throw new RelayHttpError(
-            `Images endpoint failed (${response.status}): ${errText.slice(0, 300)}`,
-            response.status,
-            parseRetryAfterMs(response.headers.get("retry-after"))
-          );
+      for (let i = 0; i < req.referenceImages.length; i++) {
+        const ref = req.referenceImages[i];
+        const ext =
+          ref.image.type === "image/png"
+            ? "png"
+            : ref.image.type === "image/webp"
+              ? "webp"
+              : "jpg";
+        form.append("image[]", ref.image, `ref_${i + 1}.${ext}`);
+      }
+
+      response = await fetch(`${apiBase}/images/edits`, {
+        signal: req.signal,
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+      });
+    } else {
+      const body: Record<string, unknown> = {
+        model,
+        prompt: req.prompt,
+        size,
+        n: 1,
+      };
+      if (quality) {
+        body.quality = quality;
+      }
+      if (background) {
+        body.background = background;
+      }
+      if (outputFormat) {
+        body.output_format = outputFormat;
+        if (outputCompression !== null && (outputFormat === "webp" || outputFormat === "jpeg")) {
+          body.output_compression = outputCompression;
         }
+      }
+      response = await fetch(`${apiBase}/images/generations`, {
+        signal: req.signal,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(body),
+      });
+    }
 
-        const payload = (await response.json()) as {
-          output_format?: string;
-          data?: Array<{ b64_json?: string; url?: string }>;
-        };
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      throw new RelayHttpError(
+        `Images endpoint failed (${response.status}): ${errText.slice(0, 300)}`,
+        response.status
+      );
+    }
 
-        const item = payload.data?.[0];
-        if (item?.b64_json) {
-          const imageBytes = decodeBase64(item.b64_json);
-          const hintMime = payload.output_format ? `image/${payload.output_format}` : null;
-          return {
-            imageBytes,
-            mimeType: resolveImageMimeType(imageBytes, hintMime),
-          };
-        }
-        if (item?.url) {
-          return fetchImageFromUrlOrData(item.url, undefined, req.signal);
-        }
+    const payload = (await response.json()) as {
+      output_format?: string;
+      data?: Array<{ b64_json?: string; url?: string }>;
+    };
 
-        throw new Error("Images endpoint response did not contain b64_json or url");
-      },
-      `/images (${size})`,
-      attemptTimeoutMs,
-      req.signal
-    );
+    const item = payload.data?.[0];
+    if (item?.b64_json) {
+      const imageBytes = decodeBase64(item.b64_json);
+      const hintMime = payload.output_format ? `image/${payload.output_format}` : null;
+      return {
+        imageBytes,
+        mimeType: resolveImageMimeType(imageBytes, hintMime),
+      };
+    }
+    if (item?.url) {
+      return fetchImageFromUrlOrData(item.url, undefined, req.signal);
+    }
+
+    throw new Error("Images endpoint response did not contain b64_json or url");
   }
 
   private async tryImagesEndpoint(
@@ -597,19 +412,15 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         quality: baseQuality,
       };
 
-      const callWithRetry = () =>
-        withTransientRetry(
-          () => this.callImagesEndpointOnce(apiBase, apiKey, model, size, activeReq, outputOptions),
-          `/images (${size})`,
-          activeReq.signal
-        );
+      const callOnce = () =>
+        this.callImagesEndpointOnce(apiBase, apiKey, model, size, activeReq, outputOptions);
 
       try {
-        return await callWithRetry();
+        return await callOnce();
       } catch (err) {
         activeReq.signal?.throwIfAborted();
         lastErr = err;
-        // Only retry validation fallbacks on 400/422 errors
+        // Only fall back on 400/422 parameter/size validation errors (never retry 5xx/network errors)
         if (!isValidationRetryableStatus(err)) {
           throw err;
         }
@@ -629,7 +440,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           );
           outputOptions = { ...outputOptions, quality: null };
           try {
-            const res = await callWithRetry();
+            const res = await callOnce();
             caps.qualityUnsupported = true;
             return res;
           } catch (retryErr) {
@@ -651,7 +462,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
             activeReq = { ...activeReq, prompt: activeReq.opaqueFallbackPrompt };
           }
           try {
-            return await callWithRetry();
+            return await callOnce();
           } catch (retryErr) {
             activeReq.signal?.throwIfAborted();
             lastErr = retryErr;
@@ -669,7 +480,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
           );
           outputOptions = { ...outputOptions, outputFormat: null, outputCompression: null };
           try {
-            const res = await callWithRetry();
+            const res = await callOnce();
             caps.rejectedOutputFormats.add(rejectedFormat);
             return res;
           } catch (retryErr) {
@@ -684,7 +495,7 @@ export class OpenAIRelayImageProvider implements ImageProvider {
         if (outputOptions.quality !== null) {
           outputOptions = { ...outputOptions, quality: null };
           try {
-            const res = await callWithRetry();
+            const res = await callOnce();
             caps.qualityUnsupported = true;
             return res;
           } catch (retryErr) {
@@ -716,25 +527,13 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     const apiKey = process.env.AI_IMAGE_API_KEY;
     const configuredModel = process.env.AI_IMAGE_MODEL || "gpt-image-1";
     const fastModel = process.env.AI_IMAGE_FAST_MODEL?.trim();
-    const fallbackModel = process.env.AI_IMAGE_FALLBACK_MODEL?.trim();
     const model = req.preferFastModel && fastModel ? fastModel : configuredModel;
 
     if (!apiKey) {
       throw new Error("AI_IMAGE_API_KEY is not configured for openai-relay provider");
     }
 
-    try {
-      return await this.tryImagesEndpoint(apiBase, apiKey, model, req, sizeCandidates);
-    } catch (err) {
-      req.signal?.throwIfAborted();
-      if (fallbackModel && fallbackModel !== model && isTransientRelayError(err, req.signal)) {
-        console.warn(
-          `[openai-relay] Primary model "${model}" failed transiently, failing over to "${fallbackModel}"...`
-        );
-        return this.tryImagesEndpoint(apiBase, apiKey, fallbackModel, req, sizeCandidates);
-      }
-      throw err;
-    }
+    return this.tryImagesEndpoint(apiBase, apiKey, model, req, sizeCandidates);
   }
 
   async generateGrid(req: GenerateGridRequest): Promise<GenerateGridResult> {

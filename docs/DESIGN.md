@@ -288,7 +288,7 @@ flowchart LR
    - 结合 `MarketProfile.typographyAndSafetyHint` 注入繁简约束、日文大字、韩文圆体、阿拉伯文 RTL（且不反转网格坐标）及天城文简洁词指令。
 3. **可插拔 AI Provider（`src/lib/ai/`）**：
    - `mock`：默认生成透明底合成宫格/物料/定妆照 SVG（可用 `AI_IMAGE_BACKGROUND=opaque` 切回纯白底；Banner 始终为彩色插画底），零成本完整跑通上传、扣费、切图与导出。
-   - `openai` / `openai-relay`：标准 OpenAI `/images/generations`（纯文字）与 `/images/edits`（multipart 传参考图）图像生成适配器；`gpt-image-1*` 默认直连 `1024×1024`（成套 `quality="medium"`、1K 定妆 `quality="low"`）并默认传 `background="transparent"` 与 `output_format="webp"`（可用 `AI_IMAGE_BACKGROUND=opaque`、`AI_IMAGE_QUALITY`、`AI_IMAGE_SIZE` 覆写），支持单次超时、能力缓存、`AI_IMAGE_FAST_MODEL` 与 `AI_IMAGE_FALLBACK_MODEL` 自动容灾。
+   - `openai` / `openai-relay`：标准 OpenAI `/images/generations`（纯文字）与 `/images/edits`（multipart 传参考图）图像生成适配器；单次直连不加客户端短超时也不做瞬态重试（交由上游超时与外层请求信号控制）；`gpt-image-1*` 默认直连 `1024×1024`（成套 `quality="medium"`、1K 定妆 `quality="low"`）并默认传 `background="transparent"` 与 `output_format="webp"`（可用 `AI_IMAGE_BACKGROUND=opaque`、`AI_IMAGE_QUALITY`、`AI_IMAGE_SIZE` 覆写），支持隔离实例级参数能力缓存与可选 `AI_IMAGE_FAST_MODEL`。
    - **AI 主题策划（`src/lib/prompt/theme-planner.ts`）**：支持独立配置 `LLM_THEME_PLAN_*`（缺省回退至 `LLM_ENHANCE_*`），输出界面语言动作说明 + 目标配文语言地道短句，并自动注入区域文化指导与安全约束。
 
 ### 5.3 私有 Cloudflare R2 存储架构与运维安全（`cloudflare/media.js` & `src/lib/r2.ts`）
