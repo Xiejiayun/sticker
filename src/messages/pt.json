@@ -1944,6 +1944,25 @@
     "mcda875f6": "O provedor de IA retornou uma imagem ilegível. Tente novamente.",
     "m9512a022": "A origem da sua sessão não correspondeu. Recarregue a página e tente novamente.",
     "md6b36e90": "Esta solicitação de geração já está em andamento.",
-    "m24899df": "A exportação em WebP não é suportada neste navegador. Salve como PNG ou tente o Chrome/Edge."
+    "m24899df": "A exportação em WebP não é suportada neste navegador. Salve como PNG ou tente o Chrome/Edge.",
+    "mf5144fff": "{value0} foto(s) de referência",
+    "m45c3a9c7": "Personagem pronto",
+    "md3609206": "Foque em uma etapa de cada vez — levamos seu personagem automaticamente.",
+    "mb5a1b672": "1. Personagem e estilo",
+    "med523a5a": "Foto ou descrição",
+    "m6b47b1e4": "2. Prévia do visual",
+    "m5680054e": "3. Montar e gerar",
+    "m91079902": "Editar personagem",
+    "m89fc468c": "Trocar visual",
+    "mcbfa4464": "Ocultar editor",
+    "me872980d": "Personalizar todos os {value0} slots",
+    "m5428f5d5": "Pacote direto",
+    "md15241d9": "Próximo: Prévia do visual",
+    "mc2954bc2": "Voltar",
+    "mc0527e8c": "Pular para expressões",
+    "mb9d0f49c": "Testar outro visual",
+    "me2c489f6": "Quer comparar outros estilos ou gerar novas opções?",
+    "m69960bb6": "Visual",
+    "mc75562b2": "Gerar"
   }
 }

@@ -11,6 +11,7 @@ import {
   Eye,
   History,
   Loader2,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Wand2,
@@ -290,6 +291,24 @@ export function CharacterLookbookPanel({
   const [showRefinePanel, setShowRefinePanel] = useState(false);
   const [selectedTweaks, setSelectedTweaks] = useState<string[]>([]);
   const [tweakInstruction, setTweakInstruction] = useState("");
+  const [showExplorerControls, setShowExplorerControls] = useState(
+    () => !lockedAnchor && history.length === 0
+  );
+
+  // Collapse the generator form once a look is locked or candidates arrive so the user focuses on the active decision
+  useEffect(() => {
+    if (lockedAnchor) {
+      setShowExplorerControls(false);
+    } else if (history.length === 0) {
+      setShowExplorerControls(true);
+    }
+  }, [lockedAnchor, history.length]);
+
+  useEffect(() => {
+    if (history.length > 0 && !exploring) {
+      setShowExplorerControls(false);
+    }
+  }, [history.length, exploring]);
 
   // Keep compareSlot 0 synced when user selects a primary style and hasn't manually pinned it out
   useEffect(() => {
@@ -319,6 +338,10 @@ export function CharacterLookbookPanel({
   const canRunLook = Boolean(userPrompt.trim() || hasReferences);
   const insufficientLookCredits =
     isAuthenticated && balance !== null && balance < lookExploreCost;
+  const hasCandidates = Boolean(activeEntry && activeCandidates.length > 0);
+  const showGeneratorCard =
+    !exploring &&
+    (showExplorerControls || (!lockedAnchor && !hasCandidates));
 
   function toggleCompareStyle(targetStyleId: string) {
     setCompareStyleIds((prev) => {
@@ -391,7 +414,7 @@ export function CharacterLookbookPanel({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#B8F2E6] text-xs font-black">
-              ★
+              2
             </span>
             <h2 className="text-lg font-black text-[#1E1B2E]">
               {copy("Character Lookbook — Preview & Lock First")}
@@ -405,52 +428,54 @@ export function CharacterLookbookPanel({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onSkipToStep2}
-          data-testid="skip-lookbook-btn"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
-        >
-          <span>{copy("Skip Lookbook · Direct Generate")}</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        {!lockedAnchor && (
+          <button
+            type="button"
+            onClick={onSkipToStep2}
+            data-testid="skip-lookbook-btn"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+          >
+            <span>{copy("Skip Lookbook · Direct Generate")}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Already Locked Anchor Banner */}
       {lockedAnchor && (
         <div
-          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-[#0F766E] bg-[#E8FAF8] p-4"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-[#0F766E] bg-[#E8FAF8] p-4 sm:p-5 shadow-[3px_3px_0px_#0F766E]"
           data-testid="locked-anchor-summary"
         >
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white shadow-[2px_2px_0px_#1E1B2E]">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-[#1E1B2E] bg-white shadow-[2px_2px_0px_#1E1B2E]">
               <img
                 src={lockedAnchor.previewUrl}
                 alt={copy("Locked character look")}
                 className="h-full w-full object-cover"
               />
-              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-[#1E1B2E] bg-[#0F766E] text-white">
-                <Check className="h-3 w-3" />
+              <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#0F766E] text-white">
+                <Check className="h-3.5 w-3.5" />
               </span>
             </div>
-            <div className="space-y-0.5 min-w-0">
+            <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-black text-[#0F766E]">
+                <span className="text-base font-black text-[#0F766E]">
                   {copy("Character Look Locked")}
                 </span>
-                <span className="rounded-full border border-[#1E1B2E]/20 bg-white px-2 py-0.5 text-[11px] font-extrabold text-[#1E1B2E]">
+                <span className="rounded-full border border-[#1E1B2E]/20 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E]">
                   {copy(
                     getStylePresetById(lockedAnchor.styleId)?.nameEn ??
                       activeStyle.nameEn
                   )}
                 </span>
                 {rebateLookId && rebateAmount > 0 && (
-                  <span className="rounded-full bg-[#FFF3C4] border border-[#1E1B2E]/25 px-2 py-0.5 text-[11px] font-black text-[#1E1B2E]">
+                  <span className="rounded-full bg-[#FFF3C4] border border-[#1E1B2E]/25 px-2.5 py-0.5 text-[11px] font-black text-[#1E1B2E]">
                     {copy("-{value0} cr rebate ready", { value0: rebateAmount })}
                   </span>
                 )}
               </div>
-              <p className="text-xs font-medium text-[#0F766E]/85">
+              <p className="text-xs font-medium text-[#0F766E]/90">
                 {copy("This exact look will anchor all expressions in your sticker pack for maximum consistency.")}
               </p>
             </div>
@@ -459,24 +484,55 @@ export function CharacterLookbookPanel({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowExplorerControls((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/35 bg-white px-3.5 py-2 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#FFFDF7] cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>
+                {showExplorerControls
+                  ? copy("Done")
+                  : copy("Try Another Look")}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={onUnlockAnchor}
-              className="rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-1.5 text-xs font-bold text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer"
+              className="rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-2 text-xs font-bold text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer"
             >
               {copy("Clear Lock")}
             </button>
             <button
               type="button"
               onClick={onProceedToStep2}
-              className="sticker-btn inline-flex items-center gap-1.5 bg-[#0F766E] px-4 py-2 text-xs font-black text-white cursor-pointer"
+              data-testid="lookbook-continue-btn"
+              className="sticker-btn inline-flex items-center gap-1.5 bg-[#0F766E] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer"
             >
               <span>{copy("Next: Direct Expressions")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-4 w-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* Mode Switcher + Trigger Controls */}
+      {/* Compact Re-Explore Bar when candidates exist and generator is collapsed */}
+      {!lockedAnchor && hasCandidates && !showGeneratorCard && !exploring && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/15 bg-white px-4 py-2.5">
+          <span className="text-xs font-bold text-[#645E78]">
+            {copy("Want to compare other art styles or roll a fresh batch?")}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowExplorerControls(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-[#FFFDF7] px-3 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{copy("Try Another Look")}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Mode Switcher + Trigger Controls (focused: hidden once locked or reviewing unless toggled open) */}
+      {showGeneratorCard && (
       <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-4 space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <button
@@ -645,6 +701,7 @@ export function CharacterLookbookPanel({
           )}
         </div>
       </div>
+      )}
 
       {/* Look Error */}
       {lookError && (
@@ -657,8 +714,8 @@ export function CharacterLookbookPanel({
       {/* Live Look Generation Progress */}
       {exploring && <LookProgressCardWithTimer lookMode={exploringMode} />}
 
-      {/* Interactive Candidate Review Stage */}
-      {activeEntry && activeCandidates.length > 0 && !exploring && (
+      {/* Interactive Candidate Review Stage (focused: collapses once locked unless user clicks Try Another Look) */}
+      {activeEntry && activeCandidates.length > 0 && !exploring && (!lockedAnchor || showExplorerControls) && (
         <div
           className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 sm:p-5 space-y-4 shadow-[4px_4px_0px_#1E1B2E]"
           data-testid="look-review-stage"

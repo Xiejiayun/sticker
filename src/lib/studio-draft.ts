@@ -18,6 +18,8 @@ export interface SavedLockedAnchor {
   sourceLookId?: string;
 }
 
+export type StudioWorkflowStep = 1 | 2 | 3;
+
 export interface StudioDraft {
   ownerUserId?: string | null;
   userPrompt: string;
@@ -33,7 +35,7 @@ export interface StudioDraft {
   lockedAnchor?: SavedLockedAnchor;
   rebateLookId?: string;
   rebateAmount?: number;
-  workflowStep?: 1 | 2;
+  workflowStep?: StudioWorkflowStep;
 }
 
 const VALID_ROLES = new Set<DraftReferenceRole>(["character", "pet", "outfit", "prop"]);
@@ -161,7 +163,14 @@ export function writeStudioDraft(
       lockedAnchor: cleanAnchor,
       rebateLookId: typeof draft.rebateLookId === "string" && draft.rebateLookId ? draft.rebateLookId : undefined,
       rebateAmount: typeof draft.rebateAmount === "number" && draft.rebateAmount > 0 ? draft.rebateAmount : undefined,
-      workflowStep: draft.workflowStep === 2 ? 2 : draft.workflowStep === 1 ? 1 : undefined,
+      workflowStep:
+        draft.workflowStep === 3
+          ? 3
+          : draft.workflowStep === 2
+            ? 2
+            : draft.workflowStep === 1
+              ? 1
+              : undefined,
     };
     target.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
   } catch {
