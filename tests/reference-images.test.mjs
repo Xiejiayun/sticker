@@ -26,9 +26,6 @@ function loadTsModule(relPath, deps) {
 const { OpenAIRelayImageProvider } = loadTsModule("../src/lib/ai/openai-relay.ts", {
   "../storage/media": media,
 });
-const { GeminiRelayImageProvider } = loadTsModule("../src/lib/ai/gemini-relay.ts", {
-  "../storage/media": media,
-});
 
 const origin = "https://sticker.example.com";
 const key = "refs/user-a/12345678-1234-1234-1234-123456789abc.png";
@@ -111,38 +108,18 @@ test("OpenAI edits sends R2 image bytes as multipart without fetching a referenc
   assert.deepEqual(result.imageBytes, bytes);
 });
 
-test("unsupported OpenAI edits falls back to chat with the same inline reference bytes", async t => {
+test("OpenAI edits 404 fails directly without falling back to /chat/completions", async t => {
   configure(t);
   const calls = [];
-  t.mock.method(globalThis, "fetch", async (target, options) => {
+  t.mock.method(globalThis, "fetch", async (target) => {
     calls.push(target);
-    if (target === "https://relay.example/v1/images/edits") return new Response("Unsupported endpoint", { status: 404 });
-    assert.equal(target, "https://relay.example/v1/chat/completions");
-    const body = JSON.parse(options.body);
-    assert.equal(body.messages[0].content[1].image_url.url, `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`);
-    return Response.json({ choices: [{ message: { images: [{ image_url: { url: `data:image/png;base64,${Buffer.from(bytes).toString("base64")}` } }] } }] });
+    return new Response("Unsupported endpoint", { status: 404 });
   });
-  assert.deepEqual((await new OpenAIRelayImageProvider().generateGrid(request)).imageBytes, bytes);
-  assert.equal(calls.length, 2);
-});
-
-test("Gemini sends every reference inline without fetching or silently omitting images", async t => {
-  configure(t, "gemini-relay");
-  let calls = 0;
-  t.mock.method(globalThis, "fetch", async (target, options) => {
-    calls++;
-    assert.ok(target.startsWith("https://relay.example/v1/models/gpt-image-test:generateContent?"));
-    const parts = JSON.parse(options.body).contents[0].parts;
-    assert.equal(parts.length, 3);
-    assert.deepEqual(parts.slice(1).map(p => p.inlineData), [
-      { mimeType: "image/png", data: Buffer.from(bytes).toString("base64") },
-      { mimeType: "image/webp", data: Buffer.from(bytes).toString("base64") },
-    ]);
-    return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: Buffer.from(bytes).toString("base64") } }] } }] });
-  });
-  const refs = [...request.referenceImages, { image: new Blob([bytes], { type: "image/webp" }), role: "pet" }];
-  assert.deepEqual((await new GeminiRelayImageProvider().generateGrid({ ...request, referenceImages: refs })).imageBytes, bytes);
-  assert.equal(calls, 1);
+  await assert.rejects(
+    () => new OpenAIRelayImageProvider().generateGrid(request),
+    /Images endpoint failed \(404\)/
+  );
+  assert.deepEqual(calls, ["https://relay.example/v1/images/edits"]);
 });
 
 test("text-only OpenAI generation still uses the generations endpoint and defaults to transparent background", async t => {
@@ -232,61 +209,4 @@ test("OpenAI edits sends output_format/output_compression in FormData and sniffs
   const result = await new OpenAIRelayImageProvider().generateGrid(request);
   assert.equal(result.mimeType, "image/webp");
   assert.deepEqual(result.imageBytes, WEBP_BYTES);
-});
-
-test("Gemini relay sniffs JPEG/WebP/PNG magic bytes instead of coercing JPEG to PNG", async t => {
-  configure(t, "gemini-relay");
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      candidates: [{
-        content: {
-          parts: [{
-            inlineData: {
-              mimeType: "image/png",
-              data: Buffer.from(JPEG_BYTES).toString("base64"),
-            },
-          }],
-        },
-      }],
-    })
-  );
-  const jpegResult = await new GeminiRelayImageProvider().generateGrid({ ...request, referenceImages: [] });
-  assert.equal(jpegResult.mimeType, "image/jpeg");
-  assert.deepEqual(jpegResult.imageBytes, JPEG_BYTES);
-
-  // When bytes have no magic header, falls back to inlineData.mimeType (including image/jpeg)
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      candidates: [{
-        content: {
-          parts: [{
-            inlineData: {
-              mimeType: "image/jpeg",
-              data: Buffer.from(bytes).toString("base64"),
-            },
-          }],
-        },
-      }],
-    })
-  );
-  const fallbackResult = await new GeminiRelayImageProvider().generateGrid({ ...request, referenceImages: [] });
-  assert.equal(fallbackResult.mimeType, "image/jpeg");
-
-  // True PNG bytes still resolve as image/png
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      candidates: [{
-        content: {
-          parts: [{
-            inlineData: {
-              mimeType: "application/octet-stream",
-              data: Buffer.from(PNG_BYTES).toString("base64"),
-            },
-          }],
-        },
-      }],
-    })
-  );
-  const pngResult = await new GeminiRelayImageProvider().generateGrid({ ...request, referenceImages: [] });
-  assert.equal(pngResult.mimeType, "image/png");
 });

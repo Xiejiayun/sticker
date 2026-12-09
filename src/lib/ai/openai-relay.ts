@@ -30,7 +30,7 @@ export function isOpenAIImagesTransparentEnabled(
   const background = (env.AI_IMAGE_BACKGROUND || "").trim().toLowerCase();
   if (background && background !== "transparent") return false;
   const provider = (env.AI_IMAGE_PROVIDER || "").trim().toLowerCase();
-  const model = (env.AI_IMAGE_MODEL || "google/gemini-3-pro-image-preview").trim();
+  const model = (env.AI_IMAGE_MODEL || "gpt-image-1").trim();
   const usesImagesApi = provider === "openai" || /^gpt-image/i.test(model);
   return usesImagesApi && !/^dall-e/i.test(model);
 }
@@ -43,7 +43,6 @@ interface RelayCapabilities {
   rejectedSizes: Set<string>;
   rejectedOutputFormats: Set<string>;
   qualityUnsupported: boolean;
-  reasoningUnsupported: boolean;
 }
 
 const CAPABILITY_CACHE_MAX_ENTRIES = 64;
@@ -70,7 +69,6 @@ function getRelayCapabilities(apiBase: string, model: string): RelayCapabilities
     rejectedSizes: new Set<string>(),
     rejectedOutputFormats: new Set<string>(),
     qualityUnsupported: false,
-    reasoningUnsupported: false,
   };
   relayCapabilityCache.set(key, fresh);
   return fresh;
@@ -150,7 +148,6 @@ function resolveImageQuality(
 }
 
 const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
-const CHAT_FALLBACK_STATUSES = new Set([400, 404, 405, 422, 501]);
 const DEFAULT_TRANSIENT_RETRIES = 1;
 const DEFAULT_RETRY_BASE_DELAY_MS = 400;
 const MAX_RETRY_DELAY_MS = 10_000;
@@ -262,18 +259,6 @@ function isSizeOnlyValidationError(err: unknown): boolean {
 function isQualityValidationError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : "";
   return /\bquality\b/i.test(msg);
-}
-
-function shouldFallbackFromChatToImages(err: unknown): boolean {
-  if (err instanceof AttemptTimeoutError) return false;
-  if (err instanceof RelayHttpError) {
-    return CHAT_FALLBACK_STATUSES.has(err.status);
-  }
-  const msg = err instanceof Error ? err.message : "";
-  return (
-    msg.includes("did not contain a generated image") ||
-    /\((400|404|405|422|501)\)/.test(msg)
-  );
 }
 
 export function isTransientRelayError(err: unknown, signal?: AbortSignal): boolean {
@@ -415,7 +400,7 @@ async function fetchImageFromUrlOrData(
 }
 
 /**
- * OpenAI-compatible & OpenRouter multimodal image generation relay adapter.
+ * OpenAI-compatible `/images/generations` & `/images/edits` image generation adapter.
  * Features per-attempt deadlines, isolate-level relay capability caching,
  * model-aware fast quality defaults, optional fast/fallback model routing,
  * and automatic WebP + native transparency negotiation.
@@ -720,192 +705,16 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     throw lastErr instanceof Error ? lastErr : new Error("Images endpoint failed");
   }
 
-  private async tryChatCompletionsEndpoint(
-    apiBase: string,
-    apiKey: string,
-    model: string,
-    req: OpenAIImageGenInput
-  ): Promise<GenerateGridResult> {
-    const caps = getRelayCapabilities(apiBase, model);
-    const attemptTimeoutMs = resolveAttemptTimeoutMs(req.resolution);
-    const refParts = await Promise.all(
-      req.referenceImages.map(async (ref) => ({
-        type: "image_url",
-        image_url: {
-          url: `data:${ref.image.type};base64,${Buffer.from(await ref.image.arrayBuffer()).toString("base64")}`,
-        },
-      }))
-    );
-    const contentParts: Array<Record<string, unknown>> = [
-      { type: "text", text: req.prompt },
-      ...refParts,
-    ];
-
-    const configuredReasoningEffort = caps.reasoningUnsupported
-      ? ""
-      : process.env.AI_IMAGE_REASONING_EFFORT?.trim() || "";
-
-    const invokeChat = async (includeReasoning: boolean) => {
-      const requestBody: Record<string, unknown> = {
-        model,
-        modalities: ["image", "text"],
-        image_config: {
-          aspect_ratio: req.aspectRatio,
-          image_size: req.resolution,
-        },
-        messages: [
-          {
-            role: "user",
-            content: contentParts,
-          },
-        ],
-      };
-      if (includeReasoning && configuredReasoningEffort) {
-        requestBody.reasoning = { effort: configuredReasoningEffort };
-      }
-
-      const bodyJson = JSON.stringify(requestBody);
-
-      return withTransientRetry(
-        async () =>
-          runWithAttemptTimeout(
-            async (attemptSignal) => {
-              const res = await fetch(`${apiBase}/chat/completions`, {
-                signal: attemptSignal,
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${apiKey}`,
-                },
-                body: bodyJson,
-              });
-              if (!res.ok) {
-                const errText = await res.text().catch(() => "");
-                throw new RelayHttpError(
-                  `Chat completions failed (${res.status}): ${errText.slice(0, 300)}`,
-                  res.status,
-                  parseRetryAfterMs(res.headers.get("retry-after"))
-                );
-              }
-              return (await res.json()) as {
-                id?: string;
-                choices?: Array<{
-                  message?: {
-                    images?: Array<{ image_url?: { url?: string } }>;
-                    content?: string | Array<{ type?: string; image_url?: { url?: string } }>;
-                  };
-                }>;
-              };
-            },
-            "/chat/completions",
-            attemptTimeoutMs,
-            req.signal
-          ),
-        "/chat/completions",
-        req.signal
-      );
-    };
-
-    let payload;
-    try {
-      payload = await invokeChat(Boolean(configuredReasoningEffort));
-    } catch (err) {
-      if (configuredReasoningEffort && isValidationRetryableStatus(err)) {
-        caps.reasoningUnsupported = true;
-        payload = await invokeChat(false);
-      } else {
-        throw err;
-      }
-    }
-
-    const message = payload.choices?.[0]?.message;
-    let imageUrl: string | undefined = message?.images?.[0]?.image_url?.url;
-
-    if (!imageUrl && Array.isArray(message?.content)) {
-      const imgPart = message.content.find((p) => p.image_url?.url);
-      imageUrl = imgPart?.image_url?.url;
-    }
-
-    if (!imageUrl && typeof message?.content === "string") {
-      const dataMatch = message.content.match(
-        /data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/=]+/
-      );
-      if (dataMatch) {
-        imageUrl = dataMatch[0];
-      } else {
-        const urlMatch = message.content.match(/https?:\/\/[^\s)"']+/);
-        if (urlMatch) imageUrl = urlMatch[0];
-      }
-    }
-
-    if (!imageUrl) {
-      throw new Error("Chat completions response did not contain a generated image");
-    }
-
-    return fetchImageFromUrlOrData(imageUrl, payload.id, req.signal);
-  }
-
-  private async executeForModel(
-    apiBase: string,
-    apiKey: string,
-    model: string,
-    req: OpenAIImageGenInput,
-    sizeCandidates?: string[]
-  ): Promise<GenerateGridResult> {
-    const provider = (process.env.AI_IMAGE_PROVIDER || "").trim().toLowerCase();
-    const forcedEndpoint = (process.env.AI_IMAGE_ENDPOINT || "").trim().toLowerCase();
-    const strictImagesOnly = forcedEndpoint === "images";
-    const preferImagesApi =
-      strictImagesOnly ||
-      (forcedEndpoint !== "chat" &&
-        (provider === "openai" || /^(gpt-image|dall-e)/i.test(model)));
-
-    if (preferImagesApi) {
-      try {
-        return await this.tryImagesEndpoint(apiBase, apiKey, model, req, sizeCandidates);
-      } catch (primaryErr) {
-        req.signal?.throwIfAborted();
-        if (strictImagesOnly) {
-          throw primaryErr;
-        }
-        const msg = primaryErr instanceof Error ? primaryErr.message : "";
-        // Only fall back to /chat/completions if the /images endpoint itself is unsupported (404/405)
-        if (msg.includes("(404)") || msg.includes("(405)")) {
-          console.warn("[openai-relay] /images endpoint unsupported, falling back to /chat/completions");
-          const chatReq = req.opaqueFallbackPrompt
-            ? { ...req, prompt: req.opaqueFallbackPrompt }
-            : req;
-          return this.tryChatCompletionsEndpoint(apiBase, apiKey, model, chatReq);
-        }
-        throw primaryErr;
-      }
-    }
-
-    try {
-      return await this.tryChatCompletionsEndpoint(apiBase, apiKey, model, req);
-    } catch (primaryErr) {
-      req.signal?.throwIfAborted();
-      if (!shouldFallbackFromChatToImages(primaryErr)) {
-        throw primaryErr;
-      }
-      console.warn(
-        "[openai-relay] /chat/completions incompatible, falling back to /images:",
-        primaryErr
-      );
-      return this.tryImagesEndpoint(apiBase, apiKey, model, req, sizeCandidates);
-    }
-  }
-
   private async executeGeneration(
     req: OpenAIImageGenInput,
     sizeCandidates?: string[]
   ): Promise<GenerateGridResult> {
-    const apiBase = (process.env.AI_IMAGE_API_BASE || "https://openrouter.ai/api/v1").replace(
+    const apiBase = (process.env.AI_IMAGE_API_BASE || "https://api.openai.com/v1").replace(
       /\/$/,
       ""
     );
     const apiKey = process.env.AI_IMAGE_API_KEY;
-    const configuredModel = process.env.AI_IMAGE_MODEL || "google/gemini-3-pro-image-preview";
+    const configuredModel = process.env.AI_IMAGE_MODEL || "gpt-image-1";
     const fastModel = process.env.AI_IMAGE_FAST_MODEL?.trim();
     const fallbackModel = process.env.AI_IMAGE_FALLBACK_MODEL?.trim();
     const model = req.preferFastModel && fastModel ? fastModel : configuredModel;
@@ -915,14 +724,14 @@ export class OpenAIRelayImageProvider implements ImageProvider {
     }
 
     try {
-      return await this.executeForModel(apiBase, apiKey, model, req, sizeCandidates);
+      return await this.tryImagesEndpoint(apiBase, apiKey, model, req, sizeCandidates);
     } catch (err) {
       req.signal?.throwIfAborted();
       if (fallbackModel && fallbackModel !== model && isTransientRelayError(err, req.signal)) {
         console.warn(
           `[openai-relay] Primary model "${model}" failed transiently, failing over to "${fallbackModel}"...`
         );
-        return this.executeForModel(apiBase, apiKey, fallbackModel, req, sizeCandidates);
+        return this.tryImagesEndpoint(apiBase, apiKey, fallbackModel, req, sizeCandidates);
       }
       throw err;
     }
