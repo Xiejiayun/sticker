@@ -82,6 +82,7 @@ if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()) {
 }
 for (const route of ['/api/packs', '/api/credits', '/api/packs/deployment-check', '/api/admin/overview']) await check(route, 401);
 await check('/admin', 404);
+await check('/pricing', 404);
 await check('/__pages/en.html', 404);
 for (const route of [
   '/api/uploads/presign',

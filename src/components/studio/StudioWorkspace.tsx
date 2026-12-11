@@ -2356,8 +2356,8 @@ export function StudioWorkspace({
         </div>
 
         {session?.user ? (
-          <Link
-            href="/pricing"
+          <div
+            data-testid="studio-credit-balance"
             className="sticker-card flex items-center gap-2 bg-[#FFF3C4] px-4 py-2 text-sm font-extrabold"
           >
             <Coins className="h-4 w-4 text-[#FB5607]" />
@@ -2365,7 +2365,7 @@ export function StudioWorkspace({
               {copy("Credits: ")}
               {balance === null ? "..." : balance}
             </span>
-          </Link>
+          </div>
         ) : (
           <Link
             href="/auth"
@@ -3861,15 +3861,16 @@ export function StudioWorkspace({
 
               <div className="ml-auto flex items-center gap-2">
                 {hasInsufficientCredits ? (
-                  <Link
-                    href="/pricing"
-                    className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-[#1E1B2E]"
+                  <button
+                    type="button"
+                    disabled
+                    className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-[#1E1B2E] opacity-75 cursor-not-allowed"
                   >
                     <Coins className="h-4 w-4 text-[#FB5607]" />
                     <span>
-                      {copy("Low Credits ({value0}/{value1}) · Top Up", { value0: balance, value1: currentCost })}
+                      {copy("Insufficient credits (needs {value0}).", { value0: currentCost })}
                     </span>
-                  </Link>
+                  </button>
                 ) : (
                   <button
                     type="button"

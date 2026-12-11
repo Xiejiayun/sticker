@@ -49,7 +49,6 @@ const LAYOUT_COPY_MESSAGES: readonly string[] = [
   "Contact:",
   "Footer",
   "My Packs",
-  "Pricing",
   "Privacy Policy",
   "Studio",
   "Terms of Service",

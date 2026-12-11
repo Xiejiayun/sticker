@@ -41,14 +41,14 @@ function configure(t, extra = {}) {
   }
 }
 
-test("static pages only advertise an explicitly configured signup amount", t => {
+test("static pages advertise the configured signup amount or the default 50 credits", t => {
   configure(t);
   assert.equal(getAdvertisedSignupBonusCredits(), 20);
   process.env.CREDITS_SIGNUP_BONUS = "0";
   assert.equal(getAdvertisedSignupBonusCredits(), 0);
   delete process.env.CREDITS_SIGNUP_BONUS;
-  assert.equal(getAdvertisedSignupBonusCredits(), null);
-  assert.equal(getSignupBonusCredits(), 100);
+  assert.equal(getAdvertisedSignupBonusCredits(), 50);
+  assert.equal(getSignupBonusCredits(), 50);
 });
 
 test("Siteverify is opt-in, rejects partial configuration and requires a valid response bound to the trusted host and action", async t => {

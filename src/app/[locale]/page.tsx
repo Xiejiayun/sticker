@@ -75,12 +75,6 @@ export default async function HomePage({ params }: {
               <span>{t("hero.ctaPrimary")}</span>
               <ArrowRight className="h-5 w-5" />
             </Link>
-            <Link
-              href="/pricing"
-              className="sticker-btn inline-flex items-center gap-2 bg-white px-7 py-3.5 text-base font-extrabold text-[#1E1B2E]"
-            >
-              {t("hero.ctaSecondary")}
-            </Link>
           </div>
 
           <div className="flex flex-col gap-1.5 items-center lg:items-start">

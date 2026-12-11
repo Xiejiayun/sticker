@@ -87,7 +87,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
   - 3×3 宫格生成：`CREDITS_COST_3X3`（默认 **10** 积分）
   - 4×4 宫格生成：`CREDITS_COST_4X4`（默认 **15** 积分）
   - AI 投稿辅助物料（单次生成封面/横幅/图标）：`CREDITS_COST_STORE_ASSET`（默认 **5** 积分）
-  - 新用户欢迎积分：`CREDITS_SIGNUP_BONUS`（未配置时后端默认 **100**，`0` 表示关闭；VIP 名单 `CREDITS_VIP_EMAILS` 默认 **1000** 积分）
+  - 新用户欢迎积分：`CREDITS_SIGNUP_BONUS`（未配置时后端默认 **50**，`0` 表示关闭；VIP 名单 `CREDITS_VIP_EMAILS` 默认 **1000** 积分）
 
 ---
 
@@ -100,7 +100,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
   Next.js 中间件、Cloudflare 静态 Worker、静态页构建脚本、导航栏选择器与部署验收脚本全部共用同一注册源。
 - **语言协商优先级**：`NEXT_LOCALE` Cookie（有效期 1 年） > 浏览器带权重的 `Accept-Language` > 兜底 `en`。繁体中文地区或显式 `Hant` 映射至 `zh-TW`，`Hans` 映射至 `zh`。
 - **无前缀公共 URL 与隐私缓存**：
-  - 公共路径保持无语言前缀（`/`、`/studio`、`/pricing`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`）。访问带前缀链接（如 `/ja/studio`）会写入 `NEXT_LOCALE` Cookie 并 `307` 重定向至 `/studio`（保留查询参数）。
+  - 公共路径保持无语言前缀（`/`、`/studio`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`；付费页 `/pricing` 默认隐藏）。访问带前缀链接（如 `/ja/studio`）会写入 `NEXT_LOCALE` Cookie 并 `307` 重定向至 `/studio`（保留查询参数）。
   - 静态 HTML / RSC 响应设置 `Cache-Control: private, no-cache, must-revalidate` 与 `Vary: Cookie, Accept-Language, RSC, ...`，严防跨访客缓存串语言。
   - 阿拉伯语（`ar`）启用文档级 RTL 布局，同时保持贴纸宫格物理索引顺序与图像编辑控件方向不被反转。
 - **翻译维护与路由级裁剪**：
@@ -184,7 +184,7 @@ flowchart LR
 
 ### 3.3 边缘静态路由与性能边界
 
-- **静态公共页白名单（`cloudflare/public-routes.json`）**：`""`、`/studio`、`/pricing`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`。`npm run cf:build` 通过 `scripts/prepare-static.mjs` 为 12 种语言逐一校验并复制静态 `.html`/`.rsc` 产物到 `.open-next/assets`（若某公共页退化为动态渲染则构建直接失败）。
+- **静态公共页白名单（`cloudflare/public-routes.json`）**：`""`、`/studio`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`（`/pricing` 付费页默认隐藏并返回 404）。`npm run cf:build` 通过 `scripts/prepare-static.mjs` 为 12 种语言逐一校验并复制静态 `.html`/`.rsc` 产物到 `.open-next/assets`（若某公共页退化为动态渲染则构建直接失败）。
 - **边缘直出与快速路径（`cloudflare/worker.js`）**：
   - 公共页由 `env.ASSETS` 直接响应（实测仅 0–2 ms CPU），不加载 OpenNext SSR 包；公共页不含任何个人数据，用户态通过前端调用 `/api/*` 获取；不支持 Server Actions；未知路径返回 404 不触发 SSR。
   - **游客会话快速路径**：无 `session_token=` Cookie 的 `GET /api/auth/get-session` 直接在边缘返回 `null` JSON（标记 `X-Sticker-Auth-Fastpath: 1`），跳过 OpenNext 冷启动与 Neon 查询。
@@ -372,9 +372,9 @@ flowchart LR
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | GitHub `production` Variable / `.env.local` | 公开 Site Key，构建静态页时注入 |
 | `TURNSTILE_SECRET` | Worker Secret / `.env.local` | 仅服务端调用 Siteverify；**两钥均空则关闭，只配其一则拒绝受保护操作（Fail-Closed）** |
 | `BETTER_AUTH_URL` | Worker Vars / 本地运行时 | 固定为部署域名，Siteverify 校验的 `hostname` 必须与之严格匹配 |
-| `AUTH_ACCESS_ALLOWLIST` | Worker 变量 / 本地运行时 | 逗号分隔放行邮箱；未设置时默认仅放行 `furnace09@gmail.com,furnace2026@gmail.com`；设为 `*` 或 `off` 开放全量 Google 登录 |
-| `CREDITS_VIP_EMAILS` / `CREDITS_VIP_SIGNUP_BONUS` | Worker 变量 / 本地运行时 | VIP 欢迎积分名单与额度（默认上述两账号各 **1000** 积分，仅首次建钱包生效） |
-| `CREDITS_SIGNUP_BONUS` | Worker 变量（可选同名构建变量） | 非 VIP 默认欢迎积分（未设默认 **100**，`0` 不送）；若构建变量未填，静态页不承诺具体数值 |
+| `AUTH_ACCESS_ALLOWLIST` | Worker 变量 / 本地运行时 | 可选逗号分隔放行邮箱；未设置或设为 `*`/`off` 时默认开放全量 Google 登录；填入具体邮箱则重新收紧为白名单模式 |
+| `CREDITS_VIP_EMAILS` / `CREDITS_VIP_SIGNUP_BONUS` | Worker 变量 / 本地运行时 | VIP 欢迎积分名单与额度（默认 `furnace09@gmail.com,furnace2026@gmail.com` 各 **1000** 积分，仅首次建钱包生效） |
+| `CREDITS_SIGNUP_BONUS` | Worker 变量（可选同名构建变量） | 新账号默认欢迎积分（未设默认 **50**，`0` 不送）；静态页默认展示 50，构建变量显式覆盖时按构建值展示 |
 
 #### 请求边界与 Turnstile 启用/验收规范
 

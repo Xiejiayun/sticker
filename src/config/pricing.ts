@@ -12,16 +12,25 @@ export interface CreditPackageConfig {
   popular?: boolean;
 }
 
+export const DEFAULT_SIGNUP_BONUS_CREDITS = 50;
+
 export function getSignupBonusCredits(): number {
-  const parsed = Number(process.env.CREDITS_SIGNUP_BONUS ?? "100");
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 100;
+  const raw = process.env.CREDITS_SIGNUP_BONUS?.trim();
+  if (!raw) return DEFAULT_SIGNUP_BONUS_CREDITS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_SIGNUP_BONUS_CREDITS;
 }
 
 export function getAdvertisedSignupBonusCredits(): number | null {
   const value = process.env.CREDITS_SIGNUP_BONUS?.trim();
-  if (!value) return null;
+  if (!value) return DEFAULT_SIGNUP_BONUS_CREDITS;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+export function isBillingPageEnabled(): boolean {
+  const raw = process.env.NEXT_PUBLIC_BILLING_ENABLED?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
 }
 
 export function getGridCreditCost(gridSize: GridSize): number {

@@ -21,7 +21,12 @@ const { generateDrizzleJson, generateMigration } = require("drizzle-kit/api");
 function load(relPath, mocks) {
   const source = fs.readFileSync(new URL(`../${relPath}`, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    fileName: relPath,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
   });
   const mod = { exports: {} };
   compileFunction(outputText, ["require", "module", "exports"])((id) => {
@@ -31,6 +36,49 @@ function load(relPath, mocks) {
   }, mod, mod.exports);
   return mod.exports;
 }
+
+test("pricing page returns 404 when NEXT_PUBLIC_BILLING_ENABLED is not enabled", async (t) => {
+  const prev = process.env.NEXT_PUBLIC_BILLING_ENABLED;
+  delete process.env.NEXT_PUBLIC_BILLING_ENABLED;
+  t.after(() => {
+    if (prev === undefined) delete process.env.NEXT_PUBLIC_BILLING_ENABLED;
+    else process.env.NEXT_PUBLIC_BILLING_ENABLED = prev;
+  });
+
+  const notFoundError = new Error("NEXT_NOT_FOUND");
+  const pageMod = load("src/app/[locale]/pricing/page.tsx", {
+    react: { Suspense: "Suspense" },
+    "react/jsx-runtime": {
+      jsx: (type, props) => ({ type, props }),
+      jsxs: (type, props) => ({ type, props }),
+    },
+    "next/navigation": {
+      notFound: () => {
+        throw notFoundError;
+      },
+    },
+    "next-intl": { NextIntlClientProvider: "NextIntlClientProvider" },
+    "next-intl/server": {
+      getMessages: async () => zhMessages,
+      setRequestLocale: () => {},
+    },
+    "@/components/pricing/PricingClient": { PricingClient: "PricingClient" },
+    "@/components/pricing/PricingFromQuery": { PricingFromQuery: "PricingFromQuery" },
+    "@/config/pricing": pricing,
+    "@/i18n/route-messages": { pickRouteMessages: () => ({}) },
+  });
+
+  assert.equal(pricing.isBillingPageEnabled(), false);
+  await assert.rejects(
+    () => pageMod.default({ params: Promise.resolve({ locale: "zh" }) }),
+    (err) => err === notFoundError
+  );
+
+  process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+  assert.equal(pricing.isBillingPageEnabled(), true);
+  const rendered = await pageMod.default({ params: Promise.resolve({ locale: "zh" }) });
+  assert.equal(rendered.props.locale, "zh");
+});
 
 test("formatCreditPackageSummary reflects configured 3x3 and 4x4 grid costs in zh and en", () => {
   const starter = pricing.DEFAULT_CREDIT_PACKAGES.find((p) => p.id === "pack-starter");

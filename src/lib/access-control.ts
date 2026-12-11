@@ -1,10 +1,7 @@
-export const DEFAULT_ALLOWLIST_EMAILS = [
-  "furnace09@gmail.com",
-  "furnace2026@gmail.com",
-] as const;
+export const DEFAULT_ADMIN_EMAIL = "furnace2026@gmail.com" as const;
 
 export const DEFAULT_ADMIN_EMAILS = [
-  "furnace2026@gmail.com",
+  DEFAULT_ADMIN_EMAIL,
 ] as const;
 
 export const DEFAULT_VIP_CREDIT_EMAILS = [
@@ -38,19 +35,20 @@ export function parseEmailList(raw: string): string[] {
 }
 
 /**
- * Returns the active email allowlist, or null when allowlist enforcement is
- * explicitly disabled (AUTH_ACCESS_ALLOWLIST=* / off / false / disabled).
- * When unset or empty, defaults to DEFAULT_ALLOWLIST_EMAILS.
+ * Returns the active email allowlist, or null when access is open to all Google
+ * accounts. By default (when AUTH_ACCESS_ALLOWLIST is unset, empty, or set to a
+ * disabled token like `*`/`off`/`false`/`disabled`/`none`), allowlist
+ * enforcement is disabled and any Google account can sign in.
+ * Operators may still explicitly set a comma-separated list of emails to
+ * re-enable restricted access if ever needed.
  */
 export function getAccessAllowlist(): Set<string> | null {
   const raw = process.env.AUTH_ACCESS_ALLOWLIST?.trim();
-  if (!raw) {
-    return new Set(DEFAULT_ALLOWLIST_EMAILS);
-  }
-  if (DISABLED_TOKENS.has(raw.toLowerCase())) {
+  if (!raw || DISABLED_TOKENS.has(raw.toLowerCase())) {
     return null;
   }
-  return new Set(parseEmailList(raw));
+  const emails = parseEmailList(raw);
+  return emails.length > 0 ? new Set(emails) : null;
 }
 
 export function isAccessAllowlistEnabled(): boolean {
@@ -100,22 +98,19 @@ export function getSignupBonusCreditsForEmail(
 }
 
 /**
- * Returns the active admin email allowlist.
- * Defaults strictly to DEFAULT_ADMIN_EMAILS ("furnace2026@gmail.com").
- * Wildcards or disabled tokens never open admin access — they yield an empty set.
+ * Returns the single authoritative admin account email.
+ * Admin access is strictly limited to one account (`furnace2026@gmail.com`) and
+ * cannot be widened via environment variables or wildcards.
  */
+export function getAdminEmail(): string {
+  return DEFAULT_ADMIN_EMAIL;
+}
+
 export function getAdminEmails(): Set<string> {
-  const raw = process.env.ADMIN_EMAILS?.trim();
-  if (!raw) {
-    return new Set(DEFAULT_ADMIN_EMAILS);
-  }
-  if (DISABLED_TOKENS.has(raw.toLowerCase())) {
-    return new Set();
-  }
-  return new Set(parseEmailList(raw).filter((entry) => entry.includes("@")));
+  return new Set([DEFAULT_ADMIN_EMAIL]);
 }
 
 export function isAdminEmail(email: string | null | undefined): boolean {
   const normalized = normalizeEmail(email);
-  return normalized.length > 0 && getAdminEmails().has(normalized);
+  return normalized === DEFAULT_ADMIN_EMAIL;
 }

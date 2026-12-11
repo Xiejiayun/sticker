@@ -89,7 +89,7 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
       const page = await browser.newPage({ locale: browserLocale, serviceWorkers: "block", viewport: { width: 390, height: 844 } });
       scenario.after(() => page.close());
       await blockServices(page);
-      for (const path of locale === "ar" ? ["/auth", "/pricing", "/studio", "/packs"] : ["/auth"]) {
+      for (const path of locale === "ar" ? ["/auth", "/studio", "/packs"] : ["/auth"]) {
         await page.goto(new URL(path, origin).href);
         await page.locator("main h1").first().waitFor();
         assert.equal(await page.locator("html").getAttribute("lang"), locale);

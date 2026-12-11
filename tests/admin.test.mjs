@@ -186,9 +186,11 @@ async function createAdminFixture(t) {
   };
 }
 
-test("admin allowlist strictly permits only furnace2026@gmail.com and never accepts wildcards", (t) => {
+test("admin access is strictly locked to a single account (furnace2026@gmail.com) and cannot be widened via env vars", (t) => {
   setEnv(t, { ADMIN_EMAILS: undefined });
 
+  assert.equal(accessControl.getAdminEmail(), "furnace2026@gmail.com");
+  assert.equal(accessControl.getAdminEmails().size, 1);
   assert.equal(accessControl.isAdminEmail("furnace2026@gmail.com"), true);
   assert.equal(accessControl.isAdminEmail("  FURNACE2026@GMAIL.COM "), true);
   assert.equal(accessControl.isAdminEmail("furnace09@gmail.com"), false);
@@ -196,30 +198,36 @@ test("admin allowlist strictly permits only furnace2026@gmail.com and never acce
   assert.equal(accessControl.isAdminEmail(""), false);
   assert.equal(accessControl.isAdminEmail(null), false);
 
-  for (const dangerous of ["*", "off", "false", "disabled", "none"]) {
-    process.env.ADMIN_EMAILS = dangerous;
-    assert.equal(accessControl.getAdminEmails().size, 0);
-    assert.equal(accessControl.isAdminEmail("furnace2026@gmail.com"), false);
+  for (const override of ["*", "off", "false", "disabled", "none", "other-admin@example.com", "furnace2026@gmail.com, second@example.com"]) {
+    process.env.ADMIN_EMAILS = override;
+    assert.equal(accessControl.getAdminEmails().size, 1);
+    assert.equal(accessControl.isAdminEmail("furnace2026@gmail.com"), true);
+    assert.equal(accessControl.isAdminEmail("other-admin@example.com"), false);
+    assert.equal(accessControl.isAdminEmail("second@example.com"), false);
     assert.equal(accessControl.isAdminEmail("attacker@example.com"), false);
+    assert.equal(accessControl.isAdminEmail("*"), false);
   }
-
-  process.env.ADMIN_EMAILS = "*, custom-admin@example.com";
-  assert.equal(accessControl.isAdminEmail("custom-admin@example.com"), true);
-  assert.equal(accessControl.isAdminEmail("furnace2026@gmail.com"), false);
-  assert.equal(accessControl.isAdminEmail("*"), false);
 });
 
-test("client Navbar and admin UI never hardcode the admin email address", () => {
+test("client Navbar, Footer, and public routes hide /pricing and never hardcode the admin email", () => {
   const navbarSrc = fs.readFileSync(
     new URL("../src/components/Navbar.tsx", import.meta.url),
     "utf8"
   );
   assert.equal(navbarSrc.toLowerCase().includes("furnace2026"), false);
+  assert.equal(navbarSrc.includes('"/pricing"'), false);
+
+  const footerSrc = fs.readFileSync(
+    new URL("../src/components/Footer.tsx", import.meta.url),
+    "utf8"
+  );
+  assert.equal(footerSrc.includes('"/pricing"'), false);
 
   const publicRoutes = JSON.parse(
     fs.readFileSync(new URL("../cloudflare/public-routes.json", import.meta.url), "utf8")
   );
   assert.equal(publicRoutes.pages.includes("/admin"), false);
+  assert.equal(publicRoutes.pages.includes("/pricing"), false);
 });
 
 test("admin page returns 404 (notFound) for unauthenticated users and non-admins, renders only for furnace2026@gmail.com", async () => {
@@ -351,14 +359,31 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
   assert.equal(ovRes.status, 200);
   const ovJson = await ovRes.json();
   assert.equal(ovJson.overview.users.total, 3);
+  assert.equal(ovJson.overview.users.withPacks, 1);
+  assert.equal(ovJson.overview.users.withCompletedPacks, 1);
   assert.equal(ovJson.overview.sessions.active, 3);
+  assert.equal(ovJson.overview.sessions.total, 4);
+  assert.equal(ovJson.overview.sessions.logins24h, 4);
+  assert.equal(ovJson.overview.sessions.logins7d, 4);
   assert.equal(ovJson.overview.packs.total, 3);
   assert.equal(ovJson.overview.packs.stuck, 1);
+  assert.equal(ovJson.overview.packs.successRate, 50);
+  assert.equal(ovJson.overview.packs.avgPerUser, 1);
   assert.equal(ovJson.overview.stuckPacks[0].id, packStuckId);
   assert.equal(ovJson.overview.billing.paidOrders, 1);
   assert.equal(ovJson.overview.credits.lookbookExplores, 1);
+  assert.equal(ovJson.overview.credits.storeAssetGenerations, 0);
+  assert.equal(ovJson.overview.topCreators.length, 1);
+  assert.equal(ovJson.overview.topCreators[0].userEmail, "alice@example.invalid");
+  assert.equal(ovJson.overview.topCreators[0].packsTotal, 3);
+  assert.equal(ovJson.overview.topCreators[0].loginCount, 2);
+  assert.equal(ovJson.overview.recentLogins.length, 4);
+  assert.equal(ovJson.overview.runtimeConfig.adminEmail, "furnace2026@gmail.com");
+  assert.equal(ovJson.overview.runtimeConfig.adminCount, 1);
+  assert.equal(ovJson.overview.runtimeConfig.billingPageEnabled, false);
+  assert.equal(ovJson.overview.runtimeConfig.allowlistEnabled, false);
 
-  // 4. Users list & detail expose login info but NEVER tokens/passwords
+  // 4. Users list & detail expose login info & usage stats but NEVER tokens/passwords
   const usersRes = await routes.usersRoute.GET(
     new Request(`${ORIGIN}/api/admin/users?search=alice&sort=packs`)
   );
@@ -367,8 +392,12 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
   assert.equal(usersJson.users.length, 1);
   assert.equal(usersJson.users[0].email, "alice@example.invalid");
   assert.equal(usersJson.users[0].activeSessionsCount, 1);
+  assert.equal(usersJson.users[0].totalSessionsCount, 2);
   assert.equal(usersJson.users[0].lastIpAddress, "198.51.100.22");
   assert.equal(usersJson.users[0].lastDeviceSummary, "Safari · macOS");
+  assert.equal(usersJson.users[0].lookbookExplores, 1);
+  assert.equal(usersJson.users[0].storeAssetGenerations, 0);
+  assert.ok(usersJson.users[0].lastPackAt);
 
   const detailRes = await routes.userDetailRoute.GET(
     new Request(`${ORIGIN}/api/admin/users/u-alice`),
@@ -631,6 +660,15 @@ test("cloudflare/worker.js returns 404 for anonymous /admin without loading SSR 
     assert.equal(res.status, 404);
     assert.equal(res.headers.get("Cache-Control"), "private, no-store");
   }
+  assert.equal(forwarded.length, 0);
+
+  // 1b. /pricing is hidden and returns 404 at edge without loading OpenNext
+  const pricingRes = await worker.fetch(
+    new Request(`${ORIGIN}/pricing`),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    {}
+  );
+  assert.equal(pricingRes.status, 404);
   assert.equal(forwarded.length, 0);
 
   // 2. /zh/admin redirects to /admin and sets NEXT_LOCALE=zh

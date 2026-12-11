@@ -111,7 +111,7 @@ test("signed-in studio uploads two photos and submits generation without request
     return request.method() === "GET" ? route.continue() : route.abort();
   });
   await page.goto(new URL("/studio", origin).href);
-  await page.getByRole("link", { name: /^(Credits:\s*|当前余额：\s*)100$/ }).waitFor();
+  await page.getByTestId("studio-credit-balance").getByText(/^(Credits:\s*|当前余额：\s*)100$/).waitFor();
   const generate = page.getByRole("button", {
     name: /Generate HD Pack|一键生成高清表情包/,
   });
@@ -184,7 +184,7 @@ test("uploaded studio references and roles survive locale reload without re-uplo
   });
 
   await page.goto(new URL("/studio", origin).href);
-  await page.getByRole("link", { name: /^(Credits:\s*|当前余额：\s*)100$/ }).waitFor();
+  await page.getByTestId("studio-credit-balance").getByText(/^(Credits:\s*|当前余额：\s*)100$/).waitFor();
 
   const pngBase64 = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -233,7 +233,7 @@ test("uploaded studio references and roles survive locale reload without re-uplo
   // Switching to a different account in the same tab restores zero references from user A.
   activeUser = { id: "draft-user-b", name: "User B", email: "b@example.invalid" };
   await page.reload();
-  await page.getByRole("link", { name: /^(Credits:\s*|当前余额：\s*)100$/ }).waitFor();
+  await page.getByTestId("studio-credit-balance").getByText(/^(Credits:\s*|当前余额：\s*)100$/).waitFor();
   assert.equal(await roleSelects.count(), 0);
   assert.equal(previewCalls.length, 1, "Account B must not request preview URLs for Account A references");
 });

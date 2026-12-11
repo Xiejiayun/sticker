@@ -662,18 +662,18 @@ export function CharacterLookbookPanel({
               <span>{copy("Sign In to Preview Look")}</span>
             </Link>
           ) : insufficientLookCredits ? (
-            <Link
-              href="/pricing"
-              className="sticker-btn inline-flex items-center gap-1.5 bg-[#FFF3C4] px-5 py-2 text-xs font-black text-[#1E1B2E]"
+            <button
+              type="button"
+              disabled
+              className="sticker-btn inline-flex items-center gap-1.5 bg-[#FFF3C4] px-5 py-2 text-xs font-black text-[#1E1B2E] opacity-75 cursor-not-allowed"
             >
               <Coins className="h-4 w-4 text-[#FB5607]" />
               <span>
-                {copy("Low Credits ({value0}/{value1}) · Top Up", {
-                  value0: balance,
-                  value1: lookExploreCost,
+                {copy("Insufficient credits (needs {value0}).", {
+                  value0: lookExploreCost,
                 })}
               </span>
-            </Link>
+            </button>
           ) : (
             <button
               type="button"

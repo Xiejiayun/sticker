@@ -70,7 +70,6 @@ export function Navbar() {
   const navLinks = [
     { href: "/studio", label: t("nav.studio") },
     { href: "/packs", label: t("nav.packs") },
-    { href: "/pricing", label: t("nav.pricing") },
     ...(session?.user && isAdmin
       ? [{ href: "/admin", label: locale.startsWith("zh") ? "管理后台" : "Admin", isAdminLink: true }]
       : []),
@@ -120,7 +119,7 @@ export function Navbar() {
           {session?.user ? (
             <div className="flex items-center gap-2">
               <Link
-                href="/pricing"
+                href="/studio"
                 aria-label={`${t("nav.credits")}: ${balance ?? "..."} · ${session.user.name || session.user.email}`}
                 className="flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:bg-[#FFE891] sm:px-3"
               >

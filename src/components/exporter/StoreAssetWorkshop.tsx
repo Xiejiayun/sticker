@@ -4,7 +4,6 @@ import { errorCopy } from "@/i18n/errors";
 
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -663,11 +662,6 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#EE5253] space-y-1"
         >
           <div>{assetError.msg}</div>
-          {assetError.needsTopup && (
-            <Link href="/pricing" className="inline-block underline font-black">
-              {copy("Top up credits →")}
-            </Link>
-          )}
         </div>
       )}
 

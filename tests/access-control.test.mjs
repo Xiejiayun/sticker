@@ -70,7 +70,7 @@ function makeTempBackupPath(t, name = "backup.json") {
   return join(dir, name);
 }
 
-test("default allowlist permits furnace09 and furnace2026 Gmail accounts and blocks others", (t) => {
+test("open Google login is enabled by default, new accounts receive 50 credits, and explicit allowlists still restrict access", (t) => {
   setEnv(t, {
     AUTH_ACCESS_ALLOWLIST: undefined,
     CREDITS_SIGNUP_BONUS: undefined,
@@ -78,14 +78,13 @@ test("default allowlist permits furnace09 and furnace2026 Gmail accounts and blo
     CREDITS_VIP_SIGNUP_BONUS: undefined,
   });
 
-  assert.equal(accessControl.isAccessAllowlistEnabled(), true);
+  assert.equal(accessControl.isAccessAllowlistEnabled(), false);
   assert.equal(accessControl.isEmailAllowed("furnace09@gmail.com"), true);
   assert.equal(accessControl.isEmailAllowed("  FURNACE2026@GMAIL.COM "), true);
-  assert.equal(accessControl.isEmailAllowed("other@gmail.com"), false);
-  assert.equal(accessControl.isEmailAllowed(""), false);
-  assert.equal(accessControl.isEmailAllowed(null), false);
+  assert.equal(accessControl.isEmailAllowed("other@gmail.com"), true);
+  assert.equal(accessControl.isEmailAllowed("anyone@example.invalid"), true);
 
-  assert.equal(getSignupBonusCredits(), 100);
+  assert.equal(getSignupBonusCredits(), 50);
   assert.equal(
     accessControl.getSignupBonusCreditsForEmail("furnace09@gmail.com", getSignupBonusCredits()),
     1000
@@ -96,7 +95,7 @@ test("default allowlist permits furnace09 and furnace2026 Gmail accounts and blo
   );
   assert.equal(
     accessControl.getSignupBonusCreditsForEmail("other@gmail.com", getSignupBonusCredits()),
-    100
+    50
   );
 
   process.env.AUTH_ACCESS_ALLOWLIST = "*";
@@ -107,6 +106,8 @@ test("default allowlist permits furnace09 and furnace2026 Gmail accounts and blo
   assert.equal(accessControl.isAccessAllowlistEnabled(), true);
   assert.equal(accessControl.isEmailAllowed("alpha@example.com"), true);
   assert.equal(accessControl.isEmailAllowed("furnace09@gmail.com"), false);
+  assert.equal(accessControl.isEmailAllowed(""), false);
+  assert.equal(accessControl.isEmailAllowed(null), false);
 });
 
 function createGoogleIdTokenSigner(clientId) {
@@ -243,41 +244,12 @@ test("Better Auth disables email auth, enforces allowlist on Google OAuth & sess
   assert.equal(disabledSignin.status, 400);
   assert.equal((await disabledSignin.json()).code, "EMAIL_PASSWORD_DISABLED");
 
-  // 1. Non-allowlisted Google account is blocked during OAuth callback
-  const blockedCallback = await signInWithGoogle({
-    sub: "google-stranger",
-    email: "stranger@gmail.com",
-    name: "Stranger",
-  });
-  assert.equal(blockedCallback.status, 302);
-  const blockedRedirect = new URL(blockedCallback.headers.get("location"), origin);
-  assert.equal(blockedRedirect.pathname, "/auth");
-  assert.ok(blockedRedirect.searchParams.get("error"));
-  assert.equal((await pg.query(`SELECT count(*)::int AS cnt FROM "user" WHERE email = 'stranger@gmail.com'`)).rows[0].cnt, 0);
-
   function extractCookieHeader(headers) {
     const raw = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : [headers.get("set-cookie")].filter(Boolean);
     return raw.map((c) => c.split(";")[0]).filter((c) => !c.endsWith("=")).join("; ");
   }
 
-  // 2. Allowlisted furnace09 & furnace2026 can sign in with Google and each gets 1000 credits
-  for (const vipEmail of ["furnace09@gmail.com", "furnace2026@gmail.com"]) {
-    const callback = await signInWithGoogle({
-      sub: `google-${vipEmail}`,
-      email: vipEmail,
-      name: vipEmail.split("@")[0],
-    });
-    assert.equal(callback.status, 302);
-    assert.equal(new URL(callback.headers.get("location"), origin).pathname, "/studio");
-    const cookie = extractCookieHeader(callback.headers);
-    assert.ok(cookie);
-    const session = await authMod.getServerSession(new Headers({ cookie }));
-    assert.equal(session?.user?.email, vipEmail);
-    assert.equal(await credits.getCreditBalance(session.user.id), 1000);
-  }
-
-  // 3. Open allowlist temporarily to let a regular Google user sign in (gets default 100 credits)
-  process.env.AUTH_ACCESS_ALLOWLIST = "*";
+  // 1. By default, any Google account can sign in and new regular accounts receive 50 credits
   const regularCallback = await signInWithGoogle({
     sub: "google-regular",
     email: "regular@example.invalid",
@@ -304,11 +276,38 @@ test("Better Auth disables email auth, enforces allowlist on Google OAuth & sess
 
   const openSession = await authMod.getServerSession(new Headers({ cookie: regularCookieWithCache }));
   assert.equal(openSession?.user?.email, "regular@example.invalid");
-  assert.equal(await credits.getCreditBalance(openSession.user.id), 100);
+  assert.equal(await credits.getCreditBalance(openSession.user.id), 50);
 
-  // 4. Re-enable default allowlist: existing regular session is immediately invalidated
+  // 2. VIP accounts furnace09 & furnace2026 can sign in with Google and each gets 1000 credits
+  for (const vipEmail of ["furnace09@gmail.com", "furnace2026@gmail.com"]) {
+    const callback = await signInWithGoogle({
+      sub: `google-${vipEmail}`,
+      email: vipEmail,
+      name: vipEmail.split("@")[0],
+    });
+    assert.equal(callback.status, 302);
+    assert.equal(new URL(callback.headers.get("location"), origin).pathname, "/studio");
+    const cookie = extractCookieHeader(callback.headers);
+    assert.ok(cookie);
+    const session = await authMod.getServerSession(new Headers({ cookie }));
+    assert.equal(session?.user?.email, vipEmail);
+    assert.equal(await credits.getCreditBalance(session.user.id), 1000);
+  }
+
+  // 3. Explicit allowlist restricts new signups and immediately invalidates non-allowlisted sessions
   //    even when served from Better Auth's signed session_data cookie cache
-  delete process.env.AUTH_ACCESS_ALLOWLIST;
+  process.env.AUTH_ACCESS_ALLOWLIST = "furnace09@gmail.com,furnace2026@gmail.com";
+  const blockedCallback = await signInWithGoogle({
+    sub: "google-stranger",
+    email: "stranger@gmail.com",
+    name: "Stranger",
+  });
+  assert.equal(blockedCallback.status, 302);
+  const blockedRedirect = new URL(blockedCallback.headers.get("location"), origin);
+  assert.equal(blockedRedirect.pathname, "/auth");
+  assert.ok(blockedRedirect.searchParams.get("error"));
+  assert.equal((await pg.query(`SELECT count(*)::int AS cnt FROM "user" WHERE email = 'stranger@gmail.com'`)).rows[0].cnt, 0);
+
   const blockedServerSession = await authMod.getServerSession(new Headers({ cookie: regularCookieWithCache }));
   assert.equal(blockedServerSession, null);
 
@@ -321,7 +320,7 @@ test("Better Auth disables email auth, enforces allowlist on Google OAuth & sess
   assert.equal(getSessionResponse.status, 200);
   assert.equal(await getSessionResponse.json(), null);
 
-  // 5. Existing non-allowlisted Google user cannot create a new session either
+  // 4. Existing non-allowlisted Google user cannot create a new session while allowlist is active
   const reloginBlocked = await signInWithGoogle({
     sub: "google-regular",
     email: "regular@example.invalid",
@@ -331,6 +330,9 @@ test("Better Auth disables email auth, enforces allowlist on Google OAuth & sess
   const reloginRedirect = new URL(reloginBlocked.headers.get("location"), origin);
   assert.equal(reloginRedirect.pathname, "/auth");
   assert.ok(reloginRedirect.searchParams.get("error"));
+
+  // Clearing allowlist re-opens Google sign-in
+  delete process.env.AUTH_ACCESS_ALLOWLIST;
 
   // 6. Turnstile gate runs on Google sign-in initiation (required by verify:deployment)
   process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY = "test-site";

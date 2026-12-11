@@ -50,9 +50,6 @@ export function Footer() {
             <Link href="/packs" className="hover:text-[#1E1B2E]">
               {copy("My Packs")}
             </Link>
-            <Link href="/pricing" className="hover:text-[#1E1B2E]">
-              {copy("Pricing")}
-            </Link>
             <Link href="/privacy" className="hover:text-[#1E1B2E]">
               {copy("Privacy Policy")}
             </Link>

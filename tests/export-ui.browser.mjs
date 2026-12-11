@@ -211,7 +211,7 @@ test('studio: static generation submits one grid pack and opens exporter immedia
     return route.fulfill({status:201,json:{pack:{...pack, gridSize:body.gridSize,themeId:body.themeId},remainingBalance:90}});
   });
   await page.goto(new URL('/en/studio',origin).href);
-  await page.getByRole('link',{name:'Credits: 100',exact:true}).waitFor();
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact: true }).waitFor();
   await page.locator('#studio-prompt').fill('A round cat (local E2E)');
   await page.getByTestId('step1-skip-to-pack-btn').click();
   await page.getByTestId('studio-stage-3').waitFor();
@@ -247,7 +247,7 @@ test('studio: dropped POST response recovers completed pack by derived ID withou
     return route.fallback();
   });
   await page.goto(new URL('/en/studio', origin).href);
-  await page.getByRole('link', { name: 'Credits: 100', exact: true }).waitFor();
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact: true }).waitFor();
   await page.locator('#studio-prompt').fill('Dropped response cat');
   await page.getByTestId('step1-skip-to-pack-btn').click();
   await page.getByTestId('studio-stage-3').waitFor();

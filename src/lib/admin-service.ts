@@ -15,6 +15,8 @@ import {
 } from "@/db";
 import {
   getAccessAllowlist,
+  getAdminEmail,
+  getAdminEmails,
   getVipCreditEmails,
   getVipSignupBonusCredits,
   isAccessAllowlistEnabled,
@@ -26,6 +28,7 @@ import {
   getGridCreditCost,
   getLookExploreCreditCost,
   getSignupBonusCredits,
+  isBillingPageEnabled,
 } from "@/config/pricing";
 import { adjustUserCredits, failPackAndRefundCredits } from "@/lib/credits";
 import {
@@ -106,6 +109,8 @@ export async function getAdminOverview() {
     dailyTrendRes,
     topStylesRes,
     topThemesRes,
+    topCreatorsRes,
+    recentLoginsRes,
     stuckPacksRes,
   ] = await Promise.all([
     db.execute<{
@@ -122,12 +127,16 @@ export async function getAdminOverview() {
     db.execute<{
       active_sessions: number;
       total_sessions: number;
+      logins_24h: number;
+      logins_7d: number;
       active_users_24h: number;
       active_users_7d: number;
     }>(sql`
       select
         count(*) filter (where expires_at > now())::int as active_sessions,
         count(*)::int as total_sessions,
+        count(*) filter (where created_at >= now() - interval '24 hours')::int as logins_24h,
+        count(*) filter (where created_at >= now() - interval '7 days')::int as logins_7d,
         count(distinct user_id) filter (where greatest(created_at, updated_at) >= now() - interval '24 hours')::int as active_users_24h,
         count(distinct user_id) filter (where greatest(created_at, updated_at) >= now() - interval '7 days')::int as active_users_7d
       from ${session}
@@ -142,6 +151,8 @@ export async function getAdminOverview() {
       packs_7d: number;
       grid_3x3: number;
       grid_4x4: number;
+      users_with_packs: number;
+      users_with_completed_packs: number;
     }>(sql`
       select
         count(*)::int as total_packs,
@@ -155,7 +166,9 @@ export async function getAdminOverview() {
         count(*) filter (where created_at >= now() - interval '24 hours')::int as packs_24h,
         count(*) filter (where created_at >= now() - interval '7 days')::int as packs_7d,
         count(*) filter (where grid_size = '3x3')::int as grid_3x3,
-        count(*) filter (where grid_size = '4x4')::int as grid_4x4
+        count(*) filter (where grid_size = '4x4')::int as grid_4x4,
+        count(distinct user_id)::int as users_with_packs,
+        count(distinct user_id) filter (where status = 'COMPLETED')::int as users_with_completed_packs
       from ${stickerPacks}
     `),
     db.execute<{
@@ -166,6 +179,7 @@ export async function getAdminOverview() {
       total_refunded: number;
       total_adjustments: number;
       lookbook_explores: number;
+      store_asset_generations: number;
     }>(sql`
       select
         coalesce((select sum(balance)::int from ${creditWallets}), 0)::int as total_balance,
@@ -174,7 +188,8 @@ export async function getAdminOverview() {
         coalesce(abs(sum(delta) filter (where type = 'HOLD')), 0)::int as total_held,
         coalesce(sum(delta) filter (where type = 'REFUND'), 0)::int as total_refunded,
         coalesce(sum(delta) filter (where type = 'ADJUSTMENT'), 0)::int as total_adjustments,
-        count(*) filter (where type = 'HOLD' and ref_id like 'look:%')::int as lookbook_explores
+        count(*) filter (where type = 'HOLD' and ref_id like 'look:%')::int as lookbook_explores,
+        count(*) filter (where type = 'HOLD' and ref_id like '%:asset:%')::int as store_asset_generations
       from ${creditLedger}
     `),
     db.execute<{
@@ -207,6 +222,8 @@ export async function getAdminOverview() {
     db.execute<{
       day: string;
       new_users: number;
+      logins: number;
+      active_users: number;
       packs_total: number;
       packs_completed: number;
       packs_failed: number;
@@ -222,6 +239,15 @@ export async function getAdminOverview() {
       u as (
         select date_trunc('day', created_at) as d, count(*)::int as cnt
         from ${user}
+        where created_at >= date_trunc('day', now() - interval '13 days')
+        group by 1
+      ),
+      s as (
+        select
+          date_trunc('day', created_at) as d,
+          count(*)::int as logins,
+          count(distinct user_id)::int as active_users
+        from ${session}
         where created_at >= date_trunc('day', now() - interval '13 days')
         group by 1
       ),
@@ -248,12 +274,15 @@ export async function getAdminOverview() {
       select
         to_char(days.day_start, 'YYYY-MM-DD') as day,
         coalesce(u.cnt, 0)::int as new_users,
+        coalesce(s.logins, 0)::int as logins,
+        coalesce(s.active_users, 0)::int as active_users,
         coalesce(p.total, 0)::int as packs_total,
         coalesce(p.completed, 0)::int as packs_completed,
         coalesce(p.failed, 0)::int as packs_failed,
         greatest(coalesce(l.net_spent, 0), 0)::int as credits_net_spent
       from days
       left join u on u.d = days.day_start
+      left join s on s.d = days.day_start
       left join p on p.d = days.day_start
       left join l on l.d = days.day_start
       order by days.day_start asc
@@ -271,6 +300,78 @@ export async function getAdminOverview() {
       group by theme_id
       order by count desc, theme_id asc
       limit 8
+    `),
+    db.execute<{
+      user_id: string;
+      user_email: string;
+      user_name: string;
+      packs_total: number;
+      packs_completed: number;
+      packs_failed: number;
+      login_count: number;
+      last_login_at: Date | string | null;
+      last_pack_at: Date | string | null;
+      balance: number | null;
+    }>(sql`
+      with pack_agg as (
+        select
+          user_id,
+          count(*)::int as packs_total,
+          count(*) filter (where status = 'COMPLETED')::int as packs_completed,
+          count(*) filter (where status = 'FAILED')::int as packs_failed,
+          max(created_at) as last_pack_at
+        from ${stickerPacks}
+        group by user_id
+      ),
+      sess_agg as (
+        select
+          user_id,
+          count(*)::int as login_count,
+          max(created_at) as last_login_at
+        from ${session}
+        group by user_id
+      )
+      select
+        u.id as user_id,
+        u.email as user_email,
+        u.name as user_name,
+        pa.packs_total,
+        pa.packs_completed,
+        pa.packs_failed,
+        coalesce(sa.login_count, 0)::int as login_count,
+        sa.last_login_at,
+        pa.last_pack_at,
+        cw.balance
+      from pack_agg pa
+      join ${user} u on u.id = pa.user_id
+      left join sess_agg sa on sa.user_id = u.id
+      left join ${creditWallets} cw on cw.user_id = u.id
+      order by pa.packs_total desc, pa.packs_completed desc, pa.last_pack_at desc
+      limit 10
+    `),
+    db.execute<{
+      session_id: string;
+      user_id: string;
+      user_email: string;
+      user_name: string;
+      created_at: Date | string;
+      expires_at: Date | string;
+      ip_address: string | null;
+      user_agent: string | null;
+    }>(sql`
+      select
+        s.id as session_id,
+        s.user_id,
+        u.email as user_email,
+        u.name as user_name,
+        s.created_at,
+        s.expires_at,
+        s.ip_address,
+        s.user_agent
+      from ${session} s
+      join ${user} u on u.id = s.user_id
+      order by s.created_at desc
+      limit 15
     `),
     db.execute<{
       id: string;
@@ -316,29 +417,41 @@ export async function getAdminOverview() {
   const totalRefunded = Number(cRow?.total_refunded ?? 0);
   const allowlist = getAccessAllowlist();
   const vipEmails = getVipCreditEmails();
+  const nowMs = Date.now();
+  const totalUsers = Number(uRow?.total_users ?? 0);
+  const totalPacks = Number(pRow?.total_packs ?? 0);
+  const completedPacks = Number(pRow?.completed_packs ?? 0);
+  const failedPacks = Number(pRow?.failed_packs ?? 0);
+  const finishedPacks = completedPacks + failedPacks;
 
   return {
     users: {
-      total: Number(uRow?.total_users ?? 0),
+      total: totalUsers,
       new24h: Number(uRow?.new_users_24h ?? 0),
       new7d: Number(uRow?.new_users_7d ?? 0),
       active24h: Number(sRow?.active_users_24h ?? 0),
       active7d: Number(sRow?.active_users_7d ?? 0),
+      withPacks: Number(pRow?.users_with_packs ?? 0),
+      withCompletedPacks: Number(pRow?.users_with_completed_packs ?? 0),
     },
     sessions: {
       active: Number(sRow?.active_sessions ?? 0),
       total: Number(sRow?.total_sessions ?? 0),
+      logins24h: Number(sRow?.logins_24h ?? 0),
+      logins7d: Number(sRow?.logins_7d ?? 0),
     },
     packs: {
-      total: Number(pRow?.total_packs ?? 0),
-      completed: Number(pRow?.completed_packs ?? 0),
-      failed: Number(pRow?.failed_packs ?? 0),
+      total: totalPacks,
+      completed: completedPacks,
+      failed: failedPacks,
       inProgress: Number(pRow?.in_progress_packs ?? 0),
       stuck: Number(pRow?.stuck_packs ?? 0),
       last24h: Number(pRow?.packs_24h ?? 0),
       last7d: Number(pRow?.packs_7d ?? 0),
       grid3x3: Number(pRow?.grid_3x3 ?? 0),
       grid4x4: Number(pRow?.grid_4x4 ?? 0),
+      successRate: finishedPacks > 0 ? Math.round((completedPacks / finishedPacks) * 100) : null,
+      avgPerUser: totalUsers > 0 ? Number((totalPacks / totalUsers).toFixed(2)) : 0,
     },
     credits: {
       totalBalance: Number(cRow?.total_balance ?? 0),
@@ -349,6 +462,7 @@ export async function getAdminOverview() {
       netConsumed: Math.max(totalHeld - totalRefunded, 0),
       totalAdjustments: Number(cRow?.total_adjustments ?? 0),
       lookbookExplores: Number(cRow?.lookbook_explores ?? 0),
+      storeAssetGenerations: Number(cRow?.store_asset_generations ?? 0),
     },
     billing: {
       totalOrders: Number(oRow?.total_orders ?? 0),
@@ -364,6 +478,8 @@ export async function getAdminOverview() {
     dailyTrends: dailyTrendRes.rows.map((r) => ({
       day: r.day,
       newUsers: Number(r.new_users),
+      logins: Number(r.logins),
+      activeUsers: Number(r.active_users),
       packsTotal: Number(r.packs_total),
       packsCompleted: Number(r.packs_completed),
       packsFailed: Number(r.packs_failed),
@@ -377,6 +493,34 @@ export async function getAdminOverview() {
       themeId: r.theme_id,
       count: Number(r.count),
     })),
+    topCreators: topCreatorsRes.rows.map((r) => ({
+      userId: r.user_id,
+      userEmail: r.user_email,
+      userName: r.user_name,
+      packsTotal: Number(r.packs_total),
+      packsCompleted: Number(r.packs_completed),
+      packsFailed: Number(r.packs_failed),
+      loginCount: Number(r.login_count),
+      lastLoginAt: toIso(r.last_login_at),
+      lastPackAt: toIso(r.last_pack_at),
+      balance: r.balance === null ? null : Number(r.balance),
+    })),
+    recentLogins: recentLoginsRes.rows.map((r) => {
+      const expiresAtIso = toIso(r.expires_at);
+      const expiresMs = expiresAtIso ? new Date(expiresAtIso).getTime() : 0;
+      return {
+        sessionId: r.session_id,
+        userId: r.user_id,
+        userEmail: r.user_email,
+        userName: r.user_name,
+        createdAt: toIso(r.created_at),
+        expiresAt: expiresAtIso,
+        isActive: expiresMs > nowMs,
+        ipAddress: r.ip_address,
+        userAgent: r.user_agent,
+        deviceSummary: parseUserAgentSummary(r.user_agent),
+      };
+    }),
     stuckPacks: stuckPacksRes.rows.map((r) => ({
       id: r.id,
       userId: r.user_id,
@@ -391,6 +535,9 @@ export async function getAdminOverview() {
       updatedAt: toIso(r.updated_at),
     })),
     runtimeConfig: {
+      adminEmail: getAdminEmail(),
+      adminCount: getAdminEmails().size,
+      billingPageEnabled: isBillingPageEnabled(),
       allowlistEnabled: isAccessAllowlistEnabled(),
       allowlistCount: allowlist ? allowlist.size : null,
       allowlistEmails: allowlist ? Array.from(allowlist) : [],
@@ -469,6 +616,9 @@ export async function listAdminUsers(params: {
       packs_total: number;
       packs_completed: number;
       packs_failed: number;
+      last_pack_at: Date | string | null;
+      lookbook_explores: number;
+      store_asset_generations: number;
       credits_spent: number;
       paid_orders_count: number;
       paid_amount_cents: number;
@@ -502,7 +652,8 @@ export async function listAdminUsers(params: {
           user_id,
           count(*)::int as packs_total,
           count(*) filter (where status = 'COMPLETED')::int as packs_completed,
-          count(*) filter (where status = 'FAILED')::int as packs_failed
+          count(*) filter (where status = 'FAILED')::int as packs_failed,
+          max(created_at) as last_pack_at
         from ${stickerPacks}
         group by user_id
       ),
@@ -513,7 +664,9 @@ export async function listAdminUsers(params: {
             coalesce(abs(sum(delta) filter (where type = 'HOLD')), 0)::int
               - coalesce(sum(delta) filter (where type = 'REFUND'), 0)::int,
             0
-          )::int as credits_spent
+          )::int as credits_spent,
+          count(*) filter (where type = 'HOLD' and ref_id like 'look:%')::int as lookbook_explores,
+          count(*) filter (where type = 'HOLD' and ref_id like '%:asset:%')::int as store_asset_generations
         from ${creditLedger}
         where type in ('HOLD', 'REFUND')
         group by user_id
@@ -544,6 +697,9 @@ export async function listAdminUsers(params: {
         coalesce(ps.packs_total, 0)::int as packs_total,
         coalesce(ps.packs_completed, 0)::int as packs_completed,
         coalesce(ps.packs_failed, 0)::int as packs_failed,
+        ps.last_pack_at,
+        coalesce(lgs.lookbook_explores, 0)::int as lookbook_explores,
+        coalesce(lgs.store_asset_generations, 0)::int as store_asset_generations,
         coalesce(lgs.credits_spent, 0)::int as credits_spent,
         coalesce(os.paid_orders_count, 0)::int as paid_orders_count,
         coalesce(os.paid_amount_cents, 0)::int as paid_amount_cents
@@ -584,6 +740,9 @@ export async function listAdminUsers(params: {
       packsTotal: Number(r.packs_total),
       packsCompleted: Number(r.packs_completed),
       packsFailed: Number(r.packs_failed),
+      lastPackAt: toIso(r.last_pack_at),
+      lookbookExplores: Number(r.lookbook_explores),
+      storeAssetGenerations: Number(r.store_asset_generations),
       creditsSpent: Number(r.credits_spent),
       paidOrdersCount: Number(r.paid_orders_count),
       paidAmountCents: Number(r.paid_amount_cents),
