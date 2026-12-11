@@ -11,10 +11,14 @@ export interface AdminOverviewData {
     new7d: number;
     active24h: number;
     active7d: number;
+    withPacks: number;
+    withCompletedPacks: number;
   };
   sessions: {
     active: number;
     total: number;
+    logins24h: number;
+    logins7d: number;
   };
   packs: {
     total: number;
@@ -26,6 +30,8 @@ export interface AdminOverviewData {
     last7d: number;
     grid3x3: number;
     grid4x4: number;
+    successRate: number | null;
+    avgPerUser: number;
   };
   credits: {
     totalBalance: number;
@@ -36,6 +42,7 @@ export interface AdminOverviewData {
     netConsumed: number;
     totalAdjustments: number;
     lookbookExplores: number;
+    storeAssetGenerations: number;
   };
   billing: {
     totalOrders: number;
@@ -51,6 +58,8 @@ export interface AdminOverviewData {
   dailyTrends: Array<{
     day: string;
     newUsers: number;
+    logins: number;
+    activeUsers: number;
     packsTotal: number;
     packsCompleted: number;
     packsFailed: number;
@@ -58,6 +67,30 @@ export interface AdminOverviewData {
   }>;
   topStyles: Array<{ styleId: string; count: number }>;
   topThemes: Array<{ themeId: string; count: number }>;
+  topCreators: Array<{
+    userId: string;
+    userEmail: string;
+    userName: string;
+    packsTotal: number;
+    packsCompleted: number;
+    packsFailed: number;
+    loginCount: number;
+    lastLoginAt: string | null;
+    lastPackAt: string | null;
+    balance: number | null;
+  }>;
+  recentLogins: Array<{
+    sessionId: string;
+    userId: string;
+    userEmail: string;
+    userName: string;
+    createdAt: string | null;
+    expiresAt: string | null;
+    isActive: boolean;
+    ipAddress: string | null;
+    userAgent: string | null;
+    deviceSummary: string;
+  }>;
   stuckPacks: Array<{
     id: string;
     userId: string;
@@ -72,6 +105,9 @@ export interface AdminOverviewData {
     updatedAt: string | null;
   }>;
   runtimeConfig: {
+    adminEmail: string;
+    adminCount: number;
+    billingPageEnabled: boolean;
     allowlistEnabled: boolean;
     allowlistCount: number | null;
     allowlistEmails: string[];
@@ -103,6 +139,9 @@ export interface AdminUserRow {
   packsTotal: number;
   packsCompleted: number;
   packsFailed: number;
+  lastPackAt: string | null;
+  lookbookExplores: number;
+  storeAssetGenerations: number;
   creditsSpent: number;
   paidOrdersCount: number;
   paidAmountCents: number;
@@ -284,15 +323,17 @@ export const ADMIN_TEXT = {
     kpi: {
       totalUsers: "总用户数",
       new24h7d: (d1: number, d7: number) => `24h +${d1} · 7天 +${d7}`,
-      activeUsers: "活跃用户 (24h / 7d)",
-      activeSessions: (active: number, total: number) =>
-        `在线会话 ${active} / 历史 ${total}`,
-      totalPacks: "贴纸包总数",
-      packBreakdown: (ok: number, fail: number, stuck: number) =>
-        `成功 ${ok} · 失败 ${fail}${stuck > 0 ? ` · 卡住 ${stuck}` : ""}`,
+      activeUsers: "登录与活跃 (24h / 7d)",
+      activeSessions: (active: number, logins24h: number, logins7d: number) =>
+        `在线 ${active} · 登录 24h ${logins24h} / 7d ${logins7d}`,
+      totalPacks: "表情包创建次数",
+      packBreakdown: (ok: number, fail: number, stuck: number, rate: number | null) =>
+        `成功 ${ok} · 失败 ${fail}${rate !== null ? ` (${rate}%)` : ""}${stuck > 0 ? ` · 卡住 ${stuck}` : ""}`,
+      packActivity: (d1: number, d7: number, creators: number, avg: number) =>
+        `24h ${d1} · 7d ${d7} · ${creators} 人创作 (人均 ${avg})`,
       creditsConsumed: "积分净消耗",
-      creditsSub: (bal: number, look: number) =>
-        `全站余额 ${bal} · 造型探索 ${look} 次`,
+      creditsSub: (bal: number, look: number, assets: number) =>
+        `余额 ${bal} · 造型 ${look} · 物料 ${assets}`,
       paidOrders: "已支付订单",
       ordersSub: (pending: number, failed: number) =>
         `待支付 ${pending} · 失败 ${failed}`,
@@ -300,15 +341,24 @@ export const ADMIN_TEXT = {
     overview: {
       stuckAlertTitle: "检测到长时间未完成的异常任务（超过 10 分钟）",
       stuckAlertHint: "可以一键标记失败并幂等退还用户积分。",
-      dailyTrends: "近 14 天趋势（每日贴纸包生成量 / 净消耗积分）",
+      dailyTrends: "近 14 天趋势（每日表情包生成量 / 登录次数 / 新用户 / 积分消耗）",
+      trendLegend: "柱顶：套数 · 底部：新用户 / 登录 / 净耗积分",
+      recentLogins: "最近登录记录（Top 15）",
+      topCreators: "表情包创作排行（Top 10）",
+      creatorPacks: (total: number, ok: number, fail: number) => `${total} 套 (✓ ${ok} / ✕ ${fail})`,
+      creatorLogins: (count: number) => `登录 ${count} 次`,
       topStyles: "热门风格 Top 8",
       topThemes: "热门主题 Top 8",
       runtimeConfig: "当前线上生效配置（只读）",
+      adminAccount: "唯一管理员",
+      billingPage: "付费页面",
+      billingPageOn: "已展示",
+      billingPageOff: "已隐藏",
       allowlist: "访问白名单",
       allowlistOn: (n: number) => `已开启（${n} 个邮箱）`,
-      allowlistOff: "已放开（全员可访问）",
+      allowlistOff: "已放开（所有 Google 账号可登录）",
       vipRule: "VIP 注册赠送",
-      defaultBonus: "普通注册赠送",
+      defaultBonus: "新账号默认赠送",
       packPricing: "生成定价",
       r2Status: "R2 存储状态",
       r2Ready: "已配置",
@@ -323,17 +373,20 @@ export const ADMIN_TEXT = {
       sortPacks: "按贴纸包数",
       sortSpent: "按积分消耗",
       colUser: "用户",
-      colLogin: "登录信息",
-      colUsage: "使用与积分",
+      colLogin: "登录情况",
+      colUsage: "创作次数与积分",
       colOrders: "付费",
       colAction: "操作",
       details: "详情 / 管理",
       activeSess: (n: number) => `${n} 个活跃会话`,
       noSess: "无活跃会话",
+      loginTimes: (n: number) => `累计 ${n} 次登录`,
       lastLogin: "最近登录",
+      lastPack: "最近创作",
       balance: "余额",
       spent: "净消耗",
-      packs: "贴纸包",
+      packs: "表情包",
+      extras: (look: number, assets: number) => `造型 ${look} · 物料 ${assets}`,
       verified: "已验证",
       unverified: "未验证",
       notInAllowlist: "不在白名单",
@@ -437,15 +490,17 @@ export const ADMIN_TEXT = {
     kpi: {
       totalUsers: "Total Users",
       new24h7d: (d1: number, d7: number) => `24h +${d1} · 7d +${d7}`,
-      activeUsers: "Active Users (24h / 7d)",
-      activeSessions: (active: number, total: number) =>
-        `${active} active sessions / ${total} stored`,
-      totalPacks: "Sticker Packs",
-      packBreakdown: (ok: number, fail: number, stuck: number) =>
-        `${ok} done · ${fail} failed${stuck > 0 ? ` · ${stuck} stuck` : ""}`,
+      activeUsers: "Logins & Active (24h / 7d)",
+      activeSessions: (active: number, logins24h: number, logins7d: number) =>
+        `${active} active · logins 24h ${logins24h} / 7d ${logins7d}`,
+      totalPacks: "Sticker Packs Created",
+      packBreakdown: (ok: number, fail: number, stuck: number, rate: number | null) =>
+        `${ok} done · ${fail} failed${rate !== null ? ` (${rate}%)` : ""}${stuck > 0 ? ` · ${stuck} stuck` : ""}`,
+      packActivity: (d1: number, d7: number, creators: number, avg: number) =>
+        `24h ${d1} · 7d ${d7} · ${creators} creators (avg ${avg})`,
       creditsConsumed: "Net Credits Spent",
-      creditsSub: (bal: number, look: number) =>
-        `Wallet sum ${bal} · Lookbooks ${look}`,
+      creditsSub: (bal: number, look: number, assets: number) =>
+        `Wallet ${bal} · Looks ${look} · Assets ${assets}`,
       paidOrders: "Paid Orders",
       ordersSub: (pending: number, failed: number) =>
         `${pending} pending · ${failed} failed`,
@@ -453,13 +508,22 @@ export const ADMIN_TEXT = {
     overview: {
       stuckAlertTitle: "Stuck generation jobs detected (> 10 minutes)",
       stuckAlertHint: "Mark failed and refund credits idempotently with one click.",
-      dailyTrends: "Last 14 Days (Packs Generated / Net Credits Spent)",
+      dailyTrends: "Last 14 Days (Packs / Logins / New Users / Net Credits)",
+      trendLegend: "Top: packs · Bottom: new users / logins / net credits",
+      recentLogins: "Recent Logins (Latest 15)",
+      topCreators: "Top Pack Creators (Top 10)",
+      creatorPacks: (total: number, ok: number, fail: number) => `${total} packs (✓ ${ok} / ✕ ${fail})`,
+      creatorLogins: (count: number) => `${count} logins`,
       topStyles: "Top 8 Styles",
       topThemes: "Top 8 Themes",
       runtimeConfig: "Active Runtime Config (Read-Only)",
+      adminAccount: "Single Admin",
+      billingPage: "Billing Page",
+      billingPageOn: "Visible",
+      billingPageOff: "Hidden",
       allowlist: "Access Allowlist",
       allowlistOn: (n: number) => `Enabled (${n} emails)`,
-      allowlistOff: "Open (all users allowed)",
+      allowlistOff: "Open (all Google accounts)",
       vipRule: "VIP Signup Bonus",
       defaultBonus: "Default Signup Bonus",
       packPricing: "Credit Pricing",
@@ -477,16 +541,19 @@ export const ADMIN_TEXT = {
       sortSpent: "Credits Spent",
       colUser: "User",
       colLogin: "Login & Session Info",
-      colUsage: "Usage & Credits",
+      colUsage: "Packs & Credits",
       colOrders: "Billing",
       colAction: "Action",
       details: "Inspect",
       activeSess: (n: number) => `${n} active`,
       noSess: "No active session",
+      loginTimes: (n: number) => `${n} total logins`,
       lastLogin: "Last login",
+      lastPack: "Last pack",
       balance: "Balance",
       spent: "Spent",
       packs: "Packs",
+      extras: (look: number, assets: number) => `Looks ${look} · Assets ${assets}`,
       verified: "Verified",
       unverified: "Unverified",
       notInAllowlist: "Not allowlisted",

@@ -1,9 +1,10 @@
 import { Suspense } from "react";
+import { notFound } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages, setRequestLocale } from "next-intl/server";
 import { PricingClient } from "@/components/pricing/PricingClient";
 import { PricingFromQuery } from "@/components/pricing/PricingFromQuery";
-import { getGridCreditCost } from "@/config/pricing";
+import { getGridCreditCost, isBillingPageEnabled } from "@/config/pricing";
 import { pickRouteMessages } from "@/i18n/route-messages";
 
 export default async function PricingPage({
@@ -13,6 +14,9 @@ export default async function PricingPage({
 }) {
   const { locale } = await params;
   setRequestLocale(locale);
+  if (!isBillingPageEnabled()) {
+    notFound();
+  }
   const messages = pickRouteMessages(await getMessages(), "pricing", locale);
   const costs = {
     cost3x3: getGridCreditCost("3x3"),

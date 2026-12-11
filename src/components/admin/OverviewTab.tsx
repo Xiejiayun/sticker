@@ -79,7 +79,7 @@ export function OverviewTab({
             {data.users.active24h} / {data.users.active7d}
           </div>
           <div className="mt-1 text-xs font-semibold text-[#1E1B2E]/65">
-            {t.kpi.activeSessions(data.sessions.active, data.sessions.total)}
+            {t.kpi.activeSessions(data.sessions.active, data.sessions.logins24h, data.sessions.logins7d)}
           </div>
         </div>
 
@@ -95,7 +95,16 @@ export function OverviewTab({
             {t.kpi.packBreakdown(
               data.packs.completed,
               data.packs.failed,
-              data.packs.stuck
+              data.packs.stuck,
+              data.packs.successRate
+            )}
+          </div>
+          <div className="mt-0.5 text-[11px] font-medium text-[#1E1B2E]/55">
+            {t.kpi.packActivity(
+              data.packs.last24h,
+              data.packs.last7d,
+              data.users.withPacks,
+              data.packs.avgPerUser
             )}
           </div>
         </div>
@@ -111,7 +120,8 @@ export function OverviewTab({
           <div className="mt-1 text-xs font-semibold text-[#1E1B2E]/65">
             {t.kpi.creditsSub(
               data.credits.totalBalance,
-              data.credits.lookbookExplores
+              data.credits.lookbookExplores,
+              data.credits.storeAssetGenerations
             )}
           </div>
         </div>
@@ -189,9 +199,14 @@ export function OverviewTab({
       {/* 14-day Trend Bar Chart */}
       <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-5 shadow-[3px_3px_0_#1E1B2E]">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-black text-[#1E1B2E]">
-            {t.overview.dailyTrends}
-          </h2>
+          <div>
+            <h2 className="text-sm font-black text-[#1E1B2E]">
+              {t.overview.dailyTrends}
+            </h2>
+            <p className="mt-0.5 text-[11px] font-medium text-[#1E1B2E]/60">
+              {t.overview.trendLegend}
+            </p>
+          </div>
           <div className="text-xs font-semibold text-[#1E1B2E]/65">
             {t.overview.gridSplit}: 3x3 ({data.packs.grid3x3}) · 4x4 ({data.packs.grid4x4})
           </div>
@@ -203,7 +218,7 @@ export function OverviewTab({
             return (
               <div
                 key={d.day}
-                title={`${d.day}\nPacks: ${d.packsTotal} (${d.packsCompleted} ok / ${d.packsFailed} failed)\nNew users: ${d.newUsers}\nNet credits: ${d.creditsNetSpent}`}
+                title={`${d.day}\nPacks: ${d.packsTotal} (${d.packsCompleted} ok / ${d.packsFailed} failed)\nNew users: ${d.newUsers}\nLogins: ${d.logins} (${d.activeUsers} users)\nNet credits: ${d.creditsNetSpent}`}
                 className="flex flex-col items-center gap-1"
               >
                 <span className="text-[11px] font-extrabold tabular-nums text-[#1E1B2E]">
@@ -218,12 +233,105 @@ export function OverviewTab({
                 <span className="text-[10px] font-semibold text-[#1E1B2E]/60">
                   {d.day.slice(5)}
                 </span>
+                <span className="text-[10px] font-bold tabular-nums text-emerald-700">
+                  +{d.newUsers}u · {d.logins}in
+                </span>
                 <span className="text-[10px] font-bold tabular-nums text-amber-700">
                   {d.creditsNetSpent}c
                 </span>
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* Recent Logins + Top Creators */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-5 shadow-[3px_3px_0_#1E1B2E]">
+          <h3 className="text-sm font-black text-[#1E1B2E]">{t.overview.recentLogins}</h3>
+          {data.recentLogins.length === 0 ? (
+            <p className="mt-3 text-xs text-[#1E1B2E]/60">{t.noData}</p>
+          ) : (
+            <div className="mt-3 divide-y divide-[#1E1B2E]/10 text-xs">
+              {data.recentLogins.map((item) => (
+                <div key={item.sessionId} className="flex items-start justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectUser(item.userId)}
+                        className="cursor-pointer truncate font-extrabold text-[#1E1B2E] underline decoration-dotted hover:text-[#E04848]"
+                      >
+                        {item.userEmail}
+                      </button>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+                          item.isActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-neutral-200 text-neutral-600"
+                        }`}
+                      >
+                        {item.isActive ? t.drawer.active : t.drawer.expired}
+                      </span>
+                    </div>
+                    <div
+                      className="mt-0.5 font-mono text-[11px] text-[#1E1B2E]/60"
+                      title={item.userAgent ?? undefined}
+                    >
+                      {item.ipAddress || "—"} · {item.deviceSummary}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right text-[11px] font-semibold text-[#1E1B2E]/70 tabular-nums">
+                    {formatDateTime(item.createdAt, lang)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-5 shadow-[3px_3px_0_#1E1B2E]">
+          <h3 className="text-sm font-black text-[#1E1B2E]">{t.overview.topCreators}</h3>
+          {data.topCreators.length === 0 ? (
+            <p className="mt-3 text-xs text-[#1E1B2E]/60">{t.noData}</p>
+          ) : (
+            <div className="mt-3 divide-y divide-[#1E1B2E]/10 text-xs">
+              {data.topCreators.map((creator, idx) => (
+                <div key={creator.userId} className="flex items-start justify-between gap-3 py-2">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#1E1B2E] bg-[#FFF3C4] text-[10px] font-black tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onSelectUser(creator.userId)}
+                        className="cursor-pointer truncate font-extrabold text-[#1E1B2E] underline decoration-dotted hover:text-[#E04848]"
+                      >
+                        {creator.userEmail}
+                      </button>
+                      <div className="mt-0.5 text-[11px] text-[#1E1B2E]/60">
+                        {t.overview.creatorLogins(creator.loginCount)} · {t.users.balance}:{" "}
+                        {creator.balance ?? 0} cr
+                      </div>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <div className="font-extrabold text-[#1E1B2E]">
+                      {t.overview.creatorPacks(
+                        creator.packsTotal,
+                        creator.packsCompleted,
+                        creator.packsFailed
+                      )}
+                    </div>
+                    <div className="text-[10px] text-[#1E1B2E]/55">
+                      {formatDateTime(creator.lastPackAt, lang)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -289,6 +397,20 @@ export function OverviewTab({
             </h3>
           </div>
           <dl className="mt-3 space-y-2 text-xs">
+            <div className="flex justify-between gap-2 border-b border-[#1E1B2E]/10 pb-1.5">
+              <dt className="font-bold text-[#1E1B2E]/70">{t.overview.adminAccount}</dt>
+              <dd className="font-mono font-extrabold text-[#1E1B2E]">
+                {data.runtimeConfig.adminEmail} ({data.runtimeConfig.adminCount})
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2 border-b border-[#1E1B2E]/10 pb-1.5">
+              <dt className="font-bold text-[#1E1B2E]/70">{t.overview.billingPage}</dt>
+              <dd className="font-extrabold text-[#1E1B2E]">
+                {data.runtimeConfig.billingPageEnabled
+                  ? t.overview.billingPageOn
+                  : t.overview.billingPageOff}
+              </dd>
+            </div>
             <div className="flex justify-between gap-2 border-b border-[#1E1B2E]/10 pb-1.5">
               <dt className="font-bold text-[#1E1B2E]/70">{t.overview.allowlist}</dt>
               <dd className="font-extrabold text-[#1E1B2E]">

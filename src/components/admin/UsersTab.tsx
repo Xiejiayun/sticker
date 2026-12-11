@@ -204,6 +204,9 @@ export function UsersTab({
                             ? t.users.activeSess(u.activeSessionsCount)
                             : t.users.noSess}
                         </span>
+                        <span className="rounded-full bg-[#FFF3C4] px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#1E1B2E]">
+                          {t.users.loginTimes(u.totalSessionsCount)}
+                        </span>
                         {u.providers.map((p) => (
                           <span
                             key={p}
@@ -237,6 +240,16 @@ export function UsersTab({
                         {t.users.packs}: {u.packsTotal} (✓ {u.packsCompleted} / ✕{" "}
                         {u.packsFailed})
                       </div>
+                      {(u.lookbookExplores > 0 || u.storeAssetGenerations > 0) && (
+                        <div className="text-[10px] text-[#1E1B2E]/55">
+                          {t.users.extras(u.lookbookExplores, u.storeAssetGenerations)}
+                        </div>
+                      )}
+                      {u.lastPackAt && (
+                        <div className="text-[10px] text-[#1E1B2E]/50">
+                          {t.users.lastPack}: {formatDateTime(u.lastPackAt, lang)}
+                        </div>
+                      )}
                     </div>
                   </td>
 

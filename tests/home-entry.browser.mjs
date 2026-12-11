@@ -104,8 +104,8 @@ test("home shows the public landing page only to guests", async suite => {
       assert.equal(await example.isVisible(), false);
       assert.equal(await brandLink.getAttribute("href"), "/studio");
 
-      await page.locator('header nav a[href="/pricing"]').click();
-      await page.waitForURL(new URL("/pricing", origin).href);
+      await page.locator('header nav a[href="/packs"]').click();
+      await page.waitForURL(new URL("/packs", origin).href);
       await brandLink.click();
       await page.waitForURL(new URL("/studio", origin).href);
       await page.getByRole("heading", { name: studio, exact: true }).waitFor();
