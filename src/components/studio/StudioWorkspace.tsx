@@ -48,6 +48,7 @@ import {
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById, type StyleCategory } from "@/config/styles";
 import {
   CUSTOM_THEME_ID,
+  STORY_THEMES,
   THEME_CATEGORIES,
   THEME_PACKS,
   THEME_POSE_VARIANT_COUNT,
@@ -70,6 +71,7 @@ import {
   sanitizeCustomAction,
   type ThemeCategory,
 } from "@/config/themes";
+import { groupStories, STORY_LENGTH } from "@/lib/stories";
 import type { ThemePlanTone } from "@/lib/prompt/theme-planner";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 import { useSession } from "@/lib/auth-client";
@@ -1658,8 +1660,8 @@ export function StudioWorkspace({
   }, [styleCategory, orderedStyles]);
 
   const visibleThemes = useMemo(() => {
-    if (themeCategory === "all") return orderedThemes;
-    return orderedThemes.filter((t) => t.category === themeCategory);
+    return orderedThemes.filter((theme) => !theme.storyMode &&
+      (themeCategory === "all" || theme.category === themeCategory));
   }, [themeCategory, orderedThemes]);
 
   const activeStyle = useMemo(
@@ -1700,6 +1702,7 @@ export function StudioWorkspace({
   );
 
   const isCustomTheme = isCustomThemeId(themeId);
+  const storyboard = activeTheme.storyMode ? groupStories(visibleSlots, activeTheme.storyMode) : null;
 
   const emptySlotCount = useMemo(
     () => visibleSlots.filter((s) => isSlotEmpty(s)).length,
@@ -3233,6 +3236,45 @@ export function StudioWorkspace({
           )}
         </div>
 
+        {(themeCategory === "all" || themeCategory === "story") && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {STORY_THEMES.map((theme) => {
+              const active = theme.id === themeId;
+              const length = STORY_LENGTH[theme.storyMode];
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  data-testid={theme.id}
+                  aria-pressed={active}
+                  onClick={() => !active && handleSelectTheme(theme.id)}
+                  className={`min-w-0 cursor-pointer rounded-2xl border-2 px-4 py-3 text-start transition-colors ${
+                    active ? "border-[#1E1B2E] bg-[#FFF3C4] shadow-[3px_3px_0_#1E1B2E]" :
+                    "border-[#1E1B2E]/15 bg-white hover:border-[#1E1B2E] hover:bg-[#FFFDF7]"
+                  }`}
+                >
+                  <span className="flex flex-wrap items-center gap-2 text-sm font-black">
+                    <span aria-hidden="true">{theme.emoji}</span>
+                    {copy(theme.nameEn)}
+                    <span dir="ltr" className="ms-auto rounded-full bg-[#1E1B2E] px-2 py-0.5 text-[10px] text-white">
+                      GIF × {Math.floor(activeSlotCount / length)}
+                    </span>
+                  </span>
+                  <span dir="ltr" className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#645E78]">
+                    {captionMode === "none" ? <span dir="auto">{copy(theme.descriptionEn)}</span> :
+                      theme.slots.slice(0, length).map((slot, index) => (
+                        <span key={index} className="inline-flex items-center gap-1.5">
+                          {index > 0 && <ArrowRight aria-hidden="true" className="h-3 w-3 text-[#E04848]" />}
+                          <bdi>{getDefaultSlotCaption(slot, captionMode)}</bdi>
+                        </span>
+                      ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Theme Tabs */}
         <div className="flex flex-wrap gap-2">
           {visibleThemes.map((theme) => {
@@ -3480,7 +3522,37 @@ export function StudioWorkspace({
               </button>
             </div>
 
-            {!effectiveShowSlotEditor && (
+            {storyboard ? (
+              <div data-testid="storyboard" className="space-y-2">
+                <div className="flex flex-wrap gap-x-2 text-xs font-extrabold text-[#0F766E]">
+                  <span>{copy("{value0} stickers + {value1} GIFs · No extra credits", {
+                    value0: activeSlotCount, value1: storyboard.groups.length,
+                  })}</span>
+                  {storyboard.remaining.map((slot) => (
+                    <span key={slot.index}>{copy("Sticker #{value0} is static only.", { value0: slot.index + 1 })}</span>
+                  ))}
+                </div>
+                <div dir="ltr" className="grid gap-1.5 sm:grid-cols-2">
+                  {storyboard.groups.map((group, index) => (
+                    <div key={index} className="flex min-w-0 items-center gap-1.5 rounded-xl border border-[#1E1B2E]/15 bg-white px-2.5 py-2 text-xs font-bold">
+                      <span className="shrink-0 text-[10px] font-black text-[#E04848]">GIF {index + 1}</span>
+                      {group.map((slot, position) => {
+                        const caption = captionMode !== "none" && slot.caption.trim();
+                        const text = caption || slot.customPose || copy(slot.pose);
+                        return (
+                          <span key={slot.index} className="flex min-w-0 items-center gap-1.5">
+                            {position > 0 && <ArrowRight aria-hidden="true" className="h-3 w-3 shrink-0 text-[#645E78]" />}
+                            <bdi className={`min-w-0 text-center leading-snug [overflow-wrap:anywhere] ${caption ? "" : "line-clamp-3"}`} title={text}>
+                              {text}
+                            </bdi>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : !effectiveShowSlotEditor && (
               <div className="flex flex-wrap gap-1.5">
                 {visibleSlots.map((slot) => (
                   <span
@@ -3586,6 +3658,11 @@ export function StudioWorkspace({
                 <div className="flex items-center justify-between gap-1 text-[11px] font-black text-[#645E78]">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span>#{slot.index + 1}</span>
+                    {activeTheme.storyMode && storyboard && slot.index < activeSlotCount - storyboard.remaining.length && (
+                      <span dir="ltr" className="shrink-0 text-[10px] text-[#E04848]">
+                        GIF {Math.floor(slot.index / STORY_LENGTH[activeTheme.storyMode]) + 1}
+                      </span>
+                    )}
                     {hasCustomPose ? (
                       <span className="truncate rounded bg-[#FFF3C4] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
                         {copy("Custom")}

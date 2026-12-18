@@ -547,6 +547,34 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
   assert.equal(parsedSlots[0].caption, "修Bug0");
 });
 
+test("story themes generate one ordinary sheet and derive the story mode on the server", async () => {
+  for (const [themeId, gridSize, expectedMode] of [
+    ["story-flip", "4x4", "flip"], ["story-comic", "3x3", "comic"], ["office-worker", "3x3", undefined],
+  ]) {
+    let requests = 0;
+    const { post, state } = fixture(async () => {
+      requests++;
+      return { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" };
+    }, { buildPrompt(input) {
+      assert.equal(input.storyMode, expectedMode);
+      assert.equal(input.slots.length, gridSize === "4x4" ? 16 : 9);
+      return "one sheet";
+    } });
+    const response = await post(new Request("https://sticker.example/api/packs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        gridSize, styleId: "test", themeId, captionMode: "zh", userPrompt: "a cat", references: [],
+        storyMode: "untrusted",
+      }),
+    }));
+    assert.equal(response.status, 201);
+    assert.equal(state.pack.themeId, themeId);
+    assert.equal(state.holds, 1);
+    assert.equal(requests, 1);
+  }
+});
+
 test("POST /api/packs rejects legacy animated themeIds without charging credits", async () => {
   const { post, state } = fixture(async () => assert.fail("AI must not run"));
   for (const themeId of ["anim-sprite-9", "anim-sprite-16", "anim-sprite-dual", "anim-sprite-quad"]) {

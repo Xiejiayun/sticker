@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Live-sticker.jeremyxie.com-FF6B6B?style=flat-square" alt="Live Demo" />
   </a>
   <img src="https://img.shields.io/badge/Styles-18%20Art%20Presets-F59E0B?style=flat-square" alt="18 Art Presets" />
-  <img src="https://img.shields.io/badge/Themes-19%20Pack%20Templates-8B5CF6?style=flat-square" alt="19 Theme Packs" />
+  <img src="https://img.shields.io/badge/Themes-21%20Pack%20Templates-8B5CF6?style=flat-square" alt="21 Theme Packs" />
   <img src="https://img.shields.io/badge/Languages-12%20Global%20Locales-2EC4B6?style=flat-square" alt="12 Global Locales" />
 </p>
 
@@ -21,7 +21,7 @@
   <a href="https://sticker.jeremyxie.com">🚀 在线体验</a> ·
   <a href="#-18-种精选画风">🎨 画风预览</a> ·
   <a href="#-核心体验">✨ 核心体验</a> ·
-  <a href="#-19-大高频主题套组">💬 主题套组</a> ·
+  <a href="#-21-大高频主题套组">💬 主题套组</a> ·
   <a href="#-多平台导出与投稿规格">📦 多平台导出</a> ·
   <a href="#-联系方式">📬 联系方式</a>
 </p>
@@ -164,9 +164,20 @@
 - **作品沉淀与检索**：随时回顾、搜索与管理历史生成的全套表情包，并可重新进入切图工作台按新规格导出。
 - **一键复用再创作**：一键沿用已有作品的角色设定与参考图，快速换画风、换节日或换新梗续画下一套专属表情。
 
-## 💬 19 大高频主题套组
+## 💬 21 大高频主题套组
 
-涵盖「本地热门 / 聊天斗图 / 职场校园 / 恋爱萌宠 / 生活节庆」五大场景，每套内置 16 格 3 组动作变体与多语言地道配文，同时支持**完全自定义主题**：
+涵盖「剧情动图 / 本地热门 / 聊天斗图 / 职场校园 / 恋爱萌宠 / 生活节庆」六大场景，每套内置 16 格 3 组动作变体与多语言配文，同时支持**完全自定义主题**。
+
+### 剧情动图（2 套）
+
+在工作台第 3 步选主题，按分组改动作和配文，生成一次即可得到一张完整的静态宫格。也可以打开已有作品，在「剧情动图」里选择玩法，直接用原贴纸合成。
+
+| 玩法 | 剧情示例 | 3×3 | 4×4 |
+| :--- | :--- | :--- | :--- |
+| 🎭 **反转贴纸** | 没问题 → 撕开露出「问题很大」 | 4 个 GIF | 8 个 GIF |
+| 💥 **漫画贴纸** | 下班啦 → 再开个会 → 崩溃 | 3 个 GIF | 5 个 GIF |
+
+在导出页拖动贴纸或用排序按钮调整剧情，点击分组预览。可下载单个 `240×240` 循环 GIF，或将整套 GIF 打包成 ZIP。合成在浏览器内完成，不额外扣积分。全部 9 / 16 张贴纸仍可按原方式导出，排在最后且不够一组的贴纸只保留静态版。GIF 用于聊天，不替代各平台的静态投稿包。
 
 ### 经典场景套组（12 套）
 

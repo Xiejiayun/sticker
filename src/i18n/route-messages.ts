@@ -167,6 +167,17 @@ const PACKS_COPY_MESSAGES: readonly string[] = [
  * `StoreAssetWorkshop`, `platform-specs.ts`, `store-assets.ts`, and `asset-builder.ts`.
  */
 const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
+  "Story GIFs",
+  "{value0} stickers + {value1} GIFs · No extra credits",
+  "Sticker #{value0} is static only.",
+  "Reorder the stickers below to change the story.",
+  "Preview story {value0}",
+  "Stop preview",
+  "Play preview",
+  "Download GIF",
+  "All GIFs (ZIP)",
+  "Could not create the GIF. Check your stickers and try again.",
+  "Retry",
   "#{value0}",
   "1. Target Platform",
   "1:1 icon",

@@ -1,5 +1,6 @@
 import { getPresetCaption, truncateCaption, type CaptionLanguage } from "./captions.mjs";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
+import type { StoryMode } from "@/lib/stories";
 
 export interface PoseVariant {
   pose: string;
@@ -14,7 +15,7 @@ export interface ThemeSlotPreset {
   captionEn: string;
 }
 
-export type ThemeCategory = "regional" | "daily-chat" | "work-study" | "relationships" | "lifestyle";
+export type ThemeCategory = "regional" | "daily-chat" | "work-study" | "relationships" | "lifestyle" | "story";
 
 export const THEME_CATEGORIES: Array<{
   id: ThemeCategory;
@@ -22,6 +23,7 @@ export const THEME_CATEGORIES: Array<{
   nameEn: string;
 }> = [
   { id: "regional", nameZh: "本地热梗", nameEn: "Local Picks" },
+  { id: "story", nameZh: "剧情动图", nameEn: "Story GIFs" },
   { id: "daily-chat", nameZh: "聊天斗图", nameEn: "Daily & Meme" },
   { id: "work-study", nameZh: "职场校园", nameEn: "Work & Study" },
   { id: "relationships", nameZh: "恋爱萌宠", nameEn: "Love & Pets" },
@@ -31,6 +33,7 @@ export const THEME_CATEGORIES: Array<{
 export interface ThemePack {
   id: string;
   category: ThemeCategory;
+  storyMode?: StoryMode;
   featuredLocales?: CaptionLanguage[];
   nameZh: string;
   nameEn: string;
@@ -42,7 +45,7 @@ export interface ThemePack {
 
 export const THEME_POSE_VARIANT_COUNT = 3;
 
-export const THEME_PACKS: ThemePack[] = [
+const STANDARD_THEMES: ThemePack[] = [
   {
     id: "daily-essentials",
     category: "daily-chat",
@@ -3301,6 +3304,88 @@ export const THEME_PACKS: ThemePack[] = [
   },
 ];
 
+function storyBeat(
+  themeId: string,
+  sourceCaption: string,
+  caption?: Pick<ThemeSlotPreset, "captionZh" | "captionEn">
+): ThemeSlotPreset {
+  const theme = STANDARD_THEMES.find((item) => item.id === themeId);
+  const slot = theme?.slots.find((item) => item.captionEn === sourceCaption);
+  if (!slot) throw new Error(`Missing story pose: ${themeId}/${sourceCaption}`);
+  return { ...slot, ...caption };
+}
+
+const notHungry = storyBeat("zh-tw-sassy", "Pass please", { captionZh: "不饿", captionEn: "Not hungry" });
+
+export const STORY_THEMES: Array<ThemePack & { storyMode: StoryMode }> = [
+  {
+    id: "story-flip",
+    category: "story",
+    storyMode: "flip",
+    nameZh: "反转贴纸",
+    nameEn: "Flip Stickers",
+    descriptionZh: "两张一组，撕开表面，露出内心戏。",
+    descriptionEn: "Pair two stickers and peel back the first to reveal the punchline.",
+    emoji: "🎭",
+    slots: [
+      storyBeat("polite-etiquette", "No problem!"),
+      storyBeat("office-worker", "SOS", { captionZh: "问题很大", captionEn: "Big problem!" }),
+      storyBeat("meme-chaos", "Totally fine", { captionZh: "我没事", captionEn: "I'm fine" }),
+      storyBeat("meme-chaos", "Cracked", { captionZh: "我碎了", captionEn: "Shattered" }),
+      storyBeat("daily-essentials", "Night"),
+      {
+        pose: "wide awake under a blanket, secretly scrolling a glowing phone",
+        poseZh: "躲在被窝里睁大眼睛偷刷手机",
+        variants: [
+          { pose: "in a nightcap, grinning at a phone with tired eyes", poseZh: "戴睡帽顶着黑眼圈对手机傻笑" },
+          { pose: "hugging a pillow and eagerly swiping up on a phone", poseZh: "抱着枕头兴奋地上滑手机" },
+        ],
+        captionZh: "再刷亿下",
+        captionEn: "One more vid",
+      },
+      notHungry,
+      storyBeat("foodie-life", "Clean plate!"),
+      storyBeat("en-reaction-memes", "On it!"),
+      storyBeat("office-worker", "Slacking"),
+      storyBeat("gamer-squad", "We got this!"),
+      storyBeat("gamer-squad", "Revive me!"),
+      storyBeat("student-study", "Study mode"),
+      storyBeat("student-study", "Brain fog"),
+      storyBeat("en-reaction-memes", "Nope!"),
+      storyBeat("bestie-vibes", "Buy it!"),
+    ],
+  },
+  {
+    id: "story-comic",
+    category: "story",
+    storyMode: "comic",
+    nameZh: "漫画贴纸",
+    nameEn: "Comic Stickers",
+    descriptionZh: "三张一组，铺垫、转折、神反应，连成一段小剧场。",
+    descriptionEn: "Tell a three-panel story: setup, twist and reaction.",
+    emoji: "💥",
+    slots: [
+      storyBeat("office-worker", "Clocking out"),
+      storyBeat("office-worker", "In a call", { captionZh: "再开个会", captionEn: "Quick call?" }),
+      storyBeat("office-worker", "SOS"),
+      notHungry,
+      storyBeat("foodie-life", "Drooling!"),
+      storyBeat("foodie-life", "Clean plate!"),
+      storyBeat("office-worker", "Payday!"),
+      storyBeat("bestie-vibes", "Buy it!"),
+      storyBeat("en-reaction-memes", "Cooked", { captionZh: "又没钱了", captionEn: "Broke again" }),
+      storyBeat("bestie-vibes", "Spill it!"),
+      storyBeat("meme-chaos", "Spill tea"),
+      storyBeat("meme-chaos", "Clown me", { captionZh: "瓜是我", captionEn: "It's me?!" }),
+      storyBeat("gamer-squad", "We got this!"),
+      storyBeat("gamer-squad", "Revive me!"),
+      storyBeat("gamer-squad", "One more!"),
+      storyBeat("daily-essentials", "LOL"),
+    ],
+  },
+];
+
+export const THEME_PACKS: ThemePack[] = [...STANDARD_THEMES, ...STORY_THEMES];
 export const CUSTOM_THEME_ID = "custom";
 
 export function isCustomThemeId(id: string): boolean {
