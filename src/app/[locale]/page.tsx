@@ -213,7 +213,7 @@ export default async function HomePage({ params }: {
       {/* Theme Packs Preview */}
       <section className="space-y-6">
         <div className="text-center space-y-2">
-          <h2 className="font-display text-3xl font-bold">{t("themesSection.title")}</h2>
+          <h2 className="font-display text-3xl font-bold">{t("themesSection.title", { count: orderedThemes.length })}</h2>
           <p className="text-sm sm:text-base font-medium text-[#645E78]">
             {t("themesSection.subtitle")}
           </p>

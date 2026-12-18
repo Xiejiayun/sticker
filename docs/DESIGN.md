@@ -26,7 +26,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 1. **匿名浏览与登录转化**：游客可在首页浏览 18 种画风预览、示例效果与定价；点击创作或登录后进入 Studio 工作台。当前唯一登录方式为 **Google OAuth**（邮箱密码接口已关闭）。
 2. **Studio 创作配置（`src/components/studio/StudioWorkspace.tsx`）**：
    - 上传 **0~4 张参考图**（支持标注用途：`character` 主角人像 / `pet` 萌宠 / `outfit` 服装穿搭 / `prop` 道具配饰），或纯文字描述角色（≤600 字符）。
-   - 选择 **18 种锁定画风**、**3×3（9 张）或 4×4（16 张）宫格**、**21 大预设主题或自定义主题**、**配文模式（12 种语言或无字模式 `none`）**。
+   - 选择 **18 种锁定画风**、**3×3（9 张）或 4×4（16 张）宫格**、**24 套预设主题或自定义主题**、**配文模式（12 种语言或无字模式 `none`）**。
    - 支持单格自定义动作（≤60 字符）、自定义配文（≤24 个可见字符 / grapheme clusters）、3 组动作变体轮换、跨主题单格替换、随机混搭、批量粘贴动作清单，以及基于 LLM 的 **AI 主题一键策划**（`POST /api/themes/plan`）。
    - 支持按账号/本地草稿暂存（`src/lib/studio-draft.ts`），切换语言或参数时保留参考图引用与用户编辑内容，防止误覆盖。
 3. **一次成图与交付**：提交后在单次 HTTP 请求内完成积分原子预扣、AI 宫格生成与私有 R2 落盘；任意环节失败均自动全额退还积分。生成完成后直达导出工作台（`GenerationComplete.tsx` → `PackExporter.tsx`），反复切图调参不二次扣费。
@@ -75,14 +75,27 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 | `retro-woodcut` | 复古木刻版画 | Retro Woodcut | `/styles/retro-woodcut.webp` |
 | `low-poly-3d` | 低多边形 3D | Low-Poly 3D | `/styles/low-poly-3d.webp` |
 
-#### 21 大主题套组与自定义主题（`src/config/themes.ts`）
+#### 24 套预设主题与自定义主题（`src/config/themes.ts`）
 
-分为 6 大分类（`story` / `regional` / `daily-chat` / `work-study` / `relationships` / `lifestyle`），每套固定包含 **16 个槽位 × 3 组差异化中英文动作变体**（3×3 取前 9 格，4×4 取全部 16 格），另内置 `custom` 自定义主题模式：
+分为 7 大分类（`story` / `regional` / `daily-chat` / `care` / `work-study` / `relationships` / `lifestyle`），每套固定包含 **16 个槽位 × 3 组差异化中英文动作变体**（3×3 取前 9 格，4×4 取全部 16 格），另内置 `custom` 自定义主题模式：
 
 - **剧情动图套组（2 套）**：`story-flip`、`story-comic`。
 
-- **通用场景套组（12 套）**：`daily-essentials`、`meme-chaos`、`polite-etiquette`、`office-worker`、`student-study`、`gamer-squad`、`couple-love`、`bestie-vibes`、`cute-pet`、`foodie-life`、`chill-sloth`、`festive-celebration`。
+- **通用场景套组（15 套）**：`daily-essentials`、`meme-chaos`、`polite-etiquette`、`reaction-faces`、`family-check-in`、`comfort-cheer`、`office-worker`、`student-study`、`gamer-squad`、`couple-love`、`bestie-vibes`、`cute-pet`、`foodie-life`、`chill-sloth`、`festive-celebration`。
 - **区域原生套组（7 套）**：`en-reaction-memes`、`ja-keigo-daily`、`ko-k-meme`、`zh-tw-sassy`、`latam-zoeira`、`warm-hospitality-festive`、`euro-dry-wit`。
+
+#### 主题选型依据（2026-12-18）
+
+公开资料里的发送行为、搜索量和问卷结果不能合并成全球排名，也不代表 StickerJam 用户的选择。以下按聊天用途补缺，不调整各市场的默认主题或画风。
+
+| 公开信号 | 现有覆盖与决策 |
+| :--- | :--- |
+| [LINE 对日、台、泰、印尼 2025 年使用情况的总结](https://www.lycorp.co.jp/ja/story/20260717/line15th_stamp.html)：共同特点是日常好用、情绪易读、角色熟悉。日本用户尤其喜欢微妙的表情反应。 | 日常通用、礼貌客套、萌宠和本地热梗已覆盖常见用途，角色由用户自选，不再增加近义问候包。 |
+| [西语 WhatsApp 贴纸研究](https://benjamins.com/online/prag/articles/prag.24063.lin/print)：作者收集的 1,450 张贴纸中，852 张（58.76%）只有图像。此为样本构成，不是发送占比。 | 「聊天斗图」新增 `reaction-faces`，用眼神、眉毛和嘴形区分反应。服务端按主题指定脸部特写；配文可关闭，不改变用户原有选择。 |
+| [LINE 台湾 2026 年发送数据](https://www.linecorp.com/tw/pr/news/2026/1201)：年轻用户偏好少字接梗，另有大笑、确认及致谢等常用回复。台风假公告当天，贴图也用于提醒亲友、祈愿平安。 | 新增「亲友关怀」分类，`family-check-in` 将报平安延伸到日常出行和吃饭，把「到家了吗 / 平安到家」「吃了吗 / 吃过啦」放进前 9 格。日常问答是产品假设，并非榜单名次。 |
+| [LINE 泰国 2026 年披露的搜索数据](https://linenewsroom.com/press-release/line-stickers-webtoon-joined-panel-tcex2026)：前十个关键词合计搜索超过 80 亿次，报道举例包括谢谢、收到、加油等。[英语 Messenger 用户研究](https://academic.oup.com/jcmc/article/25/3/217/5850044)发现，相比 emoji，贴纸更常发给关系亲近的人。 | 原有「抱抱」「加油」分散在情侣和职场场景。「亲友关怀」中的 `comfort-cheer` 提供非恋爱语境下的倾听、陪伴和鼓励，例如「你说我听」「为你骄傲」。 |
+
+后续可按同一观察窗口比较各主题的成功生成用户数和重复创作比例，再决定是否调整推荐位。管理页的 `topThemes` 是累计创建量前八，包含未成功的记录，不能直接作为复用率或聊天发送量。
 
 ### 1.4 积分与定价规则（`src/config/pricing.ts`）
 
@@ -119,7 +132,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 UI 语言与贴纸内配文语言完全解耦：
 
 - 12 种语言均可作为独立贴纸配文模式（外加 `none` 无字模式），由 `src/config/captions.mjs` 统一校验长度上限（**24 个 grapheme clusters**，确保 Emoji 序列、变音符与天城文连字不被截断；API 同时限制原始字节大小）。
-- `src/config/preset-captions.json` 为 21 套主题的 311 条预设配文提供 10 种扩展语言的本地化表达（简中与英文保留在 `themes.ts`）。
+- `src/config/preset-captions.json` 为 24 套主题的 359 条不同英文配文提供 10 种扩展语言的本地化表达（简中与英文保留在 `themes.ts`）。
 - **`src/config/markets.ts`** 作为区域化体验单一事实源，为每个 `locale` 定义 `defaultStyleId`、`recommendedStyleIds`、`defaultThemeId`、`recommendedThemeIds`、`defaultExportPlatform`、`exportPlatformOrder`、`preferNoTextOption`、`culturalPromptGuidance` 及 `typographyAndSafetyHint`，直接驱动首页画风排序、Studio 新草稿默认值、导出页默认平台排序，以及 AI 主题规划/生图提示词的文化语境注入。
 
 ### 2.3 全球 12 大市场全景基准与文化合规红线
@@ -217,7 +230,7 @@ flowchart LR
 │   ├── app/[locale]/            # App Router 页面（首页、Studio、作品库、详情、定价、登录、隐私/条款）
 │   ├── app/api/                 # 全部后端 API（auth、packs、uploads、themes/plan、credits、billing、webhooks、health）
 │   ├── components/              # Studio、PackExporter、StickerPolishModal、StoreAssetWorkshop、PacksGallery、Pricing、Auth
-│   ├── config/                  # 品牌、18 画风、21 主题、12 市场配置、配文规则、积分套餐
+│   ├── config/                  # 品牌、18 画风、24 主题、12 市场配置、配文规则、积分套餐
 │   ├── db/                      # Drizzle PostgreSQL Schema 与数据库连接
 │   ├── i18n/ & messages/        # 12 语言注册表、路由级消息裁剪、copy 辅助与 12 份词条 JSON
 │   └── lib/                     # 原子积分、访问控制、Turnstile、R2、AI Provider、Prompt、端侧 Slicer 引擎、Payment
@@ -458,7 +471,7 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
 
 | 命令 | 验证范围 |
 | :--- | :--- |
-| `node --test tests/*.test.mjs` | 全部 Node 回归单测：PGlite 积分/订单原子性、防刷与访问控制、12 语与路由消息完整性、市场默认与 21 主题/18 画风、剧情分组、Prompt 安全与 README 画风一致性、R2 签名与 304、参考图/UUID/游标分页、导出规格与排序、R2 审计脚本、版本发布脚本 |
+| `node --test tests/*.test.mjs` | 全部 Node 回归单测：PGlite 积分/订单原子性、防刷与访问控制、12 语与路由消息完整性、市场默认与 24 主题/18 画风、剧情分组、Prompt 安全与 README 画风一致性、R2 签名与 304、参考图/UUID/游标分页、导出规格与排序、R2 审计脚本、版本发布脚本 |
 | `npm run typecheck` | TypeScript 全局严格类型检查（`tsc --noEmit`） |
 | `npm run test:slicer` | 浏览器真实 Canvas/PNG/ZIP 回归（合成图验证整数切格、柔边透明还原、白眼/浅色保护、文字孔洞清理、EDT 白边与 ZIP 解码；加 `-- --serve` 可交互查看） |
 | `npm run cf:build` + `npx wrangler deploy --dry-run` | OpenNext 构建、12 语全静态页产出校验与 Wrangler 打包预检 |

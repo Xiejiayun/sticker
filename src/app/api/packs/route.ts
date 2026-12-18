@@ -658,6 +658,7 @@ export async function POST(request: Request) {
       const promptInput = {
         styleId: data.styleId,
         storyMode: theme?.storyMode,
+        faceCloseUp: theme?.faceCloseUp,
         gridSize: data.gridSize,
         captionMode: data.captionMode,
         captionFontId: data.captionFontId,

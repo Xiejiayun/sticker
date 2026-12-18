@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { THEME_PACKS } from "../src/config/themes.ts";
 import { getLocaleDirection, supportedLocales } from "../src/i18n/locales.ts";
 import { createCopy } from "../src/i18n/copy.ts";
 
@@ -58,6 +59,11 @@ test("all languages can be selected and persist across refresh and navigation wi
         await Promise.all([page.waitForNavigation({ waitUntil: "domcontentloaded" }), select.selectOption(locale)]);
       }
       await page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true }).waitFor();
+      const themeLinks = page.locator('main a[href^="/studio?theme="]');
+      assert.equal(await themeLinks.count(), THEME_PACKS.length);
+      const title = messages.themesSection.title.replace("{count}", String(THEME_PACKS.length));
+      assert.ok(title.includes(String(THEME_PACKS.length)));
+      assert.equal(await page.getByRole("heading", { name: title, exact: true }).count(), 1);
       assert.equal(await page.locator("html").getAttribute("lang"), locale);
       assert.equal(await page.locator("html").getAttribute("dir"), getLocaleDirection(locale));
       assert.equal(new URL(page.url()).search, target.search);

@@ -15,6 +15,7 @@ export interface BuildPromptInput {
   referenceRoles: Array<"character_anchor" | "character" | "pet" | "outfit" | "prop">;
   transparentBackground?: boolean;
   storyMode?: StoryMode;
+  faceCloseUp?: boolean;
 }
 
 const ROLE_LABELS: Record<"character_anchor" | "character" | "pet" | "outfit" | "prop", string> = {
@@ -75,6 +76,10 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
       : `- Keep the exact same character identity, proportions, face, hair/fur, outfit, and color palette across all ${total} stickers.`,
     `- Make each requested pose and emotion visibly distinct. Render finished, clean edges and restrained details instead of decorative clutter.`,
   ];
+
+  if (input.faceCloseUp) {
+    lines.push(`- Use a face close-up for each reaction. Keep the entire head and ears inside the safety margin. Make the expression readable without words through eyes, brows and mouth. Include hands or props only when explicitly requested.`);
+  }
 
   if (input.storyMode) {
     const flip = input.storyMode === "flip";
