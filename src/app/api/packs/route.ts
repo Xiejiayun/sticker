@@ -387,7 +387,8 @@ export async function POST(request: Request) {
   if (!getStylePresetById(data.styleId)) {
     return NextResponse.json({ error: "Invalid styleId" }, { status: 400 });
   }
-  if (!getThemePackById(data.themeId) && !isCustomThemeId(data.themeId)) {
+  const theme = getThemePackById(data.themeId);
+  if (!theme && !isCustomThemeId(data.themeId)) {
     return NextResponse.json({ error: "Invalid themeId" }, { status: 400 });
   }
 
@@ -656,6 +657,7 @@ export async function POST(request: Request) {
           : Boolean(provider.nativeTransparentBackground);
       const promptInput = {
         styleId: data.styleId,
+        storyMode: theme?.storyMode,
         gridSize: data.gridSize,
         captionMode: data.captionMode,
         captionFontId: data.captionFontId,

@@ -39,7 +39,7 @@ import {
 } from "@/config/fonts";
 import { getMarketProfile, getOrderedPlatformsForLocale } from "@/config/markets";
 import { getStylePresetById } from "@/config/styles";
-import { getThemeDisplayName, isCustomThemeId } from "@/config/themes";
+import { getThemeDisplayName, getThemePackById, isCustomThemeId } from "@/config/themes";
 import type { GridSize, StickerPackStatus, StickerSlotSnapshot } from "@/db/schema";
 import type { StoreAssetKind } from "@/lib/ai/types";
 import { useSession } from "@/lib/auth-client";
@@ -80,6 +80,7 @@ import {
   normalizeStickerOrder,
 } from "@/lib/slicer/order";
 import { StickerPolishModal, type PreviewBg } from "./StickerPolishModal";
+import { StoryWorkshop } from "./StoryWorkshop";
 
 const StoreAssetWorkshop = dynamic(
   () => import("./StoreAssetWorkshop").then((m) => m.StoreAssetWorkshop),
@@ -885,6 +886,19 @@ export function PackExporter({
     }
   }
 
+  const totalCount = packGridCount;
+  const effectiveStickerOrder = useMemo(
+    () => normalizeStickerOrder(stickerOrder, totalCount), [stickerOrder, totalCount]
+  );
+  const orderedStickers = useMemo(() => {
+    if (stickers.length === 0) return [];
+    const byIndex = new Map(stickers.map((sticker) => [sticker.index, sticker]));
+    const arranged = effectiveStickerOrder
+      .map((cellIndex) => byIndex.get(cellIndex))
+      .filter((item): item is ProcessedSticker => Boolean(item));
+    return arranged.length === stickers.length ? arranged : stickers;
+  }, [stickers, effectiveStickerOrder]);
+
   if (loading) {
     return (
       <div className="mx-auto flex min-h-[60vh] max-w-5xl items-center justify-center px-4">
@@ -916,18 +930,8 @@ export function PackExporter({
 
   const style = getStylePresetById(pack.styleId);
   const themeDisplayName = isCustomThemeId(pack.themeId) ? copy("Custom") : copy(getThemeDisplayName(pack.themeId, false));
-  const totalCount = pack.gridSize === "4x4" ? 16 : 9;
   const gridSide = pack.gridSize === '4x4' ? 4 : 3;
-  const effectiveStickerOrder = normalizeStickerOrder(stickerOrder, totalCount);
   const hasCustomOrder = !isDefaultStickerOrder(effectiveStickerOrder);
-  const orderedStickers = (() => {
-    if (stickers.length === 0) return [];
-    const byIndex = new Map(stickers.map((s) => [s.index, s]));
-    const arranged = effectiveStickerOrder
-      .map((cellIndex) => byIndex.get(cellIndex))
-      .filter((item): item is ProcessedSticker => Boolean(item));
-    return arranged.length === stickers.length ? arranged : stickers;
-  })();
 
   function reorderSticker(fromPos: number, toPos: number) {
     if (fromPos === toPos) return;
@@ -1075,6 +1079,19 @@ export function PackExporter({
         <div role="alert" className="rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] p-4 text-sm font-bold text-[#EE5253]">
           {error}
         </div>
+      )}
+
+      {pack.status === "COMPLETED" && pack.masterImageUrl && orderedStickers.length === totalCount && (
+        <StoryWorkshop
+          key={pack.id}
+          initialMode={getThemePackById(pack.themeId)?.storyMode}
+          masterImageUrl={pack.masterImageUrl}
+          sliceOptions={sliceOptions}
+          stickers={orderedStickers}
+          slicing={slicing}
+          downloadPrefix={`${BRAND.downloadPrefix}_${pack.id.slice(0, 6)}`}
+          onDownload={triggerDownload}
+        />
       )}
 
       {/* Main Two-Column Workbench: Left Canvas + Right Export Drawer */}

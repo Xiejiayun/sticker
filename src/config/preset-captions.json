@@ -1,5 +1,13 @@
 {
   "zh-TW": {
+    "Big problem!": "問題很大",
+    "I'm fine": "我沒事",
+    "Shattered": "我碎了",
+    "One more vid": "再滑億下",
+    "Not hungry": "不餓",
+    "Quick call?": "再開個會",
+    "Broke again": "又沒錢了",
+    "It's me?!": "原來是我的八卦",
     "OK!": "好喔！",
     "Thanks!": "謝謝！",
     "LOL": "哈哈哈",
@@ -305,6 +313,14 @@
     "Much thanks": "多謝你！"
   },
   "ja": {
+    "Big problem!": "大問題！",
+    "I'm fine": "平気だよ",
+    "Shattered": "心が折れた",
+    "One more vid": "あと一本だけ",
+    "Not hungry": "お腹すいてない",
+    "Quick call?": "もう一件会議？",
+    "Broke again": "また金欠",
+    "It's me?!": "私の話！？",
     "OK!": "了解！",
     "Thanks!": "ありがとう！",
     "LOL": "爆笑",
@@ -610,6 +626,14 @@
     "Much thanks": "どうも！"
   },
   "ko": {
+    "Big problem!": "큰일 났다!",
+    "I'm fine": "난 괜찮아",
+    "Shattered": "멘탈 와장창",
+    "One more vid": "하나만 더",
+    "Not hungry": "배 안 고파",
+    "Quick call?": "회의 한 번 더?",
+    "Broke again": "또 빈털터리",
+    "It's me?!": "내 얘기야?!",
     "OK!": "알겠어!",
     "Thanks!": "고마워!",
     "LOL": "ㅋㅋㅋ",
@@ -915,6 +939,14 @@
     "Much thanks": "고마워요!"
   },
   "es": {
+    "Big problem!": "¡Qué lío!",
+    "I'm fine": "Estoy bien",
+    "Shattered": "Me rompí",
+    "One more vid": "Un vídeo más",
+    "Not hungry": "No tengo hambre",
+    "Quick call?": "¿Otra reunión?",
+    "Broke again": "Otra vez sin un duro",
+    "It's me?!": "¿Hablan de mí?",
     "OK!": "¡Vale!",
     "Thanks!": "¡Gracias!",
     "LOL": "Jajaja",
@@ -1220,6 +1252,14 @@
     "Much thanks": "¡Mil gracias!"
   },
   "fr": {
+    "Big problem!": "Gros souci !",
+    "I'm fine": "Ça va",
+    "Shattered": "En miettes",
+    "One more vid": "Encore une vidéo",
+    "Not hungry": "Pas faim",
+    "Quick call?": "Une dernière réunion ?",
+    "Broke again": "Encore à sec",
+    "It's me?!": "C’est de moi ?!",
     "OK!": "D'accord !",
     "Thanks!": "Merci !",
     "LOL": "Mdr",
@@ -1525,6 +1565,14 @@
     "Much thanks": "Merci !"
   },
   "de": {
+    "Big problem!": "Riesenproblem!",
+    "I'm fine": "Mir geht’s gut",
+    "Shattered": "Am Boden",
+    "One more vid": "Noch ein Video",
+    "Not hungry": "Kein Hunger",
+    "Quick call?": "Noch ein Meeting?",
+    "Broke again": "Wieder pleite",
+    "It's me?!": "Es geht um mich?!",
     "OK!": "Okay!",
     "Thanks!": "Danke!",
     "LOL": "Hahaha",
@@ -1830,6 +1878,14 @@
     "Much thanks": "Danke dir!"
   },
   "pt": {
+    "Big problem!": "Deu ruim!",
+    "I'm fine": "Tô bem",
+    "Shattered": "Em pedaços",
+    "One more vid": "Só mais um vídeo",
+    "Not hungry": "Sem fome",
+    "Quick call?": "Mais uma reunião?",
+    "Broke again": "Sem grana de novo",
+    "It's me?!": "É sobre mim?!",
     "OK!": "Tudo bem!",
     "Thanks!": "Valeu!",
     "LOL": "Kkkk",
@@ -2135,6 +2191,14 @@
     "Much thanks": "Valeu demais"
   },
   "ar": {
+    "Big problem!": "مشكلة كبيرة!",
+    "I'm fine": "أنا بخير",
+    "Shattered": "تحطّمت",
+    "One more vid": "فيديو أخير",
+    "Not hungry": "لست جائعًا",
+    "Quick call?": "اجتماع آخر؟",
+    "Broke again": "أفلست من جديد",
+    "It's me?!": "الكلام عنّي؟!",
     "OK!": "حسنًا!",
     "Thanks!": "شكرًا!",
     "LOL": "هههه",
@@ -2440,6 +2504,14 @@
     "Much thanks": "شكراً لك!"
   },
   "hi": {
+    "Big problem!": "बड़ी मुसीबत!",
+    "I'm fine": "मैं ठीक हूँ",
+    "Shattered": "टूट गया दिल",
+    "One more vid": "बस एक और वीडियो",
+    "Not hungry": "भूख नहीं है",
+    "Quick call?": "एक और मीटिंग?",
+    "Broke again": "फिर से कंगाल",
+    "It's me?!": "मेरी बात हो रही है?!",
     "OK!": "ठीक है!",
     "Thanks!": "धन्यवाद!",
     "LOL": "हाहाहा",
@@ -2745,6 +2817,14 @@
     "Much thanks": "बहुत शुक्रिया"
   },
   "id": {
+    "Big problem!": "Gawat banget!",
+    "I'm fine": "Aku baik kok",
+    "Shattered": "Hancur sudah",
+    "One more vid": "Satu video lagi",
+    "Not hungry": "Nggak lapar",
+    "Quick call?": "Rapat lagi?",
+    "Broke again": "Bokek lagi",
+    "It's me?!": "Gosipnya soal aku?!",
     "OK!": "Oke!",
     "Thanks!": "Terima kasih!",
     "LOL": "Wkwkwk",

@@ -6,9 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
+import { groupStories } from "../src/lib/stories.ts";
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import {
   CUSTOM_THEME_ID,
+  STORY_THEMES,
   THEME_CATEGORIES,
   THEME_PACKS,
   THEME_POSE_VARIANT_COUNT,
@@ -145,14 +147,41 @@ test("resolveSlotsForGeneration respects poseVariant, adapts edited captions, an
   assert.notEqual(noTextV0[3].pose, noTextV2[3].pose);
 });
 
-test("theme catalog contains 19 categorized packs with valid category and caption lengths", () => {
-  assert.equal(THEME_PACKS.length, 19);
+test("theme catalog contains 19 standard and 2 story packs with valid categories and caption lengths", () => {
+  assert.equal(THEME_PACKS.filter(theme => !theme.storyMode).length, 19);
+  assert.equal(THEME_PACKS.filter(theme => theme.storyMode).length, 2);
   const validCategories = new Set(THEME_CATEGORIES.map((c) => c.id));
   for (const theme of THEME_PACKS) {
     assert.ok(validCategories.has(theme.category), `Invalid category for ${theme.id}: ${theme.category}`);
     for (const [idx, slot] of theme.slots.entries()) {
       assert.ok(slot.captionEn.length <= 12, `captionEn too long in ${theme.id}#${idx}: ${slot.captionEn}`);
     }
+  }
+});
+
+test("story presets keep independent cells, including across row breaks and after reordering", () => {
+  for (const [mode, gridSize, count, remainder] of [
+    ["flip", "3x3", 4, 1], ["flip", "4x4", 8, 0],
+    ["comic", "3x3", 3, 0], ["comic", "4x4", 5, 1],
+  ]) {
+    const theme = STORY_THEMES.find(item => item.storyMode === mode);
+    const slots = buildDefaultSlots(theme.id, gridSize, "zh");
+    const { groups, remaining } = groupStories(slots, mode);
+    assert.equal(groups.length, count);
+    assert.equal(remaining.length, remainder);
+    assert.deepEqual(groups.flat().concat(remaining), slots);
+    assert.deepEqual(groups[0].map(slot => slot.caption), mode === "flip"
+      ? ["没问题", "问题很大"] : ["下班啦", "再开个会", "崩溃"]);
+    const reordered = slots.toReversed();
+    assert.equal(groupStories(reordered, mode).groups[0][0], slots.at(-1));
+    const prompt = buildStickerGridPrompt({
+      styleId: DEFAULT_STYLE_ID, gridSize, captionMode: "zh", storyMode: mode,
+      subjectDescription: "a cat", referenceRoles: [], slots,
+    });
+    assert.ok(prompt.includes(`${count} consecutive ${mode === "flip" ? "pairs" : "triples"}`));
+    assert.equal(prompt.includes("separate standalone reaction"), Boolean(remainder));
+    assert.equal(prompt.match(/- \(Row \d, Col \d\):/g)?.length, slots.length);
+    assert.ok(prompt.includes(`Text: "${slots.at(-1).caption}"`));
   }
 });
 

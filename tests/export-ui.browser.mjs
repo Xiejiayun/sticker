@@ -9,7 +9,7 @@ assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].inclu
 const id = '11111111-2222-4333-8444-555555555555';
 const user = { id:'quality-fixture', name:'Quality Tester', email:'quality@example.invalid' };
 
-async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector', distinctCells = false } = {}) {
+async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector', themeId = 'daily-essentials', distinctCells = false } = {}) {
   const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
   suite.after(() => browser.close());
   const page = await browser.newPage({ locale:'en-US', serviceWorkers:'block' });
@@ -42,7 +42,7 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
     }
     return sheet.toDataURL().split(',')[1];
   },{ dims, cellSize, styleId, distinctCells });
-  const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId:'daily-essentials', styleId, userPrompt:'fixture',
+  const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId, styleId, userPrompt:'fixture',
     masterImageUrl:new URL('/media/fixture.png',origin).href, errorMessage:null, createdAt:'2026-11-29T00:00:00Z',
     slotsConfig:Array.from({length:dims*dims},(_,index) => ({ index,pose:'jump in place',caption:'' })) };
   await page.route('**/*', route => {
@@ -80,9 +80,13 @@ async function inspectFile(page, bytes, type) {
         const surface=document.createElement('canvas'); surface.width=image.displayWidth; surface.height=image.displayHeight;
         const ctx=surface.getContext('2d'); ctx.drawImage(image,0,0);
         const rgba=ctx.getImageData(0,0,surface.width,surface.height).data;
-        let soft=0;
-        for(let off=0;off<rgba.length;off+=4) if (rgba[off]<=8 && Math.abs(rgba[off+3]-128)<=8) soft++;
-        frames.push({ms:image.duration/1000, soft, red:rgba[(Math.floor(surface.height/2)*surface.width+Math.floor(surface.width/2))*4]});
+        let soft=0, ink=0, gold=0;
+        for(let off=0;off<rgba.length;off+=4) {
+          if (rgba[off]<=8 && Math.abs(rgba[off+3]-128)<=8) soft++;
+          if (rgba[off]===33 && rgba[off+1]===28 && rgba[off+2]===47) ink++;
+          if (rgba[off]===255 && rgba[off+1]===199 && rgba[off+2]===69) gold++;
+        }
+        frames.push({ms:image.duration/1000, soft, ink, gold, cornerAlpha:rgba[3], red:rgba[(Math.floor(surface.height/2)*surface.width+Math.floor(surface.width/2))*4]});
         image.close();
       }
       return { plays:track.repetitionCount===Infinity ? 0 : track.repetitionCount+1, frames };
@@ -223,6 +227,115 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   assert.equal(requests[0].slots.length,9);
   const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:/Download native PNG ZIP/})));
   assert.equal(zip.file(/\.png$/).length,9);
+});
+
+async function inspectStory(page, bytes, reds, cornerAlpha) {
+  assert.equal(bytes.toString('ascii', 0, 6), 'GIF89a');
+  assert.equal(bytes.readUInt16LE(6), 240);
+  assert.equal(bytes.readUInt16LE(8), 240);
+  const { plays, frames } = await inspectFile(page, bytes, 'image/gif');
+  assert.equal(plays, 0);
+  const held = frames.filter(frame => frame.ms >= 500);
+  assert.equal(held.length, reds.length);
+  for (const [index, expected] of reds.entries()) {
+    assert.ok(Math.abs(held[index].red - expected) <= 3, `Scene ${index}: expected red ${expected}, got ${held[index].red}`);
+  }
+  assert.ok(frames.every(frame => frame.cornerAlpha === cornerAlpha), 'the background must stay consistent throughout the transition');
+  assert.ok(frames.some(frame => frame.ink > 0), 'ink transition missing');
+  assert.equal(frames.some(frame => frame.gold > 0), reds.length === 2, 'only the peel has a gold curl');
+  assert.ok(held.at(-1).ms > held[0].ms, 'hold the punchline longer');
+}
+
+test('studio: switch storyboard sizes, edit a comic, generate once and download all three GIFs', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return route.fulfill({ status:201, json:{ pack:{ ...pack, gridSize:body.gridSize, themeId:body.themeId, slotsConfig:body.slots }, remainingBalance:90 } });
+  }, { distinctCells:true });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A sleepy tabby');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('story-flip').click();
+  const board = page.getByTestId('storyboard');
+  assert.match(await board.innerText(), /9 stickers \+ 4 GIFs/);
+  assert.match(await board.innerText(), /#9 is static only/);
+  await page.getByRole('button', { name:/4 × 4/ }).click();
+  assert.match(await board.innerText(), /16 stickers \+ 8 GIFs/);
+  assert.doesNotMatch(await board.innerText(), /static only/);
+  await page.getByTestId('story-comic').click();
+  assert.match(await board.innerText(), /16 stickers \+ 5 GIFs/);
+  assert.match(await board.innerText(), /#16 is static only/);
+  await page.getByRole('button', { name:/3 × 3/ }).click();
+  await page.getByLabel('Sticker Captions').selectOption('zh');
+  assert.match(await board.innerText(), /再开个会/);
+  await page.getByTestId('toggle-slot-editor-btn').click();
+  await page.getByLabel('Caption for #2').fill('再改一版');
+  assert.match(await board.innerText(), /再改一版/);
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  await page.getByTestId('story-preview').waitFor();
+  assert.equal(await page.getByTestId('export-story-comic').getAttribute('aria-pressed'), 'true');
+  const zip = await JSZip.loadAsync(await download(page, page.getByTestId('download-stories'), /_comic\.zip$/));
+  assert.equal(zip.file(/\.gif$/).length, 3);
+  for (const index of [1, 2, 3]) {
+    const lastRed = index * 60;
+    await inspectStory(page, await zip.file(`comic_0${index}.gif`).async('nodebuffer'), [lastRed - 40, lastRed - 20, lastRed], 255);
+  }
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].themeId, 'story-comic');
+  assert.equal(requests[0].slots.length, 9);
+  assert.equal(requests[0].slots[1].caption, '再改一版');
+});
+
+test('existing pack: preview matches downloaded GIF and responds to cutouts, order and group changes', async suite => {
+  const page = await browserFixture(suite, undefined, { distinctCells:true });
+  await page.emulateMedia({ reducedMotion:'no-preference' });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const workshop = page.getByTestId('story-workshop');
+  await workshop.waitFor();
+  assert.equal(await page.getByTestId('story-preview').count(), 0);
+  await page.getByTestId('export-story-flip').click();
+  assert.match(await workshop.innerText(), /#9 is static only/);
+  const preview = page.getByTestId('story-preview');
+  const viewed = await preview.evaluate(async img => [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
+  const first = await download(page, page.getByTestId('download-story'), /_flip_01\.gif$/);
+  assert.deepEqual(first, Buffer.from(viewed));
+  await inspectStory(page, first, [20, 40], 255);
+
+  const settings = page.getByRole('button', { name:'Cutout settings' });
+  await settings.click();
+  await page.getByLabel(/Transparent Cutout/).check();
+  await settings.click();
+  await page.getByTestId('sticker-card-1').getByRole('button', { name:'Move sticker earlier' }).click();
+  const reordered = await download(page, page.getByTestId('download-story'));
+  await inspectStory(page, reordered, [40, 20], 0);
+  await page.getByTestId('story-group-3').click();
+  const fourth = await download(page, page.getByTestId('download-story'), /_flip_04\.gif$/);
+  await inspectStory(page, fourth, [140, 160], 0);
+  const zip = await JSZip.loadAsync(await download(page, page.getByTestId('download-stories'), /_flip\.zip$/));
+  assert.equal(zip.file(/\.gif$/).length, 4);
+  assert.deepEqual(await zip.file('flip_01.gif').async('nodebuffer'), reordered);
+  assert.deepEqual(await zip.file('flip_04.gif').async('nodebuffer'), fourth);
+  const pngZip = await JSZip.loadAsync(await download(page, page.getByRole('button', { name:/Download native PNG ZIP/ })));
+  assert.equal(pngZip.file(/\.png$/).length, 9);
+});
+
+test('saved flip pack opens all eight groups on mobile and respects reduced motion', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4, themeId:'story-flip', distinctCells:true });
+  await page.setViewportSize({ width:375, height:812 });
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByRole('button', { name:'Play preview' }).click();
+  await page.getByTestId('story-group-7').click();
+  await page.getByRole('button', { name:'Stop preview' }).click();
+  await page.getByTestId('export-story-comic').click();
+  await page.getByTestId('story-preview').waitFor();
+  const workshop = page.getByTestId('story-workshop');
+  assert.match(await workshop.innerText(), /#16 is static only/);
+  assert.equal(await workshop.getByRole('button', { name:/Preview story/ }).count(), 5);
+  assert.equal(await workshop.evaluate(node => node.scrollWidth <= node.clientWidth), true);
 });
 
 test('studio: dropped POST response recovers completed pack by derived ID without a second POST', async suite => {

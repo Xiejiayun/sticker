@@ -26,7 +26,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 1. **匿名浏览与登录转化**：游客可在首页浏览 18 种画风预览、示例效果与定价；点击创作或登录后进入 Studio 工作台。当前唯一登录方式为 **Google OAuth**（邮箱密码接口已关闭）。
 2. **Studio 创作配置（`src/components/studio/StudioWorkspace.tsx`）**：
    - 上传 **0~4 张参考图**（支持标注用途：`character` 主角人像 / `pet` 萌宠 / `outfit` 服装穿搭 / `prop` 道具配饰），或纯文字描述角色（≤600 字符）。
-   - 选择 **18 种锁定画风**、**3×3（9 张）或 4×4（16 张）宫格**、**19 大预设主题或自定义主题**、**配文模式（12 种语言或无字模式 `none`）**。
+   - 选择 **18 种锁定画风**、**3×3（9 张）或 4×4（16 张）宫格**、**21 大预设主题或自定义主题**、**配文模式（12 种语言或无字模式 `none`）**。
    - 支持单格自定义动作（≤60 字符）、自定义配文（≤24 个可见字符 / grapheme clusters）、3 组动作变体轮换、跨主题单格替换、随机混搭、批量粘贴动作清单，以及基于 LLM 的 **AI 主题一键策划**（`POST /api/themes/plan`）。
    - 支持按账号/本地草稿暂存（`src/lib/studio-draft.ts`），切换语言或参数时保留参考图引用与用户编辑内容，防止误覆盖。
 3. **一次成图与交付**：提交后在单次 HTTP 请求内完成积分原子预扣、AI 宫格生成与私有 R2 落盘；任意环节失败均自动全额退还积分。生成完成后直达导出工作台（`GenerationComplete.tsx` → `PackExporter.tsx`），反复切图调参不二次扣费。
@@ -35,9 +35,14 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
    - 内置 8 大平台投稿规格检查与一键 ZIP 打包，以及按需付费生成的 AI 投稿辅助物料（封面、详情页横幅、聊天图标，`StoreAssetWorkshop.tsx`）。
 5. **个人作品库与同款复用（`src/components/packs/PacksGallery.tsx`）**：支持服务端关键词搜索、状态筛选、游标分页、私有 WebP 缩略图加速加载、重新导出、删除（存储优先可重试）以及一键 **Remix（沿用同角色与配置再创作）**。
 
-### 1.2 静态主线决策与动态表情包演进结论
+### 1.2 静态宫格与端侧剧情动图
 
-经专项成本、延迟、技术天花板、维护开销与新手漏斗五维评估，项目已**正式采纳并执行静态表情包单一主线决策**，彻底移除了所有基于静态文生图宫格（Sprite Sheet）的 AI 逐帧动图生成、编码与 UI 代码，原因如下：
+**一次生图，每格仍是可单独使用的静态贴纸。** 服务端根据已校验的主题 ID 提示模型按顺序设计独立表情，不要求逐帧绘制，也不让模型绘制转场或分格线。沿用原有的 `themeId`、动作快照和按宫格扣费流程，不新增动画资源存储或计费接口。
+
+- **分组**：创作和导出共用 `src/lib/stories.ts`，按展示顺序从左到右跨行分组。反转每 2 张一组（9 / 16 张生成 4 / 8 个 GIF），漫画每 3 张一组（3 / 5 个 GIF）。不足一组不补帧，全部原贴纸仍可静态导出。
+- **合成**：`StoryWorkshop.tsx` 为剧情主题自动打开，旧作品可手动切换。`src/lib/slicer/story-gif.ts` 按需加载，复用精修、抠图和字幕参数，采用共享调色板与独立透明索引，把斜角卷页或漫画切镜和冲击线编码为 `240×240` 循环 GIF。预览和单张下载共用同一 Blob；批量按组依次编码打包。排序或精修改变时取消旧合成并释放预览 URL。聊天动图不作为商店投稿素材。
+
+不恢复旧版 AI 逐帧动图主题，原因如下：
 
 - **经济与延迟代价过高**：Sprite Sheet 动图按 8/16 帧生成时单张成本为静态贴纸的 4×–16×（16 张流畅 8 帧微信专辑需串行 8 次 4×4 调用、耗费 120 积分与 4–8 分钟等待，移动端极易断连且跨批画风/角色漂移）。
 - **底层模型上限**：静态文生图模型缺乏时序注意力（Temporal Attention），极易出现换脸、多指与重心跳动，迫使导出端堆叠 5,000+ 行稳像/配准/回程采样代码兜底。
@@ -70,9 +75,11 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 | `retro-woodcut` | 复古木刻版画 | Retro Woodcut | `/styles/retro-woodcut.webp` |
 | `low-poly-3d` | 低多边形 3D | Low-Poly 3D | `/styles/low-poly-3d.webp` |
 
-#### 19 大主题套组与自定义主题（`src/config/themes.ts`）
+#### 21 大主题套组与自定义主题（`src/config/themes.ts`）
 
-分为 5 大分类（`regional` / `daily-chat` / `work-study` / `relationships` / `lifestyle`），每套固定包含 **16 个槽位 × 3 组差异化中英文动作变体**（3×3 取前 9 格，4×4 取全部 16 格），另内置 `custom` 自定义主题模式：
+分为 6 大分类（`story` / `regional` / `daily-chat` / `work-study` / `relationships` / `lifestyle`），每套固定包含 **16 个槽位 × 3 组差异化中英文动作变体**（3×3 取前 9 格，4×4 取全部 16 格），另内置 `custom` 自定义主题模式：
+
+- **剧情动图套组（2 套）**：`story-flip`、`story-comic`。
 
 - **通用场景套组（12 套）**：`daily-essentials`、`meme-chaos`、`polite-etiquette`、`office-worker`、`student-study`、`gamer-squad`、`couple-love`、`bestie-vibes`、`cute-pet`、`foodie-life`、`chill-sloth`、`festive-celebration`。
 - **区域原生套组（7 套）**：`en-reaction-memes`、`ja-keigo-daily`、`ko-k-meme`、`zh-tw-sassy`、`latam-zoeira`、`warm-hospitality-festive`、`euro-dry-wit`。
@@ -112,7 +119,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 UI 语言与贴纸内配文语言完全解耦：
 
 - 12 种语言均可作为独立贴纸配文模式（外加 `none` 无字模式），由 `src/config/captions.mjs` 统一校验长度上限（**24 个 grapheme clusters**，确保 Emoji 序列、变音符与天城文连字不被截断；API 同时限制原始字节大小）。
-- `src/config/preset-captions.json` 为 19 套主题的 303 条预设配文提供 10 种扩展语言的地道本地化表达（简中与英文保留在 `themes.ts`）。
+- `src/config/preset-captions.json` 为 21 套主题的 311 条预设配文提供 10 种扩展语言的本地化表达（简中与英文保留在 `themes.ts`）。
 - **`src/config/markets.ts`** 作为区域化体验单一事实源，为每个 `locale` 定义 `defaultStyleId`、`recommendedStyleIds`、`defaultThemeId`、`recommendedThemeIds`、`defaultExportPlatform`、`exportPlatformOrder`、`preferNoTextOption`、`culturalPromptGuidance` 及 `typographyAndSafetyHint`，直接驱动首页画风排序、Studio 新草稿默认值、导出页默认平台排序，以及 AI 主题规划/生图提示词的文化语境注入。
 
 ### 2.3 全球 12 大市场全景基准与文化合规红线
@@ -179,7 +186,7 @@ flowchart LR
 | **对象存储** | Cloudflare R2（私有桶 `sticker`，Binding `STICKER_IMAGES`） | 无需 S3 Key 或公网桶，HMAC-SHA256 限时同源签名读写 |
 | **数据库与认证** | Neon PostgreSQL (`@neondatabase/serverless`) · Drizzle ORM · Better Auth | HTTP Serverless Driver 兼容 Workers；仅开放 Google OAuth |
 | **国际化** | `next-intl` v4 + 自研 `copyKey` 静态目录 | Cookie + `Accept-Language` 无前缀 12 语切换 |
-| **端侧图像处理** | HTML5 Canvas · 自定义 PNG/WebP 编码与压缩 · JSZip | 覆盖率透明抠图、孔洞清理、2D EDT 白边、渐进缩放、8 平台打包 |
+| **端侧图像处理** | HTML5 Canvas · 自定义 PNG/WebP 编码与压缩 · gifenc · JSZip | 覆盖率透明抠图、孔洞清理、2D EDT 白边、渐进缩放、剧情 GIF、8 平台打包 |
 | **AI 与支付** | OpenAI `/images/*` 适配器 + 可选 LLM · Stripe SDK | 支持 `mock` 零成本全流程本地调试 |
 
 ### 3.3 边缘静态路由与性能边界
@@ -210,7 +217,7 @@ flowchart LR
 │   ├── app/[locale]/            # App Router 页面（首页、Studio、作品库、详情、定价、登录、隐私/条款）
 │   ├── app/api/                 # 全部后端 API（auth、packs、uploads、themes/plan、credits、billing、webhooks、health）
 │   ├── components/              # Studio、PackExporter、StickerPolishModal、StoreAssetWorkshop、PacksGallery、Pricing、Auth
-│   ├── config/                  # 品牌、18 画风、19 主题、12 市场配置、配文规则、积分套餐
+│   ├── config/                  # 品牌、18 画风、21 主题、12 市场配置、配文规则、积分套餐
 │   ├── db/                      # Drizzle PostgreSQL Schema 与数据库连接
 │   ├── i18n/ & messages/        # 12 语言注册表、路由级消息裁剪、copy 辅助与 12 份词条 JSON
 │   └── lib/                     # 原子积分、访问控制、Turnstile、R2、AI Provider、Prompt、端侧 Slicer 引擎、Payment
@@ -451,14 +458,14 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
 
 | 命令 | 验证范围 |
 | :--- | :--- |
-| `node --test tests/*.test.mjs` | 全部 Node 回归单测：PGlite 积分/订单原子性、防刷与访问控制、12 语与路由消息完整性、市场默认与 19 主题/18 画风、Prompt 安全与 README 画风一致性、R2 签名与 304、参考图/UUID/游标分页、导出规格与排序、R2 审计脚本、版本发布脚本 |
+| `node --test tests/*.test.mjs` | 全部 Node 回归单测：PGlite 积分/订单原子性、防刷与访问控制、12 语与路由消息完整性、市场默认与 21 主题/18 画风、剧情分组、Prompt 安全与 README 画风一致性、R2 签名与 304、参考图/UUID/游标分页、导出规格与排序、R2 审计脚本、版本发布脚本 |
 | `npm run typecheck` | TypeScript 全局严格类型检查（`tsc --noEmit`） |
 | `npm run test:slicer` | 浏览器真实 Canvas/PNG/ZIP 回归（合成图验证整数切格、柔边透明还原、白眼/浅色保护、文字孔洞清理、EDT 白边与 ZIP 解码；加 `-- --serve` 可交互查看） |
 | `npm run cf:build` + `npx wrangler deploy --dry-run` | OpenNext 构建、12 语全静态页产出校验与 Wrangler 打包预检 |
 | `npm run test:home-ui` | 本地回环 Worker（默认 `http://127.0.0.1:4387`）验证首页游客/登录态 |
 | `npm run test:localization-ui` | 本地 Worker 验证 12 语切换、持久性、移动端宽度与阿拉伯语 RTL |
 | `npm run test:verification-ui` | 本地 Worker 验证 Turnstile 登录弹窗、取消重试及 Studio 不触发验证 |
-| `npm run test:export-ui` | 本地 Worker 从真实工作台与导出按钮下载并解码 PNG/ZIP 校验内容 |
+| `npm run test:export-ui` | 本地 Worker 从真实工作台与导出按钮下载并解码 PNG/GIF/ZIP，校验剧情、转场、透明度、顺序和打包内容 |
 
 ---
 

@@ -3,6 +3,7 @@ import { resolveEffectiveCaptionFont, type CaptionFontId } from "@/config/fonts"
 import { getMarketProfile } from "@/config/markets";
 import { DEFAULT_STYLE_ID, getStylePresetById } from "@/config/styles";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
+import type { StoryMode } from "@/lib/stories";
 
 export interface BuildPromptInput {
   styleId: string;
@@ -13,6 +14,7 @@ export interface BuildPromptInput {
   slots: StickerSlotSnapshot[];
   referenceRoles: Array<"character_anchor" | "character" | "pet" | "outfit" | "prop">;
   transparentBackground?: boolean;
+  storyMode?: StoryMode;
 }
 
 const ROLE_LABELS: Record<"character_anchor" | "character" | "pet" | "outfit" | "prop", string> = {
@@ -73,6 +75,18 @@ export function buildStickerGridPrompt(input: BuildPromptInput): string {
       : `- Keep the exact same character identity, proportions, face, hair/fur, outfit, and color palette across all ${total} stickers.`,
     `- Make each requested pose and emotion visibly distinct. Render finished, clean edges and restrained details instead of decorative clutter.`,
   ];
+
+  if (input.storyMode) {
+    const flip = input.storyMode === "flip";
+    const groupSize = flip ? 2 : 3;
+    const groups = Math.floor(total / groupSize);
+    lines.push(
+      ``, `[STORY ORDER]`,
+      `- Read left to right, then top to bottom, continuing across row breaks. The first ${groups * groupSize} cells form ${groups} consecutive ${flip ? "pairs (outward reaction, contrasting inner reaction)" : "triples (setup, twist, final reaction)"}.`,
+      `- Match framing, eye level and subject size within each group. Each cell is still one independent cutout, never a strip or a split scene. Do not draw transitions, panel borders, labels or connecting marks.`
+    );
+    if (total % groupSize) lines.push(`- Cell ${total} is a separate standalone reaction.`);
+  }
 
   if (hasReferences) {
     lines.push(``, `[REFERENCE IMAGES — PRIMARY VISUAL SOURCE]`);
