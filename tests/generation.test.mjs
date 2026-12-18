@@ -547,9 +547,10 @@ test("POST /api/themes/plan enforces auth, handles unconfigured LLM, and parses 
   assert.equal(parsedSlots[0].caption, "修Bug0");
 });
 
-test("story themes generate one ordinary sheet and derive the story mode on the server", async () => {
+test("themes generate one sheet and derive story mode and close-up framing on the server", async () => {
   for (const [themeId, gridSize, expectedMode] of [
     ["story-flip", "4x4", "flip"], ["story-comic", "3x3", "comic"], ["office-worker", "3x3", undefined],
+    ["reaction-faces", "3x3", undefined], ["comfort-cheer", "4x4", undefined], ["family-check-in", "3x3", undefined],
   ]) {
     let requests = 0;
     const { post, state } = fixture(async () => {
@@ -557,6 +558,7 @@ test("story themes generate one ordinary sheet and derive the story mode on the 
       return { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" };
     }, { buildPrompt(input) {
       assert.equal(input.storyMode, expectedMode);
+      assert.equal(Boolean(input.faceCloseUp), themeId === "reaction-faces");
       assert.equal(input.slots.length, gridSize === "4x4" ? 16 : 9);
       return "one sheet";
     } });
@@ -566,6 +568,7 @@ test("story themes generate one ordinary sheet and derive the story mode on the 
       body: JSON.stringify({
         gridSize, styleId: "test", themeId, captionMode: "zh", userPrompt: "a cat", references: [],
         storyMode: "untrusted",
+        faceCloseUp: themeId !== "reaction-faces",
       }),
     }));
     assert.equal(response.status, 201);

@@ -22,6 +22,7 @@ import {
   detectPoseVariantIndex,
   fillEmptySlotsFromLibrary,
   getSlotAllPoseVariants,
+  getSlotPreviewEmoji,
   getThemeDisplayName,
   parseBulkSlotLines,
   resolveSlotsForGeneration,
@@ -147,9 +148,10 @@ test("resolveSlotsForGeneration respects poseVariant, adapts edited captions, an
   assert.notEqual(noTextV0[3].pose, noTextV2[3].pose);
 });
 
-test("theme catalog contains 19 standard and 2 story packs with valid categories and caption lengths", () => {
-  assert.equal(THEME_PACKS.filter(theme => !theme.storyMode).length, 19);
+test("theme catalog contains 22 standard and 2 story packs with valid categories and caption lengths", () => {
+  assert.equal(THEME_PACKS.filter(theme => !theme.storyMode).length, 22);
   assert.equal(THEME_PACKS.filter(theme => theme.storyMode).length, 2);
+  assert.equal(new Set(THEME_PACKS.map(theme => theme.id)).size, THEME_PACKS.length);
   const validCategories = new Set(THEME_CATEGORIES.map((c) => c.id));
   for (const theme of THEME_PACKS) {
     assert.ok(validCategories.has(theme.category), `Invalid category for ${theme.id}: ${theme.category}`);
@@ -157,6 +159,44 @@ test("theme catalog contains 19 standard and 2 story packs with valid categories
       assert.ok(slot.captionEn.length <= 12, `captionEn too long in ${theme.id}#${idx}: ${slot.captionEn}`);
     }
   }
+});
+
+test("care and reaction themes keep core exchanges in the first nine and distinct poses without captions", () => {
+  for (const [themeId, category, captions] of [
+    ["family-check-in", "care", ["到家了吗", "平安到家", "吃了吗", "吃过啦"]],
+    ["comfort-cheer", "care", ["我在呢", "你说我听", "为你加油"]],
+    ["reaction-faces", "daily-chat", ["泪目", "气鼓鼓", "呆住", "松口气"]],
+  ]) {
+    const theme = THEME_PACKS.find(item => item.id === themeId);
+    assert.equal(theme.category, category);
+    const small = buildDefaultSlots(themeId, "3x3", "zh");
+    assert.equal(small.length, 9);
+    for (const caption of captions) assert.ok(small.some(slot => slot.caption === caption), caption);
+    const poses = new Set();
+    for (let variant = 0; variant < THEME_POSE_VARIANT_COUNT; variant++) {
+      const slots = resolveSlotsForGeneration({ themeId, gridSize: "4x4", captionMode: "none", poseVariant: variant });
+      for (const slot of slots) {
+        assert.equal(slot.caption, "");
+        assert.ok(getSlotPreviewEmoji(themeId, slot), `${themeId} #${slot.index}`);
+        poses.add(slot.pose);
+      }
+      const prompt = buildStickerGridPrompt({
+        styleId: DEFAULT_STYLE_ID, gridSize: "4x4", captionMode: "none", faceCloseUp: theme.faceCloseUp,
+        subjectDescription: "a cat", referenceRoles: [], slots,
+      });
+      assert.equal(prompt.includes("face close-up"), themeId === "reaction-faces");
+      assert.doesNotMatch(prompt, /Text:/);
+    }
+    assert.equal(poses.size, 16 * THEME_POSE_VARIANT_COUNT);
+  }
+});
+
+test("preview cues follow a swapped library pose but never override a custom pose", () => {
+  const umbrella = buildDefaultSlots("family-check-in", "4x4", "none", 2)[11];
+  const swapped = { ...umbrella, index: 0, sourceThemeId: "family-check-in", sourceSlotIndex: 11 };
+  assert.equal(getSlotPreviewEmoji("reaction-faces", swapped), "☔");
+  assert.equal(getSlotPreviewEmoji("reaction-faces", { ...swapped, pose: "spin" }), undefined);
+  assert.equal(getSlotPreviewEmoji("family-check-in", { ...umbrella, customPose: "dance" }), undefined);
 });
 
 test("story presets keep independent cells, including across row breaks and after reordering", () => {

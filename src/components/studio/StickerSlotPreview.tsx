@@ -16,6 +16,7 @@ interface StickerSlotPreviewProps {
   slotIndex: number;
   pose: string;
   poseZh?: string;
+  previewEmoji?: string;
   caption: string;
   showCaption: boolean;
   isEmpty: boolean;
@@ -150,6 +151,7 @@ export const StickerSlotPreview = memo(function StickerSlotPreview({
   slotIndex,
   pose,
   poseZh,
+  previewEmoji,
   caption,
   showCaption,
   isEmpty,
@@ -281,7 +283,7 @@ export const StickerSlotPreview = memo(function StickerSlotPreview({
               aria-hidden="true"
               className="absolute -end-2.5 -top-2 flex h-6 min-w-6 items-center justify-center rounded-full border border-[#1E1B2E] bg-white px-1 text-xs leading-none shadow-[1.5px_1.5px_0px_#1E1B2E]"
             >
-              {mood.badgeEmoji}
+              {previewEmoji ?? mood.badgeEmoji}
             </span>
           </div>
 

@@ -13,9 +13,10 @@ export interface ThemeSlotPreset {
   variants: [PoseVariant, PoseVariant];
   captionZh: string;
   captionEn: string;
+  previewEmoji?: string;
 }
 
-export type ThemeCategory = "regional" | "daily-chat" | "work-study" | "relationships" | "lifestyle" | "story";
+export type ThemeCategory = "regional" | "daily-chat" | "care" | "work-study" | "relationships" | "lifestyle" | "story";
 
 export const THEME_CATEGORIES: Array<{
   id: ThemeCategory;
@@ -25,6 +26,7 @@ export const THEME_CATEGORIES: Array<{
   { id: "regional", nameZh: "本地热梗", nameEn: "Local Picks" },
   { id: "story", nameZh: "剧情动图", nameEn: "Story GIFs" },
   { id: "daily-chat", nameZh: "聊天斗图", nameEn: "Daily & Meme" },
+  { id: "care", nameZh: "亲友关怀", nameEn: "Care & Support" },
   { id: "work-study", nameZh: "职场校园", nameEn: "Work & Study" },
   { id: "relationships", nameZh: "恋爱萌宠", nameEn: "Love & Pets" },
   { id: "lifestyle", nameZh: "生活节庆", nameEn: "Lifestyle & Festive" },
@@ -34,6 +36,7 @@ export interface ThemePack {
   id: string;
   category: ThemeCategory;
   storyMode?: StoryMode;
+  faceCloseUp?: boolean;
   featuredLocales?: CaptionLanguage[];
   nameZh: string;
   nameEn: string;
@@ -556,6 +559,568 @@ const STANDARD_THEMES: ThemePack[] = [
         ],
         captionZh: "随时联系",
         captionEn: "Reach out!",
+      },
+    ],
+  },
+  {
+    id: "reaction-faces",
+    category: "daily-chat",
+    faceCloseUp: true,
+    nameZh: "表情特写",
+    nameEn: "Reaction Faces",
+    descriptionZh: "不用道具，靠眼神和嘴角接梗。关闭配文也能聊。",
+    descriptionEn: "No props, just expressive faces. Turn off captions for wordless replies.",
+    emoji: "😲",
+    slots: [
+      {
+        pose: "puffing out both cheeks to hold back a laugh",
+        poseZh: "鼓起两颊拼命憋笑",
+        variants: [
+          { pose: "squeezing eyes shut as a giggle escapes", poseZh: "眼睛笑成缝，忍不住噗嗤一声" },
+          { pose: "biting the lower lip with a trembling grin", poseZh: "咬住下唇笑得嘴角发抖" },
+        ],
+        captionZh: "噗哈哈",
+        captionEn: "Pffft!",
+        previewEmoji: "🤭",
+      },
+      {
+        pose: "opening eyes wide with a tiny round mouth",
+        poseZh: "双眼睁圆，嘴巴张成小圆形",
+        variants: [
+          { pose: "dropping the jaw with brows arched sky-high", poseZh: "眉毛挑得老高，惊得下巴掉下来" },
+          { pose: "tipping the chin up in wide-eyed wonder", poseZh: "仰起下巴瞪大双眼惊叹" },
+        ],
+        captionZh: "哇哦",
+        captionEn: "Whoa!",
+        previewEmoji: "😲",
+      },
+      {
+        pose: "smiling through two brimming eyes",
+        poseZh: "眼眶含满泪水却在微笑",
+        variants: [
+          { pose: "closing the eyes as one happy tear rolls down", poseZh: "合眼让一滴开心的泪滑落" },
+          { pose: "looking up to blink back tears with quivering lips", poseZh: "嘴唇微颤，抬眼忍住眼泪" },
+        ],
+        captionZh: "泪目",
+        captionEn: "So touched",
+        previewEmoji: "🥹",
+      },
+      {
+        pose: "scowling with puffed cheeks and a wrinkled nose",
+        poseZh: "皱鼻瞪眼，气得脸颊鼓鼓",
+        variants: [
+          { pose: "clenching teeth under sharply angled brows", poseZh: "眉头倒竖咬紧牙关" },
+          { pose: "flaring nostrils with an angry sideways glare", poseZh: "鼻翼张开，气呼呼斜眼瞪人" },
+        ],
+        captionZh: "气鼓鼓",
+        captionEn: "Grrr!",
+        previewEmoji: "😤",
+      },
+      {
+        pose: "staring straight ahead with tiny pupils and a flat mouth",
+        poseZh: "瞳孔缩小，嘴抿成一条线直直发呆",
+        variants: [
+          { pose: "blinking slowly with a slack jaw", poseZh: "下巴放松微张嘴缓缓眨眼" },
+          { pose: "tilting a vacant face with unfocused eyes", poseZh: "歪着脑袋，眼神完全失焦" },
+        ],
+        captionZh: "呆住",
+        captionEn: "Blank stare",
+        previewEmoji: "😶",
+      },
+      {
+        pose: "looking up with huge pleading eyes and a tiny pout",
+        poseZh: "睁大眼睛向上看，微微噘嘴恳求",
+        variants: [
+          { pose: "drawing the inner brows up over a trembling lower lip", poseZh: "眉心抬高，下嘴唇可怜地发颤" },
+          { pose: "tilting the head with an imploring toothy smile", poseZh: "歪着头露齿讨好地笑" },
+        ],
+        captionZh: "求求啦",
+        captionEn: "Pleeease",
+        previewEmoji: "🥺",
+      },
+      {
+        pose: "winking with a crooked grin",
+        poseZh: "歪嘴一笑眨只眼",
+        variants: [
+          { pose: "lifting one brow with a knowing sideways smile", poseZh: "挑起一边眉毛侧脸会心一笑" },
+          { pose: "scrunching one eye shut with tongue peeking out", poseZh: "挤起一只眼睛露出一点舌尖" },
+        ],
+        captionZh: "你懂的",
+        captionEn: "Wink wink",
+        previewEmoji: "😉",
+      },
+      {
+        pose: "narrowing both eyes in suspicion",
+        poseZh: "怀疑地眯起双眼",
+        variants: [
+          { pose: "raising one eyebrow over tightly pursed lips", poseZh: "抿紧嘴唇挑高单边眉毛" },
+          { pose: "lowering the chin and peering up skeptically", poseZh: "压低下巴，抬眼狐疑地打量" },
+        ],
+        captionZh: "有点可疑",
+        captionEn: "Hmm...",
+        previewEmoji: "🤨",
+      },
+      {
+        pose: "closing tired eyes and puffing out a sigh of relief",
+        poseZh: "疲惫闭眼，长舒一口气",
+        variants: [
+          { pose: "breaking into a relieved smile with one bead of sweat", poseZh: "额头挂着汗珠，露出释然的笑" },
+          { pose: "tipping the head back as tense brows relax", poseZh: "仰起头，紧锁的眉头舒展开" },
+        ],
+        captionZh: "松口气",
+        captionEn: "Phew!",
+        previewEmoji: "😮‍💨",
+      },
+      {
+        pose: "wrinkling the nose and curling the upper lip",
+        poseZh: "皱起鼻子撇起上唇",
+        variants: [
+          { pose: "recoiling with a disgusted double chin", poseZh: "嫌弃后仰挤出双下巴" },
+          { pose: "sticking the tongue out with eyes tightly shut", poseZh: "闭紧眼睛吐舌头表示嫌弃" },
+        ],
+        captionZh: "嫌弃",
+        captionEn: "Eww!",
+        previewEmoji: "🤢",
+      },
+      {
+        pose: "smirking with half-lidded eyes and a raised chin",
+        poseZh: "半眯眼扬起下巴得意一笑",
+        variants: [
+          { pose: "closing both eyes in a self-satisfied grin", poseZh: "得意地闭眼咧嘴笑" },
+          { pose: "turning in profile with one corner of the mouth curled up", poseZh: "侧过脸悄悄翘起一边嘴角" },
+        ],
+        captionZh: "小得意",
+        captionEn: "Heh!",
+        previewEmoji: "😏",
+      },
+      {
+        pose: "yawning wide with droopy eyelids",
+        poseZh: "耷拉眼皮张嘴打大哈欠",
+        variants: [
+          { pose: "nodding off with one eye barely open", poseZh: "困得直点头，只剩一只眼半睁" },
+          { pose: "scrunching up the nose mid-yawn with watery eyes", poseZh: "打哈欠打到鼻子皱起双眼泛泪" },
+        ],
+        captionZh: "哈欠连天",
+        captionEn: "Yaaawn",
+        previewEmoji: "🥱",
+      },
+      {
+        pose: "jerking back with pinprick pupils and clenched teeth",
+        poseZh: "瞳孔骤缩，咬紧牙猛地后仰",
+        variants: [
+          { pose: "freezing mid-scream with both brows raised", poseZh: "双眉高抬，尖叫到一半僵住" },
+          { pose: "flinching with one eye shut and the other wide open", poseZh: "吓得缩头，一眼紧闭一眼圆睁" },
+        ],
+        captionZh: "吓一跳",
+        captionEn: "Eek!",
+        previewEmoji: "😱",
+      },
+      {
+        pose: "looking down with rosy cheeks and a shy grin",
+        poseZh: "脸颊泛红低头害羞地笑",
+        variants: [
+          { pose: "turning away as a blush spreads to both ears", poseZh: "别过脸去，一直红到耳根" },
+          { pose: "peeking sideways with flushed cheeks and lips tucked in", poseZh: "抿住双唇红着脸偷偷侧看" },
+        ],
+        captionZh: "脸红了",
+        captionEn: "Blushing",
+        previewEmoji: "😳",
+      },
+      {
+        pose: "pressing one finger to pursed lips with wide eyes",
+        poseZh: "睁大眼睛，食指轻压噘起的嘴唇",
+        variants: [
+          { pose: "miming zipping the lips with a conspiratorial look", poseZh: "神秘地做出给嘴巴拉拉链的动作" },
+          { pose: "covering the mouth while glancing to the side", poseZh: "捂住嘴巴悄悄瞥向一旁" },
+        ],
+        captionZh: "嘘",
+        captionEn: "Shhh!",
+        previewEmoji: "🤫",
+      },
+      {
+        pose: "beaming with bright star-shaped highlights in both eyes",
+        poseZh: "双眼闪出星形高光，笑容灿烂",
+        variants: [
+          { pose: "gazing up in awe with sparkling pupils and parted lips", poseZh: "仰望时瞳孔闪亮，嘴唇微张" },
+          { pose: "cupping both cheeks with a dazzled starry-eyed grin", poseZh: "双手捧脸，笑得眼里全是星星" },
+        ],
+        captionZh: "星星眼",
+        captionEn: "Starstruck",
+        previewEmoji: "🤩",
+      },
+    ],
+  },
+  {
+    id: "family-check-in",
+    category: "care",
+    nameZh: "家人报平安",
+    nameEn: "Family Check-ins",
+    descriptionZh: "出门、到家、接送、吃饭，给家人报个平安。",
+    descriptionEn: "Heading out, home safe, eaten yet? Quick updates for the family chat.",
+    emoji: "🏡",
+    slots: [
+      {
+        pose: "waving over one shoulder with a backpack",
+        poseZh: "背着包回头挥手",
+        variants: [
+          { pose: "tying a sneaker with one foot raised", poseZh: "抬起一只脚系鞋带" },
+          { pose: "marching off with a swinging tote bag", poseZh: "拎着晃悠悠的布袋大步出发" },
+        ],
+        captionZh: "我出门啦",
+        captionEn: "Off I go!",
+        previewEmoji: "👋",
+      },
+      {
+        pose: "fastening a helmet strap with a careful nod",
+        poseZh: "扣好头盔带认真点头",
+        variants: [
+          { pose: "holding a little shield close with a tender smile", poseZh: "微笑把小盾牌护在胸前" },
+          { pose: "tugging a seat belt snug across the chest", poseZh: "把安全带斜拉到胸前扣紧" },
+        ],
+        captionZh: "路上小心",
+        captionEn: "Stay safe!",
+        previewEmoji: "🛡️",
+      },
+      {
+        pose: "peering at a phone beside a tiny house icon",
+        poseZh: "盯着手机等消息，脸旁浮着小房子",
+        variants: [
+          { pose: "cupping an ear and leaning forward to listen for footsteps", poseZh: "探身侧耳听脚步声" },
+          { pose: "glancing anxiously from a wristwatch to a house key", poseZh: "皱眉看看手表又看看家门钥匙" },
+        ],
+        captionZh: "到家了吗",
+        captionEn: "Home yet?",
+        previewEmoji: "🏠",
+      },
+      {
+        pose: "grinning in slippers and jingling house keys",
+        poseZh: "穿着拖鞋咧嘴晃钥匙",
+        variants: [
+          { pose: "making a roof over the head with both arms and smiling", poseZh: "双臂在头顶搭出屋顶微笑" },
+          { pose: "slipping off a backpack with a relieved thumbs up", poseZh: "卸下背包松口气竖起拇指" },
+        ],
+        captionZh: "平安到家",
+        captionEn: "Home safe!",
+        previewEmoji: "🏡",
+      },
+      {
+        pose: "offering a steaming bowl with raised eyebrows",
+        poseZh: "挑眉递出热腾腾的饭碗",
+        variants: [
+          { pose: "tilting the head with a spoon poised above a plate", poseZh: "歪头举着勺子停在盘子上方" },
+          { pose: "peeking over a lunch box with curious eyes", poseZh: "从饭盒上方探出好奇的眼睛" },
+        ],
+        captionZh: "吃了吗",
+        captionEn: "Eaten yet?",
+        previewEmoji: "🍚",
+      },
+      {
+        pose: "patting a full belly with a satisfied grin",
+        poseZh: "咧嘴拍拍吃饱的肚子",
+        variants: [
+          { pose: "showing an empty bowl with a confident nod", poseZh: "亮出空碗使劲点头" },
+          { pose: "wiping crumbs from the mouth with a folded napkin", poseZh: "用折好的餐巾擦掉嘴角碎屑" },
+        ],
+        captionZh: "吃过啦",
+        captionEn: "Just ate!",
+        previewEmoji: "😋",
+      },
+      {
+        pose: "running toward a little map pin with a flying scarf",
+        poseZh: "围巾飘起，向小定位标冲刺",
+        variants: [
+          { pose: "shading the eyes with one hand and waving eagerly", poseZh: "一手遮阳眺望，一手使劲招手" },
+          { pose: "clutching a transit pass and pointing excitedly ahead", poseZh: "攥着公交卡兴奋指向前方" },
+        ],
+        captionZh: "快到了",
+        captionEn: "Nearly there",
+        previewEmoji: "🏃",
+      },
+      {
+        pose: "raising a car key and pointing to self",
+        poseZh: "举起车钥匙指指自己",
+        variants: [
+          { pose: "beckoning with a spare helmet under one arm", poseZh: "夹着备用头盔招手示意过来" },
+          { pose: "jogging over with a spare umbrella tucked under one arm", poseZh: "腋下夹着备用伞小跑来接人" },
+        ],
+        captionZh: "我来接你",
+        captionEn: "Picking u up",
+        previewEmoji: "🚗",
+      },
+      {
+        pose: "patting the chest with a reassuring wink",
+        poseZh: "拍拍胸口眨眼让人放心",
+        variants: [
+          { pose: "raising both thumbs with an easy smile", poseZh: "轻松微笑竖起双拇指" },
+          { pose: "lowering open palms in a calming gesture", poseZh: "摊开双掌轻轻下压示意安心" },
+        ],
+        captionZh: "别担心",
+        captionEn: "Don't worry",
+        previewEmoji: "👍",
+      },
+      {
+        pose: "pointing sheepishly at a clock under a crescent moon",
+        poseZh: "在月牙下不好意思地指指钟",
+        variants: [
+          { pose: "bowing apologetically with a work bag and a watch", poseZh: "拎着公文包露出手表欠身致歉" },
+          { pose: "yawning over a laptop beside a small moon", poseZh: "小月亮下对着笔记本电脑打哈欠" },
+        ],
+        captionZh: "晚点回",
+        captionEn: "Back late",
+        previewEmoji: "🌙",
+      },
+      {
+        pose: "covering a warm plate with a little dome lid",
+        poseZh: "给热饭盖上小餐罩",
+        variants: [
+          { pose: "packing one last dumpling into a lunch box", poseZh: "把最后一只饺子装进饭盒" },
+          { pose: "setting aside a bowl of rice with a warm smile", poseZh: "微笑着留出一碗米饭" },
+        ],
+        captionZh: "给你留饭",
+        captionEn: "Saved a meal",
+        previewEmoji: "🍱",
+      },
+      {
+        pose: "offering a folded umbrella beneath three raindrops",
+        poseZh: "三滴雨下递出折叠伞",
+        variants: [
+          { pose: "popping open an umbrella with a surprised blink", poseZh: "突然撑开雨伞惊讶眨眼" },
+          { pose: "tapping an umbrella handle while eyeing a rain cloud", poseZh: "瞄着雨云敲敲伞柄" },
+        ],
+        captionZh: "记得带伞",
+        captionEn: "Umbrella!",
+        previewEmoji: "☔",
+      },
+      {
+        pose: "nestling the chin into a thick knitted scarf",
+        poseZh: "下巴缩进厚厚的针织围巾",
+        variants: [
+          { pose: "holding out a puffy coat with both hands", poseZh: "双手递出蓬松的棉外套" },
+          { pose: "pulling a woolly hat down over chilly ears", poseZh: "把毛线帽拉低盖住冻红的耳朵" },
+        ],
+        captionZh: "穿暖点",
+        captionEn: "Bundle up!",
+        previewEmoji: "🧣",
+      },
+      {
+        pose: "making a phone gesture beside the ear",
+        poseZh: "在耳边比出打电话的手势",
+        variants: [
+          { pose: "pointing to a ringing handset with an eager smile", poseZh: "笑着指向响铃的电话听筒" },
+          { pose: "cradling a phone to the cheek with hopeful eyes", poseZh: "手机贴脸满眼期待" },
+        ],
+        captionZh: "打给我",
+        captionEn: "Call me",
+        previewEmoji: "📞",
+      },
+      {
+        pose: "dangling a key ring with a questioning look",
+        poseZh: "晃晃钥匙圈投来询问的眼神",
+        variants: [
+          { pose: "patting both pockets as a tiny key peeks out", poseZh: "拍拍两边口袋，露出一小截钥匙" },
+          { pose: "holding a house key up to one eye like a detective", poseZh: "像侦探一样眯眼端详家门钥匙" },
+        ],
+        captionZh: "带钥匙了吗",
+        captionEn: "Got keys?",
+        previewEmoji: "🔑",
+      },
+      {
+        pose: "tucking a pillow under one cheek with closed eyes",
+        poseZh: "闭眼把枕头垫到脸颊下",
+        variants: [
+          { pose: "sleepily switching off a little bedside lamp", poseZh: "睡眼惺忪关掉小台灯" },
+          { pose: "putting a phone face down and pulling up a blanket", poseZh: "把手机扣下拉好被子" },
+        ],
+        captionZh: "早点睡",
+        captionEn: "Bedtime!",
+        previewEmoji: "🛏️",
+      },
+    ],
+  },
+  {
+    id: "comfort-cheer",
+    category: "care",
+    nameZh: "安慰打气",
+    nameEn: "Comfort & Cheer",
+    descriptionZh: "朋友遇上难熬的一天，听听烦恼，送个拥抱，给点鼓励。",
+    descriptionEn: "Listen, offer a hug or cheer a friend on through a tough day.",
+    emoji: "🫶",
+    slots: [
+      {
+        pose: "raising one hand with a gentle, steady gaze",
+        poseZh: "轻轻举手，目光温柔坚定",
+        variants: [
+          { pose: "holding a small glowing lantern close", poseZh: "把发光的小灯笼捧在身前" },
+          { pose: "sitting cross-legged and patting the space beside them", poseZh: "盘腿坐下拍拍身旁的空位" },
+        ],
+        captionZh: "我在呢",
+        captionEn: "I'm here",
+        previewEmoji: "🙋",
+      },
+      {
+        pose: "leaning closer with worried brows and open palms",
+        poseZh: "眉头微蹙，摊开手掌凑近",
+        variants: [
+          { pose: "tilting the head with a hand over the heart", poseZh: "歪头把手放在心口" },
+          { pose: "peeking up anxiously from a phone held in both hands", poseZh: "双手捧手机担心地抬眼" },
+        ],
+        captionZh: "还好吗",
+        captionEn: "You okay?",
+        previewEmoji: "🥺",
+      },
+      {
+        pose: "opening both arms for a hug with soft closed eyes",
+        poseZh: "轻闭双眼张开双臂送拥抱",
+        variants: [
+          { pose: "squeezing a heart cushion against one cheek", poseZh: "把爱心靠垫紧紧贴在脸颊上" },
+          { pose: "wrapping both arms around the shoulders in a self-hug", poseZh: "双臂环住肩膀抱紧自己" },
+        ],
+        captionZh: "抱抱你",
+        captionEn: "Big hug!",
+        previewEmoji: "🫂",
+      },
+      {
+        pose: "cupping one ear and nodding attentively",
+        poseZh: "手拢在耳边专心点头",
+        variants: [
+          { pose: "resting chin in palms with attentive eyes", poseZh: "双手托腮专注倾听" },
+          { pose: "putting a phone aside to listen with both ears perked", poseZh: "放下手机竖起耳朵听" },
+        ],
+        captionZh: "你说我听",
+        captionEn: "All ears",
+        previewEmoji: "👂",
+      },
+      {
+        pose: "shaking two pom-poms with a huge cheer",
+        poseZh: "挥舞两只花球大声加油",
+        variants: [
+          { pose: "pumping a fist high with a determined grin", poseZh: "坚定咧嘴笑，高高挥拳" },
+          { pose: "calling out through a tiny megaphone on tiptoe", poseZh: "踮起脚举着小喇叭呐喊" },
+        ],
+        captionZh: "为你加油",
+        captionEn: "Go for it!",
+        previewEmoji: "📣",
+      },
+      {
+        pose: "offering a folded blanket with a sleepy smile",
+        poseZh: "带着困意微笑递上叠好的毯子",
+        variants: [
+          { pose: "closing a laptop and stretching both arms", poseZh: "合上电脑伸个大懒腰" },
+          { pose: "loosening tired shoulders with a long sigh", poseZh: "长舒一口气放松酸累的肩膀" },
+        ],
+        captionZh: "歇一歇",
+        captionEn: "Take a break",
+        previewEmoji: "🛋️",
+      },
+      {
+        pose: "holding out a tissue with teary eyes",
+        poseZh: "眼含泪光递上纸巾",
+        variants: [
+          { pose: "sobbing freely into a soft pillow", poseZh: "抱住软枕头放声大哭" },
+          { pose: "wiping a big tear away with one sleeve", poseZh: "用袖口擦掉一大颗眼泪" },
+        ],
+        captionZh: "想哭就哭",
+        captionEn: "Let it out",
+        previewEmoji: "😢",
+      },
+      {
+        pose: "gently laying an hourglass on its side",
+        poseZh: "轻轻把沙漏放倒",
+        variants: [
+          { pose: "taking a tiny step with palms out for balance", poseZh: "摊开手掌稳稳迈出一小步" },
+          { pose: "waiting patiently with chin propped on one fist", poseZh: "单手托着下巴耐心等待" },
+        ],
+        captionZh: "不着急",
+        captionEn: "No rush",
+        previewEmoji: "⏳",
+      },
+      {
+        pose: "presenting a medal on a ribbon with shining eyes",
+        poseZh: "眼睛发亮，双手献上挂绶带的奖牌",
+        variants: [
+          { pose: "clapping overhead with happy tears", poseZh: "眼含喜泪高举双手鼓掌" },
+          { pose: "offering a tiny crown with a proud smile", poseZh: "自豪微笑捧出小皇冠" },
+        ],
+        captionZh: "为你骄傲",
+        captionEn: "Proud of you",
+        previewEmoji: "🏅",
+      },
+      {
+        pose: "nodding slowly with one hand on the chest",
+        poseZh: "手按胸口缓缓点头",
+        variants: [
+          { pose: "meeting the viewer's eyes with a sympathetic half-smile", poseZh: "直视对方露出理解的浅笑" },
+          { pose: "pressing two matching puzzle pieces together", poseZh: "把两块吻合的拼图拼在一起" },
+        ],
+        captionZh: "我懂你",
+        captionEn: "I get it",
+        previewEmoji: "🤝",
+      },
+      {
+        pose: "breathing in deeply with both hands on the belly",
+        poseZh: "双手放在腹部闭眼深吸气",
+        variants: [
+          { pose: "exhaling a tiny puff through pursed lips", poseZh: "噘嘴缓缓呼出一小团气" },
+          { pose: "closing the eyes to smell a single flower", poseZh: "闭上眼睛轻嗅一朵花" },
+        ],
+        captionZh: "深呼吸",
+        captionEn: "Breathe",
+        previewEmoji: "🌬️",
+      },
+      {
+        pose: "rolling up both sleeves with a confident nod",
+        poseZh: "卷起两边袖子自信点头",
+        variants: [
+          { pose: "reaching down with a strong open hand", poseZh: "俯身伸出有力的援手" },
+          { pose: "lifting a heavy box with a determined face", poseZh: "一脸坚定地搬起重箱子" },
+        ],
+        captionZh: "我来帮你",
+        captionEn: "Let me help",
+        previewEmoji: "🙌",
+      },
+      {
+        pose: "watching a rain cloud drift away to reveal the sun",
+        poseZh: "抬头看雨云飘走露出太阳",
+        variants: [
+          { pose: "holding a tiny rainbow above a fading tear", poseZh: "眼角泪痕未干，捧起一道小彩虹" },
+          { pose: "blowing a dark little cloud off an open palm", poseZh: "从摊开的掌心吹走小乌云" },
+        ],
+        captionZh: "会过去的",
+        captionEn: "It'll pass",
+        previewEmoji: "🌈",
+      },
+      {
+        pose: "offering a gold star with a warm nod",
+        poseZh: "温柔点头送上一颗金星",
+        variants: [
+          { pose: "reaching forward for a gentle pat on the head", poseZh: "伸手向前轻轻摸摸头" },
+          { pose: "giving a standing ovation with a broad smile", poseZh: "笑容灿烂起立鼓掌" },
+        ],
+        captionZh: "已经很棒了",
+        captionEn: "You did well",
+        previewEmoji: "⭐",
+      },
+      {
+        pose: "offering a warm teacup in both hands",
+        poseZh: "双手捧上一杯热茶",
+        variants: [
+          { pose: "pouring tea from a round pot with a careful smile", poseZh: "带着微笑用圆壶小心倒茶" },
+          { pose: "blowing on a steaming mug to cool it", poseZh: "轻轻吹凉冒热气的杯子" },
+        ],
+        captionZh: "喝口热茶",
+        captionEn: "Tea for you",
+        previewEmoji: "🍵",
+      },
+      {
+        pose: "extending a fist for a solidarity bump",
+        poseZh: "向前伸拳邀你碰拳打气",
+        variants: [
+          { pose: "propping a heavy rain cloud up with one shoulder", poseZh: "用肩膀顶起一朵沉重的雨云" },
+          { pose: "reaching back with one hand while stepping forward", poseZh: "向前迈步同时向后伸手相邀" },
+        ],
+        captionZh: "一起扛",
+        captionEn: "Together!",
+        previewEmoji: "🤜",
       },
     ],
   },
@@ -3477,6 +4042,15 @@ export function getSlotSourcePreset(
     slotIndex: slot.index,
     isCrossTheme: false,
   };
+}
+
+export function getSlotPreviewEmoji(themeId: string, slot: StickerSlotSnapshot): string | undefined {
+  if (slot.customPose) return undefined;
+  const preset = getSlotSourcePreset(themeId, slot)?.slotPreset;
+  if (!preset?.previewEmoji) return undefined;
+  return getSlotAllPoseVariants(preset).some(variant => variant.pose === slot.pose)
+    ? preset.previewEmoji
+    : undefined;
 }
 
 export function detectPoseVariantIndex(

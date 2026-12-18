@@ -61,6 +61,7 @@ import {
   fillEmptySlotsFromLibrary,
   getDefaultSlotCaption,
   getSlotPoseVariant,
+  getSlotPreviewEmoji,
   getSlotSourcePreset,
   getThemePackById,
   isCustomThemeId,
@@ -3208,6 +3209,7 @@ export function StudioWorkspace({
                 <button
                   key={cat.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setThemeCategory(cat.id)}
                   className={`rounded-full px-3 py-1 text-xs font-extrabold transition-colors cursor-pointer ${
                     active
@@ -3286,6 +3288,7 @@ export function StudioWorkspace({
               <button
                 key={theme.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => handleSelectTheme(theme.id)}
                 className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
                   active
@@ -3295,7 +3298,7 @@ export function StudioWorkspace({
                       : "border border-[#1E1B2E]/20 bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
                 }`}
               >
-                <span>{theme.emoji}</span>
+                <span aria-hidden="true">{theme.emoji}</span>
                 <span>{copy(theme.nameEn)}</span>
               </button>
             );
@@ -3303,6 +3306,7 @@ export function StudioWorkspace({
 
           <button
             type="button"
+            aria-pressed={isCustomTheme}
             onClick={() => handleSelectTheme(CUSTOM_THEME_ID)}
             className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
               isCustomTheme
@@ -3562,6 +3566,7 @@ export function StudioWorkspace({
                     <span className="text-[10px] font-black text-[#645E78]">
                       #{slot.index + 1}
                     </span>
+                    {captionMode === "none" && getSlotPreviewEmoji(themeId, slot)}
                     <span className="max-w-[140px] truncate">
                       {captionMode !== "none" && slot.caption.trim()
                         ? slot.caption.trim()
@@ -3718,6 +3723,7 @@ export function StudioWorkspace({
                   slotIndex={slot.index}
                   pose={slot.pose}
                   poseZh={slot.poseZh}
+                  previewEmoji={getSlotPreviewEmoji(themeId, slot)}
                   caption={slot.caption}
                   showCaption={captionMode !== "none"}
                   isEmpty={slotBlank}

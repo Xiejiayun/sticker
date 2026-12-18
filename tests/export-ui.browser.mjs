@@ -246,6 +246,47 @@ async function inspectStory(page, bytes, reds, cornerAlpha) {
   assert.ok(held.at(-1).ms > held[0].ms, 'hold the punchline longer');
 }
 
+test('studio: open a family theme, filter care packs and mix a wordless reaction with a library pose', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return route.fulfill({ status: 201, json: { pack: { ...pack, themeId: body.themeId, slotsConfig: body.slots }, remainingBalance: 90 } });
+  });
+  await page.goto(new URL('/en/studio?theme=family-check-in', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact: true }).waitFor();
+  await page.locator('#studio-prompt').fill('An expressive tabby');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Care & Support').click();
+  assert.equal(await button('Care & Support').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button('Family Check-ins').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button('Reaction Faces').count(), 0);
+  await page.getByTestId('toggle-slot-editor-btn').click();
+  assert.equal(await page.getByTestId('slot-preview-caption-3').innerText(), 'Home safe!');
+  await page.getByLabel('Sticker Captions').selectOption('zh');
+  assert.equal(await page.getByTestId('slot-preview-caption-3').innerText(), '平安到家');
+  await button('Comfort & Cheer').click();
+  assert.equal(await page.getByTestId('slot-preview-caption-3').innerText(), '你说我听');
+  await button('Daily & Meme').click();
+  await button('Reaction Faces').click();
+  await page.getByLabel('Sticker Captions').selectOption('none');
+  assert.equal(await page.getByTestId('slot-preview-caption-3').count(), 0);
+  assert.match(await page.getByTestId('slot-preview-3').innerText(), /😤/);
+  await button('Pick library action for slot 1').click();
+  const library = page.getByRole('dialog');
+  await library.getByRole('searchbox').fill('记得带伞');
+  await library.getByRole('button', { name: /Umbrella!/ }).click();
+  assert.match(await page.getByTestId('slot-preview-0').innerText(), /☔/);
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].themeId, 'reaction-faces');
+  assert.equal(requests[0].slots[0].sourceThemeId, 'family-check-in');
+  assert.equal(requests[0].slots[0].sourceSlotIndex, 11);
+  assert.ok(requests[0].slots.every(slot => slot.caption === ''));
+});
+
 test('studio: switch storyboard sizes, edit a comic, generate once and download all three GIFs', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {

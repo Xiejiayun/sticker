@@ -5,6 +5,8 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTranslator } from "next-intl";
 import ts from "typescript";
+import { getPresetCaption } from "../src/config/captions.mjs";
+import { getSlotAllPoseVariants, getThemePackById } from "../src/config/themes.ts";
 import { copyKey, createCopy } from "../src/i18n/copy.ts";
 import { supportedLocales } from "../src/i18n/locales.ts";
 
@@ -98,6 +100,21 @@ test("literal UI copy and curated bilingual data have catalog entries without ke
   }
   assert.ok(literalCalls > 300, "expected the full UI copy surface to be inspected");
   assert.ok(curatedMessages > 500, "expected presets, poses, captions, and platform labels to be inspected");
+});
+
+test("care and reaction packs match library captions and fit the localized pose editor", () => {
+  for (const locale of supportedLocales) {
+    const copy = createCopy(readCatalog(locale));
+    for (const themeId of ["reaction-faces", "family-check-in", "comfort-cheer"]) {
+      const theme = getThemePackById(themeId);
+      for (const slot of theme.slots) {
+        assert.equal(copy(slot.captionEn), getPresetCaption(slot, locale), `${locale}: ${slot.captionEn}`);
+        for (const variant of getSlotAllPoseVariants(slot)) {
+          assert.ok(copy(variant.pose).length <= 60, `${locale}: ${variant.pose}`);
+        }
+      }
+    }
+  }
 });
 
 test("copy interpolation preserves user text and substitutes values without treating them as templates", () => {
