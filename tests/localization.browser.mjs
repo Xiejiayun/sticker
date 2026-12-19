@@ -117,19 +117,28 @@ test("signed-in gallery localizes the count, search and active filter at 320px",
     themeId: "daily-essentials", styleId: "flat-vector", userPrompt: "Kitten", masterImageUrl: null,
     createdAt: "2026-12-01T00:00:00Z",
   };
+  const gallery = [
+    pack,
+    { ...pack, id: "11111111-2222-4333-8444-666666666666", themeId: "custom" },
+    { ...pack, id: "11111111-2222-4333-8444-777777777777", styleId: "legacy-style", themeId: "legacy-theme" },
+  ];
   await blockServices(page);
   await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
   await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 100 } }));
   await page.route("**/api/packs?*", route => {
     const status = new URL(route.request().url()).searchParams.get("status");
-    const packs = status === "COMPLETED" ? [] : [pack];
-    return route.fulfill({ json: { packs, totalCount: 1, filteredCount: packs.length } });
+    const packs = status === "COMPLETED" ? [] : gallery;
+    return route.fulfill({ json: { packs, totalCount: gallery.length, filteredCount: packs.length } });
   });
   for (const locale of supportedLocales) {
     const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
     await page.goto(new URL(`/${locale}/packs`, origin).href);
     await page.getByRole("searchbox", { name: copy("Search prompt, style, or theme..."), exact: true }).waitFor();
-    const all = page.getByRole("button", { name: copy("All ({value0})", { value0: 1 }), exact: true });
+    const style = copy("Flat Vector Sticker");
+    await page.getByText(`${style} · ${copy("Daily Essentials")}`, { exact: true }).waitFor();
+    await page.getByText(`${style} · ${copy("Custom")}`, { exact: true }).waitFor();
+    await page.getByText("legacy-style · legacy-theme", { exact: true }).waitFor();
+    const all = page.getByRole("button", { name: copy("All ({value0})", { value0: gallery.length }), exact: true });
     assert.equal(await all.getAttribute("aria-pressed"), "true", locale);
     const completed = page.getByRole("button", { name: copy("Completed"), exact: true });
     await completed.click();

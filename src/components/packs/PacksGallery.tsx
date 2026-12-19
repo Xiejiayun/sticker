@@ -1,7 +1,4 @@
 "use client";
-import { isCaptionMode, truncateCaption } from "@/config/captions.mjs";
-import { useCopy } from "@/i18n/useCopy";
-
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -19,36 +16,14 @@ import {
   Search,
   Repeat2,
 } from "lucide-react";
+import type { StickerPackStatus } from "@/db/schema";
+import { useCopy } from "@/i18n/useCopy";
 import { useSession } from "@/lib/auth-client";
-import { writeStudioDraft, type SavedDraftReference } from "@/lib/studio-draft";
-import { getStylePresetById } from "@/config/styles";
-import {
-  buildCustomActionPose,
-  buildCustomCaptionPose,
-  buildDefaultSlots,
-  detectPoseVariantIndex,
-  getSlotPoseVariant,
-  getSlotSourcePreset,
-  getThemeDisplayName,
-  isCustomThemeId,
-  isDefaultSlotCaption,
-  normalizePoseVariant,
-} from "@/config/themes";
-import type {
-  CaptionMode,
-  GridSize,
-  ReferenceImageRecord,
-  StickerPackStatus,
-  StickerSlotSnapshot,
-} from "@/db/schema";
+import type { PackRemixDetail, RemixSource } from "@/lib/pack-remix";
+import { writeStudioDraft } from "@/lib/studio-draft";
 
-interface PackSummary {
-  id: string;
+interface PackSummary extends RemixSource {
   status: StickerPackStatus;
-  gridSize: GridSize;
-  styleId: string;
-  themeId: string;
-  userPrompt: string;
   masterImageUrl: string | null;
   thumbImageUrl?: string | null;
   creditsCost: number;
@@ -142,16 +117,12 @@ function scheduleThumbSelfHeal(packId: string, img: HTMLImageElement) {
   drainThumbHealQueue();
 }
 
-interface PackRemixDetail {
-  id: string;
-  gridSize: GridSize;
-  themeId: string;
-  captionMode: CaptionMode;
-  slotsConfig: StickerSlotSnapshot[];
-  referenceImages: ReferenceImageRecord[];
+interface PacksGalleryProps {
+  styleNames: Record<string, string>;
+  themeNames: Record<string, string>;
 }
 
-export function PacksGallery() {
+export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   const copy = useCopy();
   const locale = useLocale();
   const router = useRouter();
@@ -201,99 +172,15 @@ export function PacksGallery() {
     setRemixFailedId(null);
 
     try {
-      const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
-      });
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+      const [res, { buildRemixDraft }] = await Promise.all([
+        fetch(`/api/packs/${encodeURIComponent(pack.id)}`, { signal }),
+        import("@/lib/pack-remix"),
+      ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { pack: detail } = (await res.json()) as { pack?: PackRemixDetail };
-      if (controller.signal.aborted) return;
-      if (
-        detail?.id !== pack.id || detail.gridSize !== pack.gridSize || detail.themeId !== pack.themeId ||
-        !isCaptionMode(detail.captionMode) || !Array.isArray(detail.slotsConfig) ||
-        !Array.isArray(detail.referenceImages)
-      ) {
-        throw new Error("Invalid remix detail");
-      }
-
-      const { captionMode } = detail;
-      const nextVariant = normalizePoseVariant(detectPoseVariantIndex(pack.themeId, detail.slotsConfig) + 1);
-      const variantDefaults = buildDefaultSlots(pack.themeId, pack.gridSize, captionMode, nextVariant);
-      const editedIndices: number[] = [];
-      const nextSlots = variantDefaults.map((def, idx) => {
-        const prevSlot = detail.slotsConfig[idx];
-        const caption =
-          captionMode === "none"
-            ? ""
-            : truncateCaption((prevSlot?.caption ?? def.caption).trim());
-
-        if (prevSlot?.customPose?.trim()) {
-          const customAction = buildCustomActionPose(prevSlot.customPose, nextVariant);
-          return {
-            index: idx,
-            pose: customAction.pose,
-            poseZh: customAction.poseZh,
-            caption,
-            customPose: prevSlot.customPose.trim(),
-          };
-        }
-
-        if (prevSlot?.sourceThemeId && typeof prevSlot.sourceSlotIndex === "number") {
-          const source = getSlotSourcePreset(pack.themeId, {
-            index: idx,
-            sourceThemeId: prevSlot.sourceThemeId,
-            sourceSlotIndex: prevSlot.sourceSlotIndex,
-          });
-          if (source) {
-            const chosen = getSlotPoseVariant(source.slotPreset, nextVariant);
-            return {
-              index: idx,
-              pose: chosen.pose,
-              poseZh: chosen.poseZh,
-              caption,
-              sourceThemeId: source.theme.id,
-              sourceSlotIndex: source.slotIndex,
-            };
-          }
-        }
-
-        if (
-          captionMode !== "none" &&
-          caption.length > 0 &&
-          !isDefaultSlotCaption(pack.themeId, idx, captionMode, caption)
-        ) {
-          editedIndices.push(idx);
-          const customPose = buildCustomCaptionPose(caption, nextVariant);
-          return {
-            index: idx,
-            pose: customPose.pose,
-            poseZh: customPose.poseZh,
-            caption,
-          };
-        }
-
-        return {
-          ...def,
-          caption,
-        };
-      });
-      const anchor = detail.referenceImages.find((ref) => ref.role === "character_anchor");
-      const references = detail.referenceImages.filter(
-        (ref): ref is SavedDraftReference => ref.role !== "character_anchor"
-      );
-      const saved = writeStudioDraft({
-        ownerUserId: userId,
-        userPrompt: pack.userPrompt,
-        styleId: pack.styleId,
-        themeId: pack.themeId,
-        gridSize: pack.gridSize,
-        captionMode,
-        poseVariant: nextVariant,
-        slots: nextSlots,
-        editedIndices,
-        references,
-        lockedAnchor: anchor && { url: anchor.url, mimeType: anchor.mimeType, styleId: pack.styleId },
-        workflowStep: 2,
-      });
+      signal.throwIfAborted();
+      const saved = writeStudioDraft(buildRemixDraft(pack, detail, userId));
       if (!saved) throw new Error("Draft storage unavailable");
     } catch {
       if (!controller.signal.aborted) setRemixFailedId(pack.id);
@@ -328,6 +215,10 @@ export function PacksGallery() {
     }
     if (cursor) params.set("cursor", cursor);
     return `/api/packs?${params.toString()}`;
+  }
+
+  function presetTitle(names: Record<string, string>, id: string) {
+    return Object.hasOwn(names, id) ? copy(names[id]) : id;
   }
 
   function formatStatus(status: StickerPackStatus) {
@@ -569,9 +460,8 @@ export function PacksGallery() {
           ) : (
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {packs.map((pack) => {
-                const style = getStylePresetById(pack.styleId);
-                const styleTitle = style ? (copy(style.nameEn)) : pack.styleId;
-                const themeTitle = isCustomThemeId(pack.themeId) ? copy("Custom") : copy(getThemeDisplayName(pack.themeId, false));
+                const styleTitle = presetTitle(styleNames, pack.styleId);
+                const themeTitle = presetTitle(themeNames, pack.themeId);
                 const useThumb = Boolean(pack.thumbImageUrl && !failedThumbIds[pack.id]);
                 const imageSrc = useThumb ? pack.thumbImageUrl! : pack.masterImageUrl;
 
