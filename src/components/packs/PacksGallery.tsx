@@ -142,6 +142,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const deleteRequest = useRef<AbortController | null>(null);
   const [remixingId, setRemixingId] = useState<string | null>(null);
   const [remixFailedId, setRemixFailedId] = useState<string | null>(null);
   const remixRequest = useRef<AbortController | null>(null);
@@ -159,9 +160,16 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   }
 
   useEffect(() => {
+    setConfirmDeleteId(null);
+    setDeletingId(null);
+    setDeleteError(null);
     setRemixingId(null);
     setRemixFailedId(null);
-    return () => remixRequest.current?.abort();
+    return () => {
+      remixRequest.current?.abort();
+      deleteRequest.current?.abort();
+      deleteRequest.current = null;
+    };
   }, [userId]);
 
   async function handleRemix(pack: PackSummary) {
@@ -290,12 +298,19 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   }
 
   async function handleDelete(pack: PackSummary) {
+    const originalQuery = queryRequest.current?.signal;
+    if (!userId || !originalQuery || originalQuery.aborted || deleteRequest.current) return;
+    const controller = new AbortController();
+    deleteRequest.current = controller;
+    const { signal } = controller;
     setDeleteError(null);
     setDeletingId(pack.id);
     try {
-      const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, { method: "DELETE" });
+      const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, { method: "DELETE", signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { retryable?: boolean } | null;
+        if (signal.aborted) return;
         if (res.status === 409) {
           setDeleteError(
             copy("This pack is still generating. Wait for it to finish before deleting.")
@@ -310,14 +325,21 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
         }
         throw new Error(`HTTP ${res.status}`);
       }
-      setPacks((prev) => prev.filter((p) => p.id !== pack.id));
+      setConfirmDeleteId(null);
+      if (originalQuery.aborted) {
+        setLoadAttempt((attempt) => attempt + 1);
+        return;
+      }
+      setPacks((prev) => prev.filter((item) => item.id !== pack.id));
       setTotalCount((prev) => Math.max(0, prev - 1));
       setFilteredCount((prev) => Math.max(0, prev - 1));
-      setConfirmDeleteId((prev) => (prev === pack.id ? null : prev));
     } catch {
-      setDeleteError(copy("Failed to delete pack. Please try again."));
+      if (!signal.aborted) setDeleteError(copy("Failed to delete pack. Please try again."));
     } finally {
-      setDeletingId(null);
+      if (!signal.aborted) {
+        deleteRequest.current = null;
+        setDeletingId(null);
+      }
     }
   }
 

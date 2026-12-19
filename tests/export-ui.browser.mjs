@@ -811,6 +811,96 @@ test('gallery retries a failed page in place and cancels that cursor when the se
   assert.deepEqual(requests,[[null,null],[null,'page2'],[null,'page2'],['nothing',null]]);
 });
 
+const packToDelete = {
+  id, status:'COMPLETED', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
+  userPrompt:'Kitten', masterImageUrl:'/media/fixture.png', createdAt:'2026-12-01T00:00:00Z',
+};
+const otherPack = { ...packToDelete, id:'22222222-2222-4333-8444-555555555555', userPrompt:'Puppy' };
+
+test('gallery retains loaded pages on deletion errors and updates the same list only after success', async suite => {
+  const page = await browserFixture(suite);
+  const cursors = [];
+  await page.route('**/api/packs?*', route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    cursors.push(cursor);
+    return route.fulfill({ json:cursor ? { packs:[otherPack] } : {
+      packs:[packToDelete], totalCount:2, filteredCount:2, nextCursor:'more',
+    } });
+  });
+  let attempts = 0;
+  await page.route(new URL(`/api/packs/${id}`, origin).href, route => {
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status:409, json:{} });
+    if (attempts === 2) return route.fulfill({ status:502, json:{ retryable:true } });
+    return route.fulfill({ json:{ ok:true } });
+  });
+  await page.goto(new URL('/en/packs', origin).href);
+  const button = name => page.getByRole('button', { name, exact:true });
+  await button('Load more (1 of 2)').click();
+  await page.getByText(otherPack.userPrompt, { exact:true }).waitFor();
+  await button('Delete pack').first().click();
+  for (const message of [/still generating/, /Cloud storage cleanup failed/]) {
+    await button('Confirm').click();
+    await page.getByRole('alert').filter({ hasText:message }).waitFor();
+    assert.equal(await button('All (2)').isVisible(), true);
+  }
+  await button('Confirm').click();
+  await button('All (1)').waitFor();
+  assert.equal(await page.getByText(packToDelete.userPrompt, { exact:true }).count(), 0);
+  assert.equal(await page.getByText(otherPack.userPrompt, { exact:true }).isVisible(), true);
+  assert.deepEqual(cursors, [null, 'more']);
+  assert.equal(attempts, 3);
+});
+
+for (const searchState of ['loaded', 'pending']) {
+  test(`gallery reconciles a ${searchState} search when deletion finishes in the previous results`, { timeout:30_000 }, async suite => {
+    const page = await browserFixture(suite);
+    const deletion = Promise.withResolvers();
+    const searchStarted = Promise.withResolvers();
+    const staleSearch = Promise.withResolvers();
+    const deleteUrl = new URL(`/api/packs/${id}`, origin).href;
+    const searches = [];
+    let deletes = 0;
+    let deleted = false;
+    await page.route(deleteUrl, async route => {
+      assert.equal(route.request().method(), 'DELETE');
+      deletes++;
+      await deletion.promise;
+      deleted = true;
+      await route.fulfill({ json:{ ok:true } });
+    });
+    await page.route('**/api/packs?*', async route => {
+      const query = new URL(route.request().url()).searchParams.get('q');
+      if (!query) return route.fulfill({ json:{ packs:[packToDelete, otherPack], totalCount:26, filteredCount:26, nextCursor:'all' } });
+      searches.push(query);
+      const totalCount = deleted ? 25 : 26;
+      searchStarted.resolve();
+      if (!deleted && searchState === 'pending') await staleSearch.promise;
+      await route.fulfill({ json:{ packs:[otherPack], totalCount, filteredCount:2, nextCursor:'more' } });
+    });
+    await page.goto(new URL('/en/packs', origin).href);
+    const button = name => page.getByRole('button', { name, exact:true });
+    await button('Delete pack').first().click();
+    await Promise.all([page.waitForRequest(deleteUrl), button('Confirm').click()]);
+    const search = page.getByRole('searchbox');
+    await search.fill('Puppy');
+    await searchStarted.promise;
+    const more = button('Load more (1 of 2)');
+    if (searchState === 'loaded') await more.waitFor();
+    deletion.resolve();
+    try {
+      await button('All (25)').waitFor({ timeout:5000 });
+      await more.waitFor({ timeout:5000 });
+    } finally {
+      staleSearch.resolve();
+    }
+    assert.deepEqual(searches, ['Puppy', 'Puppy']);
+    assert.equal(deletes, 1);
+    assert.equal(await search.evaluate(input => input === document.activeElement), true);
+    assert.equal(await page.getByText(packToDelete.userPrompt, { exact:true }).count(), 0);
+  });
+}
+
 test('gallery keeps the previous draft until Remix loads and saves the requested pack', async suite => {
   const page = await browserFixture(suite);
   const key = 'stickerjam_studio_draft_v1';
