@@ -155,6 +155,10 @@ interface ActivePackJob {
   createdAt?: string;
 }
 
+function pendingJob(id: string, gridSize: GridSize): ActivePackJob {
+  return { id, gridSize, status: "PENDING", masterImageUrl: null, errorMessage: null };
+}
+
 function toInitialPackDetail(job: ActivePackJob): PackDetail | undefined {
   if (
     typeof job.styleId === "string" &&
@@ -487,6 +491,7 @@ export function StudioWorkspace({
   const [guestUploadNotice, setGuestUploadNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<ActivePackJob | null>(null);
+  const [statusCheck, setStatusCheck] = useState<"checking" | "paused" | null>(null);
   const [recoveredNotice, setRecoveredNotice] = useState(false);
 
   // Character Lookbook & Anchor Lock state
@@ -785,17 +790,19 @@ export function StudioWorkspace({
 
   // Warn before accidentally closing/refreshing tab while AI generation is active
   useEffect(() => {
-    if (!isGenerating && !exploringLook) return;
+    if ((!isGenerating || statusCheck) && !exploringLook) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isGenerating, exploringLook]);
+  }, [isGenerating, statusCheck, exploringLook]);
 
   // Fetch credit balance (via shared dedup store) and recover any unfinished/lost-response generation request
   useEffect(() => {
+    setActiveJob(null);
+    setStatusCheck(null);
     if (!userId) {
       setBalance(null);
       return;
@@ -812,40 +819,14 @@ export function StudioWorkspace({
       setBalance(cached);
     }
 
-    const refreshBalance = (force = false) => {
-      fetchCreditsBalanceSummary({ userId, force }).then((nextBalance) => {
-        if (!cancelled && typeof nextBalance === "number") {
-          setBalance(nextBalance);
-        }
-      });
-    };
-    refreshBalance(false);
+    fetchCreditsBalanceSummary({ userId }).then((nextBalance) => {
+      if (!cancelled && typeof nextBalance === "number") setBalance(nextBalance);
+    });
 
     const pending = readPendingGeneration(userId);
     if (pending) {
-      fetch(`/api/packs/${encodeURIComponent(pending.packId)}`)
-        .then(async (res) => {
-          if (res.status === 404) {
-            clearPendingGeneration();
-            return null;
-          }
-          if (!res.ok) return null;
-          return (await res.json()) as { pack?: ActivePackJob };
-        })
-        .then((data) => {
-          if (cancelled || !data?.pack) return;
-          setActiveJob(data.pack);
-          setRecoveredNotice(true);
-          if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
-            clearPendingGeneration();
-            if (data.pack.status === "COMPLETED") {
-              setRebateLookId(null);
-              setRebateAmount(0);
-            }
-            refreshBalance(true);
-          }
-        })
-        .catch(() => {});
+      setActiveJob(pendingJob(pending.packId, pending.gridSize));
+      setStatusCheck("checking");
     }
 
     return () => {
@@ -859,31 +840,25 @@ export function StudioWorkspace({
 
   // Poll active generation job with chained backoff (2s -> 3s -> 5s), AbortController, and 6.5m ceiling
   useEffect(() => {
-    if (!activeJobId || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
+    if (!userId || !activeJobId || statusCheck === "paused" || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
       return;
     }
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
-    const startedAt = Date.now();
     const MAX_POLL_DURATION_MS = 6.5 * 60 * 1000;
+    const deadline = setTimeout(() => {
+      cancelled = true;
+      controller.abort();
+      setStatusCheck("paused");
+    }, MAX_POLL_DURATION_MS);
     let attempt = 0;
 
     const nextDelayMs = (n: number) => (n <= 2 ? 2000 : n <= 6 ? 3000 : 5000);
 
     const pollOnce = async () => {
       if (cancelled) return;
-      if (Date.now() - startedAt > MAX_POLL_DURATION_MS) {
-        clearPendingGeneration();
-        setActiveJob((prev) =>
-          prev && prev.id === activeJobId
-            ? { ...prev, status: "FAILED", errorMessage: "Generation timed out" }
-            : prev
-        );
-        return;
-      }
-
       attempt++;
       try {
         const res = await fetch(`/api/packs/${encodeURIComponent(activeJobId)}`, {
@@ -891,7 +866,8 @@ export function StudioWorkspace({
         });
         if (cancelled) return;
         if (res.status === 401 || res.status === 404) {
-          clearPendingGeneration();
+          if (res.status === 404) clearPendingGeneration();
+          setStatusCheck(null);
           setError(
             errorCopy(
               copyRef.current,
@@ -905,9 +881,10 @@ export function StudioWorkspace({
         if (res.ok) {
           const data = (await res.json()) as { pack?: ActivePackJob };
           if (cancelled) return;
-          if (data.pack) {
+          if (data.pack?.id === activeJobId) {
             setActiveJob(data.pack);
             if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+              setStatusCheck(null);
               clearPendingGeneration();
               if (data.pack.status === "COMPLETED") {
                 setRebateLookId(null);
@@ -930,14 +907,15 @@ export function StudioWorkspace({
       }
     };
 
-    timer = setTimeout(pollOnce, nextDelayMs(0));
+    timer = setTimeout(pollOnce, statusCheck === "checking" ? 0 : nextDelayMs(0));
 
     return () => {
       cancelled = true;
       controller.abort();
+      clearTimeout(deadline);
       if (timer) clearTimeout(timer);
     };
-  }, [activeJobId, activeJobStatus, userId]);
+  }, [activeJobId, activeJobStatus, statusCheck, userId]);
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     setStepHint(null);
@@ -2179,6 +2157,7 @@ export function StudioWorkspace({
       const data = (await res.json().catch(() => ({}))) as {
         pack?: ActivePackJob;
         packId?: string;
+        refundPending?: boolean;
         deduplicated?: boolean;
         rebateApplied?: number;
         remainingBalance?: number;
@@ -2199,6 +2178,11 @@ export function StudioWorkspace({
       if (typeof data.remainingBalance === "number") {
         setBalance(data.remainingBalance);
         setCachedBalance(data.remainingBalance, session.user.id);
+      }
+      if (data.refundPending) {
+        setActiveJob(pendingJob(expectedPackId, gridSize));
+        setStatusCheck("checking");
+        return;
       }
       if (data.deduplicated) setRecoveredNotice(true);
       if (data.pack) {
@@ -2242,13 +2226,7 @@ export function StudioWorkspace({
       }
 
       if (data.packId && !data.pack) {
-        setActiveJob({
-          id: data.packId,
-          status: "PENDING",
-          masterImageUrl: null,
-          errorMessage: null,
-          gridSize,
-        });
+        setActiveJob(pendingJob(data.packId, gridSize));
       }
     } catch (err) {
       // Connection dropped before receiving the response: immediately probe the server
@@ -2486,7 +2464,7 @@ export function StudioWorkspace({
               <span className="hidden sm:inline">{copy("3. Direct & Generate")}</span>
             </div>
             <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
-              {isGenerating
+              {isGenerating && !statusCheck
                 ? <GenerationElapsedLabel active={isGenerating} />
                 : `${gridSize} · ${copy("{value0} credits", { value0: currentCost })}`}
             </div>
@@ -2600,7 +2578,24 @@ export function StudioWorkspace({
       )}
 
       {/* DEDICATED GENERATION STAGE — Full focus until stickers are ready */}
-      {isGenerating && (
+      {isGenerating && statusCheck && (
+        <section role="status" className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFFDF7] p-5 text-sm font-bold text-[#1E1B2E]">
+          {statusCheck === "checking" ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin text-[#E04848]" />
+              {copy("Checking your request. No need to submit again.")}
+            </>
+          ) : (
+            <>
+              <span>{copy("Generation and credit status are unconfirmed. Check again without resubmitting.")}</span>
+              <button type="button" className="rounded-xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-4 py-2" onClick={() => setStatusCheck("checking")}>
+                {copy("Retry")}
+              </button>
+            </>
+          )}
+        </section>
+      )}
+      {isGenerating && !statusCheck && (
         <div className="space-y-4" data-testid="studio-generating-stage">
           <PackProgressCardWithTimer
             gridSize={gridSize}

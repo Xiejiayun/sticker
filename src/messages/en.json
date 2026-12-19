@@ -50,6 +50,7 @@
     "description": "Create a consistent HD sticker sheet from your photos or ideas, then slice and download your finished expressions as PNG or ZIP."
   },
   "copy": {
+    "m3499bd9c": "Generation and credit status are unconfirmed. Check again without resubmitting.",
     "m8d0b06d1": "Could not start the remix. Your draft is unchanged. Please try again.",
     "md5a992dd": "Could not restore the draft photos. Your draft is still saved.",
     "m53cc9a1d": "Continue without photos",

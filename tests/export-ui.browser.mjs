@@ -229,6 +229,43 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   assert.equal(zip.file(/\.png$/).length,9);
 });
 
+test('studio checks an unconfirmed refund across reload and poll timeout without resubmitting', async suite => {
+  let posts=0, packId, settled=false;
+  const page=await browserFixture(suite,async route=>{
+    posts++;
+    packId=await derivePackIdFromRequest(user.id,route.request().postDataJSON().clientRequestId);
+    return route.fulfill({status:422,json:{packId,status:'FAILED',code:'UPSTREAM_CONTENT_POLICY',refundPending:true}});
+  });
+  await page.route('**/api/packs/*',route=>{
+    assert.equal(new URL(route.request().url()).pathname,`/api/packs/${packId}`);
+    if (!settled) return route.fulfill({status:503,json:{error:'fixture outage'}});
+    return route.fulfill({json:{pack:{id:packId,status:'FAILED',gridSize:'3x3',masterImageUrl:null,errorMessage:null}}});
+  });
+  const pending=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('stickerjam_pending_generation_v1')));
+  await page.clock.install();
+  await page.goto(new URL('/en/studio',origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100',{exact:true}).waitFor();
+  await page.locator('#studio-prompt').fill('cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByRole('button',{name:/Generate HD Pack/}).click();
+  const checking=page.getByText('Checking your request. No need to submit again.');
+  const refunded=page.getByText('Generation Failed (Credits Auto-Refunded)');
+  await checking.waitFor();
+  assert.equal((await pending()).packId,packId);
+  await page.reload();
+  await checking.waitFor();
+  await page.clock.fastForward(400_000);
+  await page.getByText('Generation and credit status are unconfirmed. Check again without resubmitting.').waitFor();
+  assert.equal(await refunded.count(),0);
+  assert.equal(await page.getByRole('button',{name:/Generate HD Pack/}).count(),0);
+  assert.equal((await pending()).packId,packId);
+  settled=true;
+  await page.getByRole('button',{name:'Retry',exact:true}).click();
+  await refunded.waitFor();
+  assert.equal(await pending(),null);
+  assert.equal(posts,1);
+});
+
 async function inspectStory(page, bytes, reds, cornerAlpha) {
   assert.equal(bytes.toString('ascii', 0, 6), 'GIF89a');
   assert.equal(bytes.readUInt16LE(6), 240);
