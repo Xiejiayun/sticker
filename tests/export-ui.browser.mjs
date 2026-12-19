@@ -94,6 +94,29 @@ async function inspectFile(page, bytes, type) {
   }, { bytes:[...bytes],type });
 }
 
+test('exporter retries a transient poll but stops immediately on 401 or 404', async suite => {
+  const page=await browserFixture(suite);
+  await page.clock.install();
+  const detailUrl=new URL(`/api/packs/${id}`,origin).href;
+  const pack={id,status:'PROCESSING',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
+    masterImageUrl:null,userPrompt:'Processing',createdAt:'2026-12-01T00:00:00Z',slotsConfig:[]};
+  for (const [status,message] of [[401,'Please sign in to continue.'],[404,'Sticker pack not found']]) {
+    let reads=0;
+    await page.route(detailUrl,route=>{
+      reads++;
+      if (reads===1) return route.fulfill({json:{pack}});
+      return route.fulfill({status:reads===2 ? 503 : status,json:{}});
+    });
+    await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
+    await page.getByText('Keep this page open; results appear automatically.').waitFor();
+    await page.clock.fastForward(3_000);
+    await page.getByText(message,{exact:true}).waitFor({timeout:10_000});
+    await page.clock.fastForward(60_000);
+    assert.equal(reads,3);
+    await page.unroute(detailUrl);
+  }
+});
+
 test('completed packs show unavailable sheets and refresh the original detail before retrying export', async suite => {
   const page=await browserFixture(suite);
   const missing={id,status:'COMPLETED',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
