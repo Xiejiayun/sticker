@@ -458,6 +458,58 @@ test('studio keeps edits when collapsing the editor or reselecting a theme and a
   assert.equal(await caption.inputValue(), original);
 });
 
+for (const remix of [false, true]) {
+  test(`studio resumes edits on reload but reapplies a fresh ${remix ? 'Remix' : 'preset'} link`, async suite => {
+    const page = await browserFixture(suite);
+    const link = new URL('/en/studio?style=pixel-retro&theme=daily-essentials', origin);
+    if (remix) link.searchParams.set('remix', '1');
+    const selectedStyle = name => page.getByRole('button', { name }).getByText('Selected', { exact:true });
+    const custom = page.getByRole('button', { name:/Custom$/ });
+    const daily = page.getByRole('button', { name:'Daily Essentials', exact:true });
+    const firstStep = page.getByTestId('stepper-step-1');
+    const skip = page.getByTestId('step1-skip-to-pack-btn');
+    const action = page.getByLabel('Slot 1 action pose', { exact:true });
+    const caption = page.getByLabel('Caption for #1', { exact:true });
+    await page.goto(link.href);
+    if (remix) {
+      await page.getByTestId('studio-stage-3').waitFor();
+      await firstStep.click();
+    }
+    await selectedStyle(/Retro Pixel Art/).waitFor();
+    await page.locator('#studio-prompt').fill('An adventurous cat');
+    await page.getByRole('button', { name:/Flat Vector Sticker/ }).click();
+    await skip.click();
+    assert.equal(await daily.getAttribute('aria-pressed'), 'true');
+    await custom.click();
+    await action.fill('Fly a kite');
+    await caption.fill('Higher!');
+    await page.waitForFunction(() => {
+      const draft = JSON.parse(sessionStorage.getItem('stickerjam_studio_draft_v1'));
+      return draft?.themeId === 'custom' && draft.styleId === 'flat-vector' && draft.slots[0].caption === 'Higher!';
+    });
+    await page.reload();
+    await page.getByTestId('studio-stage-3').waitFor();
+    assert.equal(await custom.getAttribute('aria-pressed'), 'true');
+    assert.equal(await action.inputValue(), 'Fly a kite');
+    assert.equal(await caption.inputValue(), 'Higher!');
+    await firstStep.click();
+    await selectedStyle(/Flat Vector Sticker/).waitFor({ timeout:5000 });
+    await page.reload();
+    await selectedStyle(/Flat Vector Sticker/).waitFor({ timeout:5000 });
+    await page.goto(new URL('/en/privacy', origin).href);
+    await page.goto(link.href);
+    if (remix) {
+      await page.getByTestId('studio-stage-3').waitFor();
+      await firstStep.click();
+    }
+    await selectedStyle(/Retro Pixel Art/).waitFor({ timeout:5000 });
+    await skip.click();
+    assert.equal(await daily.getAttribute('aria-pressed'), 'true');
+    if (!await caption.count()) await page.getByTestId('toggle-slot-editor-btn').click();
+    assert.equal(await caption.inputValue(), 'Morning!');
+  });
+}
+
 test('studio restores authored captions and language after No Text without submitting hidden text', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {

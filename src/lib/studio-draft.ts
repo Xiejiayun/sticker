@@ -22,6 +22,7 @@ export type StudioWorkflowStep = 1 | 2 | 3;
 
 export interface StudioDraft {
   ownerUserId?: string | null;
+  entryId?: string;
   userPrompt: string;
   styleId: string;
   themeId: string;
@@ -40,6 +41,14 @@ export interface StudioDraft {
 }
 
 const VALID_ROLES = new Set<DraftReferenceRole>(["character", "pet", "outfit", "prop"]);
+
+export function getStudioEntryId(): string {
+  const { state } = window.history;
+  if (typeof state?.stickerjamStudioEntry === "string") return state.stickerjamStudioEntry;
+  const entryId = crypto.randomUUID();
+  window.history.replaceState({ ...state, stickerjamStudioEntry: entryId }, "");
+  return entryId;
+}
 
 function isValidReferenceRole(value: unknown): value is DraftReferenceRole {
   return typeof value === "string" && VALID_ROLES.has(value as DraftReferenceRole);
@@ -151,6 +160,7 @@ export function writeStudioDraft(
     const cleanAnchor = sanitizeDraftLockedAnchor(draft.lockedAnchor);
     const payload: StudioDraft = {
       ownerUserId: draft.ownerUserId ?? null,
+      entryId: draft.entryId,
       userPrompt: draft.userPrompt,
       styleId: draft.styleId,
       themeId: draft.themeId,

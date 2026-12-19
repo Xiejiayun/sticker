@@ -90,6 +90,7 @@ import {
   computeGenerationPayloadFingerprint,
   filterDraftLockedAnchorForUser,
   filterDraftReferencesForUser,
+  getStudioEntryId,
   isDraftOwnedByDifferentUser,
   readPendingGeneration,
   readStudioDraft,
@@ -484,6 +485,7 @@ export function StudioWorkspace({
   );
   const [editedIndices, setEditedIndices] = useState<number[]>([]);
   const [draftStatus, setDraftStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const draftEntryId = useRef<string | undefined>(undefined);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [showRemixBanner, setShowRemixBanner] = useState(isRemix);
 
@@ -557,10 +559,12 @@ export function StudioWorkspace({
     const controller = new AbortController();
     const currentUserId = session?.user?.id ?? null;
 
+    draftEntryId.current = initialStyleId || initialThemeId || isRemix ? getStudioEntryId() : undefined;
     const parsed = readStudioDraft();
     if (parsed && !isDraftOwnedByDifferentUser(parsed, currentUserId)) {
+      const resumingEntry = Boolean(parsed.entryId && parsed.entryId === draftEntryId.current);
       if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
-      if (!initialStyleId && parsed.styleId && STYLE_PRESETS.some((s) => s.id === parsed.styleId)) {
+      if ((resumingEntry || !initialStyleId) && parsed.styleId && STYLE_PRESETS.some((style) => style.id === parsed.styleId)) {
         setStyleId(parsed.styleId);
       }
       const nextGrid: GridSize = parsed.gridSize === "4x4" ? "4x4" : "3x3";
@@ -583,17 +587,16 @@ export function StudioWorkspace({
           ? normalizePoseVariant(parsed.poseVariant)
           : 0;
       const canReuseDraftTheme =
-        !initialThemeId || isRemix || parsed.themeId === validInitialTheme;
+        resumingEntry || !initialThemeId || parsed.themeId === validInitialTheme;
 
       if (
         canReuseDraftTheme &&
         parsed.themeId &&
         (parsed.themeId === CUSTOM_THEME_ID || THEME_PACKS.some((t) => t.id === parsed.themeId))
       ) {
-        const effectiveThemeId = initialThemeId ? validInitialTheme : parsed.themeId;
-        setThemeId(effectiveThemeId);
+        setThemeId(parsed.themeId);
         setPoseVariant(nextVariant);
-        const fullDefaults = buildDefaultSlots(effectiveThemeId, "4x4", nextMode, nextVariant);
+        const fullDefaults = buildDefaultSlots(parsed.themeId, "4x4", nextMode, nextVariant);
         if (Array.isArray(parsed.slots) && parsed.slots.length > 0) {
           setSlots(fullDefaults.map((def, idx) => parsed.slots?.[idx] ?? def));
         } else {
@@ -618,7 +621,7 @@ export function StudioWorkspace({
             : lookExploreCost
         );
       }
-      if (!isRemix && (parsed.workflowStep === 1 || parsed.workflowStep === 2 || parsed.workflowStep === 3)) {
+      if ((resumingEntry || !isRemix) && (parsed.workflowStep === 1 || parsed.workflowStep === 2 || parsed.workflowStep === 3)) {
         const hasDraftSubject = Boolean(
           (typeof parsed.userPrompt === "string" && parsed.userPrompt.trim()) ||
             ownedRefs.length > 0 ||
@@ -702,6 +705,7 @@ export function StudioWorkspace({
       }));
     const nextDraft: StudioDraft = {
       ownerUserId: session?.user?.id ?? null,
+      entryId: draftEntryId.current,
       userPrompt,
       styleId,
       themeId,
