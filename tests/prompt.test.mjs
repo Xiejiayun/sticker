@@ -360,6 +360,12 @@ test("custom theme helpers support blank slots, bulk paste, fillEmptySlotsFromLi
   assert.equal(bulk[2].caption, "");
   assert.equal(bulk[3].pose, "");
 
+  const pool = buildBlankCustomSlots("4x4");
+  pool[15] = { ...bulk[0], index: 15 };
+  const visible = fillEmptySlotsFromLibrary(pool, "zh", 9);
+  assert.ok(visible.slice(0, 9).every((slot) => slot.pose.length > 0));
+  assert.deepEqual(visible.slice(9), pool.slice(9));
+
   const filled = fillEmptySlotsFromLibrary(bulk, "zh");
   assert.equal(filled[0].customPose, "双手捧咖啡打哈欠");
   assert.equal(filled[1].customPose, "戴墨镜自信比耶");

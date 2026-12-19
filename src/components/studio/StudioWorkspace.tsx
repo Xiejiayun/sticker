@@ -990,15 +990,18 @@ export function StudioWorkspace({
     );
   }
 
+  function replaceVisibleSlots(replacements: StickerSlotSnapshot[]) {
+    setSlots((previous) => [...replacements, ...previous.slice(activeSlotCount)]);
+    setEditedIndices((previous) => previous.filter((index) => index >= activeSlotCount));
+  }
+
   function handleResetSlots() {
     setPoseVariant(0);
-    setEditedIndices([]);
-    setSlots(buildDefaultSlots(themeId, "4x4", captionMode, 0));
+    replaceVisibleSlots(buildDefaultSlots(themeId, gridSize, captionMode, 0));
   }
 
   function handleRandomMix() {
-    setEditedIndices([]);
-    setSlots(buildRandomMixSlots("4x4", captionMode));
+    replaceVisibleSlots(buildRandomMixSlots(gridSize, captionMode));
   }
 
   function handleShufflePoses() {
@@ -1009,6 +1012,7 @@ export function StudioWorkspace({
       nextDefaults.map((def, idx) => {
         const existing = prev[idx];
         if (!existing) return def;
+        if (idx >= activeSlotCount) return existing;
         const currentCaption = captionMode === "none" ? "" : (existing.caption ?? def.caption);
 
         if (existing.customPose?.trim()) {
@@ -1137,18 +1141,16 @@ export function StudioWorkspace({
 
   function handleFillEmptySlots() {
     setPlanNotice(null);
-    setSlots((prev) => fillEmptySlotsFromLibrary(prev, captionMode));
+    setSlots((prev) => fillEmptySlotsFromLibrary(prev, captionMode, activeSlotCount));
   }
 
   function handleClearCustomSlots() {
     setPlanNotice(null);
-    setEditedIndices([]);
-    setSlots(buildBlankCustomSlots("4x4"));
+    replaceVisibleSlots(buildBlankCustomSlots(gridSize));
   }
 
   function handleApplyBulkPaste() {
-    const parsed = parseBulkSlotLines(bulkPasteText, "4x4", captionMode, poseVariant);
-    setSlots(parsed);
+    replaceVisibleSlots(parseBulkSlotLines(bulkPasteText, gridSize, captionMode, poseVariant));
     setShowBulkPaste(false);
     setPlanNotice({
       type: "info",
@@ -1185,7 +1187,7 @@ export function StudioWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idea: customIdea.trim(),
-          gridSize: "4x4",
+          gridSize,
           captionMode,
           tone: customTone,
           locale,
@@ -1216,7 +1218,7 @@ export function StudioWorkspace({
       }
 
       if (
-        !Array.isArray(data?.slots) || data.slots.length !== slots.length ||
+        !Array.isArray(data?.slots) || data.slots.length !== activeSlotCount ||
         !data.slots.every((slot, index) =>
           slot?.index === index && typeof slot.pose === "string" && slot.pose.trim() &&
           typeof slot.customPose === "string" && slot.customPose.trim() &&
@@ -1226,8 +1228,7 @@ export function StudioWorkspace({
         setPlanNotice({ type: "error", text: copy("Failed to generate theme plan.") });
         return;
       }
-      setSlots(data.slots);
-      setEditedIndices([]);
+      replaceVisibleSlots(data.slots);
       setPlanNotice({
         type: "info",
         text: copy("✨ Planned {value0} custom poses! Tweak any slot before generating.", { value0: data.slots.length }),

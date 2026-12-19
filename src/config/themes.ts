@@ -4282,7 +4282,8 @@ export function buildBlankCustomSlots(gridSize: GridSize): StickerSlotSnapshot[]
 
 export function fillEmptySlotsFromLibrary(
   slots: StickerSlotSnapshot[],
-  captionMode: CaptionMode
+  captionMode: CaptionMode,
+  activeSlotCount = slots.length
 ): StickerSlotSnapshot[] {
   const emptyIndices: number[] = [];
   const seenKeys = new Set<string>();
@@ -4290,7 +4291,7 @@ export function fillEmptySlotsFromLibrary(
 
   slots.forEach((slot, idx) => {
     if (isSlotEmpty(slot)) {
-      emptyIndices.push(idx);
+      if (idx < activeSlotCount) emptyIndices.push(idx);
       return;
     }
     if (slot.sourceThemeId && typeof slot.sourceSlotIndex === "number") {

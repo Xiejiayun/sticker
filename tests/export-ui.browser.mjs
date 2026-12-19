@@ -375,6 +375,53 @@ test('studio discards stale or incomplete theme plans without overwriting manual
   assert.equal(attempts, 3);
 });
 
+test('studio batch tools only replace the visible grid and preserve hidden draft slots', async suite => {
+  const page = await browserFixture(suite);
+  const grids = [];
+  await page.route('**/api/themes/plan', route => {
+    const { gridSize } = route.request().postDataJSON();
+    grids.push(gridSize);
+    const slots = Array.from({ length:gridSize === '3x3' ? 9 : 16 }, (_, index) => ({
+      index, pose:'wave', customPose:`Wave ${index}`, caption:`Plan ${index + 1}`,
+    }));
+    return route.fulfill({ json:{ slots } });
+  });
+  await page.goto(new URL('/en/studio?theme=custom', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('An orange cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const button = name => page.getByRole('button', { name, exact:true });
+  const caption = number => page.getByLabel(`Caption for #${number}`, { exact:true });
+  await button(/4 × 4/).click();
+  await caption(16).fill('KEEP ME');
+  await button(/3 × 3/).click();
+  await page.locator('#custom-theme-idea').fill('Cat at work');
+  await button('AI Plan 9 Slots').click();
+  await page.getByText(/Planned \d+ custom poses/).waitFor();
+  assert.deepEqual(grids, ['3x3']);
+  assert.equal(await caption(9).inputValue(), 'Plan 9');
+  await button('Bulk Paste Lines').click();
+  await page.locator('textarea[rows="5"]').fill('Smile | Hello');
+  await button('Apply to Slots').click();
+  assert.equal(await caption(1).inputValue(), 'Hello');
+  await button(/Auto-Fill Blanks/).click();
+  assert.ok(await caption(9).inputValue());
+  await button(/4 × 4/).click();
+  assert.equal(await caption(10).inputValue(), '');
+  assert.equal(await caption(16).inputValue(), 'KEEP ME');
+  await button(/3 × 3/).click();
+  await button('Mix & Match').click();
+  await button('Reset Defaults').click();
+  await button('Clear All').click();
+  assert.equal(await caption(1).inputValue(), '');
+  await button(/4 × 4/).click();
+  assert.equal(await caption(16).inputValue(), 'KEEP ME');
+  await button('AI Plan 16 Slots').click();
+  await page.getByText(/Planned 16 custom poses/).waitFor();
+  assert.deepEqual(grids, ['3x3', '4x4']);
+  assert.equal(await caption(16).inputValue(), 'Plan 16');
+});
+
 test('studio: open a family theme, filter care packs and mix a wordless reaction with a library pose', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {
