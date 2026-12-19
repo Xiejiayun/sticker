@@ -8,6 +8,7 @@ import {
   type CaptionFontId,
 } from "@/config/fonts";
 import { getMarketProfile, getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/markets";
+import { isBillingPageEnabled } from "@/config/pricing";
 import { getLocaleLabel } from "@/i18n/locales";
 import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
@@ -1814,6 +1815,12 @@ export function StudioWorkspace({
     }
   }
 
+  function insufficientCreditsMessage(cost: number) {
+    return isBillingPageEnabled()
+      ? copy("Not enough credits (needs {value0}). Please top up on Pricing.", { value0: cost })
+      : copy("Insufficient credits (needs {value0}).", { value0: cost });
+  }
+
   async function handleGenerateLook(params: {
     mode: LookExploreMode;
     styleId: string;
@@ -1895,11 +1902,7 @@ export function StudioWorkspace({
 
       if (!res.ok || !data.lookId || !data.sheetImageUrl) {
         if (data.code === "INSUFFICIENT_CREDITS") {
-          setLookError(
-            copy("Not enough credits (needs {value0}). Please top up on Pricing.", {
-              value0: lookExploreCost,
-            })
-          );
+          setLookError(insufficientCreditsMessage(lookExploreCost));
         } else {
           setLookError(errorCopy(copy, data.error, "Look preview generation failed", data.code));
         }
@@ -2216,9 +2219,7 @@ export function StudioWorkspace({
           }
         }
         if (data.code === "INSUFFICIENT_CREDITS") {
-          setError(
-            copy("Not enough credits (needs {value0}). Please top up on Pricing.", { value0: currentCost })
-          );
+          setError(insufficientCreditsMessage(currentCost));
         } else if (!data.pack) {
           setError(errorCopy(copy, data.error, "Failed to start generation", resolvedErrorCode));
         }

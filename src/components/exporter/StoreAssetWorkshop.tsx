@@ -190,7 +190,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
   const generatingRef = useRef(false);
-  const [assetError, setAssetError] = useState<{ msg: string; needsTopup?: boolean } | null>(null);
+  const [assetError, setAssetError] = useState<string | null>(null);
   const [coverPrompt, setCoverPrompt] = useState("");
   const [iconPrompt, setIconPrompt] = useState("");
   const [bannerPrompt, setBannerPrompt] = useState("");
@@ -513,9 +513,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   async function handleGenerateAiAsset(kind: StoreAssetKind) {
     if (generatingRef.current) return;
     if (!isSignedIn) {
-      setAssetError({
-        msg: copy("Please sign in to generate AI store assets"),
-      });
+      setAssetError(copy("Please sign in to generate AI store assets"));
       return;
     }
     generatingRef.current = true;
@@ -563,19 +561,14 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       }
       if (!res.ok || !data.imageUrl) {
         if (data.code === "INSUFFICIENT_CREDITS") {
-          setAssetError({
-            msg: copy("Insufficient credits (needs {value0}).", { value0: assetCreditCost }),
-            needsTopup: true,
-          });
+          setAssetError(copy("Insufficient credits (needs {value0}).", { value0: assetCreditCost }));
           return;
         }
         throw new Error(data.error || "Generation failed");
       }
       onAiAssetGenerated(kind, data.imageUrl);
     } catch (err) {
-      setAssetError({
-        msg: errorCopy(copy, err, "Failed to generate"),
-      });
+      setAssetError(errorCopy(copy, err, "Failed to generate"));
     } finally {
       generatingRef.current = false;
       setGeneratingKind(null);
@@ -661,7 +654,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           role="alert"
           className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#EE5253] space-y-1"
         >
-          <div>{assetError.msg}</div>
+          <div>{assetError}</div>
         </div>
       )}
 

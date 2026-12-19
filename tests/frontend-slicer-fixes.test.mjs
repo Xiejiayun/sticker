@@ -622,6 +622,7 @@ test("localizeApiError / errorCopy maps all structured API error codes across al
     "REFERENCE_MISSING",
     "ORIGIN_MISMATCH",
     "DUPLICATE_REQUEST",
+    "INSUFFICIENT_CREDITS",
   ];
   const enMessages = JSON.parse(
     fs.readFileSync(new URL("../src/messages/en.json", import.meta.url), "utf8")
