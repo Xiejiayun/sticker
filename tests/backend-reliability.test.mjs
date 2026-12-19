@@ -551,6 +551,8 @@ test("POST /api/packs retries transient refund failures, never crashes if refund
   const timeoutJson = await timeoutRes.json();
   assert.equal(timeoutJson.code, "UPSTREAM_TIMEOUT");
   assert.equal(timeoutJson.remainingBalance, 100);
+  assert.equal(timeoutJson.pack.status, "FAILED");
+  assert.ok(!timeoutJson.refundPending);
   assert.equal(timeoutFx.state.refundAttempts, 2);
   assert.equal(timeoutFx.state.refundCalls, 1);
 
@@ -584,6 +586,10 @@ test("POST /api/packs retries transient refund failures, never crashes if refund
   assert.equal(policyJson.status, "FAILED");
   assert.equal(policyJson.error, "The request was blocked by the AI safety filter.");
   assert.equal(policyFx.state.refundAttempts, 2);
+  assert.equal(policyJson.refundPending, true);
+  assert.equal(policyJson.pack, undefined);
+  assert.equal(policyJson.remainingBalance, undefined);
+  assert.ok(policyJson.packId);
 });
 
 test("POST /api/packs accepts looks/* URL for character_anchor and reads references without R2 head double-read", async () => {

@@ -875,13 +875,27 @@ export async function POST(request: Request) {
         `pack:${packId}:fail-and-refund`
       );
 
+      if (!refundResult?.refunded) {
+        return NextResponse.json(
+          {
+            packId,
+            status: "FAILED",
+            refundPending: true,
+            creditsCost: effectiveCreditsCost,
+            error: classified.message,
+            code: classified.code,
+          },
+          { status: classified.status }
+        );
+      }
+
       return NextResponse.json(
         {
           packId,
           status: "FAILED",
           creditsCost: effectiveCreditsCost,
           rebateApplied: 0,
-          remainingBalance: refundResult?.balance ?? remainingBalance,
+          remainingBalance: refundResult.balance,
           error: classified.message,
           code: classified.code,
           pack: {
