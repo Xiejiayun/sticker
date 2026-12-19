@@ -458,6 +458,85 @@ test('studio keeps edits when collapsing the editor or reselecting a theme and a
   assert.equal(await caption.inputValue(), original);
 });
 
+test('studio restores authored captions and language after No Text without submitting hidden text', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return route.fulfill({ status:201, json:{ pack:{ ...pack, slotsConfig:body.slots }, remainingBalance:90 } });
+  });
+  await page.setViewportSize({ width:390, height:844 });
+  await page.goto(new URL('/en/studio?theme=daily-essentials', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A tabby');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('toggle-slot-editor-btn').click();
+  const language = page.getByLabel('Sticker Captions', { exact:true });
+  const noText = page.getByRole('button', { name:'No Text', exact:true });
+  const caption = page.getByLabel('Caption for #1', { exact:true });
+  const other = page.getByLabel('Caption for #2', { exact:true });
+  const original = await other.inputValue();
+  await language.selectOption('ja');
+  const translated = await other.inputValue();
+  assert.notEqual(translated, original);
+  await caption.fill('手書きテスト 🍊');
+  const blank = page.getByLabel('Caption for #3', { exact:true });
+  assert.ok(await blank.inputValue());
+  await blank.fill('');
+  await noText.click();
+  assert.equal(await caption.count(), 0);
+  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('stickerjam_studio_draft_v1'))?.captionMode === 'none');
+  await page.reload();
+  await noText.waitFor();
+  assert.equal(await language.inputValue(), 'none');
+  await noText.click();
+  assert.equal(await language.inputValue(), 'ja');
+  assert.equal(await caption.inputValue(), '手書きテスト 🍊');
+  assert.equal(await other.inputValue(), translated);
+  assert.equal(await blank.inputValue(), '');
+  await language.selectOption('none');
+  await language.selectOption('en');
+  assert.equal(await caption.inputValue(), '手書きテスト 🍊');
+  assert.equal(await other.inputValue(), original);
+  assert.equal(await blank.inputValue(), '');
+  await language.selectOption('none');
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].captionMode, 'none');
+  assert.ok(requests[0].slots.every(slot => slot.caption === ''));
+  assert.doesNotMatch(JSON.stringify(requests[0]), /手書きテスト/);
+});
+
+test('studio preserves custom text through wordless action edits but respects explicit clearing', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A tabby');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByRole('button', { name:/Custom$/ }).click();
+  const language = page.getByLabel('Sticker Captions', { exact:true });
+  const caption = page.getByLabel('Caption for #1', { exact:true });
+  const pose = page.getByLabel('Slot 1 action pose', { exact:true });
+  await pose.fill('A jumping cat');
+  await caption.fill('Keep this');
+  const captionOnly = page.getByLabel('Caption for #2', { exact:true });
+  await captionOnly.fill('Keep this too');
+  await language.selectOption('none');
+  await pose.fill('A sleeping cat');
+  await page.getByRole('button', { name:'Auto-Fill Blanks (8)', exact:true }).click();
+  await language.selectOption('fr');
+  assert.equal(await pose.inputValue(), 'A sleeping cat');
+  assert.equal(await caption.inputValue(), 'Keep this');
+  assert.equal(await captionOnly.inputValue(), 'Keep this too');
+  assert.ok(await page.getByLabel('Slot 2 action pose', { exact:true }).inputValue());
+  await language.selectOption('none');
+  await page.getByRole('button', { name:'Clear All', exact:true }).click();
+  await language.selectOption('fr');
+  assert.equal(await caption.inputValue(), '');
+  assert.equal(await pose.inputValue(), '');
+});
+
 test('studio: open a family theme, filter care packs and mix a wordless reaction with a library pose', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {
