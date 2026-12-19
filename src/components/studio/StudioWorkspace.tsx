@@ -476,8 +476,8 @@ export function StudioWorkspace({
     buildDefaultSlots(validInitialTheme, "4x4", getDefaultCaptionMode(locale))
   );
   const [editedIndices, setEditedIndices] = useState<number[]>([]);
-  const [draftHydrated, setDraftHydrated] = useState(false);
-  const [refsRestoring, setRefsRestoring] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [showRemixBanner, setShowRemixBanner] = useState(isRemix);
 
   const [references, setReferences] = useState<UploadedReference[]>([]);
@@ -542,7 +542,7 @@ export function StudioWorkspace({
   // (isolates drafts across accounts and re-signs owned R2 references on reload / locale switch)
   useEffect(() => {
     if (sessionLoading) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const currentUserId = session?.user?.id ?? null;
 
     const parsed = readStudioDraft();
@@ -618,36 +618,23 @@ export function StudioWorkspace({
         ])
       );
       if (urlsToSign.length > 0) {
-        setRefsRestoring(true);
+        setDraftStatus("loading");
         fetch("/api/uploads/preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ urls: urlsToSign }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
         })
           .then(async (res) => {
-            if (res.status === 401) {
-              return { status: 401 as const, items: null };
-            }
-            if (!res.ok) {
-              return { status: res.status, items: null };
-            }
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const json = (await res.json()) as { items?: Array<{ url: string; previewUrl: string }> };
-            return { status: res.status, items: Array.isArray(json.items) ? json.items : [] };
-          })
-          .then((result) => {
-            if (cancelled) return;
-            if (result.status === 401) {
-              setReferences((prev) => prev.filter((ref) => !ownedRefs.some((o) => o.url === ref.url)));
-              setLockedAnchor((prev) => (prev && ownedAnchor && prev.url === ownedAnchor.url ? null : prev));
-              return;
+            if (controller.signal.aborted) return;
+            if (!Array.isArray(json.items) || json.items.some((item) =>
+              !urlsToSign.includes(item?.url) || typeof item.previewUrl !== "string" || !item.previewUrl
+            )) {
+              throw new Error("Invalid preview response");
             }
-            // Non-401 / transient 5xx/400 failure: preserve existing state instead of silently wiping refs & anchor!
-            if (result.items === null) {
-              return;
-            }
-            const previewMap = new Map(
-              result.items.map((item) => [item.url, item.previewUrl])
-            );
+            const previewMap = new Map(json.items.map((item) => [item.url, item.previewUrl]));
             const restored: UploadedReference[] = ownedRefs
               .filter((ref) => previewMap.has(ref.url))
               .map((ref) => ({
@@ -658,42 +645,17 @@ export function StudioWorkspace({
                 role: ref.role,
                 uploading: false,
               }));
-            // Safely merge restored draft refs with any new photos uploaded while refsRestoring was in flight (max 4).
-            setReferences((prev) => {
-              const existingUrls = new Set(prev.map((r) => r.url).filter(Boolean));
-              const freshRestored = restored.filter((r) => !existingUrls.has(r.url));
-              return [...freshRestored, ...prev].slice(0, 4);
-            });
-            if (ownedAnchor && previewMap.has(ownedAnchor.url)) {
-              setLockedAnchor((prev) =>
-                prev ?? {
-                  url: ownedAnchor.url,
-                  previewUrl: previewMap.get(ownedAnchor.url)!,
-                  mimeType: ownedAnchor.mimeType,
-                  styleId: ownedAnchor.styleId,
-                  sourceLookId: ownedAnchor.sourceLookId,
-                }
-              );
-            } else {
-              setLockedAnchor((prev) =>
-                prev && ownedAnchor && prev.url === ownedAnchor.url ? null : prev
-              );
-            }
+            setReferences(restored);
+            setLockedAnchor(ownedAnchor && previewMap.has(ownedAnchor.url)
+              ? { ...ownedAnchor, previewUrl: previewMap.get(ownedAnchor.url)! }
+              : null);
+            setDraftStatus("ready");
           })
           .catch(() => {
-            // Transient network error while signing previews: keep any in-memory/draft state intact
-          })
-          .finally(() => {
-            if (!cancelled) {
-              setRefsRestoring(false);
-              setDraftHydrated(true);
-            }
+            if (!controller.signal.aborted) setDraftStatus("failed");
           });
       } else {
-        setReferences((prev) => (prev.length > 0 ? prev : []));
-        setLockedAnchor((prev) => prev);
-        setRefsRestoring(false);
-        setDraftHydrated(true);
+        setDraftStatus("ready");
       }
     } else {
       if (isDraftOwnedByDifferentUser(parsed, currentUserId)) {
@@ -702,21 +664,18 @@ export function StudioWorkspace({
         setRebateLookId(null);
         setRebateAmount(0);
       }
-      setRefsRestoring(false);
-      setDraftHydrated(true);
+      setDraftStatus("ready");
     }
 
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, lookExploreCost]);
+    return () => controller.abort();
+  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, lookExploreCost, restoreAttempt]);
 
   // Debounced draft persistence in sessionStorage (~300ms) with immediate flush on pagehide/beforeunload
   const latestDraftPayloadRef = useRef<StudioDraft | null>(null);
   const draftFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!draftHydrated || sessionLoading || refsRestoring) return;
+    if (draftStatus !== "ready" || sessionLoading) return;
     const persistableReferences: SavedDraftReference[] = references
       .filter((ref) => !ref.uploading && Boolean(ref.url))
       .map((ref) => ({
@@ -765,9 +724,8 @@ export function StudioWorkspace({
       }
     };
   }, [
-    draftHydrated,
+    draftStatus,
     sessionLoading,
-    refsRestoring,
     session?.user?.id,
     userPrompt,
     styleId,
@@ -2340,6 +2298,35 @@ export function StudioWorkspace({
           setWorkflowStep(3);
         }}
       />
+    );
+  }
+
+  if (draftStatus === "loading") {
+    return <p role="status" className="py-12 text-center font-bold">{copy("Loading...")}</p>;
+  }
+
+  if (draftStatus === "failed") {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-12">
+        <div className="sticker-card space-y-4 p-6 text-center">
+          <p role="alert">{copy("Could not restore the draft photos. Your draft is still saved.")}</p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button type="button" className="sticker-btn bg-[#FFF3C4] px-5 py-2"
+              onClick={() => setRestoreAttempt((attempt) => attempt + 1)}>
+              {copy("Retry")}
+            </button>
+            <button type="button" className="sticker-btn bg-white px-5 py-2"
+              onClick={() => {
+                setReferences([]);
+                setLockedAnchor(null);
+                setWorkflowStep(1);
+                setDraftStatus("ready");
+              }}>
+              {copy("Continue without photos")}
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 

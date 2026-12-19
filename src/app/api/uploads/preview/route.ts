@@ -49,12 +49,15 @@ export async function POST(request: Request) {
         isOwnedReferenceUrl(url, userId) ||
         (typeof isOwnedLookSheetUrl === "function" && isOwnedLookSheetUrl(url, userId));
       if (!owned) return null;
-      const exists = await referenceExists(url).catch(() => false);
-      if (!exists) return null;
+      if (!(await referenceExists(url))) return null;
       const previewUrl = await getObjectReadUrl(url, 3600);
       return { url, previewUrl };
     })
-  );
+  ).catch(() => null);
+
+  if (!resolved) {
+    return NextResponse.json({ error: "Reference previews temporarily unavailable" }, { status: 503 });
+  }
 
   return NextResponse.json({
     items: resolved.filter((item): item is { url: string; previewUrl: string } => item !== null),
