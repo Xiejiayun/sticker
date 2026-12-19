@@ -1633,7 +1633,7 @@ test('studio preserves draft photos and the locked look until previews can be re
   assert.deepEqual(requests, Array.from({length:3}, () => [photo, anchor]));
 });
 
-test('studio: character lookbook previews 4 styles, refines, locks anchor, applies rebate, and submits character_anchor', async suite => {
+test('studio: character lookbook previews 4 styles, refines, locks anchors, and spends each preview rebate once', async suite => {
   const exploreRequests = [];
   const packRequests = [];
   const lookId1 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1';
@@ -1643,13 +1643,14 @@ test('studio: character lookbook previews 4 styles, refines, locks anchor, appli
   const page = await browserFixture(suite, (route, pack) => {
     const body = route.request().postDataJSON();
     packRequests.push(body);
+    const creditsCost = packRequests.length === 1 ? 8 : 10;
     return route.fulfill({
       status: 201,
       json: {
-        pack: { ...pack, gridSize: body.gridSize, themeId: body.themeId, creditsCost: 8 },
-        creditsCost: 8,
-        rebateApplied: 2,
-        remainingBalance: 88,
+        pack: { ...pack, gridSize: body.gridSize, themeId: body.themeId, creditsCost },
+        creditsCost,
+        rebateApplied: 10 - creditsCost,
+        remainingBalance: packRequests.length === 1 ? 88 : 78,
       },
     });
   });
@@ -1757,4 +1758,25 @@ test('studio: character lookbook previews 4 styles, refines, locks anchor, appli
   assert.equal(packRequests[0].rebateLookId, lookId1);
   assert.equal(packRequests[0].references[0].role, 'character_anchor');
   assert.equal(packRequests[0].references[0].url, anchorUrl);
+
+  async function createAnotherWithLook(historyNumber) {
+    await page.getByRole('button', { name:'Create Another' }).click();
+    await page.getByTestId('stepper-step-2').click();
+    await page.getByRole('button', { name:'Try Another Look' }).click();
+    await page.getByTestId('look-review-stage').getByRole('button', { name:`#${historyNumber}`, exact:true }).click();
+    await page.getByTestId('lock-look-btn').click();
+    await page.getByTestId('studio-stage-3').waitFor();
+  }
+
+  const generate = page.getByRole('button', { name:/Generate HD Pack/ });
+  await createAnotherWithLook(1);
+  assert.match(await generate.innerText(), /10 Credits/);
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(packRequests.length, 2);
+  assert.equal(packRequests[1].rebateLookId, undefined);
+  assert.equal(packRequests[1].references[0].role, 'character_anchor');
+  await createAnotherWithLook(2);
+  assert.match(await generate.innerText(), /8 Credits/);
+  assert.equal(exploreRequests.length, 2);
 });

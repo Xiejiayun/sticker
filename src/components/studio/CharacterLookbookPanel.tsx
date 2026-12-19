@@ -42,6 +42,7 @@ export interface LookCandidateItem {
 
 export interface LookHistoryEntry {
   lookId: string;
+  rebateAmount: number;
   mode: LookExploreMode;
   styleId: string;
   candidateStyleIds: string[];
@@ -85,7 +86,7 @@ interface CharacterLookbookPanelProps {
     quickTweaks?: string[];
     tweakInstruction?: string;
   }) => Promise<void>;
-  onLockCandidate: (candidate: LookCandidateItem, lookId: string) => Promise<void>;
+  onLockCandidate: (candidate: LookCandidateItem, sourceLook: LookHistoryEntry) => Promise<void>;
   onUnlockAnchor: () => void;
   onProceedToStep2: () => void;
   onSkipToStep2: () => void;
@@ -844,7 +845,7 @@ export function CharacterLookbookPanel({
                 disabled={locking}
                 data-testid="lock-look-btn"
                 onClick={() =>
-                  onLockCandidate(selectedCandidate, activeEntry.lookId)
+                  onLockCandidate(selectedCandidate, activeEntry)
                 }
                 className="sticker-btn inline-flex items-center gap-2 bg-[#0F766E] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
               >
