@@ -817,6 +817,34 @@ const packToDelete = {
 };
 const otherPack = { ...packToDelete, id:'22222222-2222-4333-8444-555555555555', userPrompt:'Puppy' };
 
+test('gallery keeps keyboard focus on the safe action when opening and canceling deletion', async suite => {
+  const page = await browserFixture(suite);
+  let deletes = 0;
+  page.on('request', request => {
+    if (request.method() === 'DELETE') deletes++;
+  });
+  await page.route('**/api/packs?*', route => route.fulfill({ json:{ packs:[packToDelete, otherPack], totalCount:2 } }));
+  await page.goto(new URL('/en/packs', origin).href);
+  const card = page.locator('.sticker-card').filter({ hasText:otherPack.userPrompt });
+  const button = name => card.getByRole('button', { name, exact:true });
+  async function assertFocused(name) {
+    assert.equal(await button(name).evaluate(element => element === document.activeElement), true, name);
+  }
+  await button('Delete pack').focus();
+  await page.keyboard.press('Enter');
+  await assertFocused('Cancel');
+  await page.keyboard.press('Enter');
+  await assertFocused('Delete pack');
+  await page.keyboard.press('Space');
+  await assertFocused('Cancel');
+  await page.keyboard.press('Shift+Tab');
+  await assertFocused('Confirm');
+  await page.keyboard.press('Escape');
+  await assertFocused('Delete pack');
+  assert.equal(await button('Confirm').count(), 0);
+  assert.equal(deletes, 0);
+});
+
 test('gallery retains loaded pages on deletion errors and updates the same list only after success', async suite => {
   const page = await browserFixture(suite);
   const cursors = [];
