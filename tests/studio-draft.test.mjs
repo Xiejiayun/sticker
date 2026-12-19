@@ -15,6 +15,7 @@ import {
 import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
+  getCachedStudioCosts,
   invalidateCreditsCache,
   refreshUnconfirmedBalance,
   resetCreditsStore,
@@ -208,9 +209,10 @@ test("unconfirmed refunds invalidate stale balances without disturbing a differe
   refreshUnconfirmedBalance("user-a");
   assert.equal(getCachedCreditsBalance("user-a"), null);
   assert.equal(await fetchCreditsBalanceSummary({ userId: "user-a" }), null);
-  oldSummary.resolve(Response.json({ balance: 50 }));
+  oldSummary.resolve(Response.json({ balance: 50, lookExploreCost: 7, gridCosts: { "3x3": 13, "4x4": 21 } }));
   assert.equal(await stale, null);
   assert.equal(getCachedCreditsBalance("user-a"), null);
+  assert.equal(getCachedStudioCosts("user-a"), null);
   setCachedBalance(90, "user-b");
   refreshUnconfirmedBalance("user-a");
   assert.equal(getCachedCreditsBalance("user-b"), 90);
@@ -234,7 +236,7 @@ test("credits-client coalesces in-flight summary fetches, caches within TTL, and
     const balance = await new Promise((resolve) => {
       resolveFetch = resolve;
     });
-    return Response.json({ balance, ledger: [] });
+    return Response.json({ balance, ledger: [], lookExploreCost: 7, gridCosts: { "3x3": 13, "4x4": 21 } });
   };
 
   const seen = [];
@@ -251,6 +253,9 @@ test("credits-client coalesces in-flight summary fetches, caches within TTL, and
   assert.equal(b1, 120);
   assert.equal(b2, 120);
   assert.equal(getCachedCreditsBalance("user-a"), 120);
+  const costs = getCachedStudioCosts("user-a");
+  assert.deepEqual(costs, { cost3x3: 13, cost4x4: 21, lookExploreCost: 7 });
+  assert.equal(getCachedStudioCosts("user-b"), null);
 
   // Subsequent read within TTL serves cache without fetching again.
   const b3 = await fetchCreditsBalanceSummary({ userId: "user-a" });
@@ -260,6 +265,7 @@ test("credits-client coalesces in-flight summary fetches, caches within TTL, and
   // Explicit balance update (e.g. after generation or full PricingClient fetch) notifies subscribers immediately.
   setCachedBalance(110, "user-a");
   assert.equal(getCachedCreditsBalance("user-a"), 110);
+  assert.equal(getCachedStudioCosts("user-a"), costs);
   assert.deepEqual(seen, [120, 110]);
 
   // Invalidating or forcing triggers a fresh summary fetch.
@@ -267,10 +273,11 @@ test("credits-client coalesces in-flight summary fetches, caches within TTL, and
   globalThis.fetch = async (input) => {
     calls++;
     requestedUrls.push(String(input));
-    return Response.json({ balance: 95, ledger: [] });
+    return Response.json({ balance: 95, ledger: [], lookExploreCost: 0, gridCosts: { "3x3": 1.5, "4x4": 21 } });
   };
   const b4 = await fetchCreditsBalanceSummary({ userId: "user-a" });
   assert.equal(b4, 95);
+  assert.equal(getCachedStudioCosts("user-a"), null);
   assert.equal(calls, 2);
 
   // Switching users resets prior user's cached balance.

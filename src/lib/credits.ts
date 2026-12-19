@@ -531,12 +531,19 @@ export async function holdCreditsAndCreatePack(
 
 export interface CreateHeldPackWithRebateInput extends CreateHeldPackInput {
   rebateLookId?: string;
+  expectedCreditCost?: number;
 }
 
 export interface HeldPackWithRebateResult {
   balance: number;
   creditsCost: number;
   rebateApplied: number;
+}
+
+interface ChangedPackQuote {
+  priceChanged: true;
+  creditsCost: number;
+  rebateAmount: number;
 }
 
 /**
@@ -550,8 +557,11 @@ export interface HeldPackWithRebateResult {
  */
 export async function holdCreditsAndCreatePackWithRebate(
   input: CreateHeldPackWithRebateInput
-): Promise<HeldPackWithRebateResult | null> {
+): Promise<HeldPackWithRebateResult | ChangedPackQuote | null> {
   if (!input.rebateLookId || !UUID_RE.test(input.rebateLookId)) {
+    if (input.expectedCreditCost !== undefined && input.expectedCreditCost !== input.creditsCost) {
+      return { priceChanged: true, creditsCost: input.creditsCost, rebateAmount: 0 };
+    }
     const balance = await holdCreditsAndCreatePack(input);
     return balance === null
       ? null
@@ -567,13 +577,12 @@ export async function holdCreditsAndCreatePackWithRebate(
     const result = await db.execute<{
       balance: number | null;
       net_cost: number | null;
-      rebate_applied: number | null;
+      rebate_amount: number | null;
       wallet_ready: boolean;
     }>(sql`
       with locked_wallet as (
         select
           user_id,
-          balance,
           coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
         from ${creditWallets} cw
         where cw.user_id = ${input.userId}
@@ -582,11 +591,9 @@ export async function holdCreditsAndCreatePackWithRebate(
       rebate_calc as (
         select
           lw.user_id,
-          lw.balance,
-          lw.claimed,
           coalesce(
             (
-              select least(abs(cl.delta), greatest(${input.creditsCost}::integer - 1, 0))
+              select abs(cl.delta)
               from ${creditLedger} cl
               where cl.user_id = lw.user_id
                 and cl.type = 'HOLD'
@@ -612,22 +619,26 @@ export async function holdCreditsAndCreatePackWithRebate(
               limit 1
             ),
             0
-          )::integer as rebate_applied
+          )::integer as rebate_amount
         from locked_wallet lw
         where lw.claimed = true
       ),
+      quoted as (
+        select user_id, rebate_amount, greatest(${input.creditsCost}::integer - rebate_amount, 1) as net_cost
+        from rebate_calc
+      ),
       held as (
         update ${creditWallets} cw
-        set balance = cw.balance - (${input.creditsCost}::integer - rc.rebate_applied),
-            updated_at = now()
-        from rebate_calc rc
-        where cw.user_id = rc.user_id
-          and cw.balance >= (${input.creditsCost}::integer - rc.rebate_applied)
+        set balance = cw.balance - quoted.net_cost, updated_at = now()
+        from quoted
+        where cw.user_id = quoted.user_id
+          and cw.balance >= quoted.net_cost
+          and quoted.net_cost = coalesce(${input.expectedCreditCost ?? null}::bigint, quoted.net_cost)
         returning
           cw.user_id,
           cw.balance,
-          (${input.creditsCost}::integer - rc.rebate_applied)::integer as net_cost,
-          rc.rebate_applied
+          quoted.net_cost,
+          (${input.creditsCost}::integer - quoted.net_cost) as rebate_applied
       ),
       created_pack as (
         insert into ${stickerPacks} (
@@ -686,8 +697,8 @@ export async function holdCreditsAndCreatePackWithRebate(
       )
       select
         (select balance from held) as balance,
-        (select net_cost from held) as net_cost,
-        (select rebate_applied from held) as rebate_applied,
+        (select net_cost from quoted) as net_cost,
+        (select rebate_amount from quoted) as rebate_amount,
         coalesce((select claimed from locked_wallet), false) as wallet_ready
     `);
     return result.rows[0];
@@ -697,9 +708,6 @@ export async function holdCreditsAndCreatePackWithRebate(
     try {
       return await attempt();
     } catch (err) {
-      // If a concurrent request simultaneously claimed this look-rebate (unique violation on
-      // credit_ledger_user_type_ref_uidx), retry once so the second request charges full cost
-      // cleanly instead of failing with 500 or double-applying the rebate.
       if (isPgUniqueViolation(err, "credit_ledger_user_type_ref_uidx")) {
         return attempt();
       }
@@ -712,11 +720,16 @@ export async function holdCreditsAndCreatePackWithRebate(
     await ensureWalletWithSignupBonus(input.userId);
     row = await runWithRebateRetry();
   }
-  if (!row || row.balance === null || row.balance === undefined) return null;
+  if (row?.net_cost == null) return null;
+  const creditsCost = Number(row.net_cost);
+  if (input.expectedCreditCost !== undefined && input.expectedCreditCost !== creditsCost) {
+    return { priceChanged: true, creditsCost, rebateAmount: Number(row.rebate_amount) };
+  }
+  if (row.balance == null) return null;
   return {
     balance: Number(row.balance),
-    creditsCost: Number(row.net_cost),
-    rebateApplied: Number(row.rebate_applied),
+    creditsCost,
+    rebateApplied: input.creditsCost - creditsCost,
   };
 }
 

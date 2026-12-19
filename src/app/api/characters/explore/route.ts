@@ -48,6 +48,7 @@ function extensionForLookMime(
 
 const ExploreLookSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
+  expectedCreditCost: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   mode: z.enum(["style_grid_2x2", "variant_grid_2x2", "single_refine"]),
   styleId: z.string().min(1),
   candidateStyleIds: z.array(z.string().min(1)).length(4).optional(),
@@ -174,6 +175,14 @@ export async function POST(request: Request) {
     );
   }
 
+  const creditsCost = getLookExploreCreditCost();
+  if (data.expectedCreditCost !== undefined && data.expectedCreditCost !== creditsCost) {
+    return NextResponse.json(
+      { error: "Look preview price changed", code: "CREDIT_COST_CHANGED", creditCost: creditsCost },
+      { status: 409 }
+    );
+  }
+
   // Read baseLookUrl and user reference blobs directly in ONE parallel pass
   // (eliminates sequential bucket.head + bucket.get double-reads on R2).
   const [baseBlobResult, userRefResults] = await Promise.all([
@@ -216,7 +225,6 @@ export async function POST(request: Request) {
     role: item.role,
   }));
 
-  const creditsCost = getLookExploreCreditCost();
   const lookId = data.clientRequestId
     ? await derivePackIdFromRequest(userId, data.clientRequestId)
     : crypto.randomUUID();

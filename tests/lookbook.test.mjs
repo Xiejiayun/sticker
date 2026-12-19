@@ -210,6 +210,26 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     holdNote: "Generate 3x3 sticker pack (chibi-handdrawn)",
   };
 
+  const beforeQuotes = await credits.getCreditLedger("alice", 50);
+  for (const [rebateLookId, expectedCreditCost, creditsCost, rebateAmount] of [
+    [lookFailed, 8, 10, 0],
+    [look1, 10, 8, 2],
+    [look1, 1, 8, 2],
+    [look1, Number.MAX_SAFE_INTEGER, 8, 2],
+  ]) {
+    const changed = await credits.holdCreditsAndCreatePackWithRebate({
+      ...basePack, packId: pack1, rebateLookId, expectedCreditCost,
+    });
+    assert.deepEqual(changed, { priceChanged: true, creditsCost, rebateAmount });
+  }
+  const capped = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack, packId: pack1, rebateLookId: look1, creditsCost: 2, expectedCreditCost: 8,
+  });
+  assert.deepEqual(capped, { priceChanged: true, creditsCost: 1, rebateAmount: 2 });
+  assert.deepEqual((await pg.query("select id from sticker_packs")).rows, []);
+  assert.deepEqual(await credits.getCreditLedger("alice", 50), beforeQuotes);
+  assert.equal(await credits.getCreditBalance("alice"), 28);
+
   // 1. Refunded lookFailed must NOT grant a rebate (full 10 credits charged: 28 -> 18)
   const resFailedLook = await credits.holdCreditsAndCreatePackWithRebate({
     ...basePack,
@@ -241,6 +261,7 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     ...basePack,
     packId: pack3,
     rebateLookId: look1,
+    expectedCreditCost: 8,
   });
   assert.deepEqual(resRetry, { balance: 10, creditsCost: 8, rebateApplied: 2 });
 
@@ -249,12 +270,21 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
 
   // 5. Subsequent pack using already-redeemed look1 receives 0 rebate (full 10 credits: 10 -> 0)
   const pack4 = "22222222-3333-4444-8555-666666666665";
+  const spent = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack, packId: pack4, rebateLookId: look1, expectedCreditCost: 8,
+  });
+  assert.deepEqual(spent, { priceChanged: true, creditsCost: 10, rebateAmount: 0 });
+  assert.equal(await credits.getCreditBalance("alice"), 10);
   const resSecondUse = await credits.holdCreditsAndCreatePackWithRebate({
     ...basePack,
     packId: pack4,
     rebateLookId: look1,
   });
   assert.deepEqual(resSecondUse, { balance: 0, creditsCost: 10, rebateApplied: 0 });
+  const insufficient = await credits.holdCreditsAndCreatePackWithRebate({
+    ...basePack, packId: packBob, rebateLookId: look1, expectedCreditCost: 10,
+  });
+  assert.equal(insufficient, null);
 
   // 6. Ledger sum strictly equals final wallet balance!
   const ledger = await credits.getCreditLedger("alice", 50);
@@ -363,10 +393,28 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
   );
   assert.equal(noBaseRes.status, 400);
 
+  for (const expectedCreditCost of [1, 3, 0, 2.5, "2"]) {
+    const response = await route.POST(makeReq({
+      mode: "variant_grid_2x2", styleId: "3d-blindbox", userPrompt: "cat", expectedCreditCost,
+    }));
+    if (expectedCreditCost === 1 || expectedCreditCost === 3) {
+      assert.equal(response.status, 409);
+      const changed = await response.json();
+      assert.equal(changed.code, "CREDIT_COST_CHANGED");
+      assert.equal(changed.creditCost, 2);
+    } else {
+      assert.equal(response.status, 400);
+    }
+  }
+  assert.equal(state.holds.length, 0);
+  assert.equal(state.enhanceCalls.length, 0);
+  assert.equal(state.lastGenerateReq, null);
+
   // 3. Happy path 2x2 style compare
   const okRes = await route.POST(
     makeReq({
       mode: "style_grid_2x2",
+      expectedCreditCost: 2,
       styleId: "chibi-handdrawn",
       candidateStyleIds: ["chibi-handdrawn", "3d-blindbox", "watercolor-cute", "doodle-meme"],
       userPrompt: "Orange cat wearing glasses",

@@ -14,7 +14,7 @@ import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -80,9 +80,12 @@ import { useSession } from "@/lib/auth-client";
 import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
+  getCachedStudioCosts,
+  isCreditCost,
   refreshUnconfirmedBalance,
   setCachedBalance,
   subscribeCreditsBalance,
+  type StudioCreditCosts,
 } from "@/lib/credits-client";
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
 import type { PackDetail } from "../exporter/PackExporter";
@@ -432,9 +435,9 @@ export function StudioWorkspace({
   initialStyleId,
   initialThemeId,
   isRemix = false,
-  cost3x3,
-  cost4x4,
-  lookExploreCost = 2,
+  cost3x3: initialCost3x3,
+  cost4x4: initialCost4x4,
+  lookExploreCost: initialLookExploreCost = 2,
 }: {
   initialStyleId?: string;
   initialThemeId?: string;
@@ -449,6 +452,13 @@ export function StudioWorkspace({
   const market = useMemo(() => getMarketProfile(locale), [locale]);
   const { data: session, isPending: sessionLoading } = useSession();
   const userId = session?.user?.id ?? null;
+  const summaryCosts = useSyncExternalStore(subscribeCreditsBalance, () => getCachedStudioCosts(userId), () => null);
+  const [updatedCosts, setUpdatedCosts] = useState<Partial<StudioCreditCosts> | null>(null);
+  const {
+    cost3x3 = initialCost3x3,
+    cost4x4 = initialCost4x4,
+    lookExploreCost = initialLookExploreCost,
+  } = { ...summaryCosts, ...updatedCosts };
 
   const validInitialStyle =
     STYLE_PRESETS.find((s) => s.id === initialStyleId)?.id ??
@@ -496,6 +506,7 @@ export function StudioWorkspace({
   const [isDragging, setIsDragging] = useState(false);
   const [guestUploadNotice, setGuestUploadNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const [activeJob, setActiveJob] = useState<ActivePackJob | null>(null);
   const [statusCheck, setStatusCheck] = useState<"checking" | "paused" | null>(null);
   const [recoveredNotice, setRecoveredNotice] = useState(false);
@@ -531,6 +542,10 @@ export function StudioWorkspace({
   lookHistoryLengthRef.current = lookHistory.length;
   const copyRef = useRef(copy);
   copyRef.current = copy;
+
+  useEffect(() => {
+    if (error && document.activeElement === document.body) errorRef.current?.focus();
+  }, [error]);
 
   useEffect(() => {
     return () => planningRef.current?.abort();
@@ -616,11 +631,7 @@ export function StudioWorkspace({
       const ownedAnchor = filterDraftLockedAnchorForUser(parsed, currentUserId);
       if (typeof parsed.rebateLookId === "string" && parsed.rebateLookId) {
         setRebateLookId(parsed.rebateLookId);
-        setRebateAmount(
-          typeof parsed.rebateAmount === "number" && parsed.rebateAmount > 0
-            ? parsed.rebateAmount
-            : lookExploreCost
-        );
+        setRebateAmount(isCreditCost(parsed.rebateAmount) ? parsed.rebateAmount : initialLookExploreCost);
       }
       if ((resumingEntry || !isRemix) && (parsed.workflowStep === 1 || parsed.workflowStep === 2 || parsed.workflowStep === 3)) {
         const hasDraftSubject = Boolean(
@@ -689,7 +700,7 @@ export function StudioWorkspace({
     }
 
     return () => controller.abort();
-  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, lookExploreCost, restoreAttempt]);
+  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, initialLookExploreCost, restoreAttempt]);
 
   // Debounced draft persistence in sessionStorage (~300ms) with immediate flush on pagehide/beforeunload
   const latestDraftPayloadRef = useRef<StudioDraft | null>(null);
@@ -797,15 +808,11 @@ export function StudioWorkspace({
     );
   }, [slots, activeSlotCount, hideCaptions, themeId, gridSize, poseVariant]);
 
-  const baseCost = gridSize === "4x4" ? cost4x4 : cost3x3;
-  const activeRebate = useMemo(() => {
-    if (!rebateLookId) return 0;
-    const amount = rebateAmount > 0 ? rebateAmount : lookExploreCost;
-    return Math.min(amount, Math.max(baseCost - 1, 0));
-  }, [rebateLookId, rebateAmount, lookExploreCost, baseCost]);
-  const currentCost = baseCost - activeRebate;
-  const net3x3Cost = cost3x3 - (rebateLookId ? Math.min(rebateAmount || lookExploreCost, Math.max(cost3x3 - 1, 0)) : 0);
-  const net4x4Cost = cost4x4 - (rebateLookId ? Math.min(rebateAmount || lookExploreCost, Math.max(cost4x4 - 1, 0)) : 0);
+  const discount = rebateLookId ? rebateAmount : 0;
+  const net3x3Cost = Math.max(1, cost3x3 - discount);
+  const net4x4Cost = Math.max(1, cost4x4 - discount);
+  const currentCost = gridSize === "4x4" ? net4x4Cost : net3x3Cost;
+  const activeRebate = (gridSize === "4x4" ? cost4x4 : cost3x3) - currentCost;
   const isGenerating =
     submitting || activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
   const hasInsufficientCredits =
@@ -826,6 +833,7 @@ export function StudioWorkspace({
   useEffect(() => {
     setActiveJob(null);
     setStatusCheck(null);
+    setUpdatedCosts(null);
     if (!userId) {
       setBalance(null);
       return;
@@ -1895,6 +1903,7 @@ export function StudioWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientRequestId: crypto.randomUUID(),
+          expectedCreditCost: lookExploreCost,
           mode: params.mode,
           styleId: params.styleId,
           ...(params.candidateStyleIds ? { candidateStyleIds: params.candidateStyleIds } : {}),
@@ -1915,6 +1924,7 @@ export function StudioWorkspace({
         canonicalSheetUrl?: string;
         rebateEligible?: boolean;
         rebateAmount?: number;
+        creditCost?: number;
         remainingBalance?: number;
         refundPending?: boolean;
         error?: string;
@@ -1934,7 +1944,11 @@ export function StudioWorkspace({
       }
 
       if (!res.ok || !data.lookId || !data.sheetImageUrl) {
-        if (data.code === "INSUFFICIENT_CREDITS") {
+        const nextCost = data.creditCost;
+        if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextCost)) {
+          setUpdatedCosts((costs) => ({ ...costs, lookExploreCost: nextCost }));
+          setLookError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
+        } else if (data.code === "INSUFFICIENT_CREDITS") {
           setLookError(insufficientCreditsMessage(lookExploreCost));
         } else {
           setLookError(errorCopy(copy, data.error, "Look preview generation failed", data.code));
@@ -2175,6 +2189,7 @@ export function StudioWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientRequestId,
+          expectedCreditCost: currentCost,
           gridSize,
           styleId,
           themeId,
@@ -2193,7 +2208,9 @@ export function StudioWorkspace({
         packId?: string;
         refundPending?: boolean;
         deduplicated?: boolean;
-        rebateApplied?: number;
+        creditCost?: number;
+        baseCreditCost?: number;
+        rebateAmount?: number;
         remainingBalance?: number;
         error?: string;
         code?: string;
@@ -2245,7 +2262,13 @@ export function StudioWorkspace({
             clearPendingGeneration();
           }
         }
-        if (data.code === "INSUFFICIENT_CREDITS") {
+        const nextBase = data.baseCreditCost ?? data.creditCost;
+        if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
+          setUpdatedCosts((costs) => ({ ...costs, [gridSize === "4x4" ? "cost4x4" : "cost3x3"]: nextBase }));
+          if (rebateLookId && data.rebateAmount === 0) clearUsedRebate();
+          if (rebateLookId && isCreditCost(data.rebateAmount)) setRebateAmount(data.rebateAmount);
+          setError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
+        } else if (data.code === "INSUFFICIENT_CREDITS") {
           setError(insufficientCreditsMessage(currentCost));
         } else if (!data.pack) {
           setError(errorCopy(copy, data.error, "Failed to start generation", resolvedErrorCode));
@@ -3797,7 +3820,7 @@ export function StudioWorkspace({
 
       {/* Error Message */}
       {error && (
-        <div className="flex items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#C93636]">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="flex scroll-mb-32 items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#C93636]">
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>{error}</span>
         </div>
