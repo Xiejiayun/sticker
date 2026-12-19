@@ -39,6 +39,13 @@ async function viewportLayout(page) {
   });
 }
 
+async function arrowDirection(container) {
+  return container.locator(".lucide-arrow-left, .lucide-arrow-right").first().evaluate(icon => {
+    const direction = icon.classList.contains("lucide-arrow-left") ? -1 : 1;
+    return direction * Math.sign(icon.getScreenCTM().a);
+  });
+}
+
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());
@@ -58,7 +65,10 @@ test("all languages can be selected and persist across refresh and navigation wi
       if (await select.inputValue() !== locale) {
         await Promise.all([page.waitForNavigation({ waitUntil: "domcontentloaded" }), select.selectOption(locale)]);
       }
-      await page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true }).waitFor();
+      const create = page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true });
+      await create.waitFor();
+      const forward = getLocaleDirection(locale) === "rtl" ? -1 : 1;
+      assert.equal(await arrowDirection(create), forward);
       const themeLinks = page.locator('main a[href^="/studio?theme="]');
       assert.equal(await themeLinks.count(), THEME_PACKS.length);
       const title = messages.themesSection.title.replace("{count}", String(THEME_PACKS.length));
@@ -76,10 +86,12 @@ test("all languages can be selected and persist across refresh and navigation wi
       assert.equal(layout.direction, getLocaleDirection(locale));
 
       await page.reload();
-      await page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true }).waitFor();
+      await create.waitFor();
       assert.equal(await page.locator("html").getAttribute("lang"), locale);
       await page.locator('footer a[href="/privacy"]').click();
       await page.waitForURL(new URL("/privacy", origin).href);
+      const home = page.getByRole("link", { name: createCopy(messages)("Back to Home"), exact: true });
+      assert.equal(await arrowDirection(home), -forward);
       assert.equal(await page.locator("html").getAttribute("lang"), locale);
       assert.equal(await page.locator("header select").inputValue(), locale);
     });
@@ -104,6 +116,32 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
         assert.equal(layout.content, layout.viewport, `${locale}${path}: mobile content overflows: ${JSON.stringify(layout.overflowing)}`);
       }
     });
+  }
+});
+
+test("Studio arrows follow the step order without reversing GIF frames", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+  await blockServices(page);
+  await page.addInitScript(() => sessionStorage.removeItem("stickerjam_studio_draft_v1"));
+  for (const locale of ["en", "ar"]) {
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    await page.locator("#studio-prompt").fill("A sleepy kitten");
+    const first = await page.getByTestId("stepper-step-1").boundingBox();
+    const last = await page.getByTestId("stepper-step-3").boundingBox();
+    const forward = Math.sign(last.x - first.x);
+    assert.equal(forward, getLocaleDirection(locale) === "rtl" ? -1 : 1, locale);
+    assert.equal(await arrowDirection(page.getByTestId("step1-skip-to-pack-btn")), forward, locale);
+    assert.equal(await arrowDirection(page.getByTestId("step1-next-btn")), forward, locale);
+    await page.getByTestId("step1-next-btn").click();
+    assert.equal(await arrowDirection(page.getByTestId("step2-back-btn")), -forward, locale);
+    assert.equal(await arrowDirection(page.getByTestId("skip-lookbook-btn")), forward, locale);
+    assert.equal(await arrowDirection(page.getByTestId("step2-next-btn")), forward, locale);
+    await page.getByTestId("step2-next-btn").click();
+    assert.equal(await arrowDirection(page.getByTestId("step3-back-btn")), -forward, locale);
+    await page.getByTestId("story-flip").click();
+    assert.equal(await arrowDirection(page.getByTestId("storyboard")), 1, locale);
   }
 });
 

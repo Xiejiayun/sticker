@@ -442,7 +442,7 @@ export function CharacterLookbookPanel({
             className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
           >
             <span>{copy("Skip Lookbook · Direct Generate")}</span>
-            <ArrowRight className="h-3.5 w-3.5" />
+            <ArrowRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
           </button>
         )}
       </div>
@@ -514,7 +514,7 @@ export function CharacterLookbookPanel({
               className="sticker-btn inline-flex items-center gap-1.5 bg-[#0F766E] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer"
             >
               <span>{copy("Next: Direct Expressions")}</span>
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-4 w-4 rtl:-scale-x-100" />
             </button>
           </div>
         </div>
@@ -858,7 +858,7 @@ export function CharacterLookbookPanel({
                   <>
                     <CheckCircle2 className="h-4 w-4" />
                     <span>{copy("Lock This Look & Continue")}</span>
-                    <ArrowRight className="h-4 w-4" />
+                    <ArrowRight className="h-4 w-4 rtl:-scale-x-100" />
                   </>
                 )}
               </button>

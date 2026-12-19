@@ -926,7 +926,7 @@ export function PackExporter({
             href="/packs"
             className="sticker-btn inline-flex items-center gap-2 bg-white px-5 py-2 text-sm font-extrabold"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4 rtl:-scale-x-100" />
             <span>{copy("Back to My Packs")}</span>
           </Link>
         </div>
@@ -1020,7 +1020,7 @@ export function PackExporter({
             href="/packs"
             className="inline-flex items-center gap-1 text-xs font-extrabold text-[#645E78] hover:text-[#1E1B2E]"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
             <span>{copy("Back to My Packs")}</span>
           </Link>
           <h1 className="text-2xl sm:text-3xl font-black flex items-center gap-2">

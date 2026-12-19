@@ -29,7 +29,7 @@ export default async function PrivacyPage({
         href="/"
         className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#645E78] hover:text-[#1E1B2E]"
       >
-        <ArrowLeft className="h-3.5 w-3.5" />
+        <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
         <span>{copy("Back to Home")}</span>
       </Link>
 

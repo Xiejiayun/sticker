@@ -73,7 +73,7 @@ export default async function HomePage({ params }: {
               className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-7 py-3.5 text-base font-extrabold text-white"
             >
               <span>{t("hero.ctaPrimary")}</span>
-              <ArrowRight className="h-5 w-5" />
+              <ArrowRight className="h-5 w-5 rtl:-scale-x-100" />
             </Link>
           </div>
 
@@ -96,7 +96,7 @@ export default async function HomePage({ params }: {
             <span className="rounded-full bg-[#F4EFE6] px-3 py-1 text-[#1E1B2E]">
               {copy("🎨 Art Style Samples")}
             </span>
-            <span className="text-[#645E78]">→</span>
+            <span aria-hidden="true" className="text-[#645E78] rtl:-scale-x-100">→</span>
             <span className="rounded-full bg-[#E8FAF8] px-3 py-1 text-[#0F766E]">
               {copy("✨ Create with Your Character")}
             </span>

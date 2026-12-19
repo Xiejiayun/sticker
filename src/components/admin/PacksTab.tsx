@@ -307,7 +307,7 @@ export function PacksTab({
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1 font-extrabold disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <ChevronLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
             {t.prevPage}
           </button>
           <button
@@ -317,7 +317,7 @@ export function PacksTab({
             className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1 font-extrabold disabled:cursor-not-allowed disabled:opacity-40"
           >
             {t.nextPage}
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
           </button>
         </div>
       </div>
