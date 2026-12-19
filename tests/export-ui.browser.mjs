@@ -274,6 +274,30 @@ test('export selections expose the active mode, platform and companion asset cho
   assert.equal(await chat.getAttribute('aria-pressed'), 'true');
 });
 
+test('choosing a sticker returns keyboard focus to the edited banner or appreciation slot', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:390, height:844 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).press('Enter');
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).press('Enter');
+  for (const name of [/Detail Banner/, /Appreciation Guide/]) {
+    const group = panel.getByRole('group', { name });
+    const slots = group.getByRole('button', { expanded:false });
+    await slots.first().focus();
+    for (const [position, sticker] of ['#16', '#15'].entries()) {
+      const slot = slots.nth(position);
+      assert.equal(await slot.evaluate(button => button === document.activeElement), true);
+      await page.keyboard.press('Enter');
+      await group.getByRole('button', { name:sticker, exact:true, pressed:false }).press('Space');
+      assert.equal(await slot.innerText(), sticker);
+      assert.equal(await slot.evaluate(button => button === document.activeElement), true, `${name}: ${sticker}`);
+      await page.keyboard.press('Tab');
+    }
+  }
+});
+
 test('store thumbnail pickers scroll to the last sticker without widening the mobile page', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   for (const locale of ['en', 'zh', 'ar']) {
