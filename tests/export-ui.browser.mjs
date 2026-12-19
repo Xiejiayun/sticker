@@ -441,6 +441,97 @@ test('store price changes require a new click at the refreshed price', async sui
   assert.deepEqual(quotes, [7, 9]);
 });
 
+test('store drafts and paid generation stay with the pack across Quick Chat round trips', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const endpoint = `**/api/packs/${id}/assets`;
+  const generation = Promise.withResolvers();
+  const methods = [];
+  await page.route(endpoint, async route => {
+    methods.push(route.request().method());
+    if (route.request().method() === 'GET') return route.fulfill({ json:{ assets:{}, creditCost:7 } });
+    await generation.promise;
+    return route.fulfill({ status:402, json:{ code:'INSUFFICIENT_CREDITS' } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  const store = panel.getByRole('button', { name:'Store Pack', exact:true });
+  const chat = panel.getByRole('button', { name:'Quick Chat', exact:true });
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable:true })));
+  assert.deepEqual(methods, []);
+  await store.click();
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const banner = panel.getByRole('group', { name:/Detail Banner/ });
+  await banner.getByRole('button', { name:'✨ AI' }).click();
+  await banner.getByRole('button', { name:'Cozy & Warm' }).click();
+  const note = banner.getByRole('textbox');
+  await note.fill('Keep the sunset');
+  await chat.click();
+  await store.click();
+  assert.equal(await note.inputValue(), 'Keep the sunset');
+  const [request] = await Promise.all([
+    page.waitForRequest(endpoint), banner.getByRole('button', { name:'Generate AI Banner (7 cr)' }).click(),
+  ]);
+  assert.equal(request.postDataJSON().mood, 'cozy');
+  assert.equal(request.postDataJSON().userPrompt, 'Keep the sunset');
+  const pending = banner.getByRole('button', { name:'Generating banner...' });
+  await pending.waitFor();
+  await chat.click();
+  assert.equal(await guarded(), true);
+  assert.equal(await banner.count(), 0);
+  const zip = await JSZip.loadAsync(await download(page, panel.getByRole('button', { name:/Download native PNG ZIP/ })));
+  assert.equal(zip.file(/\.png$/).length, 16);
+  await store.click();
+  assert.equal(await pending.isDisabled({ timeout:5_000 }), true);
+  await pending.evaluate(button => button.click());
+  assert.equal(await note.inputValue(), 'Keep the sunset');
+  await chat.click();
+  const reply = page.waitForResponse(endpoint);
+  generation.resolve();
+  await reply;
+  await page.waitForFunction(() => window.dispatchEvent(new Event('beforeunload', { cancelable:true })));
+  await store.click();
+  await panel.getByText('Insufficient credits (needs 7).', { exact:true }).waitFor();
+  assert.equal(await banner.getByRole('button', { name:'Generate AI Banner (7 cr)' }).isEnabled(), true);
+  assert.deepEqual(methods, ['GET', 'POST']);
+});
+
+test('store completion during Quick Chat defers the AI preview until the workshop is visible', async suite => {
+  const page = await browserFixture(suite);
+  const endpoint = `**/api/packs/${id}/assets`;
+  const iconUrl = new URL('/media/fixture.png?finished-in-chat', origin).href;
+  const generation = Promise.withResolvers();
+  const methods = [];
+  let previews = 0;
+  page.on('request', request => { if (request.url() === iconUrl) previews++; });
+  await page.route(endpoint, async route => {
+    methods.push(route.request().method());
+    if (route.request().method() === 'GET') return route.fulfill({ json:{ assets:{}, creditCost:7 } });
+    await generation.promise;
+    return route.fulfill({ status:201, json:{ imageUrl:iconUrl, remainingBalance:93 } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  const store = panel.getByRole('button', { name:'Store Pack', exact:true });
+  await store.click();
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByRole('button', { name:'✨ AI' }).click();
+  await icon.getByRole('textbox').fill('Smiling face');
+  await Promise.all([page.waitForRequest(endpoint), icon.getByRole('button', { name:'Generate AI Icon (7 cr)' }).click()]);
+  await panel.getByRole('button', { name:'Quick Chat', exact:true }).click();
+  await page.clock.install();
+  const refreshed = page.waitForResponse('**/api/credits?summary=1');
+  generation.resolve();
+  await refreshed;
+  await page.clock.fastForward(1_000);
+  assert.equal(previews, 0);
+  await Promise.all([page.waitForRequest(iconUrl), store.click()]);
+  assert.equal(await icon.getByRole('textbox').inputValue(), 'Smiling face');
+  assert.equal(await icon.getByRole('button', { name:'Regenerate (7 cr)' }).isEnabled(), true);
+  assert.deepEqual(methods, ['GET', 'POST']);
+});
+
 test('choosing a sticker returns keyboard focus to the edited banner or appreciation slot', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.setViewportSize({ width:390, height:844 });

@@ -64,6 +64,7 @@ const PLATFORM_ORDER: StorePlatformId[] = [
 ];
 
 interface StoreAssetWorkshopProps {
+  active: boolean;
   packId: string;
   masterImageUrl: string;
   sliceOptions: SliceOptions;
@@ -170,7 +171,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     onAiAssetGenerated,
   } = props;
 
-  const spec = STORE_PLATFORM_SPECS[platform];
+  const spec = props.active ? STORE_PLATFORM_SPECS[platform] : null;
   const orderedStickers = (() => {
     if (!stickerOrder || stickerOrder.length !== stickers.length) return stickers;
     const byIndex = new Map(stickers.map((s) => [s.index, s]));
@@ -227,7 +228,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   // Render Cover preview
   useEffect(() => {
-    if (!spec.cover) {
+    if (!spec?.cover) {
       revokePreviewUrl(coverUrlRef.current);
       coverUrlRef.current = null;
       setCoverPreviewUrl(null);
@@ -266,11 +267,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [spec.cover, masterImageUrl, sliceOptions, coverCellIndex, useAiCover, aiAssets.cover]);
+  }, [spec?.cover, masterImageUrl, sliceOptions, coverCellIndex, useAiCover, aiAssets.cover]);
 
   // Render Icon preview
   useEffect(() => {
-    if (!spec.icon) {
+    if (!spec?.icon) {
       revokePreviewUrl(iconUrlRef.current);
       iconUrlRef.current = null;
       setIconPreviewUrl(null);
@@ -315,7 +316,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       clearTimeout(t);
     };
   }, [
-    spec.icon,
+    spec?.icon,
     masterImageUrl,
     sliceOptions,
     iconCellIndex,
@@ -329,7 +330,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   // Render Banner preview
   useEffect(() => {
-    if (!spec.banner) {
+    if (!spec?.banner) {
       revokePreviewUrl(bannerUrlRef.current);
       bannerUrlRef.current = null;
       setBannerPreviewUrl(null);
@@ -377,7 +378,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       clearTimeout(t);
     };
   }, [
-    spec.banner,
+    spec?.banner,
     masterImageUrl,
     sliceOptions,
     bannerCells,
@@ -388,7 +389,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   // Render Appreciation Guide preview (750x560)
   useEffect(() => {
-    if (!spec.rewardGuide || !includeAppreciation) {
+    if (!spec?.rewardGuide || !includeAppreciation) {
       revokePreviewUrl(rewardGuideUrlRef.current);
       rewardGuideUrlRef.current = null;
       setRewardGuidePreviewUrl(null);
@@ -436,7 +437,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       clearTimeout(t);
     };
   }, [
-    spec.rewardGuide,
+    spec?.rewardGuide,
     includeAppreciation,
     masterImageUrl,
     sliceOptions,
@@ -448,7 +449,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   // Render Appreciation Thanks preview (750x750)
   useEffect(() => {
-    if (!spec.rewardThanks || !includeAppreciation) {
+    if (!spec?.rewardThanks || !includeAppreciation) {
       revokePreviewUrl(rewardThanksUrlRef.current);
       rewardThanksUrlRef.current = null;
       setRewardThanksPreviewUrl(null);
@@ -496,7 +497,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       clearTimeout(t);
     };
   }, [
-    spec.rewardThanks,
+    spec?.rewardThanks,
     includeAppreciation,
     masterImageUrl,
     sliceOptions,
@@ -520,6 +521,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   useEffect(() => {
     if (assetError && document.activeElement === document.body) assetErrorRef.current?.focus();
   }, [assetError]);
+
+  if (!spec) return null;
 
   const generationDisabled = generatingKind !== null || assetCreditCost === null;
   const costLabel = assetCreditCost ?? "…";
