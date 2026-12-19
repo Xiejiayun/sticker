@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronLeft, ChevronRight, Search, Shield, Sparkles } from "lucide-react";
 import {
   ADMIN_TEXT,
@@ -8,8 +8,8 @@ import {
   formatMoney,
   type AdminLang,
   type AdminUserRow,
-  type PaginationInfo,
 } from "./admin-i18n";
+import { useAdminList } from "./useAdminList";
 
 export function UsersTab({
   lang,
@@ -25,46 +25,11 @@ export function UsersTab({
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [users, setUsers] = useState<AdminUserRow[]>([]);
-  const [pagination, setPagination] = useState<PaginationInfo>({
-    page: 1,
-    pageSize: 20,
-    total: 0,
-    totalPages: 1,
-  });
-
-  const loadUsers = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        search,
-        sort,
-        page: String(page),
-        pageSize: "20",
-      });
-      const res = await fetch(`/api/admin/users?${qs.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as {
-        users: AdminUserRow[];
-        pagination: PaginationInfo;
-      };
-      setUsers(json.users);
-      setPagination(json.pagination);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.messages.requestFailed);
-    } finally {
-      setLoading(false);
-    }
-  }, [page, search, sort, t.messages.requestFailed]);
-
-  useEffect(() => {
-    loadUsers();
-  }, [loadUsers, refreshKey]);
+  const query = new URLSearchParams({ search, sort, page: String(page), pageSize: "20" });
+  const { data, pagination, loading, error } = useAdminList<{ users: AdminUserRow[] }>(
+    `/api/admin/users?${query}`, refreshKey, t.messages.requestFailed
+  );
+  const users = data?.users ?? [];
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -134,7 +99,7 @@ export function UsersTab({
                   {t.loading}
                 </td>
               </tr>
-            ) : users.length === 0 ? (
+            ) : error ? null : users.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-4 py-10 text-center font-bold text-[#1E1B2E]/60">
                   {t.noData}
@@ -281,7 +246,7 @@ export function UsersTab({
       {/* Pagination */}
       <div className="flex items-center justify-between text-xs font-bold text-[#1E1B2E]/75">
         <span>
-          {t.pageSummary(pagination.page, pagination.totalPages, pagination.total)}
+          {pagination && t.pageSummary(pagination.page, pagination.totalPages, pagination.total)}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -295,7 +260,7 @@ export function UsersTab({
           </button>
           <button
             type="button"
-            disabled={page >= pagination.totalPages}
+            disabled={!pagination || page >= pagination.totalPages}
             onClick={() => setPage((p) => p + 1)}
             className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1 font-extrabold disabled:cursor-not-allowed disabled:opacity-40"
           >

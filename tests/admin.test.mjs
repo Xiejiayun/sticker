@@ -39,6 +39,44 @@ function load(relPath, mocks) {
   return mod.exports;
 }
 
+test("admin lists ignore stale successes and errors after switching filters or refreshing", async context => {
+  const requests = [];
+  context.mock.method(globalThis, "fetch", (url, { signal }) => {
+    const response = Promise.withResolvers();
+    requests.push({ url, signal, response });
+    return response.promise;
+  });
+  let result = null;
+  let cleanup;
+  const { useAdminList } = load("src/components/admin/useAdminList.ts", {
+    react: {
+      useState: () => [result, (next) => { result = next; }],
+      useEffect: (start) => { cleanup?.(); cleanup = start(); },
+    },
+  });
+  const users = "/api/admin/users?sort=balance";
+  useAdminList("/api/admin/users?sort=newest", 0, "Failed");
+  useAdminList(users, 0, "Failed");
+  useAdminList(users, 1, "Failed");
+  assert.deepEqual(requests.map(({ signal }) => signal.aborted), [true, true, false]);
+  const latest = { users: [{ id: "current" }], pagination: { total: 1 } };
+  requests[2].response.resolve(Response.json(latest));
+  await new Promise(setImmediate);
+  assert.deepEqual(result.data, latest);
+  requests[1].response.reject(new Error("stale error"));
+  requests[0].response.resolve(Response.json({ users: [], pagination: { total: 0 } }));
+  await new Promise(setImmediate);
+  assert.deepEqual(result.data, latest);
+  assert.equal(result.error, null);
+  assert.equal(useAdminList(users, 2, "Failed").loading, true);
+  requests[3].response.resolve(new Response(null, { status: 503 }));
+  await new Promise(setImmediate);
+  assert.equal(result.error, "HTTP 503");
+  assert.equal(result.data, null);
+  cleanup();
+  assert.equal(requests[3].signal.aborted, true);
+});
+
 function setEnv(t, overrides) {
   for (const [key, value] of Object.entries(overrides)) {
     const previous = process.env[key];

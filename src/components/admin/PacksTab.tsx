@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   ChevronLeft,
@@ -16,8 +16,8 @@ import {
   formatDateTime,
   type AdminLang,
   type AdminPackRow,
-  type PaginationInfo,
 } from "./admin-i18n";
+import { useAdminList } from "./useAdminList";
 
 export function PacksTab({
   lang,
@@ -38,50 +38,17 @@ export function PacksTab({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [packs, setPacks] = useState<AdminPackRow[]>([]);
-  const [pagination, setPagination] = useState<PaginationInfo>({
-    page: 1,
-    pageSize: 20,
-    total: 0,
-    totalPages: 1,
-  });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [inspectedPack, setInspectedPack] = useState<AdminPackRow | null>(null);
 
-  const loadPacks = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        page: String(page),
-        pageSize: "20",
-      });
-      if (status) qs.set("status", status);
-      if (gridSize) qs.set("gridSize", gridSize);
-      if (search) qs.set("search", search);
-
-      const res = await fetch(`/api/admin/packs?${qs.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as {
-        packs: AdminPackRow[];
-        pagination: PaginationInfo;
-      };
-      setPacks(json.packs);
-      setPagination(json.pagination);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.messages.requestFailed);
-    } finally {
-      setLoading(false);
-    }
-  }, [gridSize, page, search, status, t.messages.requestFailed]);
-
-  useEffect(() => {
-    loadPacks();
-  }, [loadPacks, refreshKey]);
+  const query = new URLSearchParams({ page: String(page), pageSize: "20" });
+  if (status) query.set("status", status);
+  if (gridSize) query.set("gridSize", gridSize);
+  if (search) query.set("search", search);
+  const { data, pagination, loading, error } = useAdminList<{ packs: AdminPackRow[] }>(
+    `/api/admin/packs?${query}`, refreshKey, t.messages.requestFailed
+  );
+  const packs = data?.packs ?? [];
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -190,7 +157,7 @@ export function PacksTab({
                   {t.loading}
                 </td>
               </tr>
-            ) : packs.length === 0 ? (
+            ) : error ? null : packs.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-10 text-center font-bold text-[#1E1B2E]/60">
                   {t.noData}
@@ -331,7 +298,7 @@ export function PacksTab({
 
       <div className="flex items-center justify-between text-xs font-bold text-[#1E1B2E]/75">
         <span>
-          {t.pageSummary(pagination.page, pagination.totalPages, pagination.total)}
+          {pagination && t.pageSummary(pagination.page, pagination.totalPages, pagination.total)}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -345,7 +312,7 @@ export function PacksTab({
           </button>
           <button
             type="button"
-            disabled={page >= pagination.totalPages}
+            disabled={!pagination || page >= pagination.totalPages}
             onClick={() => setPage((p) => p + 1)}
             className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1 font-extrabold disabled:cursor-not-allowed disabled:opacity-40"
           >

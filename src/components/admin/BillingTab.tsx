@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import {
   ADMIN_TEXT,
@@ -9,8 +9,8 @@ import {
   type AdminLang,
   type AdminLedgerRow,
   type AdminOrderRow,
-  type PaginationInfo,
 } from "./admin-i18n";
+import { useAdminList } from "./useAdminList";
 
 export function BillingTab({
   lang,
@@ -28,51 +28,15 @@ export function BillingTab({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [orders, setOrders] = useState<AdminOrderRow[]>([]);
-  const [entries, setEntries] = useState<AdminLedgerRow[]>([]);
-  const [pagination, setPagination] = useState<PaginationInfo>({
-    page: 1,
-    pageSize: 30,
-    total: 0,
-    totalPages: 1,
-  });
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        tab: subTab,
-        search,
-        page: String(page),
-      });
-      if (subTab === "orders" && status) qs.set("status", status);
-      if (subTab === "ledger" && type) qs.set("type", type);
-
-      const res = await fetch(`/api/admin/billing?${qs.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as {
-        orders?: AdminOrderRow[];
-        entries?: AdminLedgerRow[];
-        pagination: PaginationInfo;
-      };
-      if (subTab === "orders") setOrders(json.orders ?? []);
-      else setEntries(json.entries ?? []);
-      setPagination(json.pagination);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.messages.requestFailed);
-    } finally {
-      setLoading(false);
-    }
-  }, [page, search, status, subTab, t.messages.requestFailed, type]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData, refreshKey]);
+  const query = new URLSearchParams({ tab: subTab, search, page: String(page) });
+  if (subTab === "orders" && status) query.set("status", status);
+  if (subTab === "ledger" && type) query.set("type", type);
+  const { data, pagination, loading, error } = useAdminList<{
+    orders?: AdminOrderRow[];
+    entries?: AdminLedgerRow[];
+  }>(`/api/admin/billing?${query}`, refreshKey, t.messages.requestFailed);
+  const orders = data?.orders ?? [];
+  const entries = data?.entries ?? [];
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -193,7 +157,7 @@ export function BillingTab({
                     {t.loading}
                   </td>
                 </tr>
-              ) : orders.length === 0 ? (
+              ) : error ? null : orders.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center font-bold text-[#1E1B2E]/60">
                     {t.noData}
@@ -271,7 +235,7 @@ export function BillingTab({
                     {t.loading}
                   </td>
                 </tr>
-              ) : entries.length === 0 ? (
+              ) : error ? null : entries.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center font-bold text-[#1E1B2E]/60">
                     {t.noData}
@@ -336,7 +300,7 @@ export function BillingTab({
 
       <div className="flex items-center justify-between text-xs font-bold text-[#1E1B2E]/75">
         <span>
-          {t.pageSummary(pagination.page, pagination.totalPages, pagination.total)}
+          {pagination && t.pageSummary(pagination.page, pagination.totalPages, pagination.total)}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -350,7 +314,7 @@ export function BillingTab({
           </button>
           <button
             type="button"
-            disabled={page >= pagination.totalPages}
+            disabled={!pagination || page >= pagination.totalPages}
             onClick={() => setPage((p) => p + 1)}
             className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1 font-extrabold disabled:cursor-not-allowed disabled:opacity-40"
           >
