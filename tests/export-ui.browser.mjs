@@ -541,6 +541,49 @@ test('studio: caption font picker and per-slot rough style previews update live 
   assert.equal(requests[0].captionFontId, 'pixel-arcade');
 });
 
+test('gallery keeps the previous draft until Remix loads and saves the requested pack', async suite => {
+  const page = await browserFixture(suite);
+  const key = 'stickerjam_studio_draft_v1';
+  const prior = JSON.stringify({ownerUserId:user.id, userPrompt:'previous draft'});
+  const pack = {
+    id, status:'COMPLETED', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
+    userPrompt:'Kitten', masterImageUrl:'/media/fixture.png', createdAt:'2026-12-01T00:00:00Z',
+    captionMode:'en', referenceImages:[],
+    slotsConfig:Array.from({length:9}, (_,index) => ({index,pose:'wave',caption:`Kitten ${index}`})),
+  };
+  await page.route('**/api/packs?*', route => route.fulfill({json:{packs:[pack],totalCount:1}}));
+  const detailUrl = new URL(`/api/packs/${id}`,origin).href;
+  let attempt = 0;
+  await page.route(detailUrl, route => {
+    attempt++;
+    if (attempt === 1) return route.fulfill({status:503, json:{}});
+    if (attempt === 2) return route.fulfill({json:{pack:{...pack,id:'different'}}});
+    return route.fulfill({json:{pack}});
+  });
+  await page.goto(new URL('/packs',origin).href);
+  const remix = page.getByRole('button',{name:'Remix',exact:true});
+  await remix.waitFor();
+  await page.evaluate(({key,prior}) => sessionStorage.setItem(key,prior),{key,prior});
+  for (let failure = 1; failure <= 3; failure++) {
+    if (failure === 3) await page.evaluate(() => {
+      window.originalSave = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => { throw new DOMException('No space', 'QuotaExceededError'); };
+    });
+    await Promise.all([page.waitForResponse(detailUrl),remix.click()]);
+    await page.getByRole('main').getByRole('alert').waitFor({timeout:5000});
+    assert.equal(new URL(page.url()).pathname, '/packs');
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), prior);
+    assert.equal(await remix.isEnabled(), true);
+  }
+  await page.evaluate(() => { Storage.prototype.setItem = window.originalSave; });
+  await remix.click();
+  await page.getByTestId('studio-stage-3').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('remix'), '1');
+  const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key);
+  assert.equal(saved.userPrompt, pack.userPrompt);
+  assert.equal(saved.slots[0].caption, pack.slotsConfig[0].caption);
+});
+
 test('studio preserves draft photos and the locked look until previews can be restored', async suite => {
   const page = await browserFixture(suite);
   const key = 'stickerjam_studio_draft_v1';

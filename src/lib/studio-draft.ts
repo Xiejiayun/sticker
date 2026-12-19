@@ -142,10 +142,10 @@ export function sanitizeDraftLockedAnchor(
 export function writeStudioDraft(
   draft: StudioDraft,
   storage?: Pick<Storage, "setItem">
-): void {
+): boolean {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
-    if (!target) return;
+    if (!target) return false;
     const cleanRefs = sanitizeDraftReferences(draft.references);
     const cleanAnchor = sanitizeDraftLockedAnchor(draft.lockedAnchor);
     const payload: StudioDraft = {
@@ -173,8 +173,9 @@ export function writeStudioDraft(
               : undefined,
     };
     target.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    return true;
   } catch {
-    // Ignore storage quota or private browsing errors
+    return false;
   }
 }
 

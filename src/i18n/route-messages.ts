@@ -133,6 +133,7 @@ const PACKS_COPY_MESSAGES: readonly string[] = [
   "Completed",
   "Confirm",
   "Could not load your packs. The service may have reached its resource limit. Please retry later.",
+  "Could not start the remix. Your draft is unchanged. Please try again.",
   "Custom",
   "Delete",
   "Delete pack",

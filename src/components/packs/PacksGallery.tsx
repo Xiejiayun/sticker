@@ -1,5 +1,5 @@
 "use client";
-import { isCaptionMode, getDefaultCaptionMode, truncateCaption } from "@/config/captions.mjs";
+import { isCaptionMode, truncateCaption } from "@/config/captions.mjs";
 import { useCopy } from "@/i18n/useCopy";
 
 
@@ -130,12 +130,12 @@ function scheduleThumbSelfHeal(packId: string, img: HTMLImageElement) {
 }
 
 interface PackRemixDetail {
-  id?: string;
-  gridSize?: GridSize;
-  themeId?: string;
-  captionMode?: CaptionMode;
-  slotsConfig?: StickerSlotSnapshot[];
-  referenceImages?: Array<ReferenceImageRecord & { previewUrl?: string }>;
+  id: string;
+  gridSize: GridSize;
+  themeId: string;
+  captionMode: CaptionMode;
+  slotsConfig: StickerSlotSnapshot[];
+  referenceImages: ReferenceImageRecord[];
 }
 
 export function PacksGallery() {
@@ -157,6 +157,8 @@ export function PacksGallery() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [remixingId, setRemixingId] = useState<string | null>(null);
+  const [remixFailedId, setRemixFailedId] = useState<string | null>(null);
+  const remixRequest = useRef<AbortController | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "COMPLETED" | "OTHER">("ALL");
@@ -169,150 +171,123 @@ export function PacksGallery() {
     setFailedThumbIds(failedThumbIdsRef.current);
   }
 
-  async function handleRemix(pack: PackSummary) {
-    if (remixingId) return;
-    setRemixingId(pack.id);
+  useEffect(() => {
+    setRemixingId(null);
+    setRemixFailedId(null);
+    return () => remixRequest.current?.abort();
+  }, [userId]);
 
-    let nextVariant = 1;
-    let captionMode: CaptionMode = getDefaultCaptionMode(locale);
-    let nextSlots: StickerSlotSnapshot[] | undefined;
-    let editedIndices: number[] = [];
-    let references: SavedDraftReference[] = [];
-    let lockedAnchor:
-      | { url: string; mimeType: string; styleId: string }
-      | undefined;
+  async function handleRemix(pack: PackSummary) {
+    if (remixingId || !userId) return;
+    const controller = new AbortController();
+    remixRequest.current = controller;
+    setRemixingId(pack.id);
+    setRemixFailedId(null);
 
     try {
-      const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`);
-      if (res.ok) {
-        const data = (await res.json()) as {
-          pack?: PackRemixDetail;
-        };
-        const detail = data.pack;
-        if (detail) {
-          if (
-            isCaptionMode(detail.captionMode)
-          ) {
-            captionMode = detail.captionMode;
-          }
+      const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { pack: detail } = (await res.json()) as { pack?: PackRemixDetail };
+      if (controller.signal.aborted) return;
+      if (
+        detail?.id !== pack.id || detail.gridSize !== pack.gridSize || detail.themeId !== pack.themeId ||
+        !isCaptionMode(detail.captionMode) || !Array.isArray(detail.slotsConfig) ||
+        !Array.isArray(detail.referenceImages)
+      ) {
+        throw new Error("Invalid remix detail");
+      }
 
-          const prevVariant = detectPoseVariantIndex(pack.themeId, detail.slotsConfig);
-          nextVariant = normalizePoseVariant(prevVariant + 1);
-          const variantDefaults = buildDefaultSlots(
-            pack.themeId,
-            pack.gridSize,
-            captionMode,
-            nextVariant
-          );
+      const { captionMode } = detail;
+      const nextVariant = normalizePoseVariant(detectPoseVariantIndex(pack.themeId, detail.slotsConfig) + 1);
+      const variantDefaults = buildDefaultSlots(pack.themeId, pack.gridSize, captionMode, nextVariant);
+      const editedIndices: number[] = [];
+      const nextSlots = variantDefaults.map((def, idx) => {
+        const prevSlot = detail.slotsConfig[idx];
+        const caption =
+          captionMode === "none"
+            ? ""
+            : truncateCaption((prevSlot?.caption ?? def.caption).trim());
 
-          if (Array.isArray(detail.slotsConfig) && detail.slotsConfig.length > 0) {
-            const nextEdited: number[] = [];
-            nextSlots = variantDefaults.map((def, idx) => {
-              const prevSlot = detail.slotsConfig?.[idx];
-              const caption =
-                captionMode === "none"
-                  ? ""
-                  : truncateCaption((prevSlot?.caption ?? def.caption).trim());
+        if (prevSlot?.customPose?.trim()) {
+          const customAction = buildCustomActionPose(prevSlot.customPose, nextVariant);
+          return {
+            index: idx,
+            pose: customAction.pose,
+            poseZh: customAction.poseZh,
+            caption,
+            customPose: prevSlot.customPose.trim(),
+          };
+        }
 
-              if (prevSlot?.customPose?.trim()) {
-                const customAction = buildCustomActionPose(prevSlot.customPose, nextVariant);
-                return {
-                  index: idx,
-                  pose: customAction.pose,
-                  poseZh: customAction.poseZh,
-                  caption,
-                  customPose: prevSlot.customPose.trim(),
-                };
-              }
-
-              if (prevSlot?.sourceThemeId && typeof prevSlot.sourceSlotIndex === "number") {
-                const source = getSlotSourcePreset(pack.themeId, {
-                  index: idx,
-                  sourceThemeId: prevSlot.sourceThemeId,
-                  sourceSlotIndex: prevSlot.sourceSlotIndex,
-                });
-                if (source) {
-                  const chosen = getSlotPoseVariant(source.slotPreset, nextVariant);
-                  return {
-                    index: idx,
-                    pose: chosen.pose,
-                    poseZh: chosen.poseZh,
-                    caption,
-                    sourceThemeId: source.theme.id,
-                    sourceSlotIndex: source.slotIndex,
-                  };
-                }
-              }
-
-              if (
-                captionMode !== "none" &&
-                caption.length > 0 &&
-                !isDefaultSlotCaption(pack.themeId, idx, captionMode, caption)
-              ) {
-                nextEdited.push(idx);
-                const customPose = buildCustomCaptionPose(caption, nextVariant);
-                return {
-                  index: idx,
-                  pose: customPose.pose,
-                  poseZh: customPose.poseZh,
-                  caption,
-                };
-              }
-
-              return {
-                ...def,
-                caption,
-              };
-            });
-            editedIndices = nextEdited;
-          } else {
-            nextSlots = variantDefaults;
-          }
-
-          if (Array.isArray(detail.referenceImages)) {
-            const anchorRef = detail.referenceImages.find(
-              (ref) => ref?.role === "character_anchor" && Boolean(ref?.url)
-            );
-            if (anchorRef?.url) {
-              lockedAnchor = {
-                url: anchorRef.url,
-                mimeType: anchorRef.mimeType,
-                styleId: pack.styleId,
-              };
-            }
-            references = detail.referenceImages
-              .filter(
-                (ref): ref is ReferenceImageRecord & { role: SavedDraftReference["role"] } =>
-                  Boolean(ref?.url) && ref.role !== "character_anchor"
-              )
-              .map((ref) => ({
-                url: ref.url,
-                mimeType: ref.mimeType,
-                role: ref.role,
-              }));
+        if (prevSlot?.sourceThemeId && typeof prevSlot.sourceSlotIndex === "number") {
+          const source = getSlotSourcePreset(pack.themeId, {
+            index: idx,
+            sourceThemeId: prevSlot.sourceThemeId,
+            sourceSlotIndex: prevSlot.sourceSlotIndex,
+          });
+          if (source) {
+            const chosen = getSlotPoseVariant(source.slotPreset, nextVariant);
+            return {
+              index: idx,
+              pose: chosen.pose,
+              poseZh: chosen.poseZh,
+              caption,
+              sourceThemeId: source.theme.id,
+              sourceSlotIndex: source.slotIndex,
+            };
           }
         }
-      }
-    } catch {
-      // Fall back to basic remix draft if detail fetch fails
-    } finally {
-      setRemixingId(null);
-    }
 
-    writeStudioDraft({
-      ownerUserId: session?.user?.id ?? null,
-      userPrompt: pack.userPrompt,
-      styleId: pack.styleId,
-      themeId: pack.themeId,
-      gridSize: pack.gridSize,
-      captionMode,
-      poseVariant: nextVariant,
-      slots: nextSlots ?? buildDefaultSlots(pack.themeId, "4x4", captionMode, nextVariant),
-      editedIndices,
-      references,
-      lockedAnchor,
-      workflowStep: 2,
-    });
+        if (
+          captionMode !== "none" &&
+          caption.length > 0 &&
+          !isDefaultSlotCaption(pack.themeId, idx, captionMode, caption)
+        ) {
+          editedIndices.push(idx);
+          const customPose = buildCustomCaptionPose(caption, nextVariant);
+          return {
+            index: idx,
+            pose: customPose.pose,
+            poseZh: customPose.poseZh,
+            caption,
+          };
+        }
+
+        return {
+          ...def,
+          caption,
+        };
+      });
+      const anchor = detail.referenceImages.find((ref) => ref.role === "character_anchor");
+      const references = detail.referenceImages.filter(
+        (ref): ref is SavedDraftReference => ref.role !== "character_anchor"
+      );
+      const saved = writeStudioDraft({
+        ownerUserId: userId,
+        userPrompt: pack.userPrompt,
+        styleId: pack.styleId,
+        themeId: pack.themeId,
+        gridSize: pack.gridSize,
+        captionMode,
+        poseVariant: nextVariant,
+        slots: nextSlots,
+        editedIndices,
+        references,
+        lockedAnchor: anchor && { url: anchor.url, mimeType: anchor.mimeType, styleId: pack.styleId },
+        workflowStep: 2,
+      });
+      if (!saved) throw new Error("Draft storage unavailable");
+    } catch {
+      if (!controller.signal.aborted) setRemixFailedId(pack.id);
+      return;
+    } finally {
+      if (!controller.signal.aborted) {
+        remixRequest.current = null;
+        setRemixingId(null);
+      }
+    }
 
     router.push(
       `/studio?style=${encodeURIComponent(pack.styleId)}&theme=${encodeURIComponent(pack.themeId)}&remix=1`
@@ -673,6 +648,11 @@ export function PacksGallery() {
                         </p>
                       </div>
 
+                      {remixFailedId === pack.id && (
+                        <p role="alert" className="text-xs font-bold text-[#B42318]">
+                          {copy("Could not start the remix. Your draft is unchanged. Please try again.")}
+                        </p>
+                      )}
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1E1B2E]/10">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Link
@@ -685,7 +665,7 @@ export function PacksGallery() {
                           <button
                             type="button"
                             onClick={() => handleRemix(pack)}
-                            disabled={remixingId === pack.id}
+                            disabled={remixingId !== null}
                             className="inline-flex items-center gap-1 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-3 py-1 text-xs font-extrabold text-[#0F766E] hover:bg-[#D1F5EF] cursor-pointer disabled:opacity-60"
                             title={copy("Keep character & captions, generate with fresh poses")}
                           >
