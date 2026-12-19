@@ -1105,7 +1105,7 @@ export function PackExporter({
 
       {/* Main Two-Column Workbench: Left Canvas + Right Export Drawer */}
       {pack.status === "COMPLETED" && pack.masterImageUrl && (
-        <div className="grid gap-6 lg:grid-cols-[1fr_370px] items-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_370px] items-start">
           {/* Left Canvas Column */}
           <div className="sticker-card p-4 sm:p-5 space-y-4">
             {/* Compact Canvas Toolbar */}

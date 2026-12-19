@@ -237,6 +237,31 @@ test('static pack: change matte, inspect real file, save PNG and compare downloa
   assert.deepEqual(await zip.file(/^sticker_01.*\.png$/)[0].async('nodebuffer'),single);
 });
 
+test('store thumbnail pickers scroll to the last sticker without widening the mobile page', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  for (const locale of ['en', 'zh', 'ar']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.setViewportSize({ width:320, height:800 });
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    await page.getByTestId('sticker-card-15').waitFor();
+    await page.getByRole('button', { name:copy('Store Pack'), exact:true }).click();
+    const last = page.locator('aside').getByRole('button', { name:'#16', exact:true }).first();
+    for (const width of [320, 640]) {
+      await page.setViewportSize({ width, height:800 });
+      await last.click();
+      const layout = await last.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        const picker = button.parentElement.getBoundingClientRect();
+        return {
+          content:document.documentElement.scrollWidth,
+          visible:bounds.left >= picker.left - 1 && bounds.right <= picker.right + 1,
+        };
+      });
+      assert.deepEqual(layout, { content:width, visible:true }, `${locale} at ${width}px`);
+    }
+  }
+});
+
 test('store cards identify the small file and offer native detail without changing cutout or store mode', async suite => {
   const page=await browserFixture(suite,undefined,{dims:4,cellSize:512});
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
