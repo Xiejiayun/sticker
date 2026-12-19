@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -279,6 +279,11 @@ export function CharacterLookbookPanel({
   lookError,
 }: CharacterLookbookPanelProps) {
   const copy = useCopy();
+  const lookErrorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (lookError && document.activeElement === document.body) lookErrorRef.current?.focus();
+  }, [lookError]);
 
   const [exploreTab, setExploreTab] = useState<"style_grid_2x2" | "variant_grid_2x2">(
     "style_grid_2x2"
@@ -705,7 +710,12 @@ export function CharacterLookbookPanel({
 
       {/* Look Error */}
       {lookError && (
-        <div className="flex items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-xs sm:text-sm font-bold text-[#C93636]">
+        <div
+          ref={lookErrorRef}
+          tabIndex={-1}
+          role="alert"
+          className="flex items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-xs sm:text-sm font-bold text-[#C93636]"
+        >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{lookError}</span>
         </div>

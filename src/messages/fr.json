@@ -1373,6 +1373,7 @@
     "m26bacf59": "Crédits insuffisants (nécessite {value0}).",
     "m73fbf249": "Impossible de charger les images IA ou les tarifs. Vous pouvez toujours exporter sans IA.",
     "m1a0fbfeb": "Le tarif de la génération par IA a changé. Aucun crédit n’a été débité. Vérifiez le nouveau tarif avant de réessayer.",
+    "me0976743": "La génération a échoué. Nous n’avons pas pu confirmer le remboursement de vos crédits. Vérifiez votre solde et contactez l’assistance avant de réessayer.",
     "mc8cb6bc4": "La génération a échoué",
     "m26b943b8": "Échec de la génération",
     "md159c02e": "1. Plateforme cible",

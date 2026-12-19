@@ -80,6 +80,7 @@ import { useSession } from "@/lib/auth-client";
 import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
+  refreshUnconfirmedBalance,
   setCachedBalance,
   subscribeCreditsBalance,
 } from "@/lib/credits-client";
@@ -1909,10 +1910,18 @@ export function StudioWorkspace({
         rebateEligible?: boolean;
         rebateAmount?: number;
         remainingBalance?: number;
+        refundPending?: boolean;
         error?: string;
         code?: string;
       };
 
+      if (data.refundPending) {
+        setLookError(
+          copy("Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.")
+        );
+        refreshUnconfirmedBalance(session.user.id);
+        return;
+      }
       if (typeof data.remainingBalance === "number") {
         setBalance(data.remainingBalance);
         setCachedBalance(data.remainingBalance, session.user.id);

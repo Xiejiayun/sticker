@@ -214,6 +214,19 @@ export function classifyGenerationError(
   };
 }
 
+export function generationFailureResponse(
+  classified: ClassifiedGenerationError,
+  { creditsCost, refundedBalance }: { creditsCost: number; refundedBalance: number | null }
+): Response {
+  const outcome = refundedBalance === null
+    ? {
+        error: "Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.",
+        refundPending: true,
+      }
+    : { error: classified.message, remainingBalance: refundedBalance };
+  return Response.json({ code: classified.code, creditsCost, ...outcome }, { status: classified.status });
+}
+
 export async function runWithWaitUntil<T>(
   task: () => Promise<T>,
   label: string,

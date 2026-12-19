@@ -1373,6 +1373,7 @@
     "m26bacf59": "Insufficient credits (needs {value0}).",
     "m73fbf249": "Could not load AI images or pricing. You can still export without AI.",
     "m1a0fbfeb": "The AI price changed. No credits were charged. Check the new price before trying again.",
+    "me0976743": "Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.",
     "mc8cb6bc4": "Generation failed",
     "m26b943b8": "Failed to generate",
     "md159c02e": "1. Target Platform",

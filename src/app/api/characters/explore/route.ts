@@ -4,6 +4,7 @@ import { getServerSession } from "@/lib/auth";
 import {
   checkStudioMutation,
   classifyGenerationError,
+  generationFailureResponse,
   runWithWaitUntil,
 } from "@/lib/studio-request";
 import { getLookExploreCreditCost } from "@/config/pricing";
@@ -29,56 +30,6 @@ import {
 } from "@/lib/prompt/look-builder";
 import { getImageProvider } from "@/lib/ai/factory";
 import type { GenerateGridResult, ReferenceImageInput } from "@/lib/ai/types";
-
-function fallbackClassifyError(
-  err: unknown,
-  options: { aborted: boolean; abortedMessage: string; fallbackMessage: string }
-): { status: number; code: string; message: string } {
-  if (typeof classifyGenerationError === "function") {
-    return classifyGenerationError(err, options);
-  }
-  if (options.aborted) {
-    return { status: 504, code: "UPSTREAM_TIMEOUT", message: options.abortedMessage };
-  }
-  const errObj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
-  const code = typeof errObj?.code === "string" ? errObj.code : "UPSTREAM_UNAVAILABLE";
-  const rawMessage =
-    typeof errObj?.userMessage === "string"
-      ? errObj.userMessage
-      : err instanceof Error
-        ? err.message
-        : options.fallbackMessage;
-  const message =
-    rawMessage.split(/\r?\n\s*at\s+/)[0].replace(/\s+/g, " ").trim().slice(0, 300) ||
-    options.fallbackMessage;
-  const status =
-    code === "UPSTREAM_TIMEOUT"
-      ? 504
-      : code === "UPSTREAM_RATE_LIMITED"
-        ? 429
-        : code === "UPSTREAM_CONTENT_POLICY"
-          ? 422
-          : code === "REFERENCE_MISSING"
-            ? 400
-            : 502;
-  return { status, code, message };
-}
-
-async function safeRefund<T>(task: () => Promise<T>, label: string): Promise<T | null> {
-  if (typeof runWithWaitUntil === "function") {
-    return runWithWaitUntil(task, label);
-  }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      return await task();
-    } catch (err) {
-      if (attempt === 0) continue;
-      console.error(`[${label}] Failed:`, err);
-      return null;
-    }
-  }
-  return null;
-}
 
 function extensionForLookMime(
   mimeType: GenerateGridResult["mimeType"]
@@ -400,7 +351,7 @@ export async function POST(request: Request) {
       }
     );
   } catch (err) {
-    const classified = fallbackClassifyError(err, {
+    const classified = classifyGenerationError(err, {
       aborted: signal.aborted,
       abortedMessage: "Look preview timed out or was cancelled. Credits refunded.",
       fallbackMessage: "Look preview generation failed",
@@ -413,7 +364,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const refundedBalance = await safeRefund(
+    const refundedBalance = await runWithWaitUntil(
       () =>
         addCredits(
           userId,
@@ -425,14 +376,6 @@ export async function POST(request: Request) {
       `look:${lookId}:refund`
     );
 
-    return NextResponse.json(
-      {
-        error: classified.message,
-        code: classified.code,
-        creditsCost,
-        remainingBalance: refundedBalance ?? remainingBalance,
-      },
-      { status: classified.status }
-    );
+    return generationFailureResponse(classified, { creditsCost, refundedBalance });
   }
 }

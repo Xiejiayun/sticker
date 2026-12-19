@@ -272,6 +272,7 @@ flowchart LR
 4. **支付结算 + 钱包入账 + `PURCHASE` 流水（`settlePaidOrderAndGrantCredits`）**：
    - 仅当订单 `status = 'PENDING'` 且无同 `ref_id` 的 `PURCHASE` 流水时，在单条 SQL 中将订单置 `PAID`、记录 `external_id` 与 `paid_at`、增加钱包余额并写入 `PURCHASE` 流水。
 5. **通用 `holdCredits` / `addCredits`**：同样采用单条 CTE 并按 `(user_id, type, ref_id)` 幂等防重（用于 AI 投稿物料生成等场景）。
+   - 角色预览与投稿物料生成失败时，以原流水引用退回积分。首次退款和一次重试均未确认时，接口保留生成错误的 HTTP 状态、`code` 和 `creditsCost`，返回 `refundPending: true`，不返回 `remainingBalance`。前端提示核对余额并联系支持，刷新钱包但不自动重试生成。余额查询不证明某笔退款已到账，需按原流水对账。
 
 ### 4.3 作品库游标分页、搜索与缩略图（`src/lib/packs-list.ts`）
 
