@@ -55,6 +55,19 @@ interface PackSummary {
   createdAt: string;
 }
 
+async function fetchPacksPage(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const data = (await response.json()) as {
+    packs: PackSummary[];
+    nextCursor?: string | null;
+    totalCount?: number;
+    filteredCount?: number;
+  };
+  if (!Array.isArray(data.packs)) throw new Error("Invalid response");
+  return data;
+}
+
 const THUMB_TARGET_SIZE = 480;
 const THUMB_WEBP_QUALITY = 0.78;
 const THUMB_MAX_BYTES = 256 * 1024;
@@ -151,7 +164,9 @@ export function PacksGallery() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<"initial" | "more" | null>(null);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
+  const queryRequest = useRef<AbortController | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -321,41 +336,25 @@ export function PacksGallery() {
     return copy("Completed");
   }
 
-  const copyRef = useRef(copy);
-  copyRef.current = copy;
-  const hasLoadedOnceRef = useRef(false);
-
   useEffect(() => {
     if (sessionLoading) return;
     setLoadError(null);
+    setLoadingMore(false);
+    setNextCursor(null);
     if (!userId) {
-      hasLoadedOnceRef.current = false;
+      setLoadedUserId(null);
       setPacks([]);
       setTotalCount(0);
       setFilteredCount(0);
-      setNextCursor(null);
       setLoading(false);
       return;
     }
-    let active = true;
     const controller = new AbortController();
-    if (!hasLoadedOnceRef.current) {
-      setLoading(true);
-    }
-    fetch(buildPacksUrl(), { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<{
-          packs?: PackSummary[];
-          nextCursor?: string | null;
-          totalCount?: number;
-          filteredCount?: number;
-        }>;
-      })
+    queryRequest.current = controller;
+    setLoading(true);
+    fetchPacksPage(buildPacksUrl(), controller.signal)
       .then((data) => {
-        if (!Array.isArray(data.packs)) throw new Error("Invalid response");
-        if (!active) return;
-        hasLoadedOnceRef.current = true;
+        if (controller.signal.aborted) return;
         setPacks(data.packs);
         setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
         setTotalCount(typeof data.totalCount === "number" ? data.totalCount : data.packs.length);
@@ -363,49 +362,37 @@ export function PacksGallery() {
           typeof data.filteredCount === "number" ? data.filteredCount : data.packs.length
         );
       })
-      .catch((err) => {
-        if (!active || (err instanceof Error && err.name === "AbortError")) return;
-        setLoadError(
-          copyRef.current("Could not load your packs. The service may have reached its resource limit. Please retry later.")
-        );
+      .catch(() => {
+        if (!controller.signal.aborted) setLoadError("initial");
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (controller.signal.aborted) return;
+        setLoadedUserId(userId);
+        setLoading(false);
       });
-    return () => {
-      active = false;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [userId, sessionLoading, loadAttempt, statusFilter, debouncedQuery, locale]);
 
   async function handleLoadMore() {
-    if (!nextCursor || loadingMore) return;
+    const signal = queryRequest.current?.signal;
+    if (!signal || signal.aborted || !nextCursor || loading || loadingMore) return;
     setLoadingMore(true);
     setLoadError(null);
     try {
-      const res = await fetch(buildPacksUrl(nextCursor));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as {
-        packs?: PackSummary[];
-        nextCursor?: string | null;
-        totalCount?: number;
-        filteredCount?: number;
-      };
-      if (!Array.isArray(data.packs)) throw new Error("Invalid response");
+      const data = await fetchPacksPage(buildPacksUrl(nextCursor), signal);
+      if (signal.aborted) return;
       setPacks((prev) => {
-        const seen = new Set(prev.map((p) => p.id));
-        const appended = data.packs!.filter((p) => !seen.has(p.id));
+        const seen = new Set(prev.map((pack) => pack.id));
+        const appended = data.packs.filter((pack) => !seen.has(pack.id));
         return [...prev, ...appended];
       });
       setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
       if (typeof data.totalCount === "number") setTotalCount(data.totalCount);
       if (typeof data.filteredCount === "number") setFilteredCount(data.filteredCount);
     } catch {
-      setLoadError(
-        copy("Failed to load more packs. Please retry.")
-      );
+      if (!signal.aborted) setLoadError("more");
     } finally {
-      setLoadingMore(false);
+      if (!signal.aborted) setLoadingMore(false);
     }
   }
 
@@ -441,7 +428,7 @@ export function PacksGallery() {
     }
   }
 
-  if (sessionLoading || loading) {
+  if (sessionLoading || (userId && loadedUserId !== userId)) {
     return (
       <div className="mx-auto flex min-h-[50vh] max-w-5xl items-center justify-center px-4">
         <Loader2 className="h-6 w-6 animate-spin text-[#FF6B6B]" />
@@ -506,9 +493,9 @@ export function PacksGallery() {
         </div>
       )}
 
-      {loadError ? (
+      {loadError === "initial" ? (
         <div role="alert" className="sticker-card p-8 text-center space-y-4">
-          <p>{loadError}</p>
+          <p>{copy("Could not load your packs. The service may have reached its resource limit. Please retry later.")}</p>
           <button
             type="button"
             className="sticker-btn bg-white px-5 py-2"
@@ -569,7 +556,9 @@ export function PacksGallery() {
             </div>
           </div>
 
-          {packs.length === 0 ? (
+          {loading ? (
+            <p role="status" className="p-10 text-center text-sm font-bold text-[#645E78]">{copy("Loading...")}</p>
+          ) : packs.length === 0 ? (
             <div className="sticker-panel p-10 text-center text-sm font-bold text-[#645E78]">
               {copy("No matching sticker packs found.")}
             </div>
@@ -720,10 +709,15 @@ export function PacksGallery() {
 
           {nextCursor && (
             <div className="flex flex-col items-center gap-2 pt-2">
+              {loadError === "more" && (
+                <p role="alert" className="text-sm font-bold text-[#B42318]">
+                  {copy("Failed to load more packs. Please retry.")}
+                </p>
+              )}
               <button
                 type="button"
                 onClick={handleLoadMore}
-                disabled={loadingMore}
+                disabled={loadingMore || searchQuery.trim() !== debouncedQuery}
                 className="sticker-btn inline-flex items-center gap-2 bg-white px-6 py-2.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer disabled:opacity-60"
               >
                 {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
