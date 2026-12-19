@@ -944,6 +944,7 @@ export function StudioWorkspace({
   }
 
   function handleSelectTheme(nextThemeId: string) {
+    if (nextThemeId === themeId) return;
     setThemeId(nextThemeId);
     setPoseVariant(0);
     setEditedIndices([]);
@@ -3251,7 +3252,7 @@ export function StudioWorkspace({
                   type="button"
                   data-testid={theme.id}
                   aria-pressed={active}
-                  onClick={() => !active && handleSelectTheme(theme.id)}
+                  onClick={() => handleSelectTheme(theme.id)}
                   className={`min-w-0 cursor-pointer rounded-2xl border-2 px-4 py-3 text-start transition-colors ${
                     active ? "border-[#1E1B2E] bg-[#FFF3C4] shadow-[3px_3px_0_#1E1B2E]" :
                     "border-[#1E1B2E]/15 bg-white hover:border-[#1E1B2E] hover:bg-[#FFFDF7]"
