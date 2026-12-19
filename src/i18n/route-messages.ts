@@ -159,6 +159,7 @@ const PACKS_COPY_MESSAGES: readonly string[] = [
   "Sign In",
   "Sign in to view your Sticker Packs",
   "Slice",
+  "Sticker sheet unavailable.",
   "This pack is still generating. Wait for it to finish before deleting.",
   "Your finished sticker sheet",
 ];
@@ -301,6 +302,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Requires {value0}–{value1} stickers",
   "Reset",
   "Reset order",
+  "Retry",
   "Save Sheet",
   "Save native PNG instead",
   "Save sticker",
@@ -312,6 +314,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Share / Save",
   "Share failed",
   "Sheet",
+  "Sticker sheet unavailable.",
   "Sheet sliced & ready! Copy any sticker, click to polish, or switch to Store Submission Pack.",
   "Shift X",
   "Shift Y",

@@ -219,6 +219,8 @@ export function PackExporter({
   const [pack, setPack] = useState<PackDetail | null>(() => matchingInitialPack);
   const [loading, setLoading] = useState(() => matchingInitialPack === null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [failedSheetUrl, setFailedSheetUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Canvas & slicing controls
@@ -334,6 +336,7 @@ export function PackExporter({
     function applyPackDetail(nextPack: PackDetail) {
       hasLoadedPack = true;
       consecutivePollErrors = 0;
+      setFailedSheetUrl(null);
       setPack(nextPack);
       const isNewPack = captionsPackIdRef.current !== nextPack.id;
       captionsPackIdRef.current = nextPack.id;
@@ -399,7 +402,7 @@ export function PackExporter({
       }
     }
 
-    const currentInitialPack = initialPackKey ? initialPackRef.current : null;
+    const currentInitialPack = initialPackKey && loadAttempt === 0 ? initialPackRef.current : null;
     if (currentInitialPack) {
       applyPackDetail(currentInitialPack);
       if (
@@ -418,7 +421,7 @@ export function PackExporter({
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [packId, initialPackKey]);
+  }, [packId, initialPackKey, loadAttempt]);
 
   const packThemeId = pack?.themeId ?? null;
 
@@ -522,7 +525,7 @@ export function PackExporter({
   }, [exportMode, packId, packThemeId]);
 
   const packStatus = pack?.status ?? null;
-  const masterImageUrl = pack?.masterImageUrl ?? null;
+  const masterImageUrl = pack?.masterImageUrl === failedSheetUrl ? null : pack?.masterImageUrl ?? null;
 
   // Derive master sheet dimensions from the shared cached image loader (no duplicate Image probe).
   // For freshly generated packs (came from Studio initialPack), also fire-and-forget a 480x480 WebP thumb upload.
@@ -543,7 +546,7 @@ export function PackExporter({
         }
       })
       .catch(() => {
-        // Slicing effect handles user-facing load errors
+        if (!cancelled) setFailedSheetUrl(masterImageUrl);
       });
     return () => {
       cancelled = true;
@@ -910,12 +913,27 @@ export function PackExporter({
     );
   }
 
-  if (loadError || !pack) {
+  const missingSheet = pack?.status === "COMPLETED" && !masterImageUrl;
+  if (loadError || !pack || missingSheet) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
         <div className="sticker-card p-8 text-center space-y-4">
           <AlertCircle className="mx-auto h-10 w-10 text-[#EE5253]" />
-          <p className="font-black text-lg">{loadError || (copy("Pack not found"))}</p>
+          <p role="alert" className="font-black text-lg">
+            {loadError || (missingSheet ? copy("Sticker sheet unavailable.") : copy("Pack not found"))}
+          </p>
+          {missingSheet && (
+            <div>
+              <button
+                type="button"
+                className="sticker-btn inline-flex items-center gap-2 bg-[#FFF3C4] px-5 py-2 text-sm font-extrabold"
+                onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+              >
+                <RotateCcw className="h-4 w-4" />
+                {copy("Retry")}
+              </button>
+            </div>
+          )}
           <Link
             href="/packs"
             className="sticker-btn inline-flex items-center gap-2 bg-white px-5 py-2 text-sm font-extrabold"
