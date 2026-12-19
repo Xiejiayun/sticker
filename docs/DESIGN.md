@@ -292,7 +292,7 @@ flowchart LR
 | `/api/packs` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | GET 游标分页检索作品库；POST 原子扣费并同步等待 AI 生图落盘 R2 |
 | `/api/packs/[id]` | GET / DELETE | 已登录 + 所有权 + UUID 校验 | GET 签发 1 小时母图/参考图读链接；DELETE 拒绝删除进行中任务（409），存储优先可重试删除 |
 | `/api/packs/[id]/thumb` | POST | 已登录 + 同源 `Origin` + `image/webp` | 上传作品库轻量 WebP 缩略图至 R2 |
-| `/api/packs/[id]/assets` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | 列出或付费生成商店投稿物料（封面 `cover` / 横幅 `banner` / 图标 `icon`） |
+| `/api/packs/[id]/assets` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | 列出或付费生成投稿物料（封面 `cover`、横幅 `banner`、图标 `icon`、赞赏引导图 `reward_guide` 和致谢图 `reward_thanks`）。GET 仅在成功查询后返回 `assets` 和 `creditCost`；存储未配置或查询失败返回 503，不将失败视作空列表。 |
 | `/api/themes/plan` | POST | 已登录 + `application/json` + 同源 `Origin` | 调用 LLM 按市场文化语境规划 9/16 格自定义动作与配文 |
 | `/api/credits` | GET | 已登录 | 返回钱包余额、最近账本流水及当前用户订单状态（用于结账回跳核实入账） |
 | `/api/billing/checkout` | POST | 已登录 | 按服务端套餐报价创建 `PENDING` 订单并跳转 Stripe Checkout（透传当前语言） |
