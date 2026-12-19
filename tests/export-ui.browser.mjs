@@ -237,6 +237,43 @@ test('static pack: change matte, inspect real file, save PNG and compare downloa
   assert.deepEqual(await zip.file(/^sticker_01.*\.png$/)[0].async('nodebuffer'),single);
 });
 
+test('export selections expose the active mode, platform and companion asset choices to assistive technology', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  const chat = panel.getByRole('button', { name:'Quick Chat', exact:true });
+  const store = panel.getByRole('button', { name:'Store Pack', exact:true });
+  assert.equal(await chat.getAttribute('aria-pressed'), 'true');
+  await store.press('Enter');
+  assert.equal(await store.getAttribute('aria-pressed'), 'true');
+  assert.equal(await chat.getAttribute('aria-pressed'), 'false');
+
+  const platforms = panel.getByRole('group', { name:'1. Target Platform' });
+  const selected = platforms.getByRole('button', { pressed:true });
+  assert.match(await selected.innerText(), /WhatsApp Stickers/);
+  await platforms.getByRole('button', { name:/Discord/ }).press('Space');
+  assert.match(await selected.innerText(), /Discord/);
+  await panel.getByRole('button', { name:'Sticker (320×320)' }).press('Enter');
+  assert.equal(await panel.getByRole('button', { name:'Sticker (320×320)' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await panel.getByRole('button', { name:'Emoji (128×128)' }).getAttribute('aria-pressed'), 'false');
+
+  await platforms.getByRole('button', { name:/WeChat Sticker Store/ }).press('Enter');
+  assert.match(await selected.innerText(), /WeChat Sticker Store/);
+  const cover = panel.getByRole('group', { name:/Store Cover/ });
+  const icon = panel.getByRole('group', { name:/Chat Panel Icon/ });
+  const banner = panel.getByRole('group', { name:/Detail Banner/ });
+  await icon.getByRole('button', { name:'#16', exact:true }).press('Enter');
+  assert.equal(await icon.getByRole('button', { name:'#16', exact:true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await icon.getByRole('button', { name:'#1', exact:true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await cover.getByRole('button', { name:'#1', exact:true }).getAttribute('aria-pressed'), 'true');
+  await banner.getByRole('button', { name:'Mint Breeze' }).press('Space');
+  assert.equal(await banner.getByRole('button', { name:'Mint Breeze' }).getAttribute('aria-pressed'), 'true');
+  await chat.press('Enter');
+  assert.equal(await store.getAttribute('aria-pressed'), 'false');
+  assert.equal(await chat.getAttribute('aria-pressed'), 'true');
+});
+
 test('store thumbnail pickers scroll to the last sticker without widening the mobile page', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   for (const locale of ['en', 'zh', 'ar']) {

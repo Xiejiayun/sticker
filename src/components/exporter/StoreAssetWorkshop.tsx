@@ -596,7 +596,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         <div className="text-xs font-black text-[#1E1B2E]">
           {copy("1. Target Platform")}
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div role="group" aria-label={copy("1. Target Platform")} className="grid grid-cols-2 gap-1.5">
           {(props.platformOrder ?? PLATFORM_ORDER).map((pid) => {
             const pSpec = STORE_PLATFORM_SPECS[pid];
             const active = platform === pid;
@@ -604,6 +604,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
               <button
                 key={pid}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onChangePlatform(pid)}
                 className={`flex flex-col items-start rounded-xl border-2 px-2.5 py-2 text-start transition-all cursor-pointer ${
                   active
@@ -627,7 +628,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         </p>
 
         {platform === "discord" && (
-          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          <div role="group" aria-label={copy(spec.nameEn)} className="grid grid-cols-2 gap-1.5 pt-0.5">
             {(
               [
                 { id: "emoji", zh: "Emoji (128×128)", en: "Emoji (128×128)" },
@@ -637,6 +638,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
               <button
                 key={m.id}
                 type="button"
+                aria-pressed={discordMode === m.id}
                 onClick={() => onChangeDiscordMode(m.id)}
                 className={`rounded-lg border-2 border-[#1E1B2E] py-1.5 text-[11px] font-extrabold cursor-pointer ${
                   discordMode === m.id ? "bg-[#FFF3C4]" : "bg-white"
@@ -673,7 +675,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* A. Store Cover */}
           {spec.cover && (
-            <div className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
+            <div role="group" aria-label={copy(spec.cover.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black">
                   {copy(spec.cover.labelEn)}
@@ -681,6 +683,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
                     type="button"
+                    aria-pressed={!useAiCover}
                     onClick={() => onChangeUseAi("cover", false)}
                     className={`rounded-md px-2 py-0.5 cursor-pointer ${
                       !useAiCover ? "bg-[#FFF3C4]" : "text-[#645E78]"
@@ -690,6 +693,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={useAiCover}
                     onClick={() => onChangeUseAi("cover", true)}
                     className={`rounded-md px-2 py-0.5 cursor-pointer ${
                       useAiCover ? "bg-[#B8F2E6]" : "text-[#645E78]"
@@ -720,6 +724,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       <button
                         key={s.index}
                         type="button"
+                        aria-pressed={coverCellIndex === s.index}
                         onClick={() => onChangeCoverCell(s.index)}
                         className={`h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 bg-white p-0.5 cursor-pointer ${
                           coverCellIndex === s.index
@@ -771,7 +776,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* B. Chat Panel / Tray Icon */}
           {spec.icon && (
-            <div className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
+            <div role="group" aria-label={copy(spec.icon.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black">
                   {copy(spec.icon.labelEn)}
@@ -779,6 +784,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
                     type="button"
+                    aria-pressed={!useAiIcon}
                     onClick={() => onChangeUseAi("icon", false)}
                     className={`rounded-md px-2 py-0.5 cursor-pointer ${
                       !useAiIcon ? "bg-[#FFF3C4]" : "text-[#645E78]"
@@ -788,6 +794,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={useAiIcon}
                     onClick={() => onChangeUseAi("icon", true)}
                     className={`rounded-md px-2 py-0.5 cursor-pointer ${
                       useAiIcon ? "bg-[#B8F2E6]" : "text-[#645E78]"
@@ -834,6 +841,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        aria-pressed={iconHeadCrop}
                         onClick={() => onChangeIconConfig({ iconHeadCrop: true, iconZoom: 1.1 })}
                         className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
                           iconHeadCrop
@@ -845,6 +853,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       </button>
                       <button
                         type="button"
+                        aria-pressed={!iconHeadCrop}
                         onClick={() =>
                           onChangeIconConfig({
                             iconHeadCrop: false,
@@ -868,6 +877,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <button
                           key={s.index}
                           type="button"
+                          aria-pressed={iconCellIndex === s.index}
                           onClick={() => onChangeIconConfig({ iconCellIndex: s.index })}
                           className={`h-8 w-8 shrink-0 overflow-hidden rounded-md border bg-white p-0.5 cursor-pointer ${
                             iconCellIndex === s.index
@@ -952,7 +962,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* C. WeChat Detail Page Banner (750x400 No Text) */}
           {spec.banner && (
-            <div className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
+            <div role="group" aria-label={copy(spec.banner.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black">
                   {copy(spec.banner.labelEn)}
@@ -960,6 +970,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
                     type="button"
+                    aria-pressed={!useAiBanner}
                     onClick={() => onChangeUseAi("banner", false)}
                     className={`rounded-md px-2 py-0.5 cursor-pointer ${
                       !useAiBanner ? "bg-[#FFF3C4]" : "text-[#645E78]"
@@ -969,6 +980,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={useAiBanner}
                     onClick={() => onChangeUseAi("banner", true)}
                     className={`rounded-md px-2 py-0.5 cursor-pointer ${
                       useAiBanner ? "bg-[#B8F2E6]" : "text-[#645E78]"
@@ -1002,6 +1014,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <button
                           key={tpl.id}
                           type="button"
+                          aria-pressed={bannerTemplateId === tpl.id}
                           onClick={() => onChangeBannerConfig({ bannerTemplateId: tpl.id })}
                           title={copy(tpl.en)}
                           className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
@@ -1019,6 +1032,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <button
                           key={slotPos}
                           type="button"
+                          aria-expanded={editingBannerSlot === slotPos}
                           onClick={() =>
                             setEditingBannerSlot((cur) => (cur === slotPos ? null : slotPos))
                           }
@@ -1040,6 +1054,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <button
                           key={s.index}
                           type="button"
+                          aria-pressed={bannerCells[editingBannerSlot] === s.index}
                           onClick={() => {
                             const next: [number, number, number] = [...bannerCells] as [
                               number,
@@ -1069,6 +1084,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       <button
                         key={m.id}
                         type="button"
+                        aria-pressed={bannerMood === m.id}
                         onClick={() => setBannerMood(m.id)}
                         className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
                           bannerMood === m.id
@@ -1145,7 +1161,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 <div className="space-y-3 pt-1">
                   {/* D. Appreciation Guide (750x560) */}
                   {spec.rewardGuide && (
-                    <div className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
+                    <div role="group" aria-label={copy(spec.rewardGuide.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-black">
                           {copy(spec.rewardGuide.labelEn)}
@@ -1153,6 +1169,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                           <button
                             type="button"
+                            aria-pressed={!useAiRewardGuide}
                             onClick={() => onChangeUseAi("reward_guide", false)}
                             className={`rounded-md px-2 py-0.5 cursor-pointer ${
                               !useAiRewardGuide ? "bg-[#FFF3C4]" : "text-[#645E78]"
@@ -1162,6 +1179,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           </button>
                           <button
                             type="button"
+                            aria-pressed={useAiRewardGuide}
                             onClick={() => onChangeUseAi("reward_guide", true)}
                             className={`rounded-md px-2 py-0.5 cursor-pointer ${
                               useAiRewardGuide ? "bg-[#B8F2E6]" : "text-[#645E78]"
@@ -1194,6 +1212,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 <button
                                   key={tpl.id}
                                   type="button"
+                                  aria-pressed={rewardTemplateId === tpl.id}
                                   onClick={() =>
                                     onChangeRewardGuideConfig({ rewardTemplateId: tpl.id })
                                   }
@@ -1213,6 +1232,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 <button
                                   key={slotPos}
                                   type="button"
+                                  aria-expanded={editingRewardGuideSlot === slotPos}
                                   onClick={() =>
                                     setEditingRewardGuideSlot((cur) =>
                                       cur === slotPos ? null : slotPos
@@ -1238,6 +1258,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 <button
                                   key={s.index}
                                   type="button"
+                                  aria-pressed={rewardGuideCells[editingRewardGuideSlot] === s.index}
                                   onClick={() => {
                                     const next: [number, number] = [
                                       rewardGuideCells[0],
@@ -1270,6 +1291,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               <button
                                 key={m.id}
                                 type="button"
+                                aria-pressed={rewardGuideMood === m.id}
                                 onClick={() => setRewardGuideMood(m.id)}
                                 className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
                                   rewardGuideMood === m.id
@@ -1324,7 +1346,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                   {/* E. Appreciation Thanks (750x750) */}
                   {spec.rewardThanks && (
-                    <div className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
+                    <div role="group" aria-label={copy(spec.rewardThanks.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-black">
                           {copy(spec.rewardThanks.labelEn)}
@@ -1332,6 +1354,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                           <button
                             type="button"
+                            aria-pressed={!useAiRewardThanks}
                             onClick={() => onChangeUseAi("reward_thanks", false)}
                             className={`rounded-md px-2 py-0.5 cursor-pointer ${
                               !useAiRewardThanks ? "bg-[#FFF3C4]" : "text-[#645E78]"
@@ -1341,6 +1364,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           </button>
                           <button
                             type="button"
+                            aria-pressed={useAiRewardThanks}
                             onClick={() => onChangeUseAi("reward_thanks", true)}
                             className={`rounded-md px-2 py-0.5 cursor-pointer ${
                               useAiRewardThanks ? "bg-[#B8F2E6]" : "text-[#645E78]"
@@ -1373,6 +1397,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 <button
                                   key={tpl.id}
                                   type="button"
+                                  aria-pressed={rewardTemplateId === tpl.id}
                                   onClick={() =>
                                     onChangeRewardThanksConfig({ rewardTemplateId: tpl.id })
                                   }
@@ -1391,6 +1416,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 <button
                                   key={s.index}
                                   type="button"
+                                  aria-pressed={rewardThanksCellIndex === s.index}
                                   onClick={() =>
                                     onChangeRewardThanksConfig({ rewardThanksCellIndex: s.index })
                                   }
@@ -1417,6 +1443,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 <button
                                   key={m.id}
                                   type="button"
+                                  aria-pressed={rewardThanksMood === m.id}
                                   onClick={() => setRewardThanksMood(m.id)}
                                   className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
                                     rewardThanksMood === m.id

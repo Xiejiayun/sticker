@@ -1680,6 +1680,7 @@ export function PackExporter({
             <div className="grid grid-cols-2 gap-1.5 rounded-2xl border-2 border-[#1E1B2E] bg-[#F4EFE6] p-1">
               <button
                 type="button"
+                aria-pressed={exportMode === "chat"}
                 onClick={() => setExportMode("chat")}
                 className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-black transition-all cursor-pointer ${
                   exportMode === "chat"
@@ -1692,6 +1693,7 @@ export function PackExporter({
               </button>
               <button
                 type="button"
+                aria-pressed={exportMode === "store"}
                 onClick={handleEnterStoreMode}
                 className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-black transition-all cursor-pointer ${
                   exportMode === "store"
