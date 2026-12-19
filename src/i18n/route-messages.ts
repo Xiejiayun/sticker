@@ -127,6 +127,7 @@ const PRICING_COPY_MESSAGES: readonly string[] = [
  * Copy keys rendered by `PacksGallery` on `/packs`.
  */
 const PACKS_COPY_MESSAGES: readonly string[] = [
+  "All ({value0})",
   "All your expressions, in one place. Open a finished sheet to save individual PNGs or download the full ZIP.",
   "Cancel",
   "Cloud storage cleanup failed. The pack was kept so you can retry deletion.",
