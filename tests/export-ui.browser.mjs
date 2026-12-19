@@ -56,7 +56,7 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
     if (request.method() === 'POST' && url.pathname === '/api/packs' && submit) return submit(route,pack);
     if (request.method() !== 'GET') return route.abort();
     if (url.pathname === `/api/packs/${id}`) return route.fulfill({json:{pack}});
-    if (url.pathname === `/api/packs/${id}/assets`) return route.fulfill({json:{assets:{}}});
+    if (url.pathname === `/api/packs/${id}/assets`) return route.fulfill({json:{assets:{},creditCost:5}});
     if (url.pathname === '/media/fixture.png') return route.fulfill({contentType:'image/png',body:Buffer.from(master,'base64')});
     return url.pathname.startsWith('/api/') ? route.abort() : route.continue();
   });
@@ -318,7 +318,7 @@ test('late store assets restore untouched choices without replacing manual crops
   assert.deepEqual(requests, ['GET']);
 });
 
-test('late store generation keeps the chosen crop and the new image survives an older listing', async suite => {
+test('late store generation keeps the chosen crop and replaces the previously listed AI image', async suite => {
   const page = await browserFixture(suite);
   const endpoint = `**/api/packs/${id}/assets`;
   const listing = Promise.withResolvers();
@@ -341,17 +341,104 @@ test('late store generation keeps the chosen crop and the new image survives an 
   await Promise.all([page.waitForRequest(endpoint), panel.getByRole('button', { name:'Store Pack' }).click()]);
   const icon = panel.getByRole('group', { name:/Tray Icon/ });
   await icon.getByRole('button', { name:'✨ AI' }).click();
-  await Promise.all([page.waitForRequest(endpoint), icon.getByRole('button', { name:/Generate AI Icon/ }).click()]);
+  assert.equal(await icon.getByRole('button', { name:/Generate AI Icon/ }).isDisabled(), true);
+  listing.resolve();
+  await panel.getByText('7 credits / AI', { exact:true }).waitFor();
+  const [submission] = await Promise.all([page.waitForRequest(endpoint), icon.getByRole('button', { name:'Regenerate (7 cr)' }).click()]);
+  assert.equal(submission.postDataJSON().expectedCreditCost, 7);
   await icon.getByRole('button', { name:'Crop' }).click();
   await icon.getByRole('button', { name:'Full Center' }).click();
   const refreshed = page.waitForResponse('**/api/credits?summary=1');
   generation.resolve();
   await refreshed;
-  listing.resolve();
-  await panel.getByText('7 credits / AI', { exact:true }).waitFor();
   assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
   await Promise.all([page.waitForRequest(newIcon), icon.getByRole('button', { name:'✨ AI' }).click()]);
   assert.deepEqual(requests, ['GET', 'POST']);
+});
+
+test('store generation waits for valid pricing while manual bundles and retry stay available', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const endpoint = `**/api/packs/${id}/assets`;
+  const first = Promise.withResolvers();
+  const replies = [
+    { status:503, json:{} },
+    { json:{ assets:{} } },
+    { json:{ assets:{}, creditCost:0 } },
+    { json:{ assets:{}, creditCost:1.5 } },
+    { json:{ assets:null, creditCost:7 } },
+    { json:{ assets:{}, creditCost:7 } },
+  ];
+  const methods = [];
+  await page.route(endpoint, async route => {
+    methods.push(route.request().method());
+    if (methods.length === 1) {
+      await first.promise;
+      return route.fulfill({ json:{ assets:{}, creditCost:99 } });
+    }
+    return route.fulfill(replies[methods.length - 2]);
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  await page.clock.install();
+  const panel = page.getByRole('complementary');
+  await Promise.all([page.waitForRequest(endpoint), panel.getByRole('button', { name:'Store Pack' }).click()]);
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const sources = panel.getByRole('button', { name:'✨ AI', exact:true });
+  assert.equal(await sources.count(), 5);
+  for (const source of await sources.all()) await source.click();
+  const generate = panel.getByRole('button', { name:/Generate AI / });
+  assert.equal(await generate.count(), 5);
+  assert.equal(await generate.and(page.locator('button:disabled')).count(), 5);
+  assert.doesNotMatch(await panel.innerText(), /5 (cr\)|credits \/ AI)/);
+  await page.clock.fastForward(20_000);
+  const alert = panel.getByRole('alert').filter({ hasText:'Could not load AI images or pricing' });
+  await alert.waitFor({ timeout:5_000 });
+  const zip = await JSZip.loadAsync(await download(page, panel.getByRole('button', { name:/Export WeChat Sticker Store Bundle/ })));
+  assert.ok(zip.file('01_表情主图_240x240/01.png'));
+  for (const reply of replies) {
+    assert.equal(await generate.and(page.locator('button:disabled')).count(), 5);
+    await Promise.all([page.waitForResponse(endpoint), alert.getByRole('button', { name:'Retry' }).click()]);
+    if (reply !== replies.at(-1)) await alert.waitFor({ timeout:5_000 });
+  }
+  await panel.getByText('7 credits / AI', { exact:true }).waitFor();
+  first.resolve();
+  await page.clock.fastForward(500);
+  assert.equal(await alert.count(), 0);
+  assert.equal(await generate.filter({ hasText:'(7 cr)' }).and(page.locator('button:enabled')).count(), 5);
+  assert.deepEqual(methods, Array(replies.length + 1).fill('GET'));
+});
+
+test('store price changes require a new click at the refreshed price', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:320, height:800 });
+  const quotes = [];
+  await page.route(`**/api/packs/${id}/assets`, route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json:{ assets:{}, creditCost:quotes.length ? 9 : 7 } });
+    }
+    quotes.push(route.request().postDataJSON().expectedCreditCost);
+    return quotes.length === 1
+      ? route.fulfill({ status:409, json:{ code:'CREDIT_COST_CHANGED', creditCost:9 } })
+      : route.fulfill({ status:402, json:{ code:'INSUFFICIENT_CREDITS' } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const thanks = panel.getByRole('group', { name:/Appreciation Thanks/ });
+  await thanks.getByRole('button', { name:'✨ AI' }).click();
+  await thanks.getByRole('button', { name:'Generate AI Thanks (7 cr)' }).click();
+  const alert = panel.getByRole('alert').filter({ hasText:'No credits were charged' });
+  await alert.waitFor({ timeout:5_000 });
+  const confirm = thanks.getByRole('button', { name:'Generate AI Thanks (9 cr)' });
+  await confirm.waitFor();
+  const bounds = await alert.boundingBox();
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 800, JSON.stringify(bounds));
+  assert.deepEqual(quotes, [7]);
+  await confirm.press('Enter');
+  await panel.getByText('Insufficient credits (needs 9).', { exact:true }).waitFor();
+  assert.deepEqual(quotes, [7, 9]);
 });
 
 test('choosing a sticker returns keyboard focus to the edited banner or appreciation slot', async suite => {
@@ -967,7 +1054,7 @@ test('studio: dropped POST response recovers completed pack by derived ID withou
       return route.fulfill({ json: { pack: recoveredPack } });
     }
     if (recoveredPack && url.pathname === `/api/packs/${recoveredPack.id}/assets`) {
-      return route.fulfill({ json: { assets: {} } });
+      return route.fulfill({ json: { assets: {}, creditCost: 5 } });
     }
     return route.fallback();
   });

@@ -72,7 +72,9 @@ interface StoreAssetWorkshopProps {
   stickerOrder?: readonly number[];
   isZh: boolean;
   isSignedIn: boolean;
-  assetCreditCost: number;
+  assetCreditCost: number | null;
+  assetsLoadFailed: boolean;
+  onRefreshAssets: () => void;
   platform: StorePlatformId;
   platformOrder?: StorePlatformId[];
   discordMode: DiscordMode;
@@ -134,6 +136,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     isZh,
     isSignedIn,
     assetCreditCost,
+    assetsLoadFailed,
+    onRefreshAssets,
     platform,
     discordMode,
     coverCellIndex,
@@ -191,6 +195,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
   const generatingRef = useRef(false);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const assetErrorRef = useRef<HTMLDivElement>(null);
   const [coverPrompt, setCoverPrompt] = useState("");
   const [iconPrompt, setIconPrompt] = useState("");
   const [bannerPrompt, setBannerPrompt] = useState("");
@@ -512,8 +517,15 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [generatingKind]);
 
+  useEffect(() => {
+    if (assetError && document.activeElement === document.body) assetErrorRef.current?.focus();
+  }, [assetError]);
+
+  const generationDisabled = generatingKind !== null || assetCreditCost === null;
+  const costLabel = assetCreditCost ?? "…";
+
   async function handleGenerateAiAsset(kind: StoreAssetKind) {
-    if (generatingRef.current) return;
+    if (generatingRef.current || assetCreditCost === null) return;
     if (!isSignedIn) {
       setAssetError(copy("Please sign in to generate AI store assets"));
       return;
@@ -546,6 +558,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientRequestId: crypto.randomUUID(),
+          expectedCreditCost: assetCreditCost,
           kind,
           platform,
           userPrompt: customPrompt.trim(),
@@ -562,6 +575,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         setCachedBalance(data.remainingBalance);
       }
       if (!res.ok || !data.imageUrl) {
+        if (res.status === 409 && data.code === "CREDIT_COST_CHANGED") {
+          setAssetError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
+          onRefreshAssets();
+          return;
+        }
         if (data.code === "INSUFFICIENT_CREDITS") {
           setAssetError(copy("Insufficient credits (needs {value0}).", { value0: assetCreditCost }));
           return;
@@ -655,8 +673,10 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
       {assetError && (
         <div
+          ref={assetErrorRef}
+          tabIndex={-1}
           role="alert"
-          className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#EE5253] space-y-1"
+          className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#991B1B] space-y-1"
         >
           <div>{assetError}</div>
         </div>
@@ -669,11 +689,21 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <span className="text-xs font-black text-[#1E1B2E]">
               {copy("2. Companion Store Assets")}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF3C4] px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
-              <Coins className="h-3 w-3 text-[#FB5607]" />
-              {copy("{value0} credits / AI", { value0: assetCreditCost })}
-            </span>
+            {!assetsLoadFailed && (
+              <span role="status" className="inline-flex items-center gap-1 rounded-full bg-[#FFF3C4] px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
+                <Coins className="h-3 w-3 shrink-0 text-[#FB5607]" />
+                {assetCreditCost === null ? copy("Loading...") : copy("{value0} credits / AI", { value0: assetCreditCost })}
+              </span>
+            )}
           </div>
+          {assetsLoadFailed && (
+            <div role="alert" className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#1E1B2E]">
+              <p>{copy("Could not load AI images or pricing. You can still export without AI.")}</p>
+              <button type="button" onClick={onRefreshAssets} className="mt-2 cursor-pointer rounded-lg border-2 border-[#1E1B2E] bg-white px-3 py-1.5 font-black">
+                {copy("Retry")}
+              </button>
+            </div>
+          )}
 
           {/* A. Store Cover */}
           {spec.cover && (
@@ -751,7 +781,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     />
                     <button
                       type="button"
-                      disabled={generatingKind !== null}
+                      disabled={generationDisabled}
                       onClick={() => handleGenerateAiAsset("cover")}
                       className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1 text-[11px] font-black cursor-pointer disabled:opacity-60"
                     >
@@ -766,8 +796,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         {generatingKind === "cover"
                           ? copy("Generating...")
                           : aiAssets.cover
-                            ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
-                            : copy("Generate AI Cover ({value0} cr)", { value0: assetCreditCost })}
+                            ? copy("Regenerate ({value0} cr)", { value0: costLabel })
+                            : copy("Generate AI Cover ({value0} cr)", { value0: costLabel })}
                       </span>
                     </button>
                   </div>
@@ -937,7 +967,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     />
                     <button
                       type="button"
-                      disabled={generatingKind !== null}
+                      disabled={generationDisabled}
                       onClick={() => handleGenerateAiAsset("icon")}
                       className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1 text-[11px] font-black cursor-pointer disabled:opacity-60"
                     >
@@ -952,8 +982,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         {generatingKind === "icon"
                           ? copy("Generating...")
                           : aiAssets.icon
-                            ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
-                            : copy("Generate AI Icon ({value0} cr)", { value0: assetCreditCost })}
+                            ? copy("Regenerate ({value0} cr)", { value0: costLabel })
+                            : copy("Generate AI Icon ({value0} cr)", { value0: costLabel })}
                       </span>
                     </button>
                   </div>
@@ -1114,7 +1144,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                   <button
                     type="button"
-                    disabled={generatingKind !== null}
+                    disabled={generationDisabled}
                     onClick={() => handleGenerateAiAsset("banner")}
                     className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1.5 text-xs font-black shadow-[2px_2px_0px_#1E1B2E] cursor-pointer disabled:opacity-60"
                   >
@@ -1129,8 +1159,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       {generatingKind === "banner"
                         ? copy("Generating banner...")
                         : aiAssets.banner
-                          ? copy("Regenerate AI Banner ({value0} cr)", { value0: assetCreditCost })
-                          : copy("Generate AI Banner ({value0} cr)", { value0: assetCreditCost })}
+                          ? copy("Regenerate AI Banner ({value0} cr)", { value0: costLabel })
+                          : copy("Generate AI Banner ({value0} cr)", { value0: costLabel })}
                     </span>
                   </button>
                 </div>
@@ -1324,7 +1354,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                           <button
                             type="button"
-                            disabled={generatingKind !== null}
+                            disabled={generationDisabled}
                             onClick={() => handleGenerateAiAsset("reward_guide")}
                             className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1.5 text-xs font-black shadow-[2px_2px_0px_#1E1B2E] cursor-pointer disabled:opacity-60"
                           >
@@ -1339,9 +1369,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               {generatingKind === "reward_guide"
                                 ? copy("Generating...")
                                 : aiAssets.reward_guide
-                                  ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
+                                  ? copy("Regenerate ({value0} cr)", { value0: costLabel })
                                   : copy("Generate AI Guide ({value0} cr)", {
-                                      value0: assetCreditCost,
+                                      value0: costLabel,
                                     })}
                             </span>
                           </button>
@@ -1474,7 +1504,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             />
                             <button
                               type="button"
-                              disabled={generatingKind !== null}
+                              disabled={generationDisabled}
                               onClick={() => handleGenerateAiAsset("reward_thanks")}
                               className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-[#1E1B2E] bg-[#FFF3C4] py-1 text-[11px] font-black cursor-pointer disabled:opacity-60"
                             >
@@ -1489,9 +1519,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                 {generatingKind === "reward_thanks"
                                   ? copy("Generating...")
                                   : aiAssets.reward_thanks
-                                    ? copy("Regenerate ({value0} cr)", { value0: assetCreditCost })
+                                    ? copy("Regenerate ({value0} cr)", { value0: costLabel })
                                     : copy("Generate AI Thanks ({value0} cr)", {
-                                        value0: assetCreditCost,
+                                        value0: costLabel,
                                       })}
                               </span>
                             </button>

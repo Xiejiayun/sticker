@@ -1371,6 +1371,8 @@
     "m1eb999f5": "Usar como icono",
     "m7da07a9b": "Inicie sesión para generar activos de tienda de IA",
     "m26bacf59": "Créditos insuficientes (necesita {value0}).",
+    "m73fbf249": "No se pudieron cargar las imágenes de IA o los precios. Puedes seguir exportando sin IA.",
+    "m1a0fbfeb": "El precio de la generación con IA ha cambiado. No se descontaron créditos. Revisa el nuevo precio antes de volver a intentarlo.",
     "mc8cb6bc4": "Generación fallida",
     "m26b943b8": "No se pudo generar",
     "md159c02e": "1. Plataforma de destino",

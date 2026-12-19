@@ -1371,6 +1371,8 @@
     "m1eb999f5": "Use as Icon",
     "m7da07a9b": "Please sign in to generate AI store assets",
     "m26bacf59": "Insufficient credits (needs {value0}).",
+    "m73fbf249": "Could not load AI images or pricing. You can still export without AI.",
+    "m1a0fbfeb": "The AI price changed. No credits were charged. Check the new price before trying again.",
     "mc8cb6bc4": "Generation failed",
     "m26b943b8": "Failed to generate",
     "md159c02e": "1. Target Platform",

@@ -1371,6 +1371,8 @@
     "m1eb999f5": "Utiliser comme icône",
     "m7da07a9b": "Veuillez vous connecter pour générer des ressources de magasin AI",
     "m26bacf59": "Crédits insuffisants (nécessite {value0}).",
+    "m73fbf249": "Impossible de charger les images IA ou les tarifs. Vous pouvez toujours exporter sans IA.",
+    "m1a0fbfeb": "Le tarif de la génération par IA a changé. Aucun crédit n’a été débité. Vérifiez le nouveau tarif avant de réessayer.",
     "mc8cb6bc4": "La génération a échoué",
     "m26b943b8": "Échec de la génération",
     "md159c02e": "1. Plateforme cible",
