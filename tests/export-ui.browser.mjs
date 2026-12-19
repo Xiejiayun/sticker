@@ -743,6 +743,85 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   assert.equal(zip.file(/\.png$/).length,9);
 });
 
+test('studio uses runtime prices and asks again before charging a changed look or pack price', async suite => {
+  const looks = [], packs = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    packs.push(route.request().postDataJSON());
+    if (packs.length === 1) return route.fulfill({ status:409, json:{
+      code:'CREDIT_COST_CHANGED', creditCost:11, baseCreditCost:11, rebateAmount:0,
+    } });
+    return route.fulfill({ status:201, json:{ pack, remainingBalance:89 } });
+  });
+  await page.route('**/api/credits?summary=1', route => route.fulfill({ json:{
+    balance:100, lookExploreCost:7, gridCosts:{ '3x3':13, '4x4':21 },
+  } }));
+  await page.route('**/api/characters/explore', route => {
+    looks.push(route.request().postDataJSON().expectedCreditCost);
+    return route.fulfill({ status:409, json:{ code:'CREDIT_COST_CHANGED', creditCost:9 } });
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A cat in a scarf');
+  await page.getByTestId('step1-next-btn').click();
+  const preview = page.getByTestId('generate-look-btn');
+  const alert = page.getByRole('alert').filter({ hasText:'No credits were charged' });
+  assert.match(await preview.innerText(), /7 Credits/);
+  await preview.click();
+  await alert.waitFor({ timeout:5000 });
+  assert.match(await preview.innerText(), /9 Credits/);
+  assert.deepEqual(looks, [7]);
+  await page.getByTestId('stepper-step-3').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  assert.match(await generate.innerText(), /13 Credits/);
+  await page.getByRole('button', { name:/4 × 4/ }).click();
+  assert.match(await generate.innerText(), /21 Credits/);
+  await page.getByRole('button', { name:/3 × 3/ }).click();
+  await generate.click();
+  await alert.waitFor({ timeout:5000 });
+  assert.match(await generate.innerText(), /11 Credits/);
+  assert.deepEqual(packs.map(request => request.expectedCreditCost), [13]);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('stickerjam_pending_generation_v1')), null);
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.deepEqual(packs.map(request => request.expectedCreditCost), [13, 11]);
+  assert.notEqual(packs[0].clientRequestId, packs[1].clientRequestId);
+  assert.equal(packs[1].userPrompt, 'A cat in a scarf');
+});
+
+test('studio re-quotes a restored draft, keeping an eligible rebate and dropping one spent elsewhere', async suite => {
+  const requests = [];
+  const rebateLookId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1';
+  const page = await browserFixture(suite, (route, pack) => {
+    requests.push(route.request().postDataJSON());
+    const rebateAmount = requests.length === 1 ? 2 : 0;
+    if (requests.length <= 2) return route.fulfill({ status:409, json:{
+      code:'CREDIT_COST_CHANGED', baseCreditCost:14, rebateAmount, creditCost:14 - rebateAmount,
+    } });
+    return route.fulfill({ status:201, json:{ pack, remainingBalance:86 } });
+  });
+  await page.setViewportSize({ width:320, height:640 });
+  await page.addInitScript(draft => sessionStorage.setItem('stickerjam_studio_draft_v1', JSON.stringify(draft)), {
+    ownerUserId:user.id, userPrompt:'Restored cat', workflowStep:3, rebateLookId, rebateAmount:2,
+  });
+  await page.goto(new URL('/en/studio',origin).href);
+  const generate = page.getByTestId('generate-pack-btn');
+  assert.match(await generate.innerText(), /8 Credits/);
+  for (const [postCount, cost] of [[1, 12], [2, 14]]) {
+    await generate.click();
+    await generate.filter({ hasText:`(${cost} Credits)` }).waitFor({ timeout:5000 });
+    const alert = page.getByRole('alert').filter({ hasText:'No credits were charged' });
+    await alert.waitFor({ timeout:5000 });
+    assert.equal(await alert.evaluate(element => element === document.activeElement), true);
+    assert.equal(requests.length, postCount);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('stickerjam_pending_generation_v1')), null);
+  }
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.deepEqual(requests.map(body => [body.expectedCreditCost, body.rebateLookId]), [
+    [8, rebateLookId], [12, rebateLookId], [14, undefined],
+  ]);
+});
+
 test('studio checks an unconfirmed refund across reload and poll timeout without resubmitting', async suite => {
   let posts=0, packId, settled=false;
   const page=await browserFixture(suite,async route=>{

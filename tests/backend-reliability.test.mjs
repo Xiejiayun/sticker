@@ -288,6 +288,7 @@ function createPacksRouteFixture(generateGrid, options = {}) {
     "@/config/themes": themes,
     "@/lib/credits": {
       getCreditBalance: async () => state.balance,
+      holdCreditsAndCreatePackWithRebate: options.holdWithRebate,
       holdCreditsAndCreatePack: async (input) => {
         state.holds++;
         state.initialStatuses.push(input.initialStatus ?? "PENDING");
@@ -371,6 +372,60 @@ function createPacksRouteFixture(generateGrid, options = {}) {
 
   return { POST: route.POST, state, packsById };
 }
+
+test("POST /api/packs rejects stale net quotes before billing and recovers already accepted requests first", async () => {
+  const clientRequestId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const rebateLookId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1";
+  const rebateChecks = [];
+  let generations = 0;
+  const fixture = createPacksRouteFixture(async () => {
+    generations++;
+    return { imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/webp" };
+  }, {
+    holdWithRebate: async (input) => {
+      rebateChecks.push([input.creditsCost, input.expectedCreditCost, input.rebateLookId]);
+      return { priceChanged: true, creditsCost: 7, rebateAmount: 3 };
+    },
+  });
+  const submit = (expectedCreditCost, extra = {}) => fixture.POST(new Request(`${ORIGIN}/api/packs`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify({
+      clientRequestId, gridSize: "3x3", styleId: "chibi-handdrawn", themeId: "daily-essentials",
+      captionMode: "en", userPrompt: "cat", expectedCreditCost, ...extra,
+    }),
+  }));
+
+  for (const invalid of [0, 10.5, "10", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await submit(invalid)).status, 400);
+  }
+  for (const [quote, extra, cost, rebate] of [[8, {}, 10, 0], [12, {}, 10, 0], [8, { rebateLookId }, 7, 3]]) {
+    const response = await submit(quote, extra);
+    assert.equal(response.status, 409);
+    const changed = await response.json();
+    assert.equal(changed.code, "CREDIT_COST_CHANGED");
+    assert.equal(changed.creditCost, cost);
+    assert.equal(changed.baseCreditCost, 10);
+    assert.equal(changed.rebateAmount, rebate);
+    assert.equal(changed.pack, undefined);
+  }
+  assert.deepEqual(rebateChecks, [[10, 8, rebateLookId]]);
+  assert.equal(fixture.state.balance, 100);
+  assert.equal(fixture.state.holds, 0);
+  assert.equal(fixture.packsById.size, 0);
+  assert.equal(generations, 0);
+
+  const accepted = await submit(10);
+  assert.equal(accepted.status, 201);
+  const duplicate = await submit(8);
+  assert.equal(duplicate.status, 200);
+  const recovered = await duplicate.json();
+  assert.equal(recovered.deduplicated, true);
+  assert.equal(recovered.pack.id, (await accepted.json()).pack.id);
+  assert.equal(fixture.state.balance, 90);
+  assert.equal(fixture.state.holds, 1);
+  assert.equal(generations, 1);
+});
 
 test("POST /api/packs self-heals stale PROCESSING packs on clientRequestId dedup and returns existingPack before missing-ref failure", async () => {
   const clientRequestId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";

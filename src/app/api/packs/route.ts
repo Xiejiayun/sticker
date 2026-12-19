@@ -139,6 +139,7 @@ async function signReferenceImages<T extends { url: string }>(
 
 const CreatePackSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
+  expectedCreditCost: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   gridSize: z.enum(["3x3", "4x4"]),
   styleId: z.string().min(1),
   themeId: z.string().min(1),
@@ -550,6 +551,17 @@ export async function POST(request: Request) {
     }
   }
 
+  function changedQuote(creditCost: number, rebateAmount: number) {
+    return NextResponse.json(
+      { error: "Pack price changed", code: "CREDIT_COST_CHANGED", creditCost, baseCreditCost: baseCreditsCost, rebateAmount },
+      { status: 409 }
+    );
+  }
+
+  if (!data.rebateLookId && data.expectedCreditCost !== undefined && data.expectedCreditCost !== baseCreditsCost) {
+    return changedQuote(baseCreditsCost, 0);
+  }
+
   // Load reference blobs directly in a single parallel pass (eliminating the
   // redundant R2 bucket.head() + bucket.get() double-read per reference).
   const refLoadResults = await Promise.all(
@@ -573,44 +585,40 @@ export async function POST(request: Request) {
   // directly as PROCESSING, and record HOLD ledger entry (eliminating the extra
   // PENDING -> PROCESSING DB roundtrip and the PENDING vs FAILED race).
   const createdAt = new Date();
+  const holdInput = {
+    packId,
+    userId,
+    gridSize: data.gridSize,
+    styleId: data.styleId,
+    themeId: data.themeId,
+    captionMode: data.captionMode,
+    userPrompt: trimmedPrompt,
+    slotsConfig,
+    referenceImages: data.references,
+    creditsCost: baseCreditsCost,
+    holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
+    initialStatus: "PROCESSING" as const,
+  };
   let remainingBalance: number | null;
   try {
-    if (data.rebateLookId && typeof holdCreditsAndCreatePackWithRebate === "function") {
+    if (data.rebateLookId) {
       const held = await holdCreditsAndCreatePackWithRebate({
-        packId,
-        userId,
-        gridSize: data.gridSize,
-        styleId: data.styleId,
-        themeId: data.themeId,
-        captionMode: data.captionMode,
-        userPrompt: trimmedPrompt,
-        slotsConfig,
-        referenceImages: data.references,
-        creditsCost: baseCreditsCost,
-        holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
+        ...holdInput,
         rebateLookId: data.rebateLookId,
-        initialStatus: "PROCESSING",
+        expectedCreditCost: data.expectedCreditCost,
       });
+      if (held && "priceChanged" in held) {
+        const existing = data.clientRequestId ? await findExistingOwnedPack() : null;
+        if (existing) return buildDeduplicatedResponse(existing);
+        return changedQuote(held.creditsCost, held.rebateAmount);
+      }
       remainingBalance = held ? held.balance : null;
       if (held) {
         effectiveCreditsCost = held.creditsCost;
         rebateApplied = held.rebateApplied;
       }
     } else {
-      remainingBalance = await holdCreditsAndCreatePack({
-        packId,
-        userId,
-        gridSize: data.gridSize,
-        styleId: data.styleId,
-        themeId: data.themeId,
-        captionMode: data.captionMode,
-        userPrompt: trimmedPrompt,
-        slotsConfig,
-        referenceImages: data.references,
-        creditsCost: baseCreditsCost,
-        holdNote: `Generate ${data.gridSize} sticker pack (${data.styleId})`,
-        initialStatus: "PROCESSING",
-      });
+      remainingBalance = await holdCreditsAndCreatePack(holdInput);
     }
   } catch (err) {
     // Handle concurrent duplicate POST with the same clientRequestId cleanly without double-charging.

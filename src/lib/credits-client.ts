@@ -6,9 +6,20 @@ export interface CreditsBalanceSnapshot {
   fetchedAt: number;
 }
 
+export interface StudioCreditCosts {
+  cost3x3: number;
+  cost4x4: number;
+  lookExploreCost: number;
+}
+
+export function isCreditCost(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
 const DEFAULT_TTL_MS = 15_000;
 
 let cachedBalance: number | null = null;
+let cachedStudioCosts: StudioCreditCosts | null = null;
 let cachedIsAdmin = false;
 let cachedUserId: string | null = null;
 let cachedAt = 0;
@@ -46,6 +57,10 @@ export function getCachedCreditsBalance(userId?: string | null): number | null {
   return cachedBalance;
 }
 
+export function getCachedStudioCosts(userId: string | null): StudioCreditCosts | null {
+  return userId && cachedUserId === userId ? cachedStudioCosts : null;
+}
+
 export function getCachedIsAdmin(userId?: string | null): boolean {
   if (!userId || cachedUserId !== userId) {
     return false;
@@ -73,6 +88,7 @@ export function subscribeIsAdmin(
 
 export function setCachedBalance(balance: number | null, userId?: string | null): void {
   cacheEpoch++;
+  if (userId !== undefined && userId !== cachedUserId) cachedStudioCosts = null;
   if (balance === null) {
     cachedBalance = null;
     cachedUserId = userId ?? null;
@@ -110,6 +126,7 @@ export function refreshUnconfirmedBalance(userId: string): void {
 export function resetCreditsStore(): void {
   cacheEpoch++;
   cachedBalance = null;
+  cachedStudioCosts = null;
   cachedIsAdmin = false;
   cachedUserId = null;
   cachedAt = 0;
@@ -151,16 +168,28 @@ export async function fetchCreditsBalanceSummary(options?: {
   const request = fetch("/api/credits?summary=1")
     .then(async (res) => {
       if (!res.ok) return null;
-      const data = (await res.json()) as { balance?: unknown; isAdmin?: unknown };
+      const data = (await res.json()) as {
+        balance?: unknown;
+        isAdmin?: unknown;
+        gridCosts?: { "3x3"?: unknown; "4x4"?: unknown };
+        lookExploreCost?: unknown;
+      };
+      const cost3x3 = data?.gridCosts?.["3x3"];
+      const cost4x4 = data?.gridCosts?.["4x4"];
+      const lookExploreCost = data?.lookExploreCost;
       return {
         balance: typeof data?.balance === "number" ? data.balance : null,
         isAdmin: data?.isAdmin === true,
+        costs: isCreditCost(cost3x3) && isCreditCost(cost4x4) && isCreditCost(lookExploreCost)
+          ? { cost3x3, cost4x4, lookExploreCost }
+          : null,
       };
     })
     .then((summary) => {
       if (cacheEpoch !== requestEpoch) return null;
       if (summary && typeof summary.balance === "number") {
         cachedBalance = summary.balance;
+        cachedStudioCosts = summary.costs;
         cachedIsAdmin = summary.isAdmin;
         cachedUserId = userId;
         cachedAt = Date.now();
