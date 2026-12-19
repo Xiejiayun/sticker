@@ -1371,6 +1371,8 @@
     "m1eb999f5": "Als Symbol verwenden",
     "m7da07a9b": "Bitte melden Sie sich an, um AI-Store-Assets zu generieren",
     "m26bacf59": "Unzureichende Credits (benötigt {value0}).",
+    "m73fbf249": "KI-Bilder oder Preise konnten nicht geladen werden. Der Export ohne KI ist weiterhin möglich.",
+    "m1a0fbfeb": "Der Preis für die KI-Generierung hat sich geändert. Es wurden keine Credits abgezogen. Prüfe vor dem nächsten Versuch den neuen Preis.",
     "mc8cb6bc4": "Die Generierung ist fehlgeschlagen",
     "m26b943b8": "Generierung fehlgeschlagen",
     "md159c02e": "1. Zielplattform",

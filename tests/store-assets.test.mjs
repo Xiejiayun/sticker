@@ -442,6 +442,42 @@ test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, a
   assert.equal(fail.state.refunds, 1);
 });
 
+test("store asset generation rejects invalid or stale quotes before charging or generating", async () => {
+  const context = { params: Promise.resolve({ id: VALID_UUID }) };
+  let generations = 0;
+  const fixture = assetRouteFixture(async () => {
+    generations++;
+    return { imageBytes: new Uint8Array([1]), mimeType: "image/png" };
+  });
+  const submit = (expectedCreditCost) => fixture.POST(
+    new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "icon", expectedCreditCost }),
+    }),
+    context
+  );
+
+  for (const invalid of [0, -1, 1.5, "5", null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await submit(invalid)).status, 400);
+  }
+  for (const stale of [4, 7]) {
+    const response = await submit(stale);
+    assert.equal(response.status, 409);
+    const result = await response.json();
+    assert.equal(result.code, "CREDIT_COST_CHANGED");
+    assert.equal(result.creditCost, 5);
+  }
+  assert.deepEqual(fixture.state, { balance: 50, holds: 0, refunds: 0, uploaded: [] });
+  assert.equal(generations, 0);
+  const confirmed = await submit(5);
+  assert.equal(confirmed.status, 201);
+  assert.equal((await confirmed.json()).creditsCost, 5);
+  assert.equal(fixture.state.balance, 45);
+  assert.equal(fixture.state.holds, 1);
+  assert.equal(generations, 1);
+});
+
 test("POST /api/packs/[id]/assets maps reward_guide and reward_thanks aspect ratios and opaque backgrounds even when provider supports transparency", async () => {
   const ctx = { params: Promise.resolve({ id: VALID_UUID }) };
   const seen = [];

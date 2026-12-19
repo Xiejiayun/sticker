@@ -281,8 +281,8 @@ export function PackExporter({
   const useAiBanner = aiChoices.banner ?? Boolean(aiAssets.banner);
   const useAiRewardGuide = aiChoices.reward_guide ?? Boolean(aiAssets.reward_guide);
   const useAiRewardThanks = aiChoices.reward_thanks ?? Boolean(aiAssets.reward_thanks);
-  const [assetCreditCost, setAssetCreditCost] = useState(5);
-  const assetsLoadedForPackRef = useRef<string | null>(null);
+  const [assetQuote, setAssetQuote] = useState<{ packId: string; creditCost: number | null } | null>(null);
+  const currentAssetQuote = assetQuote?.packId === packId ? assetQuote : null;
 
   const [stickers, setStickers] = useState<ProcessedSticker[]>([]);
   const [stickerOrder, setStickerOrder] = useState<number[]>(() =>
@@ -415,8 +415,6 @@ export function PackExporter({
     };
   }, [packId, initialPackKey, loadAttempt]);
 
-  const packThemeId = pack?.themeId ?? null;
-
   const packGridCount = (pack?.gridSize ?? "3x3") === "4x4" ? 16 : 9;
   useEffect(() => {
     setStickerOrder((prev) =>
@@ -455,7 +453,7 @@ export function PackExporter({
       setRewardGuideCells(nextCount === 16 ? [0, 5] : [0, 1]);
       setRewardThanksCellIndex(nextCount === 16 ? 6 : 2);
       setRewardTemplateId("warm-stage");
-      assetsLoadedForPackRef.current = null;
+      setAssetQuote(null);
       setAiAssets({});
       setAiChoices({});
       setCellAdjustments({});
@@ -469,32 +467,44 @@ export function PackExporter({
   // Lazily load previously generated AI store assets only when entering Store mode,
   // avoiding unnecessary R2 list ops in default Quick Chat mode and caching per packId.
   useEffect(() => {
-    if (exportMode !== "store" || !packThemeId) return;
-    if (assetsLoadedForPackRef.current === packId) return;
+    if (exportMode !== "store" || pack?.id !== packId || currentAssetQuote) return;
     let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     async function fetchAssets() {
       try {
-        const res = await fetch(`/api/packs/${encodeURIComponent(packId)}/assets`);
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          assets?: Partial<Record<StoreAssetKind, string>>;
-          creditCost?: number;
+        const res = await fetch(`/api/packs/${encodeURIComponent(packId)}/assets`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error("Store assets unavailable");
+        const { assets, creditCost } = (await res.json()) as {
+          assets: Partial<Record<StoreAssetKind, string>>;
+          creditCost: number;
         };
         if (!active) return;
-        assetsLoadedForPackRef.current = packId;
-        if (typeof data.creditCost === "number") setAssetCreditCost(data.creditCost);
-        if (data.assets) {
-          setAiAssets((current) => ({ ...data.assets, ...current }));
+        if (
+          !Number.isSafeInteger(creditCost) || creditCost <= 0 ||
+          !assets || typeof assets !== "object" || Array.isArray(assets) ||
+          Object.values(assets).some((url) => typeof url !== "string" || !url.trim())
+        ) {
+          throw new Error("Invalid store asset listing");
         }
+        setAiAssets((current) => ({ ...assets, ...current }));
+        setAssetQuote({ packId, creditCost });
       } catch {
-        // Optional endpoint failure should not block slicing
+        if (active) setAssetQuote({ packId, creditCost: null });
+      } finally {
+        window.clearTimeout(timeout);
       }
     }
     fetchAssets();
     return () => {
       active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [exportMode, packId, packThemeId]);
+  }, [exportMode, packId, pack?.id, currentAssetQuote]);
 
   const packStatus = pack?.status ?? null;
   const masterImageUrl = pack?.masterImageUrl === failedSheetUrl ? null : pack?.masterImageUrl ?? null;
@@ -1747,7 +1757,11 @@ export function PackExporter({
                   stickerOrder={effectiveStickerOrder}
                   isZh={isZh}
                   isSignedIn={Boolean(session?.user)}
-                  assetCreditCost={assetCreditCost}
+                  assetCreditCost={currentAssetQuote?.creditCost ?? null}
+                  assetsLoadFailed={currentAssetQuote?.creditCost === null}
+                  onRefreshAssets={() => {
+                    if (prevPackIdRef.current === pack.id) setAssetQuote(null);
+                  }}
                   platform={storePlatform}
                   platformOrder={platformOrder}
                   discordMode={discordMode}

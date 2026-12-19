@@ -72,6 +72,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const GenerateAssetSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
+  expectedCreditCost: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   kind: z.enum(["cover", "banner", "icon", "reward_guide", "reward_thanks"]),
   platform: z.string().max(40).optional().default("wechat"),
   userPrompt: z.string().max(400).optional().default(""),
@@ -174,6 +175,12 @@ export async function POST(
   const data = parsed.data;
   const userId = session.user.id;
   const creditsCost = getStoreAssetCreditCost();
+  if (data.expectedCreditCost !== undefined && data.expectedCreditCost !== creditsCost) {
+    return NextResponse.json(
+      { error: "Store asset price changed", code: "CREDIT_COST_CHANGED", creditCost: creditsCost },
+      { status: 409 }
+    );
+  }
   const refId = data.clientRequestId
     ? `${id}:asset:${data.kind}:${data.clientRequestId}`
     : `${id}:asset:${data.kind}:${crypto.randomUUID().slice(0, 8)}`;

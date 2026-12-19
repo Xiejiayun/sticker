@@ -109,7 +109,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 - **默认消耗标准**（由服务端配置与构建变量保持一致，定价页经 `formatCreditPackageSummary` 动态换算套数与单价）：
   - 3×3 宫格生成：`CREDITS_COST_3X3`（默认 **10** 积分）
   - 4×4 宫格生成：`CREDITS_COST_4X4`（默认 **15** 积分）
-  - AI 投稿辅助物料（单次生成封面/横幅/图标）：`CREDITS_COST_STORE_ASSET`（默认 **5** 积分）
+  - AI 投稿辅助物料（单次生成封面、横幅、图标或赞赏图）：`CREDITS_COST_STORE_ASSET`（默认 **5** 积分）。投稿页仅在 `GET /api/packs/[id]/assets` 返回有效 `creditCost` 后开放 AI 生成；加载失败或 15 秒超时可手动重试，仍可用贴纸和模板打包。生成时客户端随 POST 提交展示的 `expectedCreditCost`（兼容未传此字段的旧客户端）。若与服务端现价不符，在预扣前返回 `409 CREDIT_COST_CHANGED`；只刷新报价，不自动重新生成。
   - 新用户欢迎积分：`CREDITS_SIGNUP_BONUS`（未配置时后端默认 **50**，`0` 表示关闭；VIP 名单 `CREDITS_VIP_EMAILS` 默认 **1000** 积分）
 
 ---
