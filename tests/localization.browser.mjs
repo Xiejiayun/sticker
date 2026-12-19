@@ -107,6 +107,40 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
   }
 });
 
+test("Studio character actions stay inside their card and navigate at 320px in every language", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  await blockServices(page);
+  await page.addInitScript(() => sessionStorage.removeItem("stickerjam_studio_draft_v1"));
+  const subject = "A ginger cat wearing an unusually long scarf";
+  for (const locale of supportedLocales) {
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    const prompt = page.locator("#studio-prompt");
+    await prompt.fill(subject);
+    await page.getByTestId("step1-skip-to-pack-btn").click();
+    const card = page.getByTestId("studio-context-pill");
+    const actions = card.getByRole("button");
+    await actions.nth(1).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const layout = await viewportLayout(page);
+    assert.equal(layout.content, layout.viewport, `${locale}: ${JSON.stringify(layout.overflowing)}`);
+    const fits = await card.evaluate(container => {
+      const cardBounds = container.getBoundingClientRect();
+      return [...container.querySelectorAll("button")].map(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= cardBounds.left && bounds.right <= cardBounds.right &&
+          bounds.bottom <= cardBounds.bottom && button.scrollWidth <= button.clientWidth;
+      });
+    });
+    assert.deepEqual(fits, [true, true], locale);
+    await actions.nth(1).click();
+    await page.getByTestId("studio-stage-2").waitFor();
+    await actions.first().click();
+    assert.equal(await prompt.inputValue(), subject, locale);
+  }
+});
+
 test("signed-in gallery localizes filters and keeps card actions readable at 320px", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());
