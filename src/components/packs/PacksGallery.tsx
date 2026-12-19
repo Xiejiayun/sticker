@@ -141,6 +141,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const cancelDeleteButton = useRef<HTMLButtonElement>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const deleteRequest = useRef<AbortController | null>(null);
   const [remixingId, setRemixingId] = useState<string | null>(null);
@@ -486,6 +487,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                 const themeTitle = presetTitle(themeNames, pack.themeId);
                 const useThumb = Boolean(pack.thumbImageUrl && !failedThumbIds[pack.id]);
                 const imageSrc = useThumb ? pack.thumbImageUrl! : pack.masterImageUrl;
+                const confirmingDelete = confirmDeleteId === pack.id;
 
                 return (
                   <div key={pack.id} className="sticker-card overflow-hidden flex flex-col">
@@ -585,8 +587,18 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                           </button>
                         </div>
 
-                        {confirmDeleteId === pack.id ? (
-                          <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
+                        <div
+                          className="ms-auto flex flex-wrap items-center justify-end gap-1.5"
+                          role={confirmingDelete ? "group" : undefined}
+                          aria-label={confirmingDelete ? copy("Delete pack") : undefined}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Escape" || !confirmingDelete || deletingId) return;
+                            event.preventDefault();
+                            cancelDeleteButton.current?.focus();
+                            setConfirmDeleteId(null);
+                          }}
+                        >
+                          {confirmingDelete && (
                             <button
                               type="button"
                               onClick={() => handleDelete(pack)}
@@ -596,27 +608,22 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                               {deletingId === pack.id && <Loader2 className="h-3 w-3 animate-spin" />}
                               <span>{copy("Confirm")}</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              disabled={deletingId === pack.id}
-                              className="min-h-9 cursor-pointer whitespace-nowrap rounded-full border-2 border-[#1E1B2E]/30 bg-white px-3 py-1 text-xs font-bold text-[#645E78] hover:border-[#1E1B2E] hover:text-[#1E1B2E]"
-                            >
-                              {copy("Cancel")}
-                            </button>
-                          </div>
-                        ) : (
+                          )}
                           <button
+                            key="delete-toggle"
+                            ref={confirmingDelete ? cancelDeleteButton : null}
                             type="button"
-                            onClick={() => setConfirmDeleteId(pack.id)}
+                            onClick={() => setConfirmDeleteId(confirmingDelete ? null : pack.id)}
                             disabled={deletingId !== null}
-                            aria-label={copy("Delete pack")}
-                            className="ms-auto flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#1E1B2E]/30 text-[#645E78] hover:border-[#EE5253] hover:text-[#EE5253] cursor-pointer disabled:opacity-50"
-                            title={copy("Delete")}
+                            aria-label={confirmingDelete ? undefined : copy("Delete pack")}
+                            className={confirmingDelete
+                              ? "min-h-9 cursor-pointer whitespace-nowrap rounded-full border-2 border-[#1E1B2E]/30 bg-white px-3 py-1 text-xs font-bold text-[#645E78] hover:border-[#1E1B2E] hover:text-[#1E1B2E]"
+                              : "flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#1E1B2E]/30 text-[#645E78] hover:border-[#EE5253] hover:text-[#EE5253] cursor-pointer disabled:opacity-50"}
+                            title={confirmingDelete ? undefined : copy("Delete")}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            {confirmingDelete ? copy("Cancel") : <Trash2 className="h-3.5 w-3.5" />}
                           </button>
-                        )}
+                        </div>
                       </div>
                     </div>
                   </div>
