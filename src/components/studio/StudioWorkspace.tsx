@@ -1,5 +1,5 @@
 "use client";
-import { CAPTION_MODES, isCaptionMode, getDefaultCaptionMode, truncateCaption, type CaptionLanguage } from "@/config/captions.mjs";
+import { CAPTION_LANGUAGES, CAPTION_MODES, isCaptionMode, getDefaultCaptionMode, truncateCaption, type CaptionLanguage } from "@/config/captions.mjs";
 import {
   CAPTION_FONT_PRESETS,
   DEFAULT_CAPTION_FONT_ID,
@@ -471,7 +471,9 @@ export function StudioWorkspace({
   const [showBulkPaste, setShowBulkPaste] = useState(false);
   const [bulkPasteText, setBulkPasteText] = useState("");
   const [gridSize, setGridSize] = useState<GridSize>("3x3");
-  const [captionMode, setCaptionMode] = useState<CaptionMode>(getDefaultCaptionMode(locale));
+  const [captionLanguage, setCaptionLanguage] = useState(() => getDefaultCaptionMode(locale));
+  const [hideCaptions, setHideCaptions] = useState(false);
+  const captionMode: CaptionMode = hideCaptions ? "none" : captionLanguage;
   const [captionFontId, setCaptionFontId] = useState<CaptionFontId>(DEFAULT_CAPTION_FONT_ID);
   const [slotPreviewDark, setSlotPreviewDark] = useState(false);
   const [poseVariant, setPoseVariant] = useState(0);
@@ -567,7 +569,11 @@ export function StudioWorkspace({
       }
       const nextMode: CaptionMode =
         isCaptionMode(parsed.captionMode) ? parsed.captionMode : getDefaultCaptionMode(locale);
-      setCaptionMode(nextMode);
+      const savedLanguage = nextMode === "none" ? parsed.captionLanguage : nextMode;
+      setHideCaptions(nextMode === "none");
+      setCaptionLanguage(
+        savedLanguage && CAPTION_LANGUAGES.includes(savedLanguage) ? savedLanguage : getDefaultCaptionMode(locale)
+      );
       if (isCaptionFontId(parsed.captionFontId)) {
         setCaptionFontId(parsed.captionFontId);
       }
@@ -701,6 +707,7 @@ export function StudioWorkspace({
       themeId,
       gridSize,
       captionMode,
+      captionLanguage,
       captionFontId,
       poseVariant,
       slots,
@@ -743,6 +750,7 @@ export function StudioWorkspace({
     themeId,
     gridSize,
     captionMode,
+    captionLanguage,
     captionFontId,
     poseVariant,
     slots,
@@ -775,10 +783,14 @@ export function StudioWorkspace({
 
   const activeSlotCount = gridSize === "4x4" ? 16 : 9;
 
-  const visibleSlots = useMemo(
-    () => slots.slice(0, activeSlotCount),
-    [slots, activeSlotCount]
-  );
+  const visibleSlots = useMemo(() => {
+    const visible = slots.slice(0, activeSlotCount);
+    if (!hideCaptions) return visible;
+    const defaults = buildDefaultSlots(themeId, gridSize, "none", poseVariant);
+    return visible.map((slot, index) =>
+      isCustomCaptionPoseMatch(slot.caption, slot.pose) ? defaults[index] : { ...slot, caption: "" }
+    );
+  }, [slots, activeSlotCount, hideCaptions, themeId, gridSize, poseVariant]);
 
   const baseCost = gridSize === "4x4" ? cost4x4 : cost3x3;
   const activeRebate = useMemo(() => {
@@ -961,35 +973,17 @@ export function StudioWorkspace({
   }
 
   function handleSelectCaptionMode(nextMode: CaptionMode) {
-    setCaptionMode(nextMode);
-    const nextDefaults = buildDefaultSlots(themeId, "4x4", nextMode, poseVariant);
-    setSlots((prev) =>
-      nextDefaults.map((def, idx) => {
-        const existing = prev[idx];
-        if (!existing) return def;
-        const source = getSlotSourcePreset(themeId, existing);
-        const wasCustomCaption = existing.caption.trim() && (
-          !source || existing.caption.trim() !== getDefaultSlotCaption(source.slotPreset, captionMode)
-        );
-        // Changing the caption language translates presets, but preserves text the user wrote.
-        if (existing.customPose?.trim() || wasCustomCaption) {
-          return {
-            ...existing,
-            caption: nextMode === "none" ? "" : existing.caption,
-          };
-        }
-        if (existing.sourceThemeId && typeof existing.sourceSlotIndex === "number") {
-          const source = getSlotSourcePreset(themeId, existing);
-          if (source) {
-            return {
-              ...existing,
-              caption: getDefaultSlotCaption(source.slotPreset, nextMode),
-            };
-          }
-        }
-        return def;
-      })
-    );
+    setHideCaptions(nextMode === "none");
+    if (nextMode === "none") return;
+    setCaptionLanguage(nextMode);
+    setSlots((previous) => previous.map((slot) => {
+      if (slot.customPose?.trim() || (isCustomThemeId(themeId) && !slot.sourceThemeId)) return slot;
+      const preset = getSlotSourcePreset(themeId, slot)?.slotPreset;
+      const text = slot.caption.trim();
+      if (!text && editedIndices.includes(slot.index)) return slot;
+      if (!preset || (text && text !== getDefaultSlotCaption(preset, captionLanguage))) return slot;
+      return { ...slot, caption: getDefaultSlotCaption(preset, nextMode) };
+    }));
   }
 
   function replaceVisibleSlots(replacements: StickerSlotSnapshot[]) {
@@ -1015,7 +1009,7 @@ export function StudioWorkspace({
         const existing = prev[idx];
         if (!existing) return def;
         if (idx >= activeSlotCount) return existing;
-        const currentCaption = captionMode === "none" ? "" : (existing.caption ?? def.caption);
+        const currentCaption = existing.caption ?? def.caption;
 
         if (existing.customPose?.trim()) {
           const custom = buildCustomActionPose(existing.customPose, nextVariant);
@@ -1042,9 +1036,8 @@ export function StudioWorkspace({
         }
 
         if (
-          captionMode !== "none" &&
           currentCaption.trim().length > 0 &&
-          !isDefaultSlotCaption(themeId, idx, captionMode, currentCaption)
+          !isDefaultSlotCaption(themeId, idx, captionLanguage, currentCaption)
         ) {
           const custom = buildCustomCaptionPose(currentCaption, nextVariant);
           return {
@@ -1105,16 +1098,15 @@ export function StudioWorkspace({
               index,
               pose: "",
               poseZh: "",
-              caption: captionMode === "none" ? "" : slot.caption,
+              caption: slot.caption,
               customPose: "",
             };
           }
           const fallback = buildDefaultSlots(themeId, "4x4", captionMode, poseVariant)[index];
           if (!fallback) return { ...slot, customPose: undefined };
           if (
-            captionMode !== "none" &&
             slot.caption.trim().length > 0 &&
-            !isDefaultSlotCaption(themeId, index, captionMode, slot.caption)
+            !isDefaultSlotCaption(themeId, index, captionLanguage, slot.caption)
           ) {
             const customCap = buildCustomCaptionPose(slot.caption.trim(), poseVariant);
             return {
@@ -1126,7 +1118,7 @@ export function StudioWorkspace({
           }
           return {
             ...fallback,
-            caption: captionMode === "none" ? "" : slot.caption,
+            caption: slot.caption,
           };
         }
         const clean = sanitizeCustomAction(slot.customPose);
@@ -1143,7 +1135,11 @@ export function StudioWorkspace({
 
   function handleFillEmptySlots() {
     setPlanNotice(null);
-    setSlots((prev) => fillEmptySlotsFromLibrary(prev, captionMode, activeSlotCount));
+    const pool = hideCaptions ? [...visibleSlots, ...slots.slice(activeSlotCount)] : slots;
+    const filled = fillEmptySlotsFromLibrary(pool, captionMode, activeSlotCount);
+    setSlots(hideCaptions ? filled.map((slot, index) =>
+      slot === pool[index] ? slots[index] : { ...slot, caption: slots[index].caption }
+    ) : filled);
   }
 
   function handleClearCustomSlots() {
@@ -1280,10 +1276,7 @@ export function StudioWorkspace({
   function updateSlotCaption(index: number, caption: string) {
     caption = truncateCaption(caption);
     const trimmed = caption.trim();
-    const isCustom =
-      captionMode !== "none" &&
-      trimmed.length > 0 &&
-      !isDefaultSlotCaption(themeId, index, captionMode, trimmed);
+    const isCustom = !isDefaultSlotCaption(themeId, index, captionMode, trimmed);
 
     setEditedIndices((prev) => {
       if (isCustom) {
@@ -1299,7 +1292,7 @@ export function StudioWorkspace({
         if ((slot.customPose && slot.customPose.trim().length > 0) || slot.sourceThemeId) {
           return { ...slot, caption };
         }
-        if (isCustom) {
+        if (isCustom && trimmed) {
           const custom = buildCustomCaptionPose(trimmed, poseVariant);
           return { ...slot, caption, pose: custom.pose, poseZh: custom.poseZh, sourceVariantIndex: undefined };
         }
@@ -3039,11 +3032,8 @@ export function StudioWorkspace({
               {market.preferNoTextOption && (
                 <button
                   type="button"
-                  onClick={() =>
-                    handleSelectCaptionMode(
-                      captionMode === "none" ? getDefaultCaptionMode(locale) : "none"
-                    )
-                  }
+                  aria-pressed={hideCaptions}
+                  onClick={() => handleSelectCaptionMode(hideCaptions ? captionLanguage : "none")}
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold transition-colors cursor-pointer ${
                     captionMode === "none"
                       ? "bg-[#1E1B2E] text-white"

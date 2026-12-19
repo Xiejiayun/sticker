@@ -27,6 +27,7 @@ export interface StudioDraft {
   themeId: string;
   gridSize: GridSize;
   captionMode: CaptionMode;
+  captionLanguage?: Exclude<CaptionMode, "none">;
   captionFontId?: CaptionFontId;
   poseVariant?: number;
   slots: StickerSlotSnapshot[];
@@ -155,6 +156,7 @@ export function writeStudioDraft(
       themeId: draft.themeId,
       gridSize: draft.gridSize,
       captionMode: draft.captionMode,
+      captionLanguage: draft.captionMode === "none" ? draft.captionLanguage : undefined,
       captionFontId: draft.captionFontId,
       poseVariant: draft.poseVariant,
       slots: draft.slots,
