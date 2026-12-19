@@ -3880,7 +3880,7 @@ export function StudioWorkspace({
                   className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-3.5 sm:px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer disabled:opacity-55"
                 >
                   <span>{copy("Direct Pack")}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
                 </button>
                 <button
                   type="button"
@@ -3891,7 +3891,7 @@ export function StudioWorkspace({
                 >
                   <Eye className="h-4 w-4" />
                   <span>{copy("Next: Preview Look")}</span>
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4 rtl:-scale-x-100" />
                 </button>
               </div>
             </>
@@ -3906,7 +3906,7 @@ export function StudioWorkspace({
                 disabled={exploringLook || lockingLook}
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer disabled:opacity-50"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
                 <span>{copy("Back")}</span>
               </button>
 
@@ -3934,7 +3934,7 @@ export function StudioWorkspace({
                     ? copy("Next: Direct Expressions")
                     : copy("Skip to Expressions")}
                 </span>
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight className="h-4 w-4 rtl:-scale-x-100" />
               </button>
             </>
           )}
@@ -3947,7 +3947,7 @@ export function StudioWorkspace({
                 onClick={() => navigateToStep(2, { skipValidation: true })}
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
                 <span className="sr-only sm:not-sr-only">{copy("Back")}</span>
               </button>
 
