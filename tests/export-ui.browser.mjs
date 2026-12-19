@@ -340,6 +340,41 @@ async function inspectStory(page, bytes, reds, cornerAlpha) {
   assert.ok(held.at(-1).ms > held[0].ms, 'hold the punchline longer');
 }
 
+test('studio discards stale or incomplete theme plans without overwriting manual edits', async suite => {
+  const page = await browserFixture(suite);
+  const delayed = Promise.withResolvers();
+  let attempts = 0;
+  await page.route('**/api/themes/plan', async route => {
+    const attempt = ++attempts;
+    const { gridSize } = route.request().postDataJSON();
+    const slots = Array.from({ length: gridSize === '4x4' ? 16 : 9 }, (_, index) => ({
+      index, pose:'wave', customPose:`Wave ${index}`, caption:`Plan ${attempt}`,
+    }));
+    if (attempt === 1) await delayed.promise;
+    return route.fulfill({ json:{ slots:attempt === 2 ? slots.slice(0, 1) : slots } });
+  });
+  await page.goto(new URL('/en/studio?theme=custom', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('An orange cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.locator('#custom-theme-idea').fill('Curious cat');
+  const plan = page.getByRole('button', { name:'AI Plan 9 Slots', exact:true });
+  const caption = page.getByLabel('Caption for #1', { exact:true });
+  await Promise.all([page.waitForRequest('**/api/themes/plan'), plan.click()]);
+  await caption.fill('MY EDIT');
+  delayed.resolve();
+  await plan.waitFor();
+  assert.equal(await caption.inputValue(), 'MY EDIT');
+  await plan.click();
+  await page.getByText('Failed to generate theme plan.', { exact:true }).waitFor();
+  assert.equal(await caption.inputValue(), 'MY EDIT');
+  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('stickerjam_studio_draft_v1'))?.slots[0]?.caption === 'MY EDIT');
+  await plan.click();
+  await page.getByText(/Planned \d+ custom poses/).waitFor();
+  assert.equal(await caption.inputValue(), 'Plan 3');
+  assert.equal(attempts, 3);
+});
+
 test('studio: open a family theme, filter care packs and mix a wordless reaction with a library pose', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {

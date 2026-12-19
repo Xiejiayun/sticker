@@ -521,11 +521,15 @@ export function StudioWorkspace({
   referencesRef.current = references;
   const submittingRef = useRef(false);
   const exploringRef = useRef(false);
-  const planningRef = useRef(false);
+  const planningRef = useRef<AbortController | null>(null);
   const lookHistoryLengthRef = useRef(0);
   lookHistoryLengthRef.current = lookHistory.length;
   const copyRef = useRef(copy);
   copyRef.current = copy;
+
+  useEffect(() => {
+    return () => planningRef.current?.abort();
+  }, [userId, workflowStep, submitting, locale, userPrompt, styleId, themeId, customIdea, customTone, gridSize, captionMode, slots]);
 
   function revokePreviewUrl(url: string) {
     if (objectUrlsRef.current.has(url)) {
@@ -1170,11 +1174,14 @@ export function StudioWorkspace({
       return;
     }
 
-    planningRef.current = true;
+    const controller = new AbortController();
+    planningRef.current = controller;
     setPlanningTheme(true);
     try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]);
       const res = await fetch("/api/themes/plan", {
         method: "POST",
+        signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idea: customIdea.trim(),
@@ -1191,6 +1198,7 @@ export function StudioWorkspace({
         error?: string;
         code?: string;
       };
+      signal.throwIfAborted();
 
       if (!res.ok) {
         if (data.code === "LLM_NOT_CONFIGURED") {
@@ -1207,21 +1215,31 @@ export function StudioWorkspace({
         return;
       }
 
-      if (Array.isArray(data.slots) && data.slots.length > 0) {
-        setSlots(data.slots);
-        setEditedIndices([]);
-        setPlanNotice({
-          type: "info",
-          text: copy("✨ Planned {value0} custom poses! Tweak any slot before generating.", { value0: data.slots.length }),
-        });
+      if (
+        !Array.isArray(data?.slots) || data.slots.length !== slots.length ||
+        !data.slots.every((slot, index) =>
+          slot?.index === index && typeof slot.pose === "string" && slot.pose.trim() &&
+          typeof slot.customPose === "string" && slot.customPose.trim() &&
+          typeof slot.caption === "string" && (captionMode === "none" ? !slot.caption : slot.caption.trim())
+        )
+      ) {
+        setPlanNotice({ type: "error", text: copy("Failed to generate theme plan.") });
+        return;
       }
+      setSlots(data.slots);
+      setEditedIndices([]);
+      setPlanNotice({
+        type: "info",
+        text: copy("✨ Planned {value0} custom poses! Tweak any slot before generating.", { value0: data.slots.length }),
+      });
     } catch (err) {
+      if (controller.signal.aborted) return;
       setPlanNotice({
         type: "error",
         text: errorCopy(copy, err, "Network error"),
       });
     } finally {
-      planningRef.current = false;
+      planningRef.current = null;
       setPlanningTheme(false);
     }
   }
@@ -3394,6 +3412,7 @@ export function StudioWorkspace({
 
             {planNotice && (
               <div
+                role={planNotice.type === "error" ? "alert" : "status"}
                 className={`rounded-xl border px-3 py-2 text-xs font-bold ${
                   planNotice.type === "error"
                     ? "border-[#C93636]/40 bg-[#FFF0F0] text-[#C93636]"
