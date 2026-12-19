@@ -196,9 +196,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [bannerPrompt, setBannerPrompt] = useState("");
   const [bannerMood, setBannerMood] = useState<StoreAssetMood>("auto");
   const [editingBannerSlot, setEditingBannerSlot] = useState<0 | 1 | 2 | null>(null);
+  const bannerSlotTrigger = useRef<HTMLButtonElement>(null);
   const [rewardGuidePrompt, setRewardGuidePrompt] = useState("");
   const [rewardGuideMood, setRewardGuideMood] = useState<StoreAssetMood>("auto");
   const [editingRewardGuideSlot, setEditingRewardGuideSlot] = useState<0 | 1 | null>(null);
+  const rewardGuideSlotTrigger = useRef<HTMLButtonElement>(null);
   const [rewardThanksPrompt, setRewardThanksPrompt] = useState("");
   const [rewardThanksMood, setRewardThanksMood] = useState<StoreAssetMood>("auto");
 
@@ -1031,6 +1033,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       {([0, 1, 2] as const).map((slotPos) => (
                         <button
                           key={slotPos}
+                          ref={editingBannerSlot === slotPos ? bannerSlotTrigger : null}
                           type="button"
                           aria-expanded={editingBannerSlot === slotPos}
                           onClick={() =>
@@ -1063,6 +1066,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             ];
                             next[editingBannerSlot] = s.index;
                             onChangeBannerConfig({ bannerCells: next });
+                            bannerSlotTrigger.current?.focus();
                             setEditingBannerSlot(null);
                           }}
                           className={`h-9 w-9 shrink-0 overflow-hidden rounded-md border p-0.5 cursor-pointer ${
@@ -1231,6 +1235,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               {([0, 1] as const).map((slotPos) => (
                                 <button
                                   key={slotPos}
+                                  ref={editingRewardGuideSlot === slotPos ? rewardGuideSlotTrigger : null}
                                   type="button"
                                   aria-expanded={editingRewardGuideSlot === slotPos}
                                   onClick={() =>
@@ -1266,6 +1271,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                     ];
                                     next[editingRewardGuideSlot] = s.index;
                                     onChangeRewardGuideConfig({ rewardGuideCells: next });
+                                    rewardGuideSlotTrigger.current?.focus();
                                     setEditingRewardGuideSlot(null);
                                   }}
                                   className={`h-9 w-9 shrink-0 overflow-hidden rounded-md border p-0.5 cursor-pointer ${
