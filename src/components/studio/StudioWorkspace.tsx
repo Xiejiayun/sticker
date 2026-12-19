@@ -595,6 +595,7 @@ export function StudioWorkspace({
         }
         if (Array.isArray(parsed.editedIndices)) {
           setEditedIndices(parsed.editedIndices);
+          if (parsed.editedIndices.length > 0) setShowSlotEditor(true);
         }
       } else if (initialThemeId) {
         setPoseVariant(isRemix ? nextVariant : 0);
@@ -2281,7 +2282,7 @@ export function StudioWorkspace({
     return copy("Character ready");
   }, [userPrompt, references.length, copy]);
   const characterThumbUrl = lockedAnchor?.previewUrl ?? primaryReferenceUrl ?? activeStyle.previewImage;
-  const effectiveShowSlotEditor = showSlotEditor || isCustomTheme || editedIndices.length > 0;
+  const effectiveShowSlotEditor = showSlotEditor || isCustomTheme;
 
   if (activeJob?.status === "COMPLETED") {
     return (
