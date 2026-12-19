@@ -422,17 +422,26 @@ test('studio batch tools only replace the visible grid and preserve hidden draft
   assert.equal(await caption(16).inputValue(), 'Plan 16');
 });
 
-test('studio keeps edits when reselecting a theme and still allows an explicit reset', async suite => {
+test('studio keeps edits when collapsing the editor or reselecting a theme and allows an explicit reset', async suite => {
   const page = await browserFixture(suite);
+  await page.setViewportSize({ width:390, height:844 });
   await page.goto(new URL('/en/studio?theme=daily-essentials', origin).href);
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
   await page.locator('#studio-prompt').fill('A sleepy tabby');
   await page.getByTestId('step1-skip-to-pack-btn').click();
-  await page.getByTestId('toggle-slot-editor-btn').click();
+  const toggle = page.getByTestId('toggle-slot-editor-btn');
+  await toggle.click();
   const caption = page.getByLabel('Caption for #1', { exact:true });
   const preset = page.getByRole('button', { name:'Daily Essentials', exact:true });
   const original = await caption.inputValue();
   await caption.fill('Keep me');
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await caption.count(), 0);
+  await page.getByText(/^#1\s*Keep me$/).waitFor();
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await caption.inputValue(), 'Keep me');
   await preset.click();
   assert.equal(await caption.inputValue(), 'Keep me');
   await page.getByRole('button', { name:'Reset Defaults', exact:true }).click();
