@@ -529,6 +529,7 @@ export function PacksGallery() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label={copy("Search prompt, style, or theme...")}
                 placeholder={copy("Search prompt, style, or theme...")}
                 className="w-full bg-transparent text-xs font-bold text-[#1E1B2E] outline-none"
               />
@@ -537,14 +538,15 @@ export function PacksGallery() {
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: "ALL", zh: `全部 (${totalCount})`, en: `All (${totalCount})` },
-                  { id: "COMPLETED", zh: "已完成", en: "Completed" },
-                  { id: "OTHER", zh: "进行中 / 失败", en: "In Progress / Failed" },
+                  { id: "ALL", label: copy("All ({value0})", { value0: totalCount }) },
+                  { id: "COMPLETED", label: copy("Completed") },
+                  { id: "OTHER", label: copy("In Progress / Failed") },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={statusFilter === tab.id}
                   onClick={() => setStatusFilter(tab.id)}
                   className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
                     statusFilter === tab.id
@@ -552,7 +554,7 @@ export function PacksGallery() {
                       : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
                   }`}
                 >
-                  {copy(tab.en)}
+                  {tab.label}
                 </button>
               ))}
             </div>
