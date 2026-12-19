@@ -2,7 +2,7 @@
 import { useCopy } from "@/i18n/useCopy";
 
 
-import Link from "next/link";
+import { NavigationLink as Link } from "./NavigationLink";
 import { useTranslations } from "next-intl";
 import { Mail, ShieldCheck } from "lucide-react";
 import { BRAND } from "@/config/brand";
