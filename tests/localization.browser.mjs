@@ -107,7 +107,7 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
   }
 });
 
-test("signed-in gallery localizes filters and keeps delete actions readable at 320px", async suite => {
+test("signed-in gallery localizes filters and keeps card actions readable at 320px", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
@@ -143,14 +143,14 @@ test("signed-in gallery localizes filters and keeps delete actions readable at 3
     await page.getByText(`${style} · ${copy("Custom")}`, { exact: true }).waitFor();
     await page.getByText("legacy-style · legacy-theme", { exact: true }).waitFor();
     const card = page.locator(".sticker-card").filter({ hasText: `${style} · ${copy("Daily Essentials")}` });
-    const action = label => card.getByRole("button", { name: copy(label), exact: true });
+    const action = label => card.getByRole(label === "Slice" ? "link" : "button", { name: copy(label), exact: true });
     await action("Delete pack").click();
-    for (const label of ["Confirm", "Cancel"]) {
-      const layout = await action(label).evaluate(button => {
-        const bounds = button.getBoundingClientRect();
-        const card = button.closest(".sticker-card").getBoundingClientRect();
+    for (const label of ["Slice", "Remix", "Confirm", "Cancel"]) {
+      const layout = await action(label).evaluate(control => {
+        const bounds = control.getBoundingClientRect();
+        const card = control.closest(".sticker-card").getBoundingClientRect();
         const range = document.createRange();
-        range.selectNodeContents(button.querySelector("span") ?? button);
+        range.selectNodeContents(control.querySelector("span") ?? control);
         const lines = [...range.getClientRects()];
         return {
           fits: bounds.left >= card.left && bounds.right <= card.right && bounds.bottom <= card.bottom,
