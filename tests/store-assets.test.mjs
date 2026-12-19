@@ -325,10 +325,10 @@ function assetRouteFixture(generateAsset, options = {}) {
       },
     },
     "@/lib/r2": {
-      isR2Configured: () => true,
-      listPackStoreAssets: async () => ({
+      isR2Configured: () => options.storageConfigured ?? true,
+      listPackStoreAssets: options.listAssets ?? (async () => ({
         banner: `${ORIGIN}/media/packs/user-a/${VALID_UUID}/assets/banner.png?signature=read`,
-      }),
+      })),
       getPackMasterImage: async (url, userId) => {
         assert.equal(url, MASTER_URL);
         assert.equal(userId, "user-a");
@@ -440,6 +440,39 @@ test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, a
   const failJson = await failRes.json();
   assert.equal(failJson.remainingBalance, 50);
   assert.equal(fail.state.refunds, 1);
+});
+
+test("store asset listings distinguish storage outages from an empty pack and recover on retry", async () => {
+  const context = { params: Promise.resolve({ id: VALID_UUID }) };
+  const read = (fixture) => fixture.GET(new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`), context);
+  const noGeneration = () => assert.fail("Listing must not generate images");
+  const lookups = [];
+  const listAssets = async (userId, packId) => {
+    lookups.push([userId, packId]);
+    if (lookups.length === 1) throw new Error("fixture storage outage");
+    if (lookups.length === 2) return { icon: `${ORIGIN}/media/icon.png` };
+    return {};
+  };
+  const missing = assetRouteFixture(noGeneration, { missing: true, storageConfigured: false, listAssets });
+  assert.equal((await read(missing)).status, 404);
+  const unconfigured = assetRouteFixture(noGeneration, { storageConfigured: false, listAssets });
+  const disabled = await read(unconfigured);
+  assert.equal(disabled.status, 503);
+  assert.deepEqual(await disabled.json(), { error: "Image storage is not configured" });
+  assert.deepEqual(lookups, []);
+
+  const fixture = assetRouteFixture(noGeneration, { listAssets });
+  const unavailable = await read(fixture);
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(await unavailable.json(), { error: "Store assets temporarily unavailable" });
+  const restored = await read(fixture);
+  assert.equal(restored.status, 200);
+  assert.deepEqual(await restored.json(), { assets: { icon: `${ORIGIN}/media/icon.png` }, creditCost: 5 });
+  const empty = await read(fixture);
+  assert.equal(empty.status, 200);
+  assert.deepEqual(await empty.json(), { assets: {}, creditCost: 5 });
+  assert.deepEqual(lookups, Array(3).fill(["user-a", VALID_UUID]));
+  assert.equal(fixture.state.holds, 0);
 });
 
 test("store asset generation rejects invalid or stale quotes before charging or generating", async () => {

@@ -107,9 +107,14 @@ export async function GET(
     return NextResponse.json({ error: "Pack not found" }, { status: 404 });
   }
 
-  const assets = isR2Configured()
-    ? await listPackStoreAssets(session.user.id, id).catch(() => ({}))
-    : {};
+  if (!isR2Configured()) {
+    return NextResponse.json({ error: "Image storage is not configured" }, { status: 503 });
+  }
+
+  const assets = await listPackStoreAssets(session.user.id, id).catch(() => null);
+  if (!assets) {
+    return NextResponse.json({ error: "Store assets temporarily unavailable" }, { status: 503 });
+  }
 
   return NextResponse.json({
     assets,
