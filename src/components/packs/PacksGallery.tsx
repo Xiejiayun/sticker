@@ -326,7 +326,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
         throw new Error(`HTTP ${res.status}`);
       }
       setConfirmDeleteId(null);
-      if (originalQuery.aborted) {
+      if (originalQuery.aborted || (packs.length === 1 && nextCursor)) {
         setLoadAttempt((attempt) => attempt + 1);
         return;
       }

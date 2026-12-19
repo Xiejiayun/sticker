@@ -852,6 +852,42 @@ test('gallery retains loaded pages on deletion errors and updates the same list 
   assert.equal(attempts, 3);
 });
 
+test('gallery fills an emptied page before showing the genuinely empty library', async suite => {
+  const page = await browserFixture(suite);
+  const packs = [packToDelete, otherPack];
+  const deleted = [];
+  const cursors = [];
+  await page.route('**/api/packs?*', route => {
+    cursors.push(new URL(route.request().url()).searchParams.get('cursor'));
+    const remaining = packs.filter(pack => !deleted.includes(pack.id));
+    return route.fulfill({ json:{
+      packs:remaining.slice(0, 1), totalCount:remaining.length, filteredCount:remaining.length,
+      nextCursor:remaining.length > 1 ? 'more' : null,
+    } });
+  });
+  for (const pack of packs) {
+    await page.route(new URL(`/api/packs/${pack.id}`, origin).href, route => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      deleted.push(pack.id);
+      return route.fulfill({ json:{ ok:true } });
+    });
+  }
+  await page.goto(new URL('/en/packs', origin).href);
+  const button = name => page.getByRole('button', { name, exact:true });
+  await button('Load more (1 of 2)').waitFor();
+  await button('Delete pack').click();
+  await button('Confirm').click();
+  await page.getByText(otherPack.userPrompt, { exact:true }).waitFor({ timeout:5000 });
+  assert.equal(await button('All (1)').isVisible(), true);
+  assert.equal(await page.getByText('No matching sticker packs found.').count(), 0);
+  assert.equal(await page.getByRole('button', { name:/Load more/ }).count(), 0);
+  await button('Delete pack').click();
+  await button('Confirm').click();
+  await page.getByText('No sticker packs yet. Create your first one!').waitFor();
+  assert.deepEqual(deleted, [packToDelete.id, otherPack.id]);
+  assert.deepEqual(cursors, [null, null]);
+});
+
 for (const searchState of ['loaded', 'pending']) {
   test(`gallery reconciles a ${searchState} search when deletion finishes in the previous results`, { timeout:30_000 }, async suite => {
     const page = await browserFixture(suite);
