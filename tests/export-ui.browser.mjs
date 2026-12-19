@@ -635,6 +635,29 @@ test('studio: caption font picker and per-slot rough style previews update live 
   assert.equal(requests[0].captionFontId, 'pixel-arcade');
 });
 
+test('gallery waits for intent before fetching editors and opens the selected sheet by keyboard', async suite => {
+  const page = await browserFixture(suite);
+  const pack = {
+    id, status:'COMPLETED', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
+    userPrompt:'Kitten', masterImageUrl:'/media/fixture.png', createdAt:'2026-12-01T00:00:00Z',
+  };
+  await page.route('**/api/packs?*', route => route.fulfill({ json:{ packs:[pack], totalCount:1 } }));
+  const editors = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (pathname === '/studio' || pathname === '/packs/view') editors.push(pathname);
+  });
+  await page.goto(new URL('/en/packs', origin).href);
+  const slice = page.getByRole('link', { name:'Slice', exact:true });
+  await slice.waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(editors, []);
+  await slice.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name:'Cutout settings' }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('id'), id);
+});
+
 test('gallery retries a failed page in place and cancels that cursor when the search changes', async suite => {
   const page=await browserFixture(suite);
   const first={id,status:'COMPLETED',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
