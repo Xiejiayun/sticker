@@ -136,6 +136,13 @@ test("Studio character actions stay inside their card and navigate at 320px in e
     assert.deepEqual(fits, [true, true], locale);
     await actions.nth(1).click();
     await page.getByTestId("studio-stage-2").waitFor();
+    await page.getByTestId("step2-next-btn").click();
+    await page.getByTestId("studio-stage-3").waitFor();
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    const back = page.getByTestId("studio-bottom-bar").getByRole("button", { name: copy("Back"), exact: true });
+    assert.equal(await back.count(), 1, locale);
+    await back.press("Enter");
+    await page.getByTestId("studio-stage-2").waitFor();
     await actions.first().click();
     assert.equal(await prompt.inputValue(), subject, locale);
   }

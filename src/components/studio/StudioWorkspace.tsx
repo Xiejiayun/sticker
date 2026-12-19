@@ -3948,7 +3948,7 @@ export function StudioWorkspace({
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{copy("Back")}</span>
+                <span className="sr-only sm:not-sr-only">{copy("Back")}</span>
               </button>
 
               <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
