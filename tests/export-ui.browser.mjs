@@ -578,6 +578,40 @@ test('studio: caption font picker and per-slot rough style previews update live 
   assert.equal(requests[0].captionFontId, 'pixel-arcade');
 });
 
+test('gallery retries a failed page in place and cancels that cursor when the search changes', async suite => {
+  const page=await browserFixture(suite);
+  const first={id,status:'COMPLETED',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
+    userPrompt:'First result',masterImageUrl:'/media/fixture.png',createdAt:'2026-12-01T00:00:00Z'};
+  const second={...first,id:'22222222-2222-4333-8444-555555555555',userPrompt:'Stale result'};
+  const delayed=Promise.withResolvers();
+  const requests=[];
+  await page.route('**/api/packs?*',async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    requests.push([params.get('q'),params.get('cursor')]);
+    if (params.has('q')) return route.fulfill({json:{packs:[],totalCount:2,filteredCount:0}});
+    if (!params.has('cursor')) return route.fulfill({json:{packs:[first],totalCount:2,filteredCount:2,nextCursor:'page2'}});
+    if (requests.length===2) return route.fulfill({status:503,json:{}});
+    await delayed.promise;
+    await route.fulfill({json:{packs:[second]}});
+  });
+  await page.goto(new URL('/en/packs',origin).href);
+  const more=page.getByRole('button',{name:'Load more (1 of 2)'});
+  await more.click();
+  await page.getByText('Failed to load more packs. Please retry.').waitFor();
+  assert.equal(await page.getByText(first.userPrompt).isVisible(),true);
+  await Promise.all([page.waitForRequest('**/api/packs?*cursor=page2'),more.click()]);
+  const search=page.getByRole('searchbox');
+  const aborted=page.waitForEvent('requestfailed',{predicate:request=>request.url().includes('cursor=page2')});
+  await search.fill('nothing');
+  await page.getByText('No matching sticker packs found.').waitFor();
+  delayed.resolve();
+  await aborted;
+  assert.equal(await search.evaluate(input=>input===document.activeElement),true);
+  assert.equal(await page.getByText(second.userPrompt).count(),0);
+  assert.equal(await more.count(),0);
+  assert.deepEqual(requests,[[null,null],[null,'page2'],[null,'page2'],['nothing',null]]);
+});
+
 test('gallery keeps the previous draft until Remix loads and saves the requested pack', async suite => {
   const page = await browserFixture(suite);
   const key = 'stickerjam_studio_draft_v1';
