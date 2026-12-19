@@ -815,17 +815,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   </div>
                   <div className="flex items-center gap-1 rounded-md border border-[#1E1B2E]/20 bg-[#EDEDED] px-1.5 py-0.5">
                     <span className="text-[9px] font-bold text-[#645E78]">1:1</span>
-                    {iconPreviewUrl && (
-                      <img
-                        src={iconPreviewUrl}
-                        alt={copy("1:1 icon")}
-                        style={{
-                          width: Math.min(34, Math.round(spec.icon.width * 0.55)),
-                          height: Math.min(34, Math.round(spec.icon.height * 0.55)),
-                        }}
-                        className="object-contain"
-                      />
-                    )}
+                    <span
+                      className="shrink-0"
+                      style={{
+                        width: Math.min(34, Math.round(spec.icon.width * 0.55)),
+                        height: Math.min(34, Math.round(spec.icon.height * 0.55)),
+                      }}
+                    >
+                      {iconPreviewUrl && (
+                        <img src={iconPreviewUrl} alt={copy("1:1 icon")} className="h-full w-full object-contain" />
+                      )}
+                    </span>
                   </div>
                 </div>
 
