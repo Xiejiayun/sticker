@@ -251,6 +251,7 @@ export function PackExporter({
 
   // Export mode & store pack state
   const [exportMode, setExportMode] = useState<ExportMode>("chat");
+  const [hasOpenedStore, setHasOpenedStore] = useState(false);
   const [storePlatform, setStorePlatform] = useState<StorePlatformId>(
     () => getMarketProfile(locale).defaultExportPlatform
   );
@@ -697,6 +698,7 @@ export function PackExporter({
   }
 
   function handleEnterStoreMode() {
+    setHasOpenedStore(true);
     setExportMode("store");
     if (STORE_PLATFORM_SPECS[storePlatform].requiresTransparency && !removeBackground) {
       toggleTransparentBackground(true);
@@ -1701,7 +1703,7 @@ export function PackExporter({
               </button>
             </div>
 
-            {exportMode === "chat" ? (
+            {exportMode === "chat" && (
               <div className="space-y-4">
                 <p className="text-xs font-bold leading-relaxed text-[#645E78]">
                   {copy("Choose native PNG for chat or archiving. Store files use fixed platform sizes; enlarging them adds no detail.")}
@@ -1746,9 +1748,12 @@ export function PackExporter({
                   {copy("Tip: Click Copy on any card to paste straight into chat.")}
                 </p>
               </div>
-            ) : (
-              <div className="space-y-4">
+            )}
+            {hasOpenedStore && (
+              <div hidden={exportMode !== "store"} className="space-y-4">
                 <StoreAssetWorkshop
+                  key={pack.id}
+                  active={exportMode === "store"}
                   packId={pack.id}
                   masterImageUrl={pack.masterImageUrl}
                   sliceOptions={sliceOptions}
