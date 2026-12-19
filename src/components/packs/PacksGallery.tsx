@@ -178,6 +178,7 @@ export function PacksGallery() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "COMPLETED" | "OTHER">("ALL");
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, true>>({});
+  const [failedImages, setFailedImages] = useState<Record<string, string>>({});
   const failedThumbIdsRef = useRef<Record<string, true>>({});
 
   function markThumbFailed(packId: string) {
@@ -356,6 +357,7 @@ export function PacksGallery() {
       .then((data) => {
         if (controller.signal.aborted) return;
         setPacks(data.packs);
+        setFailedImages({});
         setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
         setTotalCount(typeof data.totalCount === "number" ? data.totalCount : data.packs.length);
         setFilteredCount(
@@ -577,7 +579,7 @@ export function PacksGallery() {
                       href={`/packs/view?id=${encodeURIComponent(pack.id)}`}
                       className="relative aspect-square bg-[#FFFDF7] border-b-2 border-[#1E1B2E] flex items-center justify-center overflow-hidden"
                     >
-                      {imageSrc ? (
+                      {imageSrc && failedImages[pack.id] !== imageSrc ? (
                         <img
                           src={imageSrc}
                           alt={copy("Your finished sticker sheet")}
@@ -588,6 +590,8 @@ export function PacksGallery() {
                           onError={() => {
                             if (useThumb && pack.masterImageUrl) {
                               markThumbFailed(pack.id);
+                            } else {
+                              setFailedImages((prev) => ({ ...prev, [pack.id]: imageSrc }));
                             }
                           }}
                           onLoad={(event) => {
@@ -604,12 +608,12 @@ export function PacksGallery() {
                         />
                       ) : (
                         <div className="flex flex-col items-center gap-2 text-xs font-bold text-[#645E78]">
-                          {pack.status === "FAILED" ? (
+                          {pack.status === "FAILED" || pack.status === "COMPLETED" ? (
                             <AlertCircle className="h-8 w-8 text-[#EE5253]" />
                           ) : (
                             <Loader2 className="h-8 w-8 animate-spin text-[#FF6B6B]" />
                           )}
-                          <span>{formatStatus(pack.status)}</span>
+                          <span>{pack.status === "COMPLETED" ? copy("Sticker sheet unavailable.") : formatStatus(pack.status)}</span>
                         </div>
                       )}
 

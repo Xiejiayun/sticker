@@ -94,6 +94,40 @@ async function inspectFile(page, bytes, type) {
   }, { bytes:[...bytes],type });
 }
 
+test('completed packs show unavailable sheets and refresh the original detail before retrying export', async suite => {
+  const page=await browserFixture(suite);
+  const missing={id,status:'COMPLETED',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
+    userPrompt:'Missing sheet',masterImageUrl:null,createdAt:'2026-12-01T00:00:00Z',
+    slotsConfig:Array.from({length:9},(_,index)=>({index,pose:'jump',caption:''}))};
+  const expired='/media/expired.png';
+  await page.route('**/media/expired.png',route=>route.fulfill({status:403,body:''}));
+  await page.route('**/api/packs?*',route=>route.fulfill({json:{packs:[missing,
+    {...missing,id:'expired',userPrompt:'Expired link',masterImageUrl:expired},
+    {...missing,id:'fallback',userPrompt:'Missing thumbnail',thumbImageUrl:expired,masterImageUrl:'/media/fixture.png'},
+  ],totalCount:3}}));
+  await page.goto(new URL('/en/packs',origin).href);
+  const unavailable=page.getByText('Sticker sheet unavailable.',{exact:true});
+  await unavailable.nth(1).waitFor();
+  await page.locator('main img[src="/media/fixture.png"]').waitFor();
+  assert.equal(await page.locator('main .animate-spin').count(),0);
+  let reads=0;
+  await page.route(new URL(`/api/packs/${id}`,origin).href,route=>{
+    reads++;
+    if (reads===1) return route.fulfill({json:{pack:missing}});
+    if (reads===2) return route.fulfill({json:{pack:{...missing,masterImageUrl:expired}}});
+    return route.fallback();
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
+  await unavailable.waitFor();
+  const retry=page.getByRole('button',{name:'Retry',exact:true});
+  await Promise.all([page.waitForResponse('**/media/expired.png'),retry.click()]);
+  await unavailable.waitFor();
+  await retry.click();
+  const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:/Download native PNG ZIP/})));
+  assert.equal(zip.file(/\.png$/).length,9);
+  assert.equal(reads,3);
+});
+
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {
   const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
