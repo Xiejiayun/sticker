@@ -91,6 +91,7 @@ test("POST /api/uploads/preview signs only existing references owned by the curr
 
   let currentUser = { id: "user-a" };
   const existingSet = new Set([REF_A1, REF_B1]); // REF_A2 missing
+  let storageUnavailable = false;
 
   const mod = { exports: {} };
   compileFunction(compiled, ["require", "module", "exports"])(
@@ -103,7 +104,10 @@ test("POST /api/uploads/preview signs only existing references owned by the curr
         "@/lib/r2": {
           isR2Configured: () => true,
           isOwnedReferenceUrl: (url, userId) => ownedReference(url, userId, ORIGIN),
-          referenceExists: async (url) => existingSet.has(url),
+          referenceExists: async (url) => {
+            if (storageUnavailable && url === REF_A2) throw new Error("Temporary storage failure");
+            return existingSet.has(url);
+          },
           getObjectReadUrl: async (url) => `${url}?signature=fresh-preview`,
         },
       };
@@ -137,6 +141,17 @@ test("POST /api/uploads/preview signs only existing references owned by the curr
   assert.equal(ok.status, 200);
   const data = await ok.json();
   assert.deepEqual(data.items, [{ url: REF_A1, previewUrl: `${REF_A1}?signature=fresh-preview` }]);
+
+  storageUnavailable = true;
+  const unavailable = await mod.exports.POST(
+    new Request(`${ORIGIN}/api/uploads/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ urls: [REF_A1, REF_A2] }),
+    })
+  );
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).items, undefined);
 });
 
 test("studio-draft ignores unsaved local blob/empty references while preserving persisted SHA-256 and UUID WebP refs", () => {

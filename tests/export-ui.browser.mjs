@@ -541,6 +541,43 @@ test('studio: caption font picker and per-slot rough style previews update live 
   assert.equal(requests[0].captionFontId, 'pixel-arcade');
 });
 
+test('studio preserves draft photos and the locked look until previews can be restored', async suite => {
+  const page = await browserFixture(suite);
+  const key = 'stickerjam_studio_draft_v1';
+  const photo = new URL(`/media/refs/${user.id}/11111111-2222-4333-8444-555555555555.jpg`, origin).href;
+  const anchor = new URL(`/media/refs/${user.id}/11111111-2222-4333-8444-666666666666.webp`, origin).href;
+  const draft = {
+    ownerUserId: user.id, userPrompt: 'cat', styleId: 'flat-vector', themeId: 'daily-essentials',
+    references: [{ url: photo, mimeType: 'image/jpeg', role: 'pet' }],
+    lockedAnchor: { url: anchor, mimeType: 'image/webp', styleId: 'flat-vector' },
+  };
+  await page.addInitScript(({key, draft}) => sessionStorage.setItem(key, JSON.stringify(draft)), {key, draft});
+  const requests = [];
+  await page.route('**/api/uploads/preview', route => {
+    const {urls} = route.request().postDataJSON();
+    requests.push(urls);
+    if (requests.length === 1) return route.fulfill({status:503, json:{}});
+    if (requests.length === 2) return route.fulfill({json:{items:null}});
+    return route.fulfill({json:{items:urls.map(url => ({url, previewUrl:new URL('/media/fixture.png',origin).href}))}});
+  });
+  await page.goto(new URL('/studio', origin).href);
+  const retry = page.getByRole('button', {name:'Retry', exact:true});
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await retry.waitFor({timeout:5000});
+    const saved = await page.evaluate(key => {
+      window.dispatchEvent(new Event('pagehide'));
+      return JSON.parse(sessionStorage.getItem(key));
+    }, key);
+    assert.deepEqual(saved.references, draft.references);
+    assert.deepEqual(saved.lockedAnchor, draft.lockedAnchor);
+    assert.equal(await page.getByTestId('studio-stage-1').count(), 0);
+    await Promise.all([page.waitForResponse('**/api/uploads/preview'), retry.click()]);
+  }
+  await page.getByTestId('studio-stage-1').waitFor();
+  assert.equal(await page.locator('select:has(option[value="pet"])').inputValue(), 'pet');
+  assert.deepEqual(requests, Array.from({length:3}, () => [photo, anchor]));
+});
+
 test('studio: character lookbook previews 4 styles, refines, locks anchor, applies rebate, and submits character_anchor', async suite => {
   const exploreRequests = [];
   const packRequests = [];
