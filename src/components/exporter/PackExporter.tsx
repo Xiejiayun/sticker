@@ -356,30 +356,24 @@ export function PackExporter({
       setLoading(false);
     }
 
+    function showLoadError(error: unknown) {
+      setLoadError(
+        errorCopy(copyRef.current, error, "Failed to load pack. Please reload and try again.")
+      );
+      setLoading(false);
+    }
+
     async function fetchPack() {
       try {
         const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`, {
           signal: controller.signal,
         });
-        if (!res.ok) {
-          const isTerminal = res.status === 401 || res.status === 404;
-          const err = new Error(
-            res.status === 401
-              ? "Unauthorized"
-              : res.status === 404
-                ? "Sticker pack not found"
-                : "Failed to load pack"
-          );
-          if (!isTerminal && hasLoadedPack && consecutivePollErrors < MAX_TRANSIENT_POLL_ERRORS) {
-            consecutivePollErrors++;
-            const delay = Math.min(8000, 2500 * consecutivePollErrors);
-            if (active) {
-              timer = setTimeout(fetchPack, delay);
-            }
-            return;
-          }
-          throw err;
+        if (!active) return;
+        if (res.status === 401 || res.status === 404) {
+          showLoadError(res.status === 401 ? "Unauthorized" : "Sticker pack not found");
+          return;
         }
+        if (!res.ok) throw new Error("Failed to load pack");
         const data = (await res.json()) as { pack: PackDetail };
         if (!active) return;
         applyPackDetail(data.pack);
@@ -395,10 +389,7 @@ export function PackExporter({
           timer = setTimeout(fetchPack, delay);
           return;
         }
-        setLoadError(
-          errorCopy(copyRef.current, err, "Failed to load pack. Please reload and try again.")
-        );
-        setLoading(false);
+        showLoadError(err);
       }
     }
 
