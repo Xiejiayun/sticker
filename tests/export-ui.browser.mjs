@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import JSZip from 'jszip';
+import { createCopy } from '../src/i18n/copy.ts';
+import { supportedLocales } from '../src/i18n/locales.ts';
 import { derivePackIdFromRequest, UUID_RE } from '../src/lib/pack-request-id.ts';
 
 const origin = new URL(process.env.EXPORT_UI_ORIGIN ?? 'http://127.0.0.1:4387');
@@ -149,6 +152,44 @@ test('completed packs show unavailable sheets and refresh the original detail be
   const zip=await JSZip.loadAsync(await download(page,page.getByRole('button',{name:/Download native PNG ZIP/})));
   assert.equal(zip.file(/\.png$/).length,9);
   assert.equal(reads,3);
+});
+
+test('export cards fit localized copy feedback and download labels at 320px', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:320, height:800 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value:() => { throw new Error('Unexpected share'); } });
+    Object.defineProperty(navigator, 'clipboard', { value:{ write:async items => {
+      window.mockCopiedBytes = (await items[0].getType('image/png')).size;
+    } } });
+  });
+  const clipped = [];
+  for (const locale of supportedLocales) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    const card = page.getByTestId('sticker-card-0');
+    const button = label => card.getByRole('button', { name:copy(label), exact:true });
+    await button('Share').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const label of ['Native PNG', 'Copy', 'Copied']) {
+      if (label === 'Copied') await button('Copy').click();
+      const layout = await button(label).evaluate(control => {
+        const bounds = control.getBoundingClientRect();
+        const card = control.closest('[data-sticker-position]').getBoundingClientRect();
+        const text = control.querySelector('span');
+        return {
+          fits:bounds.left >= card.left && bounds.right <= card.right && bounds.bottom <= card.bottom,
+          available:text.clientWidth, required:text.scrollWidth,
+          height:control.clientHeight, content:control.scrollHeight,
+        };
+      });
+      if (!layout.fits || layout.required > layout.available || layout.content > layout.height + 1) {
+        clipped.push({ locale, label, ...layout });
+      }
+    }
+    assert.ok(await page.evaluate(() => window.mockCopiedBytes > 0));
+  }
+  assert.deepEqual(clipped, []);
 });
 
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {

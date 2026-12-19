@@ -1589,13 +1589,13 @@ export function PackExporter({
                         </button>
 
                         <div className="flex flex-col gap-1.5 border-t border-[#1E1B2E]/15 bg-[#FFFDF7] p-1.5">
-                          <div className="flex items-center gap-1">
-                            <div className="flex shrink-0 items-center">
+                          <div className="flex flex-wrap gap-1">
+                            <div className="flex grow items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => reorderSticker(displayPos, displayPos - 1)}
                                 disabled={slicing || exportingZip || displayPos === 0}
-                                className="flex h-6 w-5 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                                className="flex h-7 min-w-6 flex-1 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
                                 title={copy("Move sticker earlier")}
                                 aria-label={copy("Move sticker earlier")}
                               >
@@ -1605,19 +1605,31 @@ export function PackExporter({
                                 type="button"
                                 onClick={() => reorderSticker(displayPos, displayPos + 1)}
                                 disabled={slicing || exportingZip || displayPos === orderedStickers.length - 1}
-                                className="flex h-6 w-5 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                                className="flex h-7 min-w-6 flex-1 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
                                 title={copy("Move sticker later")}
                                 aria-label={copy("Move sticker later")}
                               >
                                 <ChevronRight className="h-3.5 w-3.5" />
                               </button>
+                              {canShare && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleShareSticker(sticker.index)}
+                                  disabled={slicing || exportingZip}
+                                  className="flex h-7 min-w-6 flex-1 items-center justify-center rounded-lg border border-[#1E1B2E]/10 bg-white text-[#645E78] hover:border-[#1E1B2E]/30 hover:bg-[#F4EFE6] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-60"
+                                  title={copy("Share / Save")}
+                                  aria-label={copy("Share")}
+                                >
+                                  <Share2 className="h-3 w-3 shrink-0" />
+                                </button>
+                              )}
                             </div>
 
                             <button
                               type="button"
                               onClick={() => handleCopySticker(sticker.index)}
                               disabled={slicing || exportingZip}
-                              className={`flex h-6 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-1 text-[11px] leading-none font-extrabold transition-colors cursor-pointer disabled:opacity-60 ${
+                              className={`flex min-h-7 min-w-0 grow basis-20 items-center justify-center gap-1 rounded-lg border px-1 py-1 text-[11px] leading-tight font-extrabold transition-colors cursor-pointer disabled:opacity-60 ${
                                 isCopied
                                   ? "border-[#0F766E] bg-[#0F766E] text-white"
                                   : "border-[#1E1B2E]/10 bg-white text-[#1E1B2E] hover:border-[#1E1B2E]/30 hover:bg-[#FFF3C4]"
@@ -1629,28 +1641,15 @@ export function PackExporter({
                               ) : (
                                 <Copy className="h-3 w-3 shrink-0" />
                               )}
-                              <span className="truncate">{isCopied ? (copy("Copied")) : (copy("Copy"))}</span>
+                              <span className="text-balance [overflow-wrap:anywhere]">{isCopied ? copy("Copied") : copy("Copy")}</span>
                             </button>
-
-                            {canShare && (
-                              <button
-                                type="button"
-                                onClick={() => handleShareSticker(sticker.index)}
-                                disabled={slicing || exportingZip}
-                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#1E1B2E]/10 bg-white text-[#645E78] hover:border-[#1E1B2E]/30 hover:bg-[#F4EFE6] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-60"
-                                title={copy("Share / Save")}
-                                aria-label={copy("Share")}
-                              >
-                                <Share2 className="h-3 w-3 shrink-0" />
-                              </button>
-                            )}
                           </div>
 
                           <button
                             type="button"
                             onClick={() => handleDownloadSingle(sticker.index)}
                             disabled={slicing || exportingZip || isDownloading}
-                            className={`flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] leading-none font-extrabold tabular-nums transition-colors cursor-pointer disabled:opacity-60 ${
+                            className={`flex min-h-7 w-full items-center justify-center gap-1 rounded-lg border px-1 py-1 text-[11px] leading-tight font-extrabold tabular-nums transition-colors cursor-pointer disabled:opacity-60 ${
                               isDownloaded
                                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                                 : "border-[#1E1B2E]/15 bg-white text-[#1E1B2E] hover:border-[#0F766E]/40 hover:bg-[#B8F2E6]"
@@ -1664,7 +1663,7 @@ export function PackExporter({
                             ) : (
                               <Download className="h-3 w-3 shrink-0" />
                             )}
-                            <span className="truncate">{isDownloaded ? (copy("Saved")) : downloadLabel}</span>
+                            <span className="text-balance [overflow-wrap:anywhere]">{isDownloaded ? copy("Saved") : downloadLabel}</span>
                           </button>
 
                           {nativeAlternative(sticker.index)}
