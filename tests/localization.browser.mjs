@@ -107,7 +107,7 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
   }
 });
 
-test("signed-in gallery localizes the count, search and active filter at 320px", async suite => {
+test("signed-in gallery localizes filters and keeps delete actions readable at 320px", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
@@ -122,6 +122,10 @@ test("signed-in gallery localizes the count, search and active filter at 320px",
     { ...pack, id: "11111111-2222-4333-8444-666666666666", themeId: "custom" },
     { ...pack, id: "11111111-2222-4333-8444-777777777777", styleId: "legacy-style", themeId: "legacy-theme" },
   ];
+  let deletes = 0;
+  page.on("request", request => {
+    if (request.method() === "DELETE") deletes++;
+  });
   await blockServices(page);
   await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
   await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 100 } }));
@@ -138,6 +142,27 @@ test("signed-in gallery localizes the count, search and active filter at 320px",
     await page.getByText(`${style} · ${copy("Daily Essentials")}`, { exact: true }).waitFor();
     await page.getByText(`${style} · ${copy("Custom")}`, { exact: true }).waitFor();
     await page.getByText("legacy-style · legacy-theme", { exact: true }).waitFor();
+    const card = page.locator(".sticker-card").filter({ hasText: `${style} · ${copy("Daily Essentials")}` });
+    const action = label => card.getByRole("button", { name: copy(label), exact: true });
+    await action("Delete pack").click();
+    for (const label of ["Confirm", "Cancel"]) {
+      const layout = await action(label).evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        const card = button.closest(".sticker-card").getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(button.querySelector("span") ?? button);
+        const lines = [...range.getClientRects()];
+        return {
+          fits: bounds.left >= card.left && bounds.right <= card.right && bounds.bottom <= card.bottom,
+          singleLine: lines.length > 0 && lines.every(line => Math.abs(line.top - lines[0].top) < lines[0].height / 2),
+        };
+      });
+      assert.deepEqual(layout, { fits: true, singleLine: true }, `${locale}: ${copy(label)}`);
+    }
+    await action("Cancel").click();
+    await action("Delete pack").waitFor();
+    assert.equal(await action("Confirm").count(), 0, locale);
+    assert.equal(deletes, 0, locale);
     const all = page.getByRole("button", { name: copy("All ({value0})", { value0: gallery.length }), exact: true });
     assert.equal(await all.getAttribute("aria-pressed"), "true", locale);
     const completed = page.getByRole("button", { name: copy("Completed"), exact: true });

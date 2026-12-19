@@ -560,7 +560,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                           {copy("Could not start the remix. Your draft is unchanged. Please try again.")}
                         </p>
                       )}
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1E1B2E]/10">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1E1B2E]/10">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Link
                             href={`/packs/view?id=${encodeURIComponent(pack.id)}`}
@@ -586,12 +586,12 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                         </div>
 
                         {confirmDeleteId === pack.id ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => handleDelete(pack)}
                               disabled={deletingId === pack.id}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#EE5253] px-2.5 py-1 text-[11px] font-extrabold text-white disabled:opacity-60"
+                              className="inline-flex min-h-9 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#1E1B2E] bg-coral-dark px-3 py-1 text-xs font-extrabold text-white disabled:opacity-60"
                             >
                               {deletingId === pack.id && <Loader2 className="h-3 w-3 animate-spin" />}
                               <span>{copy("Confirm")}</span>
@@ -600,7 +600,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
                               disabled={deletingId === pack.id}
-                              className="cursor-pointer rounded-full border-2 border-[#1E1B2E]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#645E78] hover:border-[#1E1B2E] hover:text-[#1E1B2E]"
+                              className="min-h-9 cursor-pointer whitespace-nowrap rounded-full border-2 border-[#1E1B2E]/30 bg-white px-3 py-1 text-xs font-bold text-[#645E78] hover:border-[#1E1B2E] hover:text-[#1E1B2E]"
                             >
                               {copy("Cancel")}
                             </button>
@@ -611,7 +611,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
                             onClick={() => setConfirmDeleteId(pack.id)}
                             disabled={deletingId !== null}
                             aria-label={copy("Delete pack")}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#1E1B2E]/30 text-[#645E78] hover:border-[#EE5253] hover:text-[#EE5253] cursor-pointer disabled:opacity-50"
+                            className="ms-auto flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#1E1B2E]/30 text-[#645E78] hover:border-[#EE5253] hover:text-[#EE5253] cursor-pointer disabled:opacity-50"
                             title={copy("Delete")}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
