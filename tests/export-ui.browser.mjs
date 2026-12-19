@@ -262,6 +262,26 @@ test('store thumbnail pickers scroll to the last sticker without widening the mo
   }
 });
 
+test('rendering the store icon keeps the selected thumbnail in place', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:320, height:800 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1_000));
+  await page.getByRole('button', { name:'Store Pack', exact:true }).click();
+  const last = page.locator('aside').getByRole('button', { name:'#16', exact:true });
+  const icon = page.getByRole('img', { name:'1:1 icon', exact:true });
+  const position = () => last.evaluate(button => button.getBoundingClientRect().left);
+  await last.click();
+  assert.equal(await icon.count(), 0);
+  const before = await position();
+  await page.clock.fastForward(500);
+  await icon.waitFor();
+  assert.equal(await position(), before);
+});
+
 test('store cards identify the small file and offer native detail without changing cutout or store mode', async suite => {
   const page=await browserFixture(suite,undefined,{dims:4,cellSize:512});
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
