@@ -9,7 +9,7 @@ import * as order from '../src/lib/slicer/order.ts';
 import * as direction from '../src/lib/slicer/text-direction.ts';
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
-import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import * as studioRequest from "../src/lib/studio-request.ts";
 import * as media from "../src/lib/storage/media.ts";
 import { MockImageProvider } from "../src/lib/ai/mock-provider.ts";
 import { evaluatePlatformChecklist } from "../src/lib/slicer/platform-specs.ts";
@@ -276,7 +276,7 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slac
 });
 
 function assetRouteFixture(generateAsset, options = {}) {
-  const state = { balance: options.balance ?? 50, holds: 0, refunds: 0, uploaded: [] };
+  const state = { balance: options.balance ?? 50, holds: 0, refundAttempts: [], refunds: 0, uploaded: [] };
   const row = options.missing
     ? []
     : [
@@ -307,7 +307,7 @@ function assetRouteFixture(generateAsset, options = {}) {
     "@/lib/auth": {
       getServerSession: async () => (options.anonymous ? null : { user: { id: "user-a" } }),
     },
-    "@/lib/studio-request": { checkStudioMutation },
+    "@/lib/studio-request": studioRequest,
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "user_id" } },
     "@/config/pricing": { getStoreAssetCreditCost: () => 5 },
     "@/lib/credits": {
@@ -317,9 +317,11 @@ function assetRouteFixture(generateAsset, options = {}) {
         state.holds++;
         return (state.balance -= cost);
       },
-      addCredits: async (userId, amount, type) => {
+      addCredits: async (userId, amount, type, refId) => {
         assert.equal(userId, "user-a");
         assert.equal(type, "REFUND");
+        state.refundAttempts.push(refId);
+        if (state.refundAttempts.length <= (options.refundFailures ?? 0)) throw new Error("fixture refund unavailable");
         state.refunds++;
         return (state.balance += amount);
       },
@@ -442,6 +444,43 @@ test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, a
   assert.equal(fail.state.refunds, 1);
 });
 
+test("store timeouts report only confirmed refunds and never return the held balance as settled", async () => {
+  for (const refundFailures of [0, 1, 2]) {
+    const controller = new AbortController();
+    const fixture = assetRouteFixture(async () => {
+      controller.abort();
+      throw new Error("fixture interrupted");
+    }, { refundFailures });
+    const response = await fixture.POST(
+      new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "icon", clientRequestId: VALID_UUID }),
+        signal: controller.signal,
+      }),
+      { params: Promise.resolve({ id: VALID_UUID }) }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 504);
+    assert.equal(result.code, "UPSTREAM_TIMEOUT");
+    assert.equal(result.creditsCost, 5);
+    assert.equal(fixture.state.holds, 1);
+    assert.deepEqual(fixture.state.refundAttempts, Array(refundFailures ? 2 : 1).fill(`${VALID_UUID}:asset:icon:${VALID_UUID}`));
+    if (refundFailures < 2) {
+      assert.equal(fixture.state.refunds, 1);
+      assert.equal(result.remainingBalance, 50);
+      assert.equal(result.refundPending, undefined);
+    } else {
+      assert.equal(fixture.state.refunds, 0);
+      assert.equal(fixture.state.balance, 45);
+      assert.equal(result.refundPending, true);
+      assert.equal(Object.hasOwn(result, "remainingBalance"), false);
+      assert.match(result.error, /confirm.*refund/i);
+      assert.doesNotMatch(result.error, /credits refunded|fixture/i);
+    }
+  }
+});
+
 test("store asset listings distinguish storage outages from an empty pack and recover on retry", async () => {
   const context = { params: Promise.resolve({ id: VALID_UUID }) };
   const read = (fixture) => fixture.GET(new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`), context);
@@ -501,7 +540,7 @@ test("store asset generation rejects invalid or stale quotes before charging or 
     assert.equal(result.code, "CREDIT_COST_CHANGED");
     assert.equal(result.creditCost, 5);
   }
-  assert.deepEqual(fixture.state, { balance: 50, holds: 0, refunds: 0, uploaded: [] });
+  assert.deepEqual(fixture.state, { balance: 50, holds: 0, refundAttempts: [], refunds: 0, uploaded: [] });
   assert.equal(generations, 0);
   const confirmed = await submit(5);
   assert.equal(confirmed.status, 201);

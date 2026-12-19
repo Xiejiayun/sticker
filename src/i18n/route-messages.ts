@@ -188,6 +188,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Loading...",
   "Could not load AI images or pricing. You can still export without AI.",
   "The AI price changed. No credits were charged. Check the new price before trying again.",
+  "Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.",
   "AI Banner",
   "All WeChat companion assets + appreciation images included ({value0})",
   "All WeChat companion assets included ({value0})",

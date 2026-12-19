@@ -12,7 +12,7 @@ import * as styles from "../src/config/styles.ts";
 import * as accessControl from "../src/lib/access-control.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
 import * as media from "../src/lib/storage/media.ts";
-import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import * as studioRequest from "../src/lib/studio-request.ts";
 import {
   filterDraftLockedAnchorForUser,
   readStudioDraft,
@@ -277,6 +277,8 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
     balance: 20,
     holds: [],
     refunds: [],
+    refundAttempts: [],
+    shouldFailRefund: false,
     uploads: [],
     shouldFailProvider: false,
     lastGenerateReq: null,
@@ -287,7 +289,7 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     zod: require("zod"),
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
-    "@/lib/studio-request": { checkStudioMutation },
+    "@/lib/studio-request": studioRequest,
     "@/config/pricing": { getLookExploreCreditCost: () => 2 },
     "@/config/styles": styles,
     "@/lib/credits": {
@@ -299,6 +301,8 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
         return state.balance;
       },
       addCredits: async (userId, amount, type, refId, note) => {
+        state.refundAttempts.push(refId);
+        if (state.shouldFailRefund) throw new Error("fixture refund unavailable");
         state.balance += amount;
         state.refunds.push({ userId, amount, type, refId, note });
         return state.balance;
@@ -399,8 +403,26 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
   assert.equal(failRes.status, 502);
   const failJson = await failRes.json();
   assert.equal(failJson.remainingBalance, 18);
+  assert.equal(failJson.refundPending, undefined);
   assert.equal(state.refunds.length, 1);
   assert.equal(state.refunds[0].amount, 2);
+
+  state.shouldFailRefund = true;
+  const unconfirmed = await route.POST(
+    makeReq({ mode: "variant_grid_2x2", styleId: "3d-blindbox", userPrompt: "Orange cat" })
+  );
+  const pending = await unconfirmed.json();
+  assert.equal(unconfirmed.status, 502);
+  assert.equal(pending.code, "UPSTREAM_UNAVAILABLE");
+  assert.equal(pending.creditsCost, 2);
+  assert.equal(pending.refundPending, true);
+  assert.equal(Object.hasOwn(pending, "remainingBalance"), false);
+  assert.match(pending.error, /confirm.*refund/i);
+  assert.doesNotMatch(pending.error, /simulated|fixture/i);
+  assert.equal(state.holds.length, 3);
+  assert.deepEqual(state.refundAttempts.slice(1), Array(2).fill(state.holds.at(-1).refId));
+  assert.equal(state.refunds.length, 1);
+  assert.equal(state.balance, 16);
 });
 
 test("studio draft persists lockedAnchor & rebateLookId safely with per-user isolation", () => {

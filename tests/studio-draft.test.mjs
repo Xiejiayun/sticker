@@ -16,6 +16,7 @@ import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
   invalidateCreditsCache,
+  refreshUnconfirmedBalance,
   resetCreditsStore,
   setCachedBalance,
   subscribeCreditsBalance,
@@ -188,6 +189,32 @@ test("studio-draft ignores unsaved local blob/empty references while preserving 
 
   const restored = filterDraftReferencesForUser(readStudioDraft(storage), "user-a");
   assert.deepEqual(restored, [{ url: shaRef, mimeType: "image/webp", role: "character" }]);
+});
+
+test("unconfirmed refunds invalidate stale balances without disturbing a different account", async (suite) => {
+  const originalFetch = globalThis.fetch;
+  suite.after(() => {
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+  const oldSummary = Promise.withResolvers();
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return calls === 1 ? oldSummary.promise : Response.json({}, { status: 503 });
+  };
+  setCachedBalance(50, "user-a");
+  const stale = fetchCreditsBalanceSummary({ userId: "user-a", force: true });
+  refreshUnconfirmedBalance("user-a");
+  assert.equal(getCachedCreditsBalance("user-a"), null);
+  assert.equal(await fetchCreditsBalanceSummary({ userId: "user-a" }), null);
+  oldSummary.resolve(Response.json({ balance: 50 }));
+  assert.equal(await stale, null);
+  assert.equal(getCachedCreditsBalance("user-a"), null);
+  setCachedBalance(90, "user-b");
+  refreshUnconfirmedBalance("user-a");
+  assert.equal(getCachedCreditsBalance("user-b"), 90);
+  assert.equal(calls, 2);
 });
 
 test("credits-client coalesces in-flight summary fetches, caches within TTL, and broadcasts updates", async (t) => {

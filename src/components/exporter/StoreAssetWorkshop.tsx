@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { StoreAssetKind } from "@/lib/ai/types";
-import { setCachedBalance } from "@/lib/credits-client";
+import { refreshUnconfirmedBalance, setCachedBalance } from "@/lib/credits-client";
 import { STORE_ASSET_MOODS, type StoreAssetMood } from "@/lib/prompt/asset-builder";
 import {
   STORE_PLATFORM_SPECS,
@@ -72,7 +72,7 @@ interface StoreAssetWorkshopProps {
   stickers: ProcessedSticker[];
   stickerOrder?: readonly number[];
   isZh: boolean;
-  isSignedIn: boolean;
+  userId: string | null;
   assetCreditCost: number | null;
   assetsLoadFailed: boolean;
   onRefreshAssets: () => void;
@@ -135,7 +135,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     stickers,
     stickerOrder,
     isZh,
-    isSignedIn,
+    userId,
     assetCreditCost,
     assetsLoadFailed,
     onRefreshAssets,
@@ -529,7 +529,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   async function handleGenerateAiAsset(kind: StoreAssetKind) {
     if (generatingRef.current || assetCreditCost === null) return;
-    if (!isSignedIn) {
+    if (!userId) {
       setAssetError(copy("Please sign in to generate AI store assets"));
       return;
     }
@@ -571,11 +571,19 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       const data = (await res.json().catch(() => ({}))) as {
         imageUrl?: string;
         remainingBalance?: number;
+        refundPending?: boolean;
         error?: string;
         code?: string;
       };
+      if (data.refundPending) {
+        setAssetError(
+          copy("Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.")
+        );
+        refreshUnconfirmedBalance(userId);
+        return;
+      }
       if (typeof data.remainingBalance === "number") {
-        setCachedBalance(data.remainingBalance);
+        setCachedBalance(data.remainingBalance, userId);
       }
       if (!res.ok || !data.imageUrl) {
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED") {

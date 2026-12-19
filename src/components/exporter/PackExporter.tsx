@@ -1761,7 +1761,7 @@ export function PackExporter({
                   stickers={stickers}
                   stickerOrder={effectiveStickerOrder}
                   isZh={isZh}
-                  isSignedIn={Boolean(session?.user)}
+                  userId={session?.user?.id ?? null}
                   assetCreditCost={currentAssetQuote?.creditCost ?? null}
                   assetsLoadFailed={currentAssetQuote?.creditCost === null}
                   onRefreshAssets={() => {

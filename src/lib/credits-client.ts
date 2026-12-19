@@ -101,6 +101,12 @@ export function invalidateCreditsCache(): void {
   inFlightUserId = null;
 }
 
+export function refreshUnconfirmedBalance(userId: string): void {
+  if (cachedUserId && cachedUserId !== userId) return;
+  setCachedBalance(null, userId);
+  void fetchCreditsBalanceSummary({ userId, force: true });
+}
+
 export function resetCreditsStore(): void {
   cacheEpoch++;
   cachedBalance = null;
@@ -152,7 +158,8 @@ export async function fetchCreditsBalanceSummary(options?: {
       };
     })
     .then((summary) => {
-      if (cacheEpoch === requestEpoch && summary && typeof summary.balance === "number") {
+      if (cacheEpoch !== requestEpoch) return null;
+      if (summary && typeof summary.balance === "number") {
         cachedBalance = summary.balance;
         cachedIsAdmin = summary.isAdmin;
         cachedUserId = userId;

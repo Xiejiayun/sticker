@@ -5,6 +5,7 @@ import { getServerSession } from "@/lib/auth";
 import {
   checkStudioMutation,
   classifyGenerationError,
+  generationFailureResponse,
   runWithWaitUntil,
 } from "@/lib/studio-request";
 import { getDb, stickerPacks } from "@/db";
@@ -19,54 +20,6 @@ import {
 } from "@/lib/r2";
 import { getImageProvider } from "@/lib/ai/factory";
 import { buildStoreAssetPrompt } from "@/lib/prompt/asset-builder";
-
-function fallbackClassifyAssetError(
-  err: unknown,
-  options: { aborted: boolean; abortedMessage: string; fallbackMessage: string }
-): { status: number; code: string; message: string } {
-  if (typeof classifyGenerationError === "function") {
-    return classifyGenerationError(err, options);
-  }
-  if (options.aborted) {
-    return { status: 504, code: "UPSTREAM_TIMEOUT", message: options.abortedMessage };
-  }
-  const errObj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
-  const code = typeof errObj?.code === "string" ? errObj.code : "UPSTREAM_UNAVAILABLE";
-  const rawMessage =
-    typeof errObj?.userMessage === "string"
-      ? errObj.userMessage
-      : err instanceof Error
-        ? err.message
-        : options.fallbackMessage;
-  const message =
-    rawMessage.split(/\r?\n\s*at\s+/)[0].replace(/\s+/g, " ").trim().slice(0, 300) ||
-    options.fallbackMessage;
-  const status =
-    code === "UPSTREAM_TIMEOUT"
-      ? 504
-      : code === "UPSTREAM_RATE_LIMITED"
-        ? 429
-        : code === "UPSTREAM_CONTENT_POLICY"
-          ? 422
-          : 502;
-  return { status, code, message };
-}
-
-async function safeRefundAsset<T>(task: () => Promise<T>, label: string): Promise<T | null> {
-  if (typeof runWithWaitUntil === "function") {
-    return runWithWaitUntil(task, label);
-  }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      return await task();
-    } catch (err) {
-      if (attempt === 0) continue;
-      console.error(`[${label}] Failed:`, err);
-      return null;
-    }
-  }
-  return null;
-}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -290,7 +243,7 @@ export async function POST(
       }
     );
   } catch (err) {
-    const classified = fallbackClassifyAssetError(err, {
+    const classified = classifyGenerationError(err, {
       aborted: signal.aborted,
       abortedMessage: "Asset generation timed out or was cancelled. Credits refunded.",
       fallbackMessage: "Store asset generation failed",
@@ -303,7 +256,7 @@ export async function POST(
       });
     }
 
-    const refundedBalance = await safeRefundAsset(
+    const refundedBalance = await runWithWaitUntil(
       () =>
         addCredits(
           userId,
@@ -315,14 +268,6 @@ export async function POST(
       `pack:${id}:asset:${data.kind}:refund`
     );
 
-    return NextResponse.json(
-      {
-        error: classified.message,
-        code: classified.code,
-        creditsCost,
-        remainingBalance: refundedBalance ?? remainingBalance,
-      },
-      { status: classified.status }
-    );
+    return generationFailureResponse(classified, { creditsCost, refundedBalance });
   }
 }

@@ -441,6 +441,58 @@ test('store price changes require a new click at the refreshed price', async sui
   assert.deepEqual(quotes, [7, 9]);
 });
 
+for (const preview of ['look', 'store']) {
+  test(`${preview} generation: unconfirmed refund overrides timeout copy and refreshes the balance without resubmitting`, async suite => {
+    const page = await browserFixture(suite);
+    const isLook = preview === 'look';
+    const summary = Promise.withResolvers();
+    let submissions = 0;
+    let refreshes = 0;
+    await page.route('**/api/credits?summary=1', async route => {
+      if (!submissions) return route.fallback();
+      refreshes++;
+      await summary.promise;
+      return route.fulfill({ json:{ balance:77 } });
+    });
+    await page.route(isLook ? '**/api/characters/explore' : `**/api/packs/${id}/assets`, route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      submissions++;
+      return route.fulfill({ status:504, json:{
+        code:'UPSTREAM_TIMEOUT', error:'Credits refunded.', refundPending:true, remainingBalance:95,
+      } });
+    });
+    await page.goto(new URL(isLook ? '/en/studio' : `/en/packs/view?id=${id}`, origin).href);
+    const wallet = balance => page.getByRole('link', { name:`Credits: ${balance} · ${user.name}` });
+    await wallet(100).waitFor();
+    if (isLook) {
+      await page.locator('#studio-prompt').fill('Orange tabby cat');
+      await page.getByTestId('step1-next-btn').click();
+      await page.getByTestId('generate-look-btn').click();
+    } else {
+      await page.getByTestId('sticker-card-8').waitFor();
+      const panel = page.getByRole('complementary');
+      await panel.getByRole('button', { name:'Store Pack' }).click();
+      const icon = panel.getByRole('group', { name:/Tray Icon/ });
+      await icon.getByRole('button', { name:'✨ AI' }).click();
+      await icon.getByRole('button', { name:/Generate AI Icon/ }).click();
+    }
+    const alert = page.getByRole('alert').filter({ hasText:"couldn't confirm your credit refund" });
+    try {
+      await alert.waitFor({ timeout:5_000 });
+      assert.match(await alert.innerText(), /check your balance and contact support/i);
+      await wallet('...').waitFor();
+    } finally {
+      summary.resolve();
+    }
+    await wallet(77).waitFor();
+    if (isLook) await page.getByTestId('studio-credit-balance').getByText('Credits: 77', { exact:true }).waitFor();
+    assert.equal(await alert.isVisible(), true);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Credits refunded\.|held credits are auto-refunded/i);
+    assert.equal(submissions, 1);
+    assert.equal(refreshes, 1);
+  });
+}
+
 test('store drafts and paid generation stay with the pack across Quick Chat round trips', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   const endpoint = `**/api/packs/${id}/assets`;
