@@ -274,12 +274,13 @@ export function PackExporter({
     matchingInitialPack?.gridSize === "4x4" ? 6 : 2
   );
   const [rewardTemplateId, setRewardTemplateId] = useState<BannerTemplateId>("warm-stage");
-  const [useAiCover, setUseAiCover] = useState(false);
-  const [useAiIcon, setUseAiIcon] = useState(false);
-  const [useAiBanner, setUseAiBanner] = useState(false);
-  const [useAiRewardGuide, setUseAiRewardGuide] = useState(false);
-  const [useAiRewardThanks, setUseAiRewardThanks] = useState(false);
   const [aiAssets, setAiAssets] = useState<Partial<Record<StoreAssetKind, string>>>({});
+  const [aiChoices, setAiChoices] = useState<Partial<Record<StoreAssetKind, boolean>>>({});
+  const useAiCover = aiChoices.cover ?? Boolean(aiAssets.cover);
+  const useAiIcon = aiChoices.icon ?? Boolean(aiAssets.icon);
+  const useAiBanner = aiChoices.banner ?? Boolean(aiAssets.banner);
+  const useAiRewardGuide = aiChoices.reward_guide ?? Boolean(aiAssets.reward_guide);
+  const useAiRewardThanks = aiChoices.reward_thanks ?? Boolean(aiAssets.reward_thanks);
   const [assetCreditCost, setAssetCreditCost] = useState(5);
   const assetsLoadedForPackRef = useRef<string | null>(null);
 
@@ -416,19 +417,6 @@ export function PackExporter({
 
   const packThemeId = pack?.themeId ?? null;
 
-  // Reset cached store-asset state if packId changes
-  useEffect(() => {
-    if (assetsLoadedForPackRef.current && assetsLoadedForPackRef.current !== packId) {
-      assetsLoadedForPackRef.current = null;
-      setAiAssets({});
-      setUseAiCover(false);
-      setUseAiIcon(false);
-      setUseAiBanner(false);
-      setUseAiRewardGuide(false);
-      setUseAiRewardThanks(false);
-    }
-  }, [packId]);
-
   const packGridCount = (pack?.gridSize ?? "3x3") === "4x4" ? 16 : 9;
   useEffect(() => {
     setStickerOrder((prev) =>
@@ -467,11 +455,9 @@ export function PackExporter({
       setRewardGuideCells(nextCount === 16 ? [0, 5] : [0, 1]);
       setRewardThanksCellIndex(nextCount === 16 ? 6 : 2);
       setRewardTemplateId("warm-stage");
-      setUseAiCover(false);
-      setUseAiIcon(false);
-      setUseAiBanner(false);
-      setUseAiRewardGuide(false);
-      setUseAiRewardThanks(false);
+      assetsLoadedForPackRef.current = null;
+      setAiAssets({});
+      setAiChoices({});
       setCellAdjustments({});
       setPolishIndex(null);
       setDraggingPos(null);
@@ -498,12 +484,7 @@ export function PackExporter({
         assetsLoadedForPackRef.current = packId;
         if (typeof data.creditCost === "number") setAssetCreditCost(data.creditCost);
         if (data.assets) {
-          setAiAssets(data.assets);
-          if (data.assets.cover) setUseAiCover(true);
-          if (data.assets.icon) setUseAiIcon(true);
-          if (data.assets.banner) setUseAiBanner(true);
-          if (data.assets.reward_guide) setUseAiRewardGuide(true);
-          if (data.assets.reward_thanks) setUseAiRewardThanks(true);
+          setAiAssets((current) => ({ ...data.assets, ...current }));
         }
       } catch {
         // Optional endpoint failure should not block slicing
@@ -699,6 +680,10 @@ export function PackExporter({
       if (!next && cur === "checker") return "wechat";
       return cur;
     });
+  }
+
+  function chooseAssetSource(kind: StoreAssetKind, useAi: boolean) {
+    setAiChoices((current) => current[kind] === useAi ? current : { ...current, [kind]: useAi });
   }
 
   function handleEnterStoreMode() {
@@ -1796,13 +1781,11 @@ export function PackExporter({
                   onChangeDiscordMode={setDiscordMode}
                   onChangeCoverCell={(idx) => {
                     setCoverCellIndex(idx);
-                    setUseAiCover(false);
+                    chooseAssetSource("cover", false);
                   }}
                   onChangeIconConfig={(patch) => {
-                    if (patch.iconCellIndex !== undefined) {
-                      setIconCellIndex(patch.iconCellIndex);
-                      setUseAiIcon(false);
-                    }
+                    chooseAssetSource("icon", false);
+                    if (patch.iconCellIndex !== undefined) setIconCellIndex(patch.iconCellIndex);
                     if (patch.iconHeadCrop !== undefined) setIconHeadCrop(patch.iconHeadCrop);
                     if (patch.iconFocusX !== undefined) setIconFocusX(patch.iconFocusX);
                     if (patch.iconFocusY !== undefined) setIconFocusY(patch.iconFocusY);
@@ -1812,7 +1795,7 @@ export function PackExporter({
                     if (patch.bannerCells !== undefined) setBannerCells(patch.bannerCells);
                     if (patch.bannerTemplateId !== undefined)
                       setBannerTemplateId(patch.bannerTemplateId);
-                    setUseAiBanner(false);
+                    chooseAssetSource("banner", false);
                   }}
                   onChangeIncludeAppreciation={setIncludeAppreciation}
                   onChangeRewardGuideConfig={(patch) => {
@@ -1820,29 +1803,20 @@ export function PackExporter({
                       setRewardGuideCells(patch.rewardGuideCells);
                     if (patch.rewardTemplateId !== undefined)
                       setRewardTemplateId(patch.rewardTemplateId);
-                    setUseAiRewardGuide(false);
+                    chooseAssetSource("reward_guide", false);
                   }}
                   onChangeRewardThanksConfig={(patch) => {
                     if (patch.rewardThanksCellIndex !== undefined)
                       setRewardThanksCellIndex(patch.rewardThanksCellIndex);
                     if (patch.rewardTemplateId !== undefined)
                       setRewardTemplateId(patch.rewardTemplateId);
-                    setUseAiRewardThanks(false);
+                    chooseAssetSource("reward_thanks", false);
                   }}
-                  onChangeUseAi={(kind, val) => {
-                    if (kind === "cover") setUseAiCover(val);
-                    else if (kind === "icon") setUseAiIcon(val);
-                    else if (kind === "banner") setUseAiBanner(val);
-                    else if (kind === "reward_guide") setUseAiRewardGuide(val);
-                    else if (kind === "reward_thanks") setUseAiRewardThanks(val);
-                  }}
+                  onChangeUseAi={chooseAssetSource}
                   onAiAssetGenerated={(kind, imageUrl) => {
-                    setAiAssets((prev) => ({ ...prev, [kind]: imageUrl }));
-                    if (kind === "cover") setUseAiCover(true);
-                    else if (kind === "icon") setUseAiIcon(true);
-                    else if (kind === "banner") setUseAiBanner(true);
-                    else if (kind === "reward_guide") setUseAiRewardGuide(true);
-                    else if (kind === "reward_thanks") setUseAiRewardThanks(true);
+                    if (prevPackIdRef.current === pack.id) {
+                      setAiAssets((prev) => ({ ...prev, [kind]: imageUrl }));
+                    }
                     if (session?.user?.id) {
                       void fetchCreditsBalanceSummary({ userId: session.user.id, force: true });
                     }
@@ -1986,11 +1960,11 @@ export function PackExporter({
           onShareSticker={handleShareSticker}
           onSetAsCover={(idx) => {
             setCoverCellIndex(idx);
-            setUseAiCover(false);
+            chooseAssetSource("cover", false);
           }}
           onSetAsIcon={(idx) => {
             setIconCellIndex(idx);
-            setUseAiIcon(false);
+            chooseAssetSource("icon", false);
           }}
         />
       )}

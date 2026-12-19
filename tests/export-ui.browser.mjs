@@ -274,6 +274,86 @@ test('export selections expose the active mode, platform and companion asset cho
   assert.equal(await chat.getAttribute('aria-pressed'), 'true');
 });
 
+test('late store assets restore untouched choices without replacing manual crops or templates', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const endpoint = `**/api/packs/${id}/assets`;
+  const listing = Promise.withResolvers();
+  const requests = [];
+  await page.route(endpoint, async route => {
+    requests.push(route.request().method());
+    await listing.promise;
+    const assets = Object.fromEntries(['cover', 'icon', 'banner', 'reward_guide', 'reward_thanks'].map(kind =>
+      [kind, new URL(`/media/fixture.png?${kind}`, origin).href]
+    ));
+    return route.fulfill({ json:{ assets, creditCost:7 } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  const store = panel.getByRole('button', { name:'Store Pack', exact:true });
+  await Promise.all([page.waitForRequest(endpoint), store.click()]);
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const icon = panel.getByRole('group', { name:/Chat Panel Icon/ });
+  const banner = panel.getByRole('group', { name:/Detail Banner/ });
+  const thanks = panel.getByRole('group', { name:/Appreciation Thanks/ });
+  await icon.getByRole('button', { name:'#16', exact:true }).click();
+  await icon.getByRole('button', { name:'Full Center' }).click();
+  await banner.getByRole('button', { name:'Mint Breeze' }).click();
+  await thanks.getByRole('button', { name:'#15', exact:true }).click();
+  listing.resolve();
+  await panel.getByText('7 credits / AI', { exact:true }).waitFor();
+  for (const name of [/Store Cover/, /Appreciation Guide/]) {
+    assert.equal(await panel.getByRole('group', { name }).getByRole('button', { name:'✨ AI', pressed:true }).count(), 1);
+  }
+  assert.equal(await icon.getByRole('button', { name:'#16', pressed:true }).count(), 1);
+  assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
+  assert.equal(await banner.getByRole('button', { name:'Mint Breeze', pressed:true }).count(), 1);
+  assert.equal(await thanks.getByRole('button', { name:'#15', pressed:true }).count(), 1);
+  await icon.getByRole('button', { name:'✨ AI' }).click();
+  await icon.getByRole('button', { name:'Regenerate (7 cr)' }).waitFor();
+  await icon.getByRole('button', { name:'Crop' }).click();
+  await panel.getByRole('button', { name:'Quick Chat' }).click();
+  await store.click();
+  assert.equal(await icon.getByRole('button', { name:'#16', pressed:true }).count(), 1);
+  assert.deepEqual(requests, ['GET']);
+});
+
+test('late store generation keeps the chosen crop and the new image survives an older listing', async suite => {
+  const page = await browserFixture(suite);
+  const endpoint = `**/api/packs/${id}/assets`;
+  const listing = Promise.withResolvers();
+  const generation = Promise.withResolvers();
+  const newIcon = new URL('/media/fixture.png?new-icon', origin).href;
+  const requests = [];
+  await page.route(endpoint, async route => {
+    const method = route.request().method();
+    requests.push(method);
+    if (method === 'POST') {
+      await generation.promise;
+      return route.fulfill({ json:{ imageUrl:newIcon, remainingBalance:95 } });
+    }
+    await listing.promise;
+    return route.fulfill({ json:{ assets:{ icon:new URL('/media/fixture.png?old-icon', origin).href }, creditCost:7 } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await Promise.all([page.waitForRequest(endpoint), panel.getByRole('button', { name:'Store Pack' }).click()]);
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByRole('button', { name:'✨ AI' }).click();
+  await Promise.all([page.waitForRequest(endpoint), icon.getByRole('button', { name:/Generate AI Icon/ }).click()]);
+  await icon.getByRole('button', { name:'Crop' }).click();
+  await icon.getByRole('button', { name:'Full Center' }).click();
+  const refreshed = page.waitForResponse('**/api/credits?summary=1');
+  generation.resolve();
+  await refreshed;
+  listing.resolve();
+  await panel.getByText('7 credits / AI', { exact:true }).waitFor();
+  assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
+  await Promise.all([page.waitForRequest(newIcon), icon.getByRole('button', { name:'✨ AI' }).click()]);
+  assert.deepEqual(requests, ['GET', 'POST']);
+});
+
 test('choosing a sticker returns keyboard focus to the edited banner or appreciation slot', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.setViewportSize({ width:390, height:844 });
