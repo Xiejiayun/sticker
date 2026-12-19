@@ -14,7 +14,7 @@ import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -861,6 +861,15 @@ export function StudioWorkspace({
   const activeJobId = activeJob?.id ?? null;
   const activeJobStatus = activeJob?.status ?? null;
 
+  const clearUsedRebate = useCallback(() => {
+    if (!rebateLookId) return;
+    setLookHistory((history) => history.map((entry) =>
+      entry.lookId === rebateLookId ? { ...entry, rebateAmount: 0 } : entry
+    ));
+    setRebateLookId(null);
+    setRebateAmount(0);
+  }, [rebateLookId]);
+
   // Poll active generation job with chained backoff (2s -> 3s -> 5s), AbortController, and 6.5m ceiling
   useEffect(() => {
     if (!userId || !activeJobId || statusCheck === "paused" || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
@@ -909,10 +918,7 @@ export function StudioWorkspace({
             if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
               setStatusCheck(null);
               clearPendingGeneration();
-              if (data.pack.status === "COMPLETED") {
-                setRebateLookId(null);
-                setRebateAmount(0);
-              }
+              if (data.pack.status === "COMPLETED") clearUsedRebate();
               fetchCreditsBalanceSummary({ userId, force: true }).then((nextBalance) => {
                 if (!cancelled && typeof nextBalance === "number") setBalance(nextBalance);
               });
@@ -938,7 +944,7 @@ export function StudioWorkspace({
       clearTimeout(deadline);
       if (timer) clearTimeout(timer);
     };
-  }, [activeJobId, activeJobStatus, statusCheck, userId]);
+  }, [activeJobId, activeJobStatus, statusCheck, userId, clearUsedRebate]);
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     setStepHint(null);
@@ -1954,6 +1960,7 @@ export function StudioWorkspace({
 
       const entry: LookHistoryEntry = {
         lookId: data.lookId,
+        rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
         mode,
         styleId: effectiveStyleId,
         candidateStyleIds,
@@ -1968,9 +1975,9 @@ export function StudioWorkspace({
       setLookHistory((prev) => [...prev, entry]);
       setActiveLookIndex(nextIndex);
 
-      if (!rebateLookId && data.rebateEligible) {
-        setRebateLookId(data.lookId);
-        setRebateAmount(data.rebateAmount ?? lookExploreCost);
+      if (!rebateLookId && entry.rebateAmount > 0) {
+        setRebateLookId(entry.lookId);
+        setRebateAmount(entry.rebateAmount);
       }
     } catch (err) {
       setLookError(errorCopy(copy, err, "Look preview generation failed"));
@@ -1982,7 +1989,7 @@ export function StudioWorkspace({
 
   async function handleLockLookCandidate(
     candidate: LookCandidateItem,
-    sourceLookId: string
+    sourceLook: LookHistoryEntry
   ) {
     setLookError(null);
     setLockingLook(true);
@@ -1997,12 +2004,12 @@ export function StudioWorkspace({
         previewUrl: candidate.previewUrl,
         mimeType: uploaded.mimeType,
         styleId: candidate.styleId,
-        sourceLookId,
+        sourceLookId: sourceLook.lookId,
       });
       setStyleId(candidate.styleId);
-      if (!rebateLookId) {
-        setRebateLookId(sourceLookId);
-        setRebateAmount(lookExploreCost);
+      if (!rebateLookId && sourceLook.rebateAmount > 0) {
+        setRebateLookId(sourceLook.lookId);
+        setRebateAmount(sourceLook.rebateAmount);
       }
       setWorkflowStep(3);
       if (typeof window !== "undefined") {
@@ -2035,10 +2042,7 @@ export function StudioWorkspace({
             setRecoveredNotice(true);
             if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
               clearPendingGeneration();
-              if (probed.pack.status === "COMPLETED") {
-                setRebateLookId(null);
-                setRebateAmount(0);
-              }
+              if (probed.pack.status === "COMPLETED") clearUsedRebate();
             }
             fetchCreditsBalanceSummary({ userId: ownerUserId, force: true }).then(
               (nextBalance) => {
@@ -2222,11 +2226,7 @@ export function StudioWorkspace({
         });
         if (data.pack.status === "COMPLETED") {
           clearPendingGeneration();
-          // Clear rebateLookId once a pack completes: either it was redeemed or it was already ineligible/spent.
-          if (rebateLookId) {
-            setRebateLookId(null);
-            setRebateAmount(0);
-          }
+          clearUsedRebate();
         } else if (data.pack.status === "FAILED") {
           clearPendingGeneration();
         }
