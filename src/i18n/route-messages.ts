@@ -24,7 +24,7 @@ const PUBLIC_ERROR_COPY_MESSAGES: readonly string[] = [
   "Please sign in to continue.",
   "Sticker pack not found",
   "Image storage is not configured",
-  "Not enough credits. Please top up and try again.",
+  "Not enough credits.",
   "Please check your settings and try again.",
   "This credit pack is unavailable. Please refresh and try again.",
   "A reference image is unavailable. Please upload it again.",

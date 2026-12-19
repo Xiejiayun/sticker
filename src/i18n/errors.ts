@@ -33,7 +33,7 @@ const PUBLIC_ERROR_CODES: Record<string, string> = {
   REFERENCE_MISSING: "A reference image is unavailable. Please upload it again.",
   ORIGIN_MISMATCH: "Your session origin did not match. Please reload the page and try again.",
   DUPLICATE_REQUEST: "This generation request is already in progress.",
-  INSUFFICIENT_CREDITS: "Not enough credits. Please top up and try again.",
+  INSUFFICIENT_CREDITS: "Not enough credits.",
   UNAUTHORIZED: "Please sign in to continue.",
 };
 
@@ -42,7 +42,7 @@ const PUBLIC_ERRORS: Record<string, string> = {
   "Pack not found": "Sticker pack not found",
   "Sticker pack not found": "Sticker pack not found",
   "Image storage is not configured": "Image storage is not configured",
-  "Insufficient credits": "Not enough credits. Please top up and try again.",
+  "Insufficient credits": "Not enough credits.",
   "Invalid request payload": "Please check your settings and try again.",
   "Invalid checkout request": "Please check your settings and try again.",
   "Credit package not found": "This credit pack is unavailable. Please refresh and try again.",

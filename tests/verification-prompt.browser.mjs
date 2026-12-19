@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
+import { isBillingPageEnabled } from "../src/config/pricing.ts";
 
 const origin = new URL(process.env.VERIFICATION_UI_ORIGIN || "http://localhost:4387");
 assert.ok(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname), "Use a loopback preview with a test site key");
@@ -129,7 +130,12 @@ test("signed-in studio uploads two photos and submits generation without request
   await page.getByTestId("step1-skip-to-pack-btn").click();
   await page.getByTestId("studio-stage-3").waitFor();
   await generate.click();
-  await page.getByText(/Not enough credits \(needs|积分不足（需要/).waitFor();
+  if (isBillingPageEnabled()) {
+    await page.getByText(/Please top up on Pricing|请先前往积分页面充值/).waitFor();
+  } else {
+    await page.getByText(/^(Insufficient credits \(needs \d+\)\.|积分不足（需要 \d+ 积分）。)$/).waitFor();
+    assert.equal(await page.getByText(/top up on Pricing|前往.*充值/i).count(), 0);
+  }
   assert.equal(presigns.length, 2);
   assert.equal(uploads.length, 2);
   assert.equal(generations.length, 1);
