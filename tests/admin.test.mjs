@@ -310,6 +310,21 @@ test("admin page returns 404 (notFound) for unauthenticated users and non-admins
   assert.equal(rendered.props.locale, "zh");
 });
 
+test("admin balance sort treats missing wallets as displayed zero without changing nullable balances", async context => {
+  const { pg, adminService } = await createAdminFixture(context);
+  await pg.exec(`
+    INSERT INTO "user" (id, name, email, created_at) VALUES
+      ('funded', 'Funded', 'funded@example.invalid', '2026-01-01'),
+      ('zero', 'Zero', 'zero@example.invalid', '2026-01-02'),
+      ('missing', 'Missing', 'missing@example.invalid', '2026-01-03');
+    INSERT INTO credit_wallets (user_id, balance) VALUES ('funded', 85), ('zero', 0);
+  `);
+  const first = await adminService.listAdminUsers({ sort: "balance", page: 1, pageSize: 2 });
+  const second = await adminService.listAdminUsers({ sort: "balance", page: 2, pageSize: 2 });
+  assert.deepEqual(first.users.map(user => [user.id, user.balance]), [["funded", 85], ["missing", null]]);
+  assert.deepEqual(second.users.map(user => [user.id, user.balance]), [["zero", 0]]);
+});
+
 test("admin API routes enforce auth, CSRF, live DB checks, and full operational controls", async (t) => {
   const fx = await createAdminFixture(t);
   const { pg, routes } = fx;

@@ -582,7 +582,7 @@ export async function listAdminUsers(params: {
       case "lastLogin":
         return sql`order by last_login_at desc nulls last, u.created_at desc`;
       case "balance":
-        return sql`order by balance desc, u.created_at desc`;
+        return sql`order by coalesce(cw.balance, 0) desc, u.created_at desc`;
       case "packs":
         return sql`order by packs_total desc, u.created_at desc`;
       case "spent":
