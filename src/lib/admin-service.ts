@@ -578,17 +578,18 @@ export async function listAdminUsers(params: {
     : sql``;
 
   const orderClause = (() => {
+    const newestFirst = sql`u.created_at desc, u.id desc`;
     switch (params.sort) {
       case "lastLogin":
-        return sql`order by last_login_at desc nulls last, u.created_at desc`;
+        return sql`last_login_at desc nulls last, ${newestFirst}`;
       case "balance":
-        return sql`order by coalesce(cw.balance, 0) desc, u.created_at desc`;
+        return sql`coalesce(cw.balance, 0) desc, ${newestFirst}`;
       case "packs":
-        return sql`order by packs_total desc, u.created_at desc`;
+        return sql`packs_total desc, ${newestFirst}`;
       case "spent":
-        return sql`order by credits_spent desc, u.created_at desc`;
+        return sql`credits_spent desc, ${newestFirst}`;
       default:
-        return sql`order by u.created_at desc`;
+        return newestFirst;
     }
   })();
 
@@ -712,7 +713,7 @@ export async function listAdminUsers(params: {
       left join ledger_stats lgs on lgs.user_id = u.id
       left join order_stats os on os.user_id = u.id
       ${whereClause}
-      ${orderClause}
+      order by ${orderClause}
       limit ${pageSize}
       offset ${offset}
     `),
@@ -1122,7 +1123,7 @@ export async function listAdminPacks(params: {
       from ${stickerPacks} sp
       join ${user} u on u.id = sp.user_id
       ${whereClause}
-      order by sp.created_at desc
+      order by sp.created_at desc, sp.id desc
       limit ${pageSize}
       offset ${offset}
     `),
@@ -1390,7 +1391,7 @@ export async function listAdminOrders(params: {
       from ${paymentOrders} po
       join ${user} u on u.id = po.user_id
       ${whereClause}
-      order by po.created_at desc
+      order by po.created_at desc, po.id desc
       limit ${pageSize}
       offset ${offset}
     `),
@@ -1484,7 +1485,7 @@ export async function listAdminLedger(params: {
       from ${creditLedger} cl
       join ${user} u on u.id = cl.user_id
       ${whereClause}
-      order by cl.created_at desc
+      order by cl.created_at desc, cl.id desc
       limit ${pageSize}
       offset ${offset}
     `),

@@ -325,6 +325,44 @@ test("admin balance sort treats missing wallets as displayed zero without changi
   assert.deepEqual(second.users.map(user => [user.id, user.balance]), [["zero", 0]]);
 });
 
+test("admin pagination keeps tied records in a stable order across page boundaries", async context => {
+  const { pg, adminService } = await createAdminFixture(context);
+  await pg.exec(`
+    INSERT INTO "user" (id, name, email, created_at)
+      SELECT '00000000-0000-4000-8000-' || lpad(sample::text, 12, '0'), 'Tester',
+        sample || '@example.invalid', timestamp '2026-01-01' + (sample % 3) * interval '1 day'
+      FROM generate_series(1, 65) AS sample;
+    INSERT INTO sticker_packs (id, user_id, status, style_id, theme_id, slots_config, credits_cost, created_at)
+      SELECT id::uuid, id, 'FAILED', 'flat-vector', 'daily-essentials', '[]', 10, created_at FROM "user";
+    INSERT INTO payment_orders (id, user_id, package_id, provider, amount_cents, credits_granted, created_at)
+      SELECT id::uuid, id, 'starter', 'stripe', 500, 50, created_at FROM "user";
+    INSERT INTO credit_ledger (id, user_id, type, delta, created_at)
+      SELECT id::uuid, id, 'ADJUSTMENT', 1, created_at FROM "user";
+  `);
+  const expected = (await pg.query('SELECT id FROM "user" ORDER BY created_at DESC, id DESC')).rows.map(row => row.id);
+
+  async function checkPages(label, field, readPage) {
+    await context.test(label, async () => {
+      const first = await readPage(1);
+      const rows = [...first[field]];
+      for (let page = 2; page <= first.pagination.totalPages; page++) {
+        const result = await readPage(page);
+        rows.push(...result[field]);
+      }
+      const ids = rows.map(row => row.id);
+      assert.equal(new Set(ids).size, expected.length);
+      assert.deepEqual(ids, expected);
+    });
+  }
+
+  for (const sort of ["newest", "lastLogin", "balance", "packs", "spent"]) {
+    await checkPages(`users by ${sort}`, "users", page => adminService.listAdminUsers({ sort, page }));
+  }
+  await checkPages("packs", "packs", page => adminService.listAdminPacks({ page }));
+  await checkPages("orders", "orders", page => adminService.listAdminOrders({ page }));
+  await checkPages("ledger", "entries", page => adminService.listAdminLedger({ page }));
+});
+
 test("admin API routes enforce auth, CSRF, live DB checks, and full operational controls", async (t) => {
   const fx = await createAdminFixture(t);
   const { pg, routes } = fx;
