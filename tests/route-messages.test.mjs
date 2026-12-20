@@ -81,8 +81,9 @@ function extractClientRequirements(relPath) {
       }
     }
 
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const fnName = node.expression.text;
+    if (ts.isCallExpression(node)) {
+      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+      const fnName = ts.isIdentifier(callee) ? callee.text : null;
       if (fnName === "copy" && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
         copyLiterals.add(node.arguments[0].text);
       }
@@ -210,6 +211,7 @@ const ROUTE_REACHABILITY = {
     pageFiles: ["src/app/[locale]/packs/page.tsx"],
     clientFiles: ["src/components/packs/PacksGallery.tsx"],
     dynamicStrings: [
+      "Custom",
       ...stylesModule.STYLE_PRESETS.map((style) => style.nameEn),
       ...themesModule.THEME_PACKS.map((theme) => theme.nameEn),
     ],
@@ -257,7 +259,6 @@ const ROUTE_REACHABILITY = {
       "src/components/studio/GenerationProgressCard.tsx",
       "src/components/studio/StickerSlotPreview.tsx",
       "src/components/studio/SlotActionPickerModal.tsx",
-      "src/components/studio/GenerationComplete.tsx",
       "src/lib/prompt/look-builder.ts",
       // StudioWorkspace dynamically mounts PackExporter when generation completes:
       "src/components/exporter/PackExporter.tsx",
@@ -318,10 +319,26 @@ function getByPath(object, dottedPath) {
 }
 
 test("every route covers 100% of reachable client copy keys and useTranslations keys across all 12 locales", () => {
-  for (const locale of supportedLocales) {
-    const fullCatalog = readCatalog(locale);
+  const catalogs = supportedLocales.map(locale => [locale, readCatalog(locale)]);
+  for (const [route, reachability] of Object.entries(ROUTE_REACHABILITY)) {
+    const requiredCopyMessages = new Set(reachability.dynamicStrings);
+    const requiredTranslationPaths = new Set();
+    for (const file of reachability.clientFiles) {
+      const req = extractClientRequirements(file);
+      for (const msg of req.copyLiterals) requiredCopyMessages.add(msg);
+      for (const msg of req.bilingualLiterals) {
+        if (Object.hasOwn(englishCatalog.copy, copyKey(msg))) requiredCopyMessages.add(msg);
+      }
+      for (const tPath of req.translationKeys) requiredTranslationPaths.add(tPath);
+      if (req.usesErrorCopy) {
+        for (const msg of PUBLIC_ERROR_MESSAGES) requiredCopyMessages.add(msg);
+      }
+    }
+    const requiredKeys = new Set(Array.from(requiredCopyMessages, copyKey));
+    const unused = ROUTE_MESSAGE_SCOPES[route].copyKeys.filter(key => !requiredKeys.has(key));
+    assert.deepEqual(unused.map(key => englishCatalog.copy[key] ?? key), [], `[${route}]: unused client messages`);
 
-    for (const [route, reachability] of Object.entries(ROUTE_REACHABILITY)) {
+    for (const [locale, fullCatalog] of catalogs) {
       const routeMessages = pickRouteMessages(fullCatalog, route, locale);
       const fullCopy = createCopy(fullCatalog);
       const routeCopy = createCopy(routeMessages);
@@ -332,28 +349,6 @@ test("every route covers 100% of reachable client copy keys and useTranslations 
           throw error;
         },
       });
-
-      const requiredCopyMessages = new Set(reachability.dynamicStrings);
-      const requiredTranslationPaths = new Set();
-      let usesErrorCopy = false;
-
-      for (const file of reachability.clientFiles) {
-        const req = extractClientRequirements(file);
-        for (const msg of req.copyLiterals) requiredCopyMessages.add(msg);
-        for (const msg of req.bilingualLiterals) {
-          // Only bilingual strings that are actually in the English copy catalog
-          // (e.g. excludes WIDGET_LANGUAGES `{ en: "en", zh: "zh-cn" }` or empty placeholder).
-          if (Object.hasOwn(englishCatalog.copy, copyKey(msg))) {
-            requiredCopyMessages.add(msg);
-          }
-        }
-        for (const tPath of req.translationKeys) requiredTranslationPaths.add(tPath);
-        if (req.usesErrorCopy) usesErrorCopy = true;
-      }
-
-      if (usesErrorCopy) {
-        for (const msg of PUBLIC_ERROR_MESSAGES) requiredCopyMessages.add(msg);
-      }
 
       // 1. Verify every useTranslations() key resolves without MISSING_MESSAGE.
       for (const dottedPath of requiredTranslationPaths) {
@@ -374,7 +369,7 @@ test("every route covers 100% of reachable client copy keys and useTranslations 
       //    as the full locale catalog (0 silent English fallbacks!).
       for (const message of requiredCopyMessages) {
         const key = copyKey(message);
-        if (!Object.hasOwn(englishCatalog.copy, key)) continue;
+        assert.ok(Object.hasOwn(englishCatalog.copy, key), `[${route}]: uncatalogued copy ${JSON.stringify(message)}`);
         if (locale !== "en") {
           assert.equal(
             Object.hasOwn(routeMessages.copy ?? {}, key),
@@ -467,6 +462,9 @@ test("all configured ROUTE_MESSAGE_SCOPES reference valid catalog namespaces and
   for (const [route, spec] of Object.entries(ROUTE_MESSAGE_SCOPES)) {
     for (const ns of spec.namespaces) {
       assert.ok(Object.hasOwn(englishCatalog, ns), `[${route}]: unknown namespace "${ns}"`);
+    }
+    for (const key of spec.copyKeys) {
+      assert.ok(Object.hasOwn(englishCatalog.copy, key), `[${route}]: unknown copy key ${key}`);
     }
     const pickedEn = pickRouteMessages(englishCatalog, route);
     assert.equal(typeof pickedEn, "object");
