@@ -166,7 +166,7 @@ const PACKS_COPY_MESSAGES: readonly string[] = [
 ];
 
 /**
- * Copy keys rendered by `PackFromQuery`, `PackExporter`, `StickerPolishModal`,
+ * Copy keys rendered by `PackExporter`, `StoryWorkshop`, `StickerPolishModal`,
  * `StoreAssetWorkshop`, `platform-specs.ts`, `store-assets.ts`, and `asset-builder.ts`.
  */
 const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
@@ -270,7 +270,6 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Light Mode",
   "Loading sticker pack...",
   "Mint Breeze",
-  "Missing pack ID",
   "Move sticker earlier",
   "Move sticker later",
   "Native PNG",
@@ -350,7 +349,6 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Tip: Click Copy on any card to paste straight into chat.",
   "Tolerance",
   "Top",
-  "Top up credits →",
   "Transparent Cutout",
   "Transparent background enabled (no hard white box)",
   "Transparent background recommended to avoid rectangular box rejection",
@@ -375,23 +373,19 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "{value0} stickers (matches WeChat 16/24-pack rule)",
   "{value0} stickers (select 8 of them when submitting an 8-pack on LINE)",
   "{value0} stickers (within {value1}–{value2})",
-  "{value0} stickers · Click any image to polish crop or text",
   "{value0} stickers · Drag to reorder · Click to polish",
 ];
 
 /**
- * Copy keys rendered by `StudioWorkspace`, `SlotActionPickerModal`, and `GenerationComplete`
+ * Copy keys rendered by `StudioWorkspace`, `SlotActionPickerModal`, and `CharacterLookbookPanel`
  * (note: `StudioWorkspace` also dynamically mounts `PackExporter` when a generation completes).
  */
 const STUDIO_COPY_MESSAGES: readonly string[] = [
   "-{value0} cr rebate",
   "-{value0} cr rebate ready",
   "1. Character & Style",
-  "1. Look & Lock",
-  "2. Expressions",
   "2. Look Preview",
   "3. Direct & Generate",
-  "3. Slice & Export",
   "3D & Craft",
   "4 Design Takes (2×2)",
   "4 looks / 1 run",
@@ -446,7 +440,6 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.",
   "Continue without photos",
   "Could not restore the draft photos. Your draft is still saved.",
-  "Create another pack",
   "Creation progress",
   "Credits: ",
   "Custom",
@@ -462,15 +455,12 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Done",
   "Draft saved. Please sign in to upload reference photos and generate.",
   "Edit Character",
-  "Edit any pose directly, cycle single slots, or swap from the full library",
   "Enter 1 pose description per line (fills slots 1..9 or 1..16):",
   "Extra Chibi & Round",
   "Failed to generate theme plan.",
-  "Failed to prepare reference image",
   "Failed to start generation",
   "Failed to upload reference image",
   "Focus on one step at a time — we carry your character forward automatically.",
-  "Free PNG & ZIP",
   "Funny",
   "Generate",
   "Generate HD Pack ({value0} Credits)",
@@ -498,10 +488,8 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Look",
   "Look locked",
   "Look preview generation failed",
-  "Low Credits ({value0}/{value1}) · Top Up",
   "Matched: {value0}",
   "Mix & Match",
-  "My Packs",
   "Network error",
   "Next: Direct Expressions",
   "Next: Preview Look",
@@ -531,11 +519,9 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Pop & Meme",
   "Preparing references and HD prompt...",
   "Preparing subject & references",
-  "Preview & lock your character look first (auto-rebated) → Direct expressions → Generate HD sheet",
   "Preview 4 Looks ({value0} Credits)",
   "Preview 4 Styles ({value0} Credits)",
   "Preview Look ({value0} cr)",
-  "Preview every expression from your finished sheet. Save individual PNGs or take the whole pack as a ZIP.",
   "Previews show art style only—your subject comes from Step 1",
   "Prop",
   "Queued, preparing prompt...",
@@ -570,8 +556,6 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Simpler details",
   "Skip Lookbook · Direct Generate",
   "Skip to Expressions",
-  "Slice & Download",
-  "Slicing and downloads are free. Your sheet is saved in My Packs.",
   "Slicing candidates for review",
   "Slot {value0} action pose",
   "Sticker Captions",
@@ -590,23 +574,18 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Try another pose",
   "Try:",
   "Type pose for #{value0} or pick from library...",
-  "Upload reference photos or describe your character → Pick a curated style & theme → Generate an HD 1:1 sticker sheet",
   "Usually takes 10–25s. You can review & tweak before spending full pack credits.",
   "Want to compare other art styles or roll a fresh batch?",
   "Witty",
   "Yawning with a coffee mug\nWearing sunglasses giving peace sign\nStaring at screen in shock...",
   "Yawning with a coffee mug | Need coffee\nWearing sunglasses peace sign | Done!\nStaring at screen in shock | SOS",
   "Your custom theme still has {value0} empty slot(s). Fill them in, use AI Plan, or click Auto-Fill Blanks.",
-  "Your expressions are ready to go.",
-  "Your finished sticker sheet",
   "Your first look preview ({value0} cr) is 100% rebated when you generate your sticker pack.",
-  "Your sheet is ready · Next, slice & download",
   "credits",
   "e.g., A chubby orange-and-white tabby cat wearing a cozy red knit scarf and round glasses...",
   "pcs",
   "{value0} cr · Auto-rebated on pack",
   "{value0} credits",
-  "{value0} expressions",
   "{value0} reference photo(s)",
   "{value0} style preview",
   "{value0}s",
@@ -696,6 +675,7 @@ export const ROUTE_MESSAGE_SCOPES: Record<RouteMessageScope, RouteMessageSpec> =
   packView: {
     namespaces: [],
     copyKeys: uniqueKeys([
+      "Missing pack ID",
       ...PACK_EXPORTER_COPY_MESSAGES,
       ...PUBLIC_ERROR_COPY_MESSAGES,
       ...CAPTION_FONT_NAME_MESSAGES,
