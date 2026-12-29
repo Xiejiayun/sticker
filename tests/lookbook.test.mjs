@@ -286,6 +286,25 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   });
   assert.equal(insufficient, null);
 
+  function simulateStaleQuote(t) {
+    // PostgreSQL can see a newer wallet row after waiting for its lock but
+    // still have the first statement's older snapshot of the ledger.
+    const connection = db.getDb();
+    t.mock.method(db, "getDb", () => connection);
+    t.mock.method(connection, "execute", async () => ({
+      rows: [{ balance: null, net_cost: 8, rebate_amount: 2, wallet_ready: true }],
+    }), { times: 1 });
+  }
+
+  await t.test("a contested discount takes precedence over insufficient balance", async (t) => {
+    simulateStaleQuote(t);
+    const quote = await credits.holdCreditsAndCreatePackWithRebate({
+      ...basePack, packId: packBob, rebateLookId: look1, expectedCreditCost: 8,
+    });
+    assert.deepEqual(quote, { priceChanged: true, creditsCost: 10, rebateAmount: 0 });
+    assert.equal(await credits.getCreditBalance("alice"), 0);
+  });
+
   // 6. Ledger sum strictly equals final wallet balance!
   const ledger = await credits.getCreditLedger("alice", 50);
   assert.equal(ledger.reduce((sum, r) => sum + r.delta, 0), 0);
@@ -298,6 +317,17 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     rebateLookId: look1,
   });
   assert.deepEqual(resBob, { balance: 20, creditsCost: 10, rebateApplied: 0 });
+
+  await t.test("an unchanged discount does not retry the debit after a top-up", async (t) => {
+    const look = crypto.randomUUID();
+    await credits.holdCredits("bob", 2, `look:${look}`);
+    simulateStaleQuote(t);
+    const result = await credits.holdCreditsAndCreatePackWithRebate({
+      ...basePack, userId: "bob", packId: crypto.randomUUID(), rebateLookId: look, expectedCreditCost: 8,
+    });
+    assert.equal(result, null);
+    assert.equal(await credits.getCreditBalance("bob"), 18);
+  });
 });
 
 test("POST /api/characters/explore validates input, charges 2 cr, uploads look sheet, and auto-refunds on failure", async () => {

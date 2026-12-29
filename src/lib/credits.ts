@@ -572,6 +572,32 @@ export async function holdCreditsAndCreatePackWithRebate(
   const initialStatus = input.initialStatus === "PROCESSING" ? "PROCESSING" : "PENDING";
   const lookRefId = `look:${input.rebateLookId}`;
   const rebateRefId = `look-rebate:${input.rebateLookId}`;
+  const eligibleRebate = sql`
+    select abs(cl.delta) as amount
+    from ${creditLedger} cl
+    where cl.user_id = ${input.userId}
+      and cl.type = 'HOLD'
+      and cl.ref_id = ${lookRefId}
+      and cl.delta < 0
+      and not exists (
+        select 1 from ${creditLedger} rf
+        where rf.user_id = cl.user_id
+          and rf.type = 'REFUND'
+          and rf.ref_id = cl.ref_id
+      )
+      and not exists (
+        select 1 from ${creditLedger} rb
+        left join ${stickerPacks} sp
+          on sp.id::text = rb.note
+         and sp.user_id = rb.user_id
+        where rb.user_id = cl.user_id
+          and rb.type = 'ADJUSTMENT'
+          and rb.ref_id = ${rebateRefId}
+          and coalesce(sp.status, 'COMPLETED') <> 'FAILED'
+      )
+    order by cl.created_at desc
+    limit 1
+  `;
 
   const attempt = async () => {
     const result = await db.execute<{
@@ -589,37 +615,7 @@ export async function holdCreditsAndCreatePackWithRebate(
         for update
       ),
       rebate_calc as (
-        select
-          lw.user_id,
-          coalesce(
-            (
-              select abs(cl.delta)
-              from ${creditLedger} cl
-              where cl.user_id = lw.user_id
-                and cl.type = 'HOLD'
-                and cl.ref_id = ${lookRefId}
-                and cl.delta < 0
-                and not exists (
-                  select 1 from ${creditLedger} rf
-                  where rf.user_id = lw.user_id
-                    and rf.type = 'REFUND'
-                    and rf.ref_id = ${lookRefId}
-                )
-                and not exists (
-                  select 1 from ${creditLedger} rb
-                  left join ${stickerPacks} sp
-                    on sp.id::text = rb.note
-                   and sp.user_id = rb.user_id
-                  where rb.user_id = lw.user_id
-                    and rb.type = 'ADJUSTMENT'
-                    and rb.ref_id = ${rebateRefId}
-                    and coalesce(sp.status, 'COMPLETED') <> 'FAILED'
-                )
-              order by cl.created_at desc
-              limit 1
-            ),
-            0
-          )::integer as rebate_amount
+        select lw.user_id, coalesce((${eligibleRebate}), 0)::integer as rebate_amount
         from locked_wallet lw
         where lw.claimed = true
       ),
@@ -725,7 +721,18 @@ export async function holdCreditsAndCreatePackWithRebate(
   if (input.expectedCreditCost !== undefined && input.expectedCreditCost !== creditsCost) {
     return { priceChanged: true, creditsCost, rebateAmount: Number(row.rebate_amount) };
   }
-  if (row.balance == null) return null;
+  if (row.balance == null) {
+    // A wallet lock can expose a newer balance without refreshing the ledger
+    // snapshot. No insert ran to detect the competing redemption. Recheck only
+    // eligibility, never the debit, even if the wallet has since been topped up.
+    if (input.expectedCreditCost !== undefined && creditsCost < input.creditsCost) {
+      const { rows } = await db.execute(eligibleRebate);
+      if (!rows.length) {
+        return { priceChanged: true, creditsCost: input.creditsCost, rebateAmount: 0 };
+      }
+    }
+    return null;
+  }
   return {
     balance: Number(row.balance),
     creditsCost,
