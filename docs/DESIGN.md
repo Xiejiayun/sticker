@@ -267,7 +267,7 @@ flowchart LR
 1. **欢迎积分原子发放（`ensureWalletWithSignupBonus`）**：
    - 兼容线上表是否包含 `signup_bonus_claimed` 列（通过 `to_jsonb` 检测），在同一条 SQL 中完成建钱包/标记领取并写入唯一 `SIGNUP_BONUS` 流水，并发登录不重复发分。
 2. **创建任务 + 余额检查预扣 + `HOLD` 流水（`holdCreditsAndCreatePack`）**：
-   - 在单条 SQL 中校验 `balance >= cost` → 扣减余额 → 插入 `sticker_packs(PENDING)` → 插入 `credit_ledger(HOLD)`。余额不足返回 `null`（API 返回 `402` 且不调用 AI）。
+   - 在单条 SQL 中校验 `balance >= cost`、扣减余额、插入作品并写入 `credit_ledger(HOLD)`。生成接口直接创建 `PROCESSING` 作品。预扣因余额不足返回 `null` 时，若请求带有 `clientRequestId`，先按当前用户和作品 ID 复查并发请求是否已受理。命中时返回原任务，未命中才返回 `402`，两种情况都不再调用 AI。
    - 配合前端传递的 `clientRequestId`（UUID），服务端经 `derivePackIdFromRequest`（`src/lib/pack-request-id.ts`）按用户确定性派生 `packId`：断线重试命中同一 `packId` 时直接返回既有任务状态（处理中/已完成/失败），避免重复扣费。
 3. **失败终态 + 全额退款 + `REFUND` 流水（`failPackAndRefundCredits`）**：
    - 仅当 `status IN ('PENDING', 'PROCESSING')` 且不存在同 `ref_id` 的 `REFUND` 流水时，在单条 SQL 中置为 `FAILED`、退回余额并记账，确保最多退款一次。

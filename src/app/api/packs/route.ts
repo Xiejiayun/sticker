@@ -636,6 +636,10 @@ export async function POST(request: Request) {
   }
 
   if (remainingBalance === null) {
+    // A concurrent submission can spend the last credits after our first
+    // lookup. In that case the wallet update stops before the unique insert.
+    const existing = data.clientRequestId ? await findExistingOwnedPack() : null;
+    if (existing) return buildDeduplicatedResponse(existing);
     return NextResponse.json(
       { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
       { status: 402 }
