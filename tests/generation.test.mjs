@@ -194,10 +194,10 @@ function fixture(generate, options = {}) {
   return { state, post: mod.exports.POST, get: mod.exports.GET };
 }
 
-function request(signal, { url = referenceUrl, headers = {} } = {}) {
+function request(signal, { url = referenceUrl, headers = {}, clientRequestId } = {}) {
   return new Request("https://sticker.example/api/packs", {
     method: "POST", signal, headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ gridSize: "3x3", styleId: "test", themeId: "test", captionMode: "none", userPrompt: "fixture", references: [{ url, role: "character", mimeType: "image/jpeg" }] }),
+    body: JSON.stringify({ clientRequestId, gridSize: "3x3", styleId: "test", themeId: "test", captionMode: "none", userPrompt: "fixture", references: [{ url, role: "character", mimeType: "image/jpeg" }] }),
   });
 }
 
@@ -656,6 +656,42 @@ test("POST /api/packs deduplicates retries by user-scoped clientRequestId withou
   assert.equal(state.holds, 2);
   assert.equal(state.balance, 70);
   assert.equal(aiCalls, 2);
+});
+
+test("a concurrent retry recovers the accepted pack even when the first hold drains the wallet", async () => {
+  const clientRequestId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const bothChecked = Promise.withResolvers();
+  let reads = 0;
+  let generations = 0;
+  const { post, state } = fixture(async () => {
+    generations++;
+    return { imageBytes: new Uint8Array([1]), mimeType: "image/png" };
+  }, {
+    balance: 15,
+    getRef: async () => {
+      // Neither request can hold credits until both have missed the initial lookup.
+      if (++reads === 2) bothChecked.resolve();
+      await bothChecked.promise;
+      return new Blob(["fixture"], { type: "image/jpeg" });
+    },
+  });
+  const submit = (id) => post(request(undefined, { clientRequestId: id }));
+  const responses = await Promise.all([submit(clientRequestId), submit(clientRequestId)]);
+  const accepted = responses.find((response) => response.status === 201);
+  const retry = responses.find((response) => response !== accepted);
+  assert.ok(accepted);
+  assert.ok([200, 202].includes(retry.status), `unexpected retry status ${retry.status}`);
+  const recovered = await retry.json();
+  assert.equal(recovered.deduplicated, true);
+  assert.equal(recovered.packId, (await accepted.json()).packId);
+  assert.equal(recovered.remainingBalance, 0);
+  const fresh = await submit("11111111-2222-4333-8444-555555555555");
+  assert.equal(fresh.status, 402);
+  assert.equal((await fresh.json()).code, "INSUFFICIENT_CREDITS");
+  assert.equal(state.balance, 0);
+  assert.equal(state.holds, 1);
+  assert.equal(state.packs.size, 1);
+  assert.equal(generations, 1);
 });
 
 test("POST /api/packs returns 202 when clientRequestId matches an in-flight pack or races on insert", async () => {
