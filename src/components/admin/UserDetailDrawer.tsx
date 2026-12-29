@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Coins,
   LogOut,
@@ -46,6 +46,8 @@ export function UserDetailDrawer({
   const [amountInput, setAmountInput] = useState("");
   const [reason, setReason] = useState("");
   const [submittingAdjust, setSubmittingAdjust] = useState(false);
+  const adjustmentInFlight = useRef(false);
+  const pendingAdjustment = useRef<{ key: string; requestId: string } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const loadDetail = useCallback(async () => {
@@ -80,22 +82,29 @@ export function UserDetailDrawer({
       : mode === "set"
         ? parsedAmount
         : currentBalance + parsedAmount;
+  const canAdjust =
+    !submittingAdjust && previewNewBalance !== null && previewNewBalance >= 0 &&
+    (mode !== "delta" || parsedAmount !== 0) && Boolean(reason.trim());
 
   async function handleAdjustSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (parsedAmount === null || !reason.trim()) return;
+    if (adjustmentInFlight.current || !canAdjust || parsedAmount === null) return;
+    adjustmentInFlight.current = true;
     setSubmittingAdjust(true);
     try {
+      const adjustment = { mode, amount: parsedAmount, reason: reason.trim() };
+      const key = JSON.stringify([userId, adjustment]);
+      // A lost response can follow a committed debit. Keep its ID until the
+      // server acknowledges it or the operator submits a different adjustment.
+      if (pendingAdjustment.current?.key !== key) {
+        pendingAdjustment.current = { key, requestId: crypto.randomUUID() };
+      }
       const res = await fetch(
         `/api/admin/users/${encodeURIComponent(userId)}/credits`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode,
-            amount: parsedAmount,
-            reason: reason.trim(),
-          }),
+          body: JSON.stringify({ ...adjustment, requestId: pendingAdjustment.current.requestId }),
         }
       );
       const json = (await res.json()) as {
@@ -106,9 +115,10 @@ export function UserDetailDrawer({
         error?: string;
       };
       if (!res.ok || !json.ok) {
-        onNotify(json.error || t.messages.requestFailed, "error");
+        onNotify(res.status >= 500 ? t.messages.adjustUnconfirmed : json.error || t.messages.requestFailed, "error");
         return;
       }
+      pendingAdjustment.current = null;
       if (json.changed) {
         onNotify(
           t.messages.adjustSuccess(json.oldBalance ?? 0, json.newBalance ?? 0),
@@ -129,8 +139,9 @@ export function UserDetailDrawer({
       await loadDetail();
       onDataChanged();
     } catch {
-      onNotify(t.messages.requestFailed, "error");
+      onNotify(t.messages.adjustUnconfirmed, "error");
     } finally {
+      adjustmentInFlight.current = false;
       setSubmittingAdjust(false);
     }
   }
@@ -286,6 +297,7 @@ export function UserDetailDrawer({
                   <button
                     type="button"
                     onClick={() => setMode("delta")}
+                    disabled={submittingAdjust}
                     className={`cursor-pointer rounded-full border-2 px-3 py-1 text-xs font-extrabold ${
                       mode === "delta"
                         ? "border-[#1E1B2E] bg-[#1E1B2E] text-white"
@@ -297,6 +309,7 @@ export function UserDetailDrawer({
                   <button
                     type="button"
                     onClick={() => setMode("set")}
+                    disabled={submittingAdjust}
                     className={`cursor-pointer rounded-full border-2 px-3 py-1 text-xs font-extrabold ${
                       mode === "set"
                         ? "border-[#1E1B2E] bg-[#1E1B2E] text-white"
@@ -311,6 +324,7 @@ export function UserDetailDrawer({
                   <input
                     type="number"
                     step={1}
+                    disabled={submittingAdjust}
                     value={amountInput}
                     onChange={(e) => setAmountInput(e.target.value)}
                     placeholder={t.drawer.amountPlaceholder}
@@ -320,6 +334,7 @@ export function UserDetailDrawer({
                   <input
                     type="text"
                     value={reason}
+                    disabled={submittingAdjust}
                     onChange={(e) => setReason(e.target.value)}
                     placeholder={t.drawer.reasonPlaceholder}
                     maxLength={300}
@@ -342,13 +357,7 @@ export function UserDetailDrawer({
                   </span>
                   <button
                     type="submit"
-                    disabled={
-                      submittingAdjust ||
-                      parsedAmount === null ||
-                      !reason.trim() ||
-                      (previewNewBalance !== null && previewNewBalance < 0) ||
-                      (mode === "delta" && parsedAmount === 0)
-                    }
+                    disabled={!canAdjust}
                     className="cursor-pointer rounded-full border-2 border-[#1E1B2E] bg-[#E04848] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-[#c83c3c] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {t.drawer.submitAdjust}
