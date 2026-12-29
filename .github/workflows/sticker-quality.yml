@@ -16,6 +16,7 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: npm run typecheck
       - run: npm run test:slicer
+      - run: npm run test:admin-ui
   export-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
