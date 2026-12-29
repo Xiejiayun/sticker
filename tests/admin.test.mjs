@@ -310,6 +310,49 @@ test("admin page returns 404 (notFound) for unauthenticated users and non-admins
   assert.equal(rendered.props.locale, "zh");
 });
 
+test("admin adjustment replays preserve subsequent credits and respect the original result", async t => {
+  const { pg, credits, adminService } = await createAdminFixture(t);
+  await pg.exec(`
+    insert into "user" (id, name, email) values
+      ('a', 'Alice', 'a@example.invalid'), ('b', 'Bob', 'b@example.invalid');
+    insert into credit_wallets (user_id, balance) values ('a', 5), ('b', 5);
+  `);
+  const adjust = (userId, mode, amount, requestId) => adminService.adminAdjustUserCredits({
+    userId, mode, amount, requestId, reason: "Balance correction", adminEmail: "admin@example.invalid",
+  });
+
+  await t.test("a debit that spends the last credits can be retried", async () => {
+    assert.equal((await adjust("a", "delta", -5, "debit")).changed, true);
+    assert.deepEqual(await adjust("a", "delta", -5, "debit"), {
+      ok: true, changed: false, oldBalance: 0, newBalance: 0, delta: 0,
+    });
+    assert.deepEqual(await adjust("a", "delta", -1, "too-much"), {
+      ok: false, error: "INSUFFICIENT_BALANCE", currentBalance: 0,
+    });
+    const entries = await credits.getCreditLedger("a");
+    assert.deepEqual(entries.map(row => [row.refId, row.delta]), [["admin:debit", -5]]);
+  });
+
+  await t.test("setting the current balance cannot undo a later purchase", async () => {
+    assert.equal((await adjust("b", "set", 5, "same")).changed, false);
+    await credits.addCredits("b", 2, "PURCHASE", "top-up");
+    assert.deepEqual(await adjust("b", "set", 5, "same"), {
+      ok: true, changed: false, oldBalance: 7, newBalance: 7, delta: 0,
+    });
+    assert.equal(await credits.getCreditBalance("b"), 7);
+    const entries = (await credits.getCreditLedger("b")).filter(row => row.type === "ADJUSTMENT");
+    assert.deepEqual(entries.map(row => [row.refId, row.delta]), [["admin:same", 0]]);
+  });
+
+  await t.test("a rejected wallet write rolls back its request ID", async () => {
+    await pg.exec("alter table credit_wallets add constraint reject_nine check (balance <> 9)");
+    await assert.rejects(adjust("b", "set", 9, "retry"));
+    await pg.exec("alter table credit_wallets drop constraint reject_nine");
+    assert.equal((await adjust("b", "set", 9, "retry")).changed, true);
+    assert.equal(await credits.getCreditBalance("b"), 9);
+  });
+});
+
 test("admin balance sort treats missing wallets as displayed zero without changing nullable balances", async context => {
   const { pg, adminService } = await createAdminFixture(context);
   await pg.exec(`

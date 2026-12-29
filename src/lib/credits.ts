@@ -113,15 +113,19 @@ async function readWalletBalance(userId: string): Promise<number> {
   return rows[0]?.balance ?? 0;
 }
 
-// After a failed debit the current wallet balance cannot tell us whether
-// another request already spent the last credits on this exact operation.
-export async function hasCreditHold(userId: string, refId: string): Promise<boolean> {
+// A failed debit can see the balance after a concurrent transaction but
+// still have an older ledger snapshot. Check the operation in a fresh read.
+async function hasCreditEntry(userId: string, type: CreditLedgerType, refId: string): Promise<boolean> {
   const rows = await getDb()
     .select({ id: creditLedger.id })
     .from(creditLedger)
-    .where(and(eq(creditLedger.userId, userId), eq(creditLedger.type, "HOLD"), eq(creditLedger.refId, refId)))
+    .where(and(eq(creditLedger.userId, userId), eq(creditLedger.type, type), eq(creditLedger.refId, refId)))
     .limit(1);
   return rows.length > 0;
+}
+
+export function hasCreditHold(userId: string, refId: string): Promise<boolean> {
+  return hasCreditEntry(userId, "HOLD", refId);
 }
 
 /**
@@ -872,6 +876,8 @@ export type AdjustUserCreditsResult =
  * Atomically adjusts a user's credit balance (by relative delta or absolute target)
  * and writes the matching ADJUSTMENT ledger row in a single SQL statement.
  * Rejects adjustments that would leave a negative balance and is idempotent per refId.
+ * Record an accepted set-to-current request with delta zero so its replay
+ * cannot undo a later purchase. Only nonzero adjustments update the wallet.
  */
 export async function adjustUserCredits(params: {
   userId: string;
@@ -910,7 +916,6 @@ export async function adjustUserCredits(params: {
         applied_delta: number;
         applied: boolean;
         insufficient: boolean;
-        no_change: boolean;
       }
     | undefined;
   try {
@@ -920,7 +925,6 @@ export async function adjustUserCredits(params: {
       applied_delta: number;
       applied: boolean;
       insufficient: boolean;
-      no_change: boolean;
     }>(sql`
       with locked as (
         select user_id, balance
@@ -942,33 +946,32 @@ export async function adjustUserCredits(params: {
           end as planned_delta
         from locked
       ),
-      updated as (
-        update ${creditWallets} cw
-        set balance = calc.target_balance, updated_at = now()
+      recorded as (
+        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
+        select user_id, planned_delta, 'ADJUSTMENT', ${params.refId}, ${truncatedNote}
         from calc
-        where cw.user_id = calc.user_id
-          and calc.target_balance >= 0
-          and calc.planned_delta <> 0
+        where calc.target_balance >= 0
           and not exists (
             select 1 from ${creditLedger} cl
             where cl.user_id = calc.user_id
               and cl.type = 'ADJUSTMENT'
               and cl.ref_id = ${params.refId}
           )
-        returning cw.user_id, calc.old_balance, cw.balance as new_balance, calc.planned_delta as delta
+        returning user_id, delta
       ),
-      recorded as (
-        insert into ${creditLedger} (user_id, delta, type, ref_id, note)
-        select user_id, delta, 'ADJUSTMENT', ${params.refId}, ${truncatedNote}
-        from updated
+      updated as (
+        update ${creditWallets} cw
+        set balance = calc.target_balance, updated_at = now()
+        from calc join recorded using (user_id)
+        where cw.user_id = calc.user_id and recorded.delta <> 0
+        returning cw.user_id, cw.balance as new_balance, recorded.delta
       )
       select
         calc.old_balance,
         coalesce(updated.new_balance, calc.old_balance) as new_balance,
         coalesce(updated.delta, 0) as applied_delta,
         (updated.user_id is not null) as applied,
-        (calc.target_balance < 0) as insufficient,
-        (calc.planned_delta = 0) as no_change
+        (calc.target_balance < 0) as insufficient
       from calc
       left join updated on updated.user_id = calc.user_id
     `);
@@ -989,7 +992,7 @@ export async function adjustUserCredits(params: {
   if (!row) {
     return { ok: false, error: "USER_NOT_FOUND" };
   }
-  if (row.insufficient) {
+  if (row.insufficient && !(await hasCreditEntry(params.userId, "ADJUSTMENT", params.refId))) {
     return {
       ok: false,
       error: "INSUFFICIENT_BALANCE",
