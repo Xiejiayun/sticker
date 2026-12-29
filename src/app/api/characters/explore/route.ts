@@ -9,7 +9,7 @@ import {
 } from "@/lib/studio-request";
 import { getLookExploreCreditCost } from "@/config/pricing";
 import { getStylePresetById } from "@/config/styles";
-import { addCredits, getCreditBalance, holdCredits } from "@/lib/credits";
+import { addCredits, hasCreditHold, holdCredits } from "@/lib/credits";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import {
   deleteR2Object,
@@ -245,16 +245,15 @@ export async function POST(request: Request) {
   );
 
   if (remainingBalance === null) {
-    const currentBalance = await getCreditBalance(userId);
-    if (currentBalance < creditsCost) {
+    if (data.clientRequestId && await hasCreditHold(userId, lookRefId)) {
       return NextResponse.json(
-        { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
-        { status: 402 }
+        { error: "Duplicate look request is already processed", code: "DUPLICATE_REQUEST" },
+        { status: 409 }
       );
     }
     return NextResponse.json(
-      { error: "Duplicate look request is already processed", code: "DUPLICATE_REQUEST" },
-      { status: 409 }
+      { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
+      { status: 402 }
     );
   }
 

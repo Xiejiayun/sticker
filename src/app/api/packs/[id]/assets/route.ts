@@ -10,7 +10,7 @@ import {
 } from "@/lib/studio-request";
 import { getDb, stickerPacks } from "@/db";
 import { getStoreAssetCreditCost } from "@/config/pricing";
-import { addCredits, getCreditBalance, holdCredits } from "@/lib/credits";
+import { addCredits, hasCreditHold, holdCredits } from "@/lib/credits";
 import {
   deleteR2Object,
   getPackMasterImage,
@@ -151,14 +151,11 @@ export async function POST(
   );
 
   if (remainingBalance === null) {
-    if (data.clientRequestId && typeof getCreditBalance === "function") {
-      const currentBalance = await getCreditBalance(userId);
-      if (currentBalance >= creditsCost) {
-        return NextResponse.json(
-          { error: "Duplicate asset request is already processed", code: "DUPLICATE_REQUEST" },
-          { status: 409 }
-        );
-      }
+    if (data.clientRequestId && await hasCreditHold(userId, refId)) {
+      return NextResponse.json(
+        { error: "Duplicate asset request is already processed", code: "DUPLICATE_REQUEST" },
+        { status: 409 }
+      );
     }
     return NextResponse.json(
       { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },

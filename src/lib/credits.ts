@@ -1,4 +1,4 @@
-import { desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import {
   getDb,
   creditWallets,
@@ -113,10 +113,21 @@ async function readWalletBalance(userId: string): Promise<number> {
   return rows[0]?.balance ?? 0;
 }
 
+// After a failed debit the current wallet balance cannot tell us whether
+// another request already spent the last credits on this exact operation.
+export async function hasCreditHold(userId: string, refId: string): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: creditLedger.id })
+    .from(creditLedger)
+    .where(and(eq(creditLedger.userId, userId), eq(creditLedger.type, "HOLD"), eq(creditLedger.refId, refId)))
+    .limit(1);
+  return rows.length > 0;
+}
+
 /**
  * Atomically deducts credits and writes the matching HOLD ledger row in a
  * single SQL statement if balance >= cost and no HOLD exists for refId.
- * Returns the new balance on success, or null if insufficient balance.
+ * Returns the new balance on success, or null for insufficient funds or a duplicate hold.
  */
 export async function holdCredits(
   userId: string,
