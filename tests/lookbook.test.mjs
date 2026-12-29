@@ -353,9 +353,10 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
     "@/config/pricing": { getLookExploreCreditCost: () => 2 },
     "@/config/styles": styles,
     "@/lib/credits": {
-      getCreditBalance: async () => state.balance,
+      hasCreditHold: async (userId, refId) =>
+        state.holds.some((row) => row.userId === userId && row.refId === refId),
       holdCredits: async (userId, cost, refId, note) => {
-        if (state.balance < cost) return null;
+        if (state.balance < cost || state.holds.some((row) => row.refId === refId)) return null;
         state.balance -= cost;
         state.holds.push({ userId, cost, refId, note });
         return state.balance;
@@ -501,6 +502,21 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
   assert.deepEqual(state.refundAttempts.slice(1), Array(2).fill(state.holds.at(-1).refId));
   assert.equal(state.refunds.length, 1);
   assert.equal(state.balance, 16);
+
+  state.balance = 2;
+  state.shouldFailProvider = false;
+  const last = {
+    mode: "variant_grid_2x2", styleId: "3d-blindbox", userPrompt: "Cat", clientRequestId: crypto.randomUUID(),
+  };
+  assert.equal((await route.POST(makeReq(last))).status, 201);
+  const replay = await route.POST(makeReq(last));
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).code, "DUPLICATE_REQUEST");
+  const fresh = await route.POST(makeReq({ ...last, clientRequestId: crypto.randomUUID() }));
+  assert.equal(fresh.status, 402);
+  assert.equal((await fresh.json()).code, "INSUFFICIENT_CREDITS");
+  assert.equal(state.holds.length, 4);
+  assert.equal(state.balance, 0);
 });
 
 test("studio draft persists lockedAnchor & rebateLookId safely with per-user isolation", () => {

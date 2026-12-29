@@ -595,7 +595,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           setAssetError(copy("Insufficient credits (needs {value0}).", { value0: assetCreditCost }));
           return;
         }
-        throw new Error(data.error || "Generation failed");
+        setAssetError(errorCopy(copy, data.error, "Failed to generate", data.code));
+        return;
       }
       onAiAssetGenerated(kind, data.imageUrl);
     } catch (err) {

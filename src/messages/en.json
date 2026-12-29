@@ -2157,7 +2157,7 @@
     "mf9e11e76": "The image service is temporarily unavailable. Please try again shortly.",
     "mcda875f6": "The AI provider returned an unreadable image. Please try again.",
     "m9512a022": "Your session origin did not match. Please reload the page and try again.",
-    "md6b36e90": "This generation request is already in progress.",
+    "mc69494dd": "We already received this request. No extra credits were charged.",
     "m24899df": "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge.",
     "mf5144fff": "{value0} reference photo(s)",
     "m45c3a9c7": "Character ready",

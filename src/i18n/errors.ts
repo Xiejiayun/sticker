@@ -32,7 +32,7 @@ const PUBLIC_ERROR_CODES: Record<string, string> = {
   UPSTREAM_BAD_REQUEST: "Please check your settings and try again.",
   REFERENCE_MISSING: "A reference image is unavailable. Please upload it again.",
   ORIGIN_MISMATCH: "Your session origin did not match. Please reload the page and try again.",
-  DUPLICATE_REQUEST: "This generation request is already in progress.",
+  DUPLICATE_REQUEST: "We already received this request. No extra credits were charged.",
   INSUFFICIENT_CREDITS: "Not enough credits.",
   UNAUTHORIZED: "Please sign in to continue.",
 };
@@ -60,7 +60,7 @@ const PUBLIC_ERRORS: Record<string, string> = {
   "The AI service returned an invalid or unreadable image response. Please try again.": "The AI provider returned an unreadable image. Please try again.",
   "The AI service rejected the generation parameters. Please try again or adjust your settings.": "Please check your settings and try again.",
   "The AI image service is temporarily unavailable. Please try again shortly.": "The image service is temporarily unavailable. Please try again shortly.",
-  "Duplicate request": "This generation request is already in progress.",
+  "Duplicate request": "We already received this request. No extra credits were charged.",
 };
 
 export const PUBLIC_ERROR_MESSAGES: readonly string[] = [

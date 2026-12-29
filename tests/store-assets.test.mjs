@@ -276,6 +276,7 @@ test("evaluatePlatformChecklist checks WeChat, LINE, WhatsApp, Discord, and Slac
 });
 
 function assetRouteFixture(generateAsset, options = {}) {
+  const heldRefs = new Set();
   const state = { balance: options.balance ?? 50, holds: 0, refundAttempts: [], refunds: 0, uploaded: [] };
   const row = options.missing
     ? []
@@ -311,9 +312,11 @@ function assetRouteFixture(generateAsset, options = {}) {
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "user_id" } },
     "@/config/pricing": { getStoreAssetCreditCost: () => 5 },
     "@/lib/credits": {
-      holdCredits: async (userId, cost) => {
+      hasCreditHold: async (userId, refId) => userId === "user-a" && heldRefs.has(refId),
+      holdCredits: async (userId, cost, refId) => {
         assert.equal(userId, "user-a");
-        if (state.balance < cost) return null;
+        if (state.balance < cost || heldRefs.has(refId)) return null;
+        heldRefs.add(refId);
         state.holds++;
         return (state.balance -= cost);
       },
@@ -371,6 +374,29 @@ function assetRouteFixture(generateAsset, options = {}) {
 
   return { state, GET: mod.exports.GET, POST: mod.exports.POST };
 }
+
+test("an asset request using the final credits is a duplicate on replay", async () => {
+  const { POST, state } = assetRouteFixture(async () => ({
+    imageBytes: new Uint8Array([1]), mimeType: "image/png",
+  }), { balance: 5 });
+  const post = (clientRequestId) => POST(
+    new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "banner", clientRequestId }),
+    }),
+    { params: Promise.resolve({ id: VALID_UUID }) }
+  );
+  const id = crypto.randomUUID();
+  assert.equal((await post(id)).status, 201);
+  const replay = await post(id);
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).code, "DUPLICATE_REQUEST");
+  const fresh = await post(crypto.randomUUID());
+  assert.equal(fresh.status, 402);
+  assert.equal((await fresh.json()).code, "INSUFFICIENT_CREDITS");
+  assert.equal(state.holds, 1);
+  assert.equal(state.balance, 0);
+});
 
 test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, and refund", async () => {
   const ctx = { params: Promise.resolve({ id: VALID_UUID }) };

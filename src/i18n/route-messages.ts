@@ -36,7 +36,7 @@ const PUBLIC_ERROR_COPY_MESSAGES: readonly string[] = [
   "The image service is temporarily unavailable. Please try again shortly.",
   "The AI provider returned an unreadable image. Please try again.",
   "Your session origin did not match. Please reload the page and try again.",
-  "This generation request is already in progress.",
+  "We already received this request. No extra credits were charged.",
   "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge.",
 ];
 

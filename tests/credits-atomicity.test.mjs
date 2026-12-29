@@ -174,6 +174,9 @@ test("holdCredits, addCredits, holdCreditsAndCreatePack, and failPackAndRefundCr
   // 4. Successful holdCreditsAndCreatePack writes wallet, pack, and HOLD together.
   const remaining = await credits.holdCreditsAndCreatePack(basePack);
   assert.equal(remaining, 10);
+  assert.equal(await credits.hasCreditHold("creator", packId), true);
+  assert.equal(await credits.hasCreditHold("another-user", packId), false);
+  assert.equal(await credits.hasCreditHold("creator", "different-request"), false);
   assert.equal((await pg.query(`select status from sticker_packs where id = '${packId}'`)).rows[0].status, "PENDING");
   await pg.exec(`update sticker_packs set status = 'PROCESSING' where id = '${packId}';`);
 
@@ -214,6 +217,7 @@ test("holdCredits, addCredits, holdCreditsAndCreatePack, and failPackAndRefundCr
   // 7. Standalone addCredits is also idempotent per (userId, type, refId).
   assert.equal(await credits.addCredits("creator", 5, "REFUND", "asset-ref-1", "asset refund"), 25);
   assert.equal(await credits.addCredits("creator", 5, "REFUND", "asset-ref-1", "asset refund dup"), 25);
+  assert.equal(await credits.hasCreditHold("creator", "asset-ref-1"), false);
 
   const ledger = await credits.getCreditLedger("creator");
   assert.equal(ledger.filter((r) => r.type === "HOLD" && r.refId === packId).length, 1);

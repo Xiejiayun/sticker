@@ -409,6 +409,25 @@ test('store generation waits for valid pricing while manual bundles and retry st
   assert.deepEqual(methods, Array(replies.length + 1).fill('GET'));
 });
 
+test('a repeated store request shows the localized duplicate message without resubmitting', async suite => {
+  const page = await browserFixture(suite);
+  let posts = 0;
+  await page.route(`**/api/packs/${id}/assets`, route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    posts++;
+    return route.fulfill({ status:409, json:{ code:'DUPLICATE_REQUEST', error:'Duplicate asset request is already processed' } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByRole('button', { name:'✨ AI' }).click();
+  await icon.getByRole('button', { name:/Generate AI Icon/ }).click();
+  await panel.getByText('We already received this request. No extra credits were charged.', { exact:true }).waitFor();
+  assert.equal(posts, 1);
+});
+
 test('store price changes require a new click at the refreshed price', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.setViewportSize({ width:320, height:800 });
