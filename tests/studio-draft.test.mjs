@@ -7,9 +7,9 @@ import ts from "typescript";
 import {
   DRAFT_STORAGE_KEY,
   filterDraftReferencesForUser,
-  isDraftOwnedByDifferentUser,
   readStudioDraft,
   sanitizeDraftReferences,
+  studioDraftKey,
   writeStudioDraft,
 } from "../src/lib/studio-draft.ts";
 import {
@@ -35,6 +35,7 @@ function memoryStorage() {
   const store = new Map();
   return {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
+    removeItem: (k) => store.delete(k),
     setItem: (k, v) => {
       store.set(k, String(v));
     },
@@ -61,14 +62,14 @@ test("studio-draft stores stable reference URLs without signatures/image bytes a
     storage
   );
 
-  const raw = storage.getItem(DRAFT_STORAGE_KEY);
+  const raw = storage.getItem(studioDraftKey("user-a"));
   assert.ok(raw && !raw.includes("signature="), "Signed URLs must never be persisted in draft storage");
 
-  const draft = readStudioDraft(storage);
+  const draft = readStudioDraft("user-a", storage);
   assert.equal(draft?.captionFontId, "brush-calligraphy");
-  assert.equal(isDraftOwnedByDifferentUser(draft, "user-a"), false);
-  assert.equal(isDraftOwnedByDifferentUser(draft, "user-b"), true);
-  assert.equal(isDraftOwnedByDifferentUser(draft, null), false);
+  assert.equal(draft?.ownerUserId, "user-a");
+  assert.equal(readStudioDraft("user-b", storage), null);
+  assert.equal(readStudioDraft(null, storage), null);
 
   // Same user recovers both stable URLs and roles.
   const refsA = filterDraftReferencesForUser(draft, "user-a");
@@ -80,6 +81,41 @@ test("studio-draft stores stable reference URLs without signatures/image bytes a
   // Another user or guest NEVER recovers user-a's references.
   assert.deepEqual(filterDraftReferencesForUser(draft, "user-b"), []);
   assert.deepEqual(filterDraftReferencesForUser(draft, null), []);
+});
+
+test("an existing tab keeps its legacy draft until its owner successfully saves a scoped copy", () => {
+  const storage = memoryStorage();
+  const original = { ownerUserId: "user-a", userPrompt: "cat", slots: [], references: [
+    { url: REF_A1, mimeType: "image/jpeg", role: "pet" },
+  ] };
+  storage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(original));
+  assert.equal(readStudioDraft(null, storage), null);
+  assert.equal(readStudioDraft("user-b", storage), null);
+  assert.equal(writeStudioDraft({ ownerUserId: "user-b", userPrompt: "dog", slots: [] }, storage), true);
+  assert.deepEqual(readStudioDraft("user-a", storage), original);
+  assert.equal(writeStudioDraft(original, { ...storage, setItem() { throw new Error("full"); } }), false);
+  assert.equal(storage.getItem(DRAFT_STORAGE_KEY), JSON.stringify(original));
+  assert.equal(writeStudioDraft(original, storage), true);
+  assert.equal(storage.getItem(DRAFT_STORAGE_KEY), null);
+  assert.deepEqual(readStudioDraft("user-a", storage).references, original.references);
+  assert.equal(readStudioDraft("user-b", storage).userPrompt, "dog");
+  assert.equal(readStudioDraft(null, storage), null);
+});
+
+test("a guest draft survives a returning author's visit and is adopted only once on first sign-in", () => {
+  const storage = memoryStorage();
+  const author = { ownerUserId: "user-a", userPrompt: "cat", slots: [] };
+  writeStudioDraft(author, storage);
+  writeStudioDraft({ userPrompt: "guest owl", slots: [] }, storage);
+  assert.equal(readStudioDraft("user-a", storage).userPrompt, "cat");
+  writeStudioDraft(author, storage);
+  assert.equal(readStudioDraft(null, storage).userPrompt, "guest owl");
+  const guest = readStudioDraft("user-b", storage);
+  assert.equal(guest.userPrompt, "guest owl");
+  writeStudioDraft({ ...guest, ownerUserId: "user-b" }, storage);
+  assert.equal(readStudioDraft(null, storage), null);
+  assert.equal(readStudioDraft("user-c", storage), null);
+  assert.equal(readStudioDraft("user-b", storage).userPrompt, "guest owl");
 });
 
 test("POST /api/uploads/preview signs only existing references owned by the current session user", async () => {
@@ -188,7 +224,7 @@ test("studio-draft ignores unsaved local blob/empty references while preserving 
     storage
   );
 
-  const restored = filterDraftReferencesForUser(readStudioDraft(storage), "user-a");
+  const restored = filterDraftReferencesForUser(readStudioDraft("user-a", storage), "user-a");
   assert.deepEqual(restored, [{ url: shaRef, mimeType: "image/webp", role: "character" }]);
 });
 

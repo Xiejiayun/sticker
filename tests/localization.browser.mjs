@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 import { THEME_PACKS } from "../src/config/themes.ts";
 import { getLocaleDirection, supportedLocales } from "../src/i18n/locales.ts";
 import { createCopy } from "../src/i18n/copy.ts";
+import { studioDraftKey } from "../src/lib/studio-draft.ts";
 
 const origin = new URL(process.env.LOCALIZATION_UI_ORIGIN || process.env.HOME_UI_ORIGIN || "http://127.0.0.1:4387");
 assert.ok(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname), "Use a loopback preview");
@@ -124,7 +125,7 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
   suite.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
   await blockServices(page);
-  await page.addInitScript(() => sessionStorage.removeItem("stickerjam_studio_draft_v1"));
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
   for (const locale of ["en", "ar"]) {
     await page.goto(new URL(`/${locale}/studio`, origin).href);
     await page.locator("#studio-prompt").fill("A sleepy kitten");
@@ -150,7 +151,7 @@ test("Studio character actions stay inside their card and navigate at 320px in e
   suite.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
   await blockServices(page);
-  await page.addInitScript(() => sessionStorage.removeItem("stickerjam_studio_draft_v1"));
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
   const subject = "A ginger cat wearing an unusually long scarf";
   for (const locale of supportedLocales) {
     await page.goto(new URL(`/${locale}/studio`, origin).href);
@@ -294,7 +295,7 @@ test("Japanese drafts keep their caption language, edited text, curated poses an
   const japanese = createCopy(JSON.parse(await readFile(new URL("../src/messages/ja.json", import.meta.url), "utf8")));
   const user = { id: "localization-fixture", name: "Language Tester", email: "language@example.invalid" };
   const reference = new URL(`/media/refs/${user.id}/11111111-2222-4333-8444-555555555555.jpg`, origin).href;
-  const storageKey = "stickerjam_studio_draft_v1";
+  const storageKey = studioDraftKey(user.id);
   const unexpected = [], errors = [];
   let previewRequests = 0;
   let imageBytes;

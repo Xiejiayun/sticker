@@ -3,6 +3,10 @@ import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
 export const DRAFT_STORAGE_KEY = "stickerjam_studio_draft_v1";
 
+export function studioDraftKey(userId: string | null): string {
+  return userId ? `${DRAFT_STORAGE_KEY}:user:${userId}` : `${DRAFT_STORAGE_KEY}:guest`;
+}
+
 export type DraftReferenceRole = "character" | "pet" | "outfit" | "prop";
 
 export interface SavedDraftReference {
@@ -103,17 +107,31 @@ export function sanitizeDraftReferences(
   return result;
 }
 
+function parseDraft(raw: string | null): Partial<StudioDraft> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function readStudioDraft(
+  userId: string | null,
   storage?: Pick<Storage, "getItem">
 ): Partial<StudioDraft> | null {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
     if (!target) return null;
-    const raw = target.getItem(DRAFT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return null;
-    return parsed as Partial<StudioDraft>;
+    const own = parseDraft(target.getItem(studioDraftKey(userId)));
+    if (own && (own.ownerUserId ?? null) === userId) return own;
+    // A pre-upgrade tab may still have its only copy under the shared key.
+    const legacy = parseDraft(target.getItem(DRAFT_STORAGE_KEY));
+    if (legacy && (legacy.ownerUserId ?? null) === userId) return legacy;
+    if (!userId) return null;
+    const guest = parseDraft(target.getItem(studioDraftKey(null))) ?? legacy;
+    return guest?.ownerUserId ? null : guest;
   } catch {
     return null;
   }
@@ -151,7 +169,7 @@ export function sanitizeDraftLockedAnchor(
 
 export function writeStudioDraft(
   draft: StudioDraft,
-  storage?: Pick<Storage, "setItem">
+  storage?: Pick<Storage, "setItem" | "getItem" | "removeItem">
 ): boolean {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
@@ -184,19 +202,21 @@ export function writeStudioDraft(
               ? 1
               : undefined,
     };
-    target.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    const owner = payload.ownerUserId ?? null;
+    const key = studioDraftKey(owner);
+    const legacy = parseDraft(target.getItem(DRAFT_STORAGE_KEY));
+    const adoptingGuest = owner && !target.getItem(key) && legacy?.ownerUserId !== owner;
+    target.setItem(key, JSON.stringify(payload));
+    // A returning author's own work takes precedence. Keep any separate guest
+    // draft available on sign-out unless we just adopted it into a new account.
+    if (legacy && ((legacy.ownerUserId ?? null) === owner || (adoptingGuest && !legacy.ownerUserId))) {
+      target.removeItem(DRAFT_STORAGE_KEY);
+    }
+    if (adoptingGuest) target.removeItem(studioDraftKey(null));
     return true;
   } catch {
     return false;
   }
-}
-
-export function isDraftOwnedByDifferentUser(
-  draft: Partial<StudioDraft> | null,
-  currentUserId: string | null | undefined
-): boolean {
-  if (!draft?.ownerUserId || !currentUserId) return false;
-  return draft.ownerUserId !== currentUserId;
 }
 
 export function filterDraftReferencesForUser(

@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import { createCopy } from '../src/i18n/copy.ts';
 import { supportedLocales } from '../src/i18n/locales.ts';
 import { derivePackIdFromRequest, UUID_RE } from '../src/lib/pack-request-id.ts';
+import { studioDraftKey } from '../src/lib/studio-draft.ts';
 
 const origin = new URL(process.env.EXPORT_UI_ORIGIN ?? 'http://127.0.0.1:4387');
 assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname));
@@ -904,7 +905,7 @@ test('studio discards stale or incomplete theme plans without overwriting manual
   await plan.click();
   await page.getByText('Failed to generate theme plan.', { exact:true }).waitFor();
   assert.equal(await caption.inputValue(), 'MY EDIT');
-  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('stickerjam_studio_draft_v1'))?.slots[0]?.caption === 'MY EDIT');
+  await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key))?.slots[0]?.caption === 'MY EDIT', studioDraftKey(user.id));
   await plan.click();
   await page.getByText(/Planned \d+ custom poses/).waitFor();
   assert.equal(await caption.inputValue(), 'Plan 3');
@@ -1019,10 +1020,10 @@ for (const remix of [false, true]) {
     await custom.click();
     await action.fill('Fly a kite');
     await caption.fill('Higher!');
-    await page.waitForFunction(() => {
-      const draft = JSON.parse(sessionStorage.getItem('stickerjam_studio_draft_v1'));
+    await page.waitForFunction(key => {
+      const draft = JSON.parse(sessionStorage.getItem(key));
       return draft?.themeId === 'custom' && draft.styleId === 'flat-vector' && draft.slots[0].caption === 'Higher!';
-    });
+    }, studioDraftKey(user.id));
     await page.reload();
     await page.getByTestId('studio-stage-3').waitFor();
     assert.equal(await custom.getAttribute('aria-pressed'), 'true');
@@ -1073,7 +1074,7 @@ test('studio restores authored captions and language after No Text without submi
   await blank.fill('');
   await noText.click();
   assert.equal(await caption.count(), 0);
-  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('stickerjam_studio_draft_v1'))?.captionMode === 'none');
+  await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key))?.captionMode === 'none', studioDraftKey(user.id));
   await page.reload();
   await noText.waitFor();
   assert.equal(await language.inputValue(), 'none');
@@ -1634,7 +1635,7 @@ for (const searchState of ['loaded', 'pending']) {
 
 test('gallery keeps the previous draft until Remix loads and saves the requested pack', async suite => {
   const page = await browserFixture(suite);
-  const key = 'stickerjam_studio_draft_v1';
+  const key = studioDraftKey(user.id);
   const prior = JSON.stringify({ownerUserId:user.id, userPrompt:'previous draft'});
   const pack = {
     id, status:'COMPLETED', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
@@ -1673,6 +1674,42 @@ test('gallery keeps the previous draft until Remix loads and saves the requested
   const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key);
   assert.equal(saved.userPrompt, pack.userPrompt);
   assert.equal(saved.slots[0].caption, pack.slotsConfig[0].caption);
+});
+
+test('studio keeps separate drafts through sign-out, guest editing and switching accounts', async suite => {
+  const page = await browserFixture(suite);
+  let activeUser = user;
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:activeUser ? { user:activeUser, session:{ userId:activeUser.id } } : null,
+  }));
+  await page.route('**/api/auth/sign-out', route => {
+    activeUser = null;
+    return route.fulfill({json:{ success:true }});
+  });
+  const prompt = page.locator('#studio-prompt');
+  const other = { ...user, id:'second-author', name:'Second Author' };
+  const openAs = async (author, expected) => {
+    activeUser = author;
+    await page.reload();
+    await prompt.waitFor();
+    assert.equal(await prompt.inputValue(), expected);
+  };
+  await page.goto(new URL('/en/studio', origin).href);
+  await prompt.fill('First author cat');
+  await page.getByRole('button', {name:'Sign Out', exact:true}).click();
+  await page.locator('header a[href$="/auth"]').waitFor();
+  await prompt.waitFor();
+  assert.equal(await prompt.inputValue(), '', 'Signing out must start a guest workspace');
+  await openAs(user, 'First author cat');
+  await openAs(other, '');
+  await prompt.fill('Second author dog');
+  await openAs(user, 'First author cat');
+  await openAs(other, 'Second author dog');
+  await openAs(null, '');
+  await prompt.fill('Guest owl');
+  await openAs({ ...user, id:'third-author' }, 'Guest owl');
+  await openAs(user, 'First author cat');
+  await openAs(other, 'Second author dog');
 });
 
 test('studio preserves draft photos and the locked look until previews can be restored', async suite => {

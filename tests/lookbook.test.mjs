@@ -478,6 +478,7 @@ test("studio draft persists lockedAnchor & rebateLookId safely with per-user iso
   const storage = {
     getItem: (k) => store.get(k) ?? null,
     setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
   };
 
   writeStudioDraft(
@@ -502,7 +503,7 @@ test("studio draft persists lockedAnchor & rebateLookId safely with per-user iso
     storage
   );
 
-  const read = readStudioDraft(storage);
+  const read = readStudioDraft("user-a", storage);
   assert.equal(read?.lockedAnchor?.url, "https://sticker.example/media/refs/user-a/anchor.webp");
   assert.equal(read?.rebateLookId, "11111111-2222-4333-8444-555555555551");
   assert.equal(read?.rebateAmount, 2);
