@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { isBillingPageEnabled } from "../src/config/pricing.ts";
+import { studioDraftKey } from "../src/lib/studio-draft.ts";
 
 const origin = new URL(process.env.VERIFICATION_UI_ORIGIN || "http://localhost:4387");
 assert.ok(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname), "Use a loopback preview with a test site key");
@@ -213,12 +214,12 @@ test("uploaded studio references and roles survive locale reload without re-uplo
   const roleSelects = page.locator("select").filter({ has: page.locator('option[value="prop"]') });
   assert.equal(await roleSelects.count(), 2);
   await roleSelects.nth(1).selectOption("prop");
-  await page.waitForFunction(() => {
-    const raw = sessionStorage.getItem("stickerjam_studio_draft_v1");
+  await page.waitForFunction(key => {
+    const raw = sessionStorage.getItem(key);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed.references) && parsed.references.length === 2 && parsed.references[1].role === "prop";
-  });
+  }, studioDraftKey(activeUser.id));
 
   // Switch locale (which triggers window.location.reload())
   const localeSelect = page.locator("header select");
@@ -237,9 +238,19 @@ test("uploaded studio references and roles survive locale reload without re-uplo
   assert.equal(await roleSelects.nth(1).inputValue(), "prop");
 
   // Switching to a different account in the same tab restores zero references from user A.
+  const originalUser = activeUser;
   activeUser = { id: "draft-user-b", name: "User B", email: "b@example.invalid" };
   await page.reload();
   await page.getByTestId("studio-credit-balance").getByText(/^(Credits:\s*|当前余额：\s*)100$/).waitFor();
   assert.equal(await roleSelects.count(), 0);
   assert.equal(previewCalls.length, 1, "Account B must not request preview URLs for Account A references");
+  await page.locator("#studio-prompt").fill("User B's new character");
+  activeUser = originalUser;
+  await page.reload();
+  await page.getByTestId("studio-stage-1").waitFor();
+  assert.equal(await roleSelects.count(), 2, "Returning to A must restore both photos");
+  assert.equal(await roleSelects.nth(1).inputValue(), "prop");
+  assert.equal(await page.locator("#studio-prompt").inputValue(), "");
+  assert.equal(presigns.length, 2);
+  assert.deepEqual(previewCalls[1], previewCalls[0]);
 });

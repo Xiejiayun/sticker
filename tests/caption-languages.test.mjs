@@ -73,12 +73,13 @@ test("caption limits preserve whole emoji and combining scripts, including draft
     assert.equal(captions.captionLength(truncated), captions.MAX_CAPTION_LENGTH);
     assert.equal(truncated, value.repeat(captions.MAX_CAPTION_LENGTH));
   }
-  const storage = { value: null, setItem(_key, value) { this.value = value; }, getItem() { return this.value; } };
+  const values = new Map();
+  const storage = { setItem: (k, v) => values.set(k, v), getItem: k => values.get(k) ?? null, removeItem: k => values.delete(k) };
   const customCaption = "मेरी प्यारी बिल्ली 🐈";
   const slots = themes.parseBulkSlotLines(`waving hello | ${customCaption}`, "3x3", "hi");
   assert.equal(slots[0].caption, customCaption);
   writeStudioDraft({ gridSize: "3x3", captionMode: "hi", styleId: "chibi-handdrawn", themeId: "custom", userPrompt: "cat", slots }, storage);
-  const draft = readStudioDraft(storage);
+  const draft = readStudioDraft(null, storage);
   assert.equal(draft.captionMode, "hi");
   assert.equal(draft.slots[0].caption, customCaption);
   const resolved = themes.resolveSlotsForGeneration(draft);

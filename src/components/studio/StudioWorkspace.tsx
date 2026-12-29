@@ -95,7 +95,6 @@ import {
   filterDraftLockedAnchorForUser,
   filterDraftReferencesForUser,
   getStudioEntryId,
-  isDraftOwnedByDifferentUser,
   readPendingGeneration,
   readStudioDraft,
   savePendingGeneration,
@@ -576,8 +575,8 @@ export function StudioWorkspace({
     const currentUserId = session?.user?.id ?? null;
 
     draftEntryId.current = initialStyleId || initialThemeId || isRemix ? getStudioEntryId() : undefined;
-    const parsed = readStudioDraft();
-    if (parsed && !isDraftOwnedByDifferentUser(parsed, currentUserId)) {
+    const parsed = readStudioDraft(currentUserId);
+    if (parsed) {
       const resumingEntry = Boolean(parsed.entryId && parsed.entryId === draftEntryId.current);
       if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
       if ((resumingEntry || !initialStyleId) && parsed.styleId && STYLE_PRESETS.some((style) => style.id === parsed.styleId)) {
@@ -690,12 +689,6 @@ export function StudioWorkspace({
         setDraftStatus("ready");
       }
     } else {
-      if (isDraftOwnedByDifferentUser(parsed, currentUserId)) {
-        setReferences([]);
-        setLockedAnchor(null);
-        setRebateLookId(null);
-        setRebateAmount(0);
-      }
       setDraftStatus("ready");
     }
 
