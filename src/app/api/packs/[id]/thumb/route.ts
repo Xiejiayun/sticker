@@ -153,7 +153,7 @@ export async function POST(
   try {
     const { created } = await uploadPackThumb({
       userId: session.user.id,
-      packId: id,
+      packId: pack.id,
       masterImageUrl: pack.masterImageUrl,
       body: bytes,
     });
