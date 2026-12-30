@@ -24,7 +24,7 @@ export type StructuredApiErrorCode =
   | "UNAUTHORIZED";
 
 const PUBLIC_ERROR_CODES: Record<string, string> = {
-  UPSTREAM_TIMEOUT: "Generation timed out. Please try again; held credits are auto-refunded.",
+  UPSTREAM_TIMEOUT: "Generation timed out. Check your balance before trying again.",
   UPSTREAM_RATE_LIMITED: "The image service is busy right now. Please wait a moment and try again.",
   UPSTREAM_CONTENT_POLICY: "Your prompt or reference photo was flagged by the safety filter. Please adjust it and try again.",
   UPSTREAM_UNAVAILABLE: "The image service is temporarily unavailable. Please try again shortly.",
@@ -51,10 +51,10 @@ const PUBLIC_ERRORS: Record<string, string> = {
   "Missing master image": "The original sticker sheet is unavailable. Please reload and try again.",
   "Cross-origin request not allowed": "Your session origin did not match. Please reload the page and try again.",
   "WebP export is not supported in this browser": "WebP export is not supported in this browser. Please save as PNG or try Chrome/Edge.",
-  "Generation timed out and credits were refunded": "Generation timed out. Please try again; held credits are auto-refunded.",
-  "Generation timed out": "Generation timed out. Please try again; held credits are auto-refunded.",
-  "Generation timed out or the connection was closed. Please try again.": "Generation timed out. Please try again; held credits are auto-refunded.",
-  "Image generation timed out while waiting for the AI service. Please try again.": "Generation timed out. Please try again; held credits are auto-refunded.",
+  "Generation timed out and credits were refunded": PUBLIC_ERROR_CODES.UPSTREAM_TIMEOUT,
+  "Generation timed out": PUBLIC_ERROR_CODES.UPSTREAM_TIMEOUT,
+  "Generation timed out or the connection was closed. Please try again.": PUBLIC_ERROR_CODES.UPSTREAM_TIMEOUT,
+  "Image generation timed out while waiting for the AI service. Please try again.": PUBLIC_ERROR_CODES.UPSTREAM_TIMEOUT,
   "The AI image service is temporarily rate-limited. Please wait a moment and try again.": "The image service is busy right now. Please wait a moment and try again.",
   "The request was blocked by the AI safety filter. Please adjust your prompt or reference image and try again.": "Your prompt or reference photo was flagged by the safety filter. Please adjust it and try again.",
   "The AI service returned an invalid or unreadable image response. Please try again.": "The AI provider returned an unreadable image. Please try again.",
