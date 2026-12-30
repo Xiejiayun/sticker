@@ -28,6 +28,7 @@ export function LocaleSelector({ disabled }: { disabled: boolean }) {
       <Globe aria-hidden="true" className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-[#1E1B2E]" />
       <select
         aria-label={t("language")}
+        autoComplete="off"
         disabled={disabled}
         value={locale}
         onChange={(event) => handleSwitch(event.target.value)}
