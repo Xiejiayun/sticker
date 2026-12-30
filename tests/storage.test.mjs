@@ -313,6 +313,41 @@ function loadR2Module(env) {
   return mod.exports;
 }
 
+test("store listings prefer the latest upload across formats, names and pages after cleanup failed", async () => {
+  const packId = "11111111-2222-4333-8444-555555555555";
+  const prefix = `packs/user-a/${packId}/assets/`;
+  const object = (name, time) => ({ key: prefix + name, version: name, uploaded: new Date(time) });
+  const requestId = "a0e51cf8-c260-43f0-9fd5-f937bac23766";
+  const latest = object(`icon-${requestId}.webp`, 3000);
+  const pages = [
+    [object("cover.png", 2000), object("cover.webp", 1000), object("icon.webp", 1000), object("banner.jpg", 4000)],
+    [latest, object("banner.png", 4000), object("icon-bad.svg", 5000)],
+  ];
+  const env = {
+    R2_SIGNING_SECRET: secret, NEXT_PUBLIC_APP_URL: origin,
+    STICKER_IMAGES: {
+      async list(options) {
+        assert.equal(options.prefix, prefix);
+        if (!options.cursor) return { objects: pages[0], truncated: true, cursor: "page2" };
+        assert.equal(options.cursor, "page2");
+        return { objects: pages[1], truncated: false };
+      },
+    },
+  };
+  const r2 = loadR2Module(env);
+  const list = () => r2.listPackStoreAssets("user-a", packId);
+  const assets = await list();
+  assert.equal(new URL(assets.cover).pathname, `/media/${prefix}cover.png`);
+  assert.equal(new URL(assets.icon).pathname, `/media/${latest.key}`);
+  assert.equal(await verifyImageUrl(new URL(assets.icon), "GET", secret), true);
+  assert.equal(ownedPackMaster(imageUrl(latest.key, origin), "user-a", origin), false);
+  for (const invalid of ["icon-bad.svg", `icon-${requestId}.gif`, `other-${requestId}.png`]) {
+    assert.equal(validObjectKey(prefix + invalid), false);
+  }
+  pages.reverse();
+  assert.equal(new URL((await list()).banner).pathname, new URL(assets.banner).pathname);
+});
+
 test("regenerated store assets replace cached previews and exports even in the same signing hour", async (t) => {
   t.mock.method(Date, "now", () => Date.UTC(2026, 11, 30, 10, 5));
   const packId = "11111111-2222-4333-8444-555555555555";

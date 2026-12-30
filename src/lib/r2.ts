@@ -14,6 +14,7 @@ import {
   readLookSheetImage,
   readReferenceImage,
   readPackMasterImage,
+  storeAssetKindForKey,
   validObjectKey,
   type StoreAssetKind,
 } from "./storage/media";
@@ -202,15 +203,28 @@ export async function listPackStoreAssets(
 ): Promise<Partial<Record<StoreAssetKind, string>>> {
   const { bucket, origin, secret } = storage();
   const prefix = `packs/${userId}/${packId}/assets/`;
-  const listed = await bucket.list({ prefix });
+  // Stale formats can survive a failed cleanup. R2 lists by key, not upload time.
+  const latest = new Map<StoreAssetKind, R2Object>();
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix, cursor });
+    for (const obj of page.objects) {
+      const kind = storeAssetKindForKey(obj.key);
+      if (!kind) continue;
+      const previous = latest.get(kind);
+      if (!previous || obj.uploaded > previous.uploaded ||
+        (obj.uploaded.getTime() === previous.uploaded.getTime() && obj.key > previous.key)) {
+        latest.set(kind, obj);
+      }
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+
   const assets: Partial<Record<StoreAssetKind, string>> = {};
-  for (const obj of listed.objects) {
-    const match = obj.key.match(/\/assets\/(cover|banner|icon|reward_guide|reward_thanks)\.(png|webp|jpg|svg)$/);
-    if (!match) continue;
-    const kind = match[1] as StoreAssetKind;
+  await Promise.all(Array.from(latest, async ([kind, obj]) => {
     const url = imageUrl(obj.key, origin);
     assets[kind] = await storeAssetReadUrl(url, obj.version, secret, expiresIn);
-  }
+  }));
   return assets;
 }
 
