@@ -312,6 +312,12 @@ function assetRouteFixture(generateAsset, options = {}) {
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "user_id" } },
     "@/config/pricing": { getStoreAssetCreditCost: () => 5 },
     "@/lib/credits": {
+      getAssetCreditReceipt: options.readReceipt ?? (async (userId, refId) => {
+        assert.equal(userId, "user-a");
+        return heldRefs.has(refId) ? {
+          refunded: state.refunds > 0 && state.refundAttempts.includes(refId), remainingBalance: state.balance,
+        } : null;
+      }),
       hasCreditHold: async (userId, refId) => userId === "user-a" && heldRefs.has(refId),
       holdCredits: async (userId, cost, refId) => {
         assert.equal(userId, "user-a");
@@ -330,6 +336,11 @@ function assetRouteFixture(generateAsset, options = {}) {
       },
     },
     "@/lib/r2": {
+      getStoreAssetReadUrl: options.readAsset ?? (async (userId, packId, kind, requestId) => {
+        const object = state.uploaded.find((item) => item.userId === userId && item.packId === packId &&
+          item.kind === kind && item.clientRequestId === requestId);
+        return object ? `${ORIGIN}/media/packs/${userId}/${packId}/assets/${kind}-${requestId}.png?signature=ok` : null;
+      }),
       isR2Configured: () => options.storageConfigured ?? true,
       listPriorStoreAssetKeys: options.priorKeys ?? (async () => []),
       listPackStoreAssets: options.listAssets ?? (async () => ({
@@ -399,6 +410,64 @@ test("the asset route captures previous keys before starting the provider and us
   assert.equal(state.uploaded[0].clientRequestId, clientRequestId);
   assert.deepEqual(state.uploaded[0].previousKeys, previousKeys);
   assert.equal((await res.json()).clientRequestId, clientRequestId);
+});
+
+test("asset receipts only look up the owner's original request, without billing or generating again", async () => {
+  const ctx = { params: Promise.resolve({ id: VALID_UUID }) };
+  const url = `${ORIGIN}/api/packs/${VALID_UUID}/assets`;
+  const request = { kind: "icon", clientRequestId: crypto.randomUUID() };
+  const read = (api, params = request) => api.GET(new Request(`${url}?${new URLSearchParams(params)}`), ctx);
+  const submit = (api) => api.POST(new Request(url, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
+  }), ctx);
+  const forbidden = () => assert.fail("must not read credits or generate");
+  for (const [options, status] of [[{ anonymous: true }, 401], [{ missing: true }, 404]]) {
+    assert.equal((await read(assetRouteFixture(forbidden, { ...options, readReceipt: forbidden }))).status, status);
+  }
+  for (const params of [{ kind: "cover" }, { clientRequestId: request.clientRequestId },
+    { ...request, kind: "other" }, { ...request, clientRequestId: "invalid" }]) {
+    assert.equal((await read(assetRouteFixture(forbidden, { readReceipt: forbidden }), params)).status, 400);
+  }
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let calls = 0;
+  const api = assetRouteFixture(async () => {
+    calls++;
+    started.resolve();
+    await finish.promise;
+    return { imageBytes: new Uint8Array([1]), mimeType: "image/png" };
+  }, { balance: 5, listAssets: forbidden });
+  assert.equal((await read(api)).status, 404);
+  const result = submit(api);
+  await started.promise;
+  const pending = await read(api);
+  assert.equal(pending.status, 202);
+  assert.equal(pending.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await pending.json(), { ...request, status: "PENDING" });
+  finish.resolve();
+  const { imageUrl } = await (await result).json();
+  for (const params of [{ ...request, kind: "banner" }, { ...request, clientRequestId: crypto.randomUUID() }]) {
+    assert.equal((await read(api, params)).status, 404);
+  }
+  const ready = await read(api);
+  assert.equal(ready.status, 200);
+  assert.equal(ready.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await ready.json(), { ...request, imageUrl, remainingBalance: 0, status: "COMPLETED" });
+  assert.deepEqual([calls, api.state.holds, api.state.refunds], [1, 1, 0]);
+
+  const refunded = assetRouteFixture(async () => { throw new Error("fixture failure"); }, { readAsset: forbidden });
+  assert.equal((await submit(refunded)).status, 502);
+  assert.deepEqual(await (await read(refunded)).json(), { ...request, status: "REFUNDED", remainingBalance: 50 });
+  assert.deepEqual([refunded.state.holds, refunded.state.refunds], [1, 1]);
+  const outage = assetRouteFixture(forbidden, {
+    readReceipt: async (userId, refId) => {
+      assert.equal(userId, "user-a");
+      assert.equal(refId, `${VALID_UUID}:asset:icon:${request.clientRequestId}`);
+      return { remainingBalance: 10, refunded: false };
+    },
+    readAsset: async () => { throw new Error("R2 unavailable"); },
+  });
+  assert.equal((await read(outage)).status, 503);
 });
 
 test("an asset request using the final credits is a duplicate on replay", async () => {

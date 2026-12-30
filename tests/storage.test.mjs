@@ -348,6 +348,26 @@ test("store listings prefer the latest upload across formats, names and pages af
   assert.equal(new URL((await list()).banner).pathname, new URL(assets.banner).pathname);
 });
 
+test("a store receipt signs only the exact request object across pages and formats", async () => {
+  const packId = crypto.randomUUID();
+  const requestId = crypto.randomUUID();
+  const prefix = `packs/user-a/${packId}/assets/icon-${requestId}.`;
+  const r2 = loadR2Module({
+    R2_SIGNING_SECRET: secret, NEXT_PUBLIC_APP_URL: origin,
+    STICKER_IMAGES: {
+      async list(options) {
+        assert.equal(options.prefix, prefix);
+        if (!options.cursor) return { objects: [{ key: prefix + "gif" }], truncated: true, cursor: "next" };
+        return { objects: [{ key: prefix + "webp", version: "one" }], truncated: false };
+      },
+    },
+  });
+  const url = new URL(await r2.getStoreAssetReadUrl("user-a", packId, "icon", requestId));
+  assert.equal(url.pathname, "/media/" + prefix + "webp");
+  assert.equal(url.searchParams.get("v"), "one");
+  assert.equal(await verifyImageUrl(url, "GET", secret), true);
+});
+
 test("overlapping store generations keep their own images and only replace earlier files of that kind", async () => {
   const userId = "user-a";
   const packId = "11111111-2222-4333-8444-555555555555";

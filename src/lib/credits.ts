@@ -124,9 +124,7 @@ async function hasCreditEntry(userId: string, type: CreditLedgerType, refId: str
   return rows.length > 0;
 }
 
-export async function getLookCreditReceipt(userId: string, lookId: string) {
-  const ref = `look:${lookId}`;
-  const rebate = `look-rebate:${lookId}`;
+async function readCreditReceipt(userId: string, ref: string, rebate?: string) {
   const rows = await getDb()
     .select({
       ref: creditLedger.refId,
@@ -136,12 +134,21 @@ export async function getLookCreditReceipt(userId: string, lookId: string) {
     })
     .from(creditLedger)
     .innerJoin(creditWallets, eq(creditLedger.userId, creditWallets.userId))
-    .where(and(eq(creditLedger.userId, userId), inArray(creditLedger.refId, [ref, rebate])));
+    .where(and(eq(creditLedger.userId, userId), inArray(creditLedger.refId, rebate ? [ref, rebate] : [ref])));
   const hold = rows.find((row) => row.ref === ref && row.type === "HOLD" && row.delta < 0);
   if (!hold) return null;
   const refunded = rows.some((row) => row.ref === ref && row.type === "REFUND" && row.delta === -hold.delta);
   const redeemed = rows.some((row) => row.ref === rebate && row.type === "ADJUSTMENT");
   return { remainingBalance: hold.balance, refunded, rebateAmount: refunded || redeemed ? 0 : -hold.delta };
+}
+
+export function getLookCreditReceipt(userId: string, lookId: string) {
+  return readCreditReceipt(userId, `look:${lookId}`, `look-rebate:${lookId}`);
+}
+
+export async function getAssetCreditReceipt(userId: string, ref: string) {
+  const receipt = await readCreditReceipt(userId, ref);
+  return receipt && { remainingBalance: receipt.remainingBalance, refunded: receipt.refunded };
 }
 
 export function hasCreditHold(userId: string, refId: string): Promise<boolean> {
