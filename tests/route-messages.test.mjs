@@ -151,7 +151,7 @@ function extractPublicErrorMessages() {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      node.name.text === "PUBLIC_ERRORS" &&
+      (node.name.text === "PUBLIC_ERRORS" || node.name.text === "PUBLIC_ERROR_CODES") &&
       node.initializer &&
       ts.isObjectLiteralExpression(node.initializer)
     ) {
