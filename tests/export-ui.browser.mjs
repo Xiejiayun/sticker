@@ -896,6 +896,17 @@ async function inspectStory(page, bytes, reds, cornerAlpha) {
   assert.ok(held.at(-1).ms > held[0].ms, 'hold the punchline longer');
 }
 
+async function confirmComposition(input) {
+  await input.focus();
+  // Safari can end composition just before dispatching the confirmation key.
+  for (const ime of [{ isComposing:true }, { isComposing:false, keyCode:229 }]) {
+    const accepted = await input.evaluate((field, ime) => field.dispatchEvent(new KeyboardEvent('keydown', {
+      key:'Enter', code:'Enter', bubbles:true, cancelable:true, ...ime,
+    })), ime);
+    assert.equal(accepted, true, 'The input method must receive Enter to confirm its candidate');
+  }
+}
+
 test('studio discards stale or incomplete theme plans without overwriting manual edits', async suite => {
   const page = await browserFixture(suite);
   const delayed = Promise.withResolvers();
@@ -913,10 +924,13 @@ test('studio discards stale or incomplete theme plans without overwriting manual
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
   await page.locator('#studio-prompt').fill('An orange cat');
   await page.getByTestId('step1-skip-to-pack-btn').click();
-  await page.locator('#custom-theme-idea').fill('Curious cat');
+  const idea = page.locator('#custom-theme-idea');
+  await idea.fill('Curious cat');
+  await confirmComposition(idea);
+  assert.equal(attempts, 0);
   const plan = page.getByRole('button', { name:'AI Plan 9 Slots', exact:true });
   const caption = page.getByLabel('Caption for #1', { exact:true });
-  await Promise.all([page.waitForRequest('**/api/themes/plan'), plan.click()]);
+  await Promise.all([page.waitForRequest('**/api/themes/plan'), idea.press('Enter')]);
   await caption.fill('MY EDIT');
   delayed.resolve();
   await plan.waitFor();
@@ -1874,12 +1888,17 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
   await page.getByTestId('toggle-refine-look-btn').click();
   await page.getByTestId('look-refine-panel').waitFor();
   await page.getByRole('button', { name: 'Bigger eyes', exact: true }).click();
-  await page.getByTestId('submit-refine-look-btn').click();
+  const instruction = page.getByTestId('look-refine-panel').locator('input');
+  await instruction.fill('保留围巾');
+  await confirmComposition(instruction);
+  assert.equal(exploreRequests.length, 1);
+  await instruction.press('Enter');
   await page.getByText('Review Your Refined Look').waitFor();
   assert.equal(exploreRequests.length, 2);
   assert.equal(exploreRequests[1].mode, 'single_refine');
   assert.equal(exploreRequests[1].baseLookUrl, anchorUrl);
   assert.deepEqual(exploreRequests[1].quickTweaks, ['bigger-eyes']);
+  assert.equal(exploreRequests[1].tweakInstruction, '保留围巾');
 
   // 3. Lock refined look -> auto-advances to Step 3 with context pill, rebate price & pack payload
   await page.getByTestId('lock-look-btn').click();
