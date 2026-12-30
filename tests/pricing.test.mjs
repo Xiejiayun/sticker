@@ -138,7 +138,9 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
       ('buyer-b', 'Buyer B', 'buyerb@example.invalid');
   `);
 
-  const db = { ...schema, getDb: () => drizzle(pg, { schema }) };
+  const statements = [];
+  const logger = { logQuery: (query) => statements.push(query) };
+  const db = { ...schema, getDb: () => drizzle(pg, { schema, logger }) };
   const credits = load("src/lib/credits.ts", {
     "@/db": db,
     "@/config/pricing": pricing,
@@ -199,6 +201,8 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   assert.deepEqual(pendingBody.gridCosts, { "3x3": 12, "4x4": 20 });
   assert.equal(pendingBody.order.status, "PENDING");
   assert.equal(pendingBody.order.credited, false);
+  assert.equal(pendingBody.balance, 20);
+  assert.deepEqual(pendingBody.ledger.map(({ type, delta }) => [type, delta]), [["SIGNUP_BONUS", 20]]);
 
   // Another user querying buyer-a's orderId receives no order details.
   activeUser = { id: "buyer-b", email: "buyerb@example.invalid" };
@@ -219,6 +223,8 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   assert.equal(settledBody.order.status, "PAID");
   assert.equal(settledBody.order.credited, true);
   assert.equal(settledBody.order.creditsGranted, 50);
+  assert.equal(settledBody.ledger.find((entry) => entry.refId === orderId).delta, 50);
+  assert.ok(Number.isFinite(Date.parse(settledBody.order.paidAt)));
 
   // A transaction reference alone cannot attest to the amount credited.
   const lookup = async (id = orderId) => (await creditsRoute.GET(
@@ -236,4 +242,36 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   assert.equal(uppercase.order.id, orderId);
   assert.equal(uppercase.order.credited, true);
   assert.deepEqual(uppercase.ledger, []);
+
+  // A settled purchase remains verifiable outside the latest page of activity.
+  await pg.query(`insert into credit_ledger (user_id, type, delta, created_at)
+    select 'buyer-a', 'ADJUSTMENT', 0, now() + i * interval '1 second' from generate_series(1, 31) as i`);
+  for (const summary of [false, true]) {
+    for (const id of ["", orderId]) {
+      statements.length = 0;
+      const query = new URLSearchParams({ orderId: id, summary: String(summary) });
+      const result = await (await creditsRoute.GET(new Request(`https://sticker.example/api/credits?${query}`))).json();
+      assert.equal(statements.length, 1, "an existing wallet and requested details share a single SQL snapshot");
+      if (!id) assert.doesNotMatch(statements[0], /payment_orders/);
+      if (!id && summary) assert.doesNotMatch(statements[0], /credit_ledger/);
+      assert.equal(result.balance, 70);
+      assert.equal(result.order?.credited, id ? true : undefined);
+      assert.equal(result.ledger.length, summary ? 0 : 30);
+      assert.ok(result.ledger.every((item, i, rows) =>
+        item.type === "ADJUSTMENT" && (i === 0 || rows[i - 1].createdAt > item.createdAt)));
+    }
+  }
+
+  // Empty activity and unclaimed bonuses must both work on the first read.
+  activeUser = { id: "buyer-b", email: "buyerb@example.invalid" };
+  await pg.exec(`delete from credit_ledger where user_id = 'buyer-b';
+    update credit_wallets set balance = 0 where user_id = 'buyer-b';`);
+  const readWallet = async () => (await creditsRoute.GET(new Request("https://sticker.example/api/credits"))).json();
+  assert.deepEqual((await readWallet()).ledger, []);
+  await pg.exec("update credit_wallets set signup_bonus_claimed = false where user_id = 'buyer-b'");
+  const granted = await readWallet();
+  assert.equal(granted.balance, 20);
+  assert.deepEqual(granted.ledger.map((entry) => entry.delta), [20]);
+  await pg.exec("alter table credit_wallets drop column signup_bonus_claimed");
+  assert.deepEqual(await readWallet(), granted);
 });
