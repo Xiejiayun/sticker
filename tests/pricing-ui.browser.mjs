@@ -48,6 +48,62 @@ test("pricing publishes a settled zero balance and positive integer costs", { ti
   assert.match(await page.locator("body").innerText(), /3×3 packs cost 11 credits, 4×4 packs cost 17 credits/);
 });
 
+test("only an exact, settled order with positive credits confirms payment", { timeout: 30_000 }, async t => {
+  const id = "aaaaaaaa-2222-4333-8444-555555555555";
+  const paid = { id, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z" };
+  const invalid = [
+    { ...paid, id: "bbbbbbbb-2222-4333-8444-555555555555" },
+    { ...paid, id: "bbbbbbbb-2222-4333-8444-555555555555", status: "FAILED", credited: false },
+    { ...paid, status: "PENDING" }, { ...paid, status: "FAILED" }, { ...paid, status: "UNKNOWN" },
+    { ...paid, credited: false }, { ...paid, credited: "false" },
+    { ...paid, creditsGranted: 0 }, { ...paid, creditsGranted: -1 },
+    { ...paid, creditsGranted: 1.5 }, { ...paid, creditsGranted: Number.MAX_SAFE_INTEGER + 1 },
+    { ...paid, creditsGranted: undefined }, undefined,
+  ];
+  const reads = [];
+  const page = await mountPricing(t, (route, url) => {
+    const order = reads.length < invalid.length ? invalid[reads.length] : paid;
+    reads.push(url.searchParams.get("orderId"));
+    return route.fulfill({ json: { balance: 0, order } });
+  }, { props: { checkoutStatus: "success", checkoutOrderId: id.toUpperCase() } });
+  const retry = page.getByRole("button", { name: "Recheck" });
+  for (let index = 0; index < invalid.length; index++) {
+    await retry.waitFor({ timeout: 4000 });
+    assert.doesNotMatch(await page.locator("body").innerText(), /Payment confirmed|This order did not settle/);
+    const next = page.waitForResponse(response => response.url().includes("/api/credits?orderId="));
+    await retry.click();
+    await (await next).finished();
+  }
+  await page.getByText("Payment confirmed! 50 credits have been added to your wallet.").waitFor();
+  assert.deepEqual(reads, Array(invalid.length + 1).fill(id));
+  assert.equal(await retry.count(), 0);
+});
+
+test("a matching pending order polls until an explicit failure", { timeout: 30_000 }, async t => {
+  const id = "aaaaaaaa-2222-4333-8444-555555555555";
+  let reads = 0;
+  const page = await mountPricing(t, route => route.fulfill({ json: {
+    balance: 15, order: { id, status: ++reads === 1 ? "PENDING" : "FAILED", creditsGranted: 50, credited: false, paidAt: null },
+  } }), { props: { checkoutStatus: "success", checkoutOrderId: id } });
+  await page.getByText("Current Balance: 15 Credits").waitFor();
+  assert.match(await page.getByRole("status").innerText(), /Confirming your payment/);
+  await page.getByRole("alert").getByText(/This order did not settle/).waitFor();
+  assert.equal(reads, 2);
+  assert.equal(await page.getByRole("button", { name: "Recheck" }).count(), 0);
+});
+
+test("a malformed order link only requests the buyer's own wallet", { timeout: 30_000 }, async t => {
+  const reads = [];
+  const page = await mountPricing(t, (route, url) => {
+    reads.push(url.search);
+    return route.fulfill({ json: { balance: 19 } });
+  }, { props: { checkoutStatus: "success", checkoutOrderId: "not-an-order" } });
+  await page.getByText("Current Balance: 19 Credits").waitFor();
+  assert.deepEqual(reads, [""]);
+  assert.match(await page.locator("body").innerText(), /If you completed checkout/);
+  assert.equal(await page.getByRole("button", { name: "Recheck" }).count(), 0);
+});
+
 test("a failed wallet read after switching accounts cannot show the former buyer's ledger or receipt", { timeout: 30_000 }, async t => {
   let owner = "owner";
   const orderId = "11111111-2222-4333-8444-555555555555";

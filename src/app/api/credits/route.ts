@@ -13,7 +13,8 @@ export async function GET(request: Request) {
   }
 
   const params = new URL(request.url).searchParams;
-  const orderId = params.get("orderId")?.trim() ?? "";
+  // The order key is a UUID, but purchase references are stored as canonical text.
+  const orderId = params.get("orderId")?.trim().toLowerCase() ?? "";
   const summaryParam = params.get("summary")?.trim().toLowerCase() ?? "";
   const isSummary = summaryParam === "1" || summaryParam === "true";
 
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
               )
               .limit(1),
             db
-              .select({ id: creditLedger.id })
+              .select({ delta: creditLedger.delta })
               .from(creditLedger)
               .where(
                 and(
@@ -58,7 +59,8 @@ export async function GET(request: Request) {
             status: found.status,
             creditsGranted: found.creditsGranted,
             paidAt: found.paidAt,
-            credited: found.status === "PAID" && ledgerRows.length > 0,
+            credited: found.status === "PAID" && found.creditsGranted > 0 &&
+              ledgerRows[0]?.delta === found.creditsGranted,
           };
         })()
       : Promise.resolve(null),

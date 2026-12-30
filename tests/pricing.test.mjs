@@ -219,4 +219,21 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   assert.equal(settledBody.order.status, "PAID");
   assert.equal(settledBody.order.credited, true);
   assert.equal(settledBody.order.creditsGranted, 50);
+
+  // A transaction reference alone cannot attest to the amount credited.
+  const lookup = async (id = orderId) => (await creditsRoute.GET(
+    new Request(`https://sticker.example/api/credits?orderId=${id}&summary=1`)
+  )).json();
+  for (const amount of [5, 100, -50, 0]) {
+    await pg.query("update credit_ledger set delta = $1 where ref_id = $2 and type = 'PURCHASE'", [amount, orderId]);
+    assert.equal((await lookup()).order.credited, false);
+  }
+  await pg.query("update payment_orders set credits_granted = 0 where id = $1", [orderId]);
+  assert.equal((await lookup()).order.credited, false);
+  await pg.query("update payment_orders set credits_granted = 50 where id = $1", [orderId]);
+  await pg.query("update credit_ledger set delta = 50 where ref_id = $1 and type = 'PURCHASE'", [orderId]);
+  const uppercase = await lookup(orderId.toUpperCase());
+  assert.equal(uppercase.order.id, orderId);
+  assert.equal(uppercase.order.credited, true);
+  assert.deepEqual(uppercase.ledger, []);
 });
