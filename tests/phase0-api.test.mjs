@@ -152,18 +152,16 @@ test("GET /api/credits?summary=1 skips ledger query while preserving full defaul
 
   const creditsRoute = loadModule("src/app/api/credits/route.ts", {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
-    "drizzle-orm": { and: (...a) => a, eq: (...a) => a },
     "@/config/pricing": { getGridCreditCost: (grid) => (grid === "4x4" ? 15 : 10) },
     "@/db": { creditLedger: {}, paymentOrders: {}, getDb: () => assert.fail("DB not queried without orderId") },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/lib/credits": {
-      getCreditBalance: async () => {
+      getCreditSnapshot: async (userId, summary, orderId) => {
+        assert.equal(userId, "user-a");
+        assert.equal(orderId, undefined);
         balanceCalls++;
-        return 42;
-      },
-      getCreditLedger: async () => {
-        ledgerCalls++;
-        return sampleLedger;
+        if (!summary) ledgerCalls++;
+        return { balance: 42, ledger: summary ? [] : sampleLedger };
       },
     },
     "@/lib/pack-request-id": { UUID_RE },
@@ -183,6 +181,11 @@ test("GET /api/credits?summary=1 skips ledger query while preserving full defaul
   const sumTrue = await creditsRoute.GET(new Request(`${ORIGIN}/api/credits?summary=true`));
   assert.equal(sumTrue.status, 200);
   assert.deepEqual((await sumTrue.json()).ledger, []);
+  assert.equal(ledgerCalls, 0);
+
+  const malformed = await creditsRoute.GET(new Request(`${ORIGIN}/api/credits?summary=1&orderId=invalid`));
+  assert.equal(malformed.status, 200);
+  assert.equal((await malformed.json()).order, undefined);
   assert.equal(ledgerCalls, 0);
 
   // Default GET /api/credits still fetches full ledger

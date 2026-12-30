@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   getDb,
   creditWallets,
@@ -45,10 +46,11 @@ function isPgUniqueViolation(err: unknown, constraintHint?: string): boolean {
   return false;
 }
 
+// Compatible with databases both before and after the signup_bonus_claimed column migration.
+const claimState = sql<boolean>`coalesce((to_jsonb(${creditWallets})->>'signup_bonus_claimed')::boolean, true)`;
+
 export async function ensureWalletWithSignupBonus(userId: string): Promise<number> {
   const db = getDb();
-  // Compatible with databases both before and after the signup_bonus_claimed column migration.
-  const claimState = sql<boolean>`coalesce((to_jsonb(${creditWallets})->>'signup_bonus_claimed')::boolean, true)`;
   const readWallet = async () =>
     (
       await db
@@ -93,7 +95,7 @@ export async function getCreditBalance(userId: string): Promise<number> {
   return ensureWalletWithSignupBonus(userId);
 }
 
-export async function getCreditLedger(userId: string, limit = 30) {
+export function getCreditLedger(userId: string, limit = 30) {
   const db = getDb();
   return db
     .select()
@@ -101,6 +103,78 @@ export async function getCreditLedger(userId: string, limit = 30) {
     .where(eq(creditLedger.userId, userId))
     .orderBy(desc(creditLedger.createdAt))
     .limit(limit);
+}
+
+export async function getCreditSnapshot(userId: string, summary: boolean, orderId?: string) {
+  if (summary && !orderId) return { balance: await getCreditBalance(userId), ledger: [] };
+
+  // A settlement can commit between separate reads, even when issued in parallel.
+  // Join the purchase independently of the most recent 30 entries.
+  const purchase = alias(creditLedger, "purchase");
+  const read = async () => {
+    // Limit before joining so the user/date index can stop after the latest entries.
+    const recent = !summary && getCreditLedger(userId).as("recent");
+    const query = getDb()
+      .select({
+        balance: creditWallets.balance,
+        claimed: claimState,
+        ...(recent && {
+          entry: {
+            id: recent.id,
+            userId: recent.userId,
+            type: recent.type,
+            delta: recent.delta,
+            createdAt: recent.createdAt,
+            refId: recent.refId,
+            note: recent.note,
+          },
+        }),
+        ...(orderId && {
+          order: {
+            id: paymentOrders.id,
+            status: paymentOrders.status,
+            creditsGranted: paymentOrders.creditsGranted,
+            paidAt: paymentOrders.paidAt,
+          },
+          purchaseDelta: purchase.delta,
+        }),
+      })
+      .from(creditWallets)
+      .where(eq(creditWallets.userId, userId))
+      .$dynamic();
+    if (orderId) {
+      query
+        .leftJoin(paymentOrders, and(eq(paymentOrders.userId, creditWallets.userId), eq(paymentOrders.id, orderId)))
+        .leftJoin(purchase, and(
+          eq(purchase.userId, paymentOrders.userId),
+          eq(purchase.type, "PURCHASE"),
+          eq(purchase.refId, orderId)
+        ));
+    }
+    if (recent) {
+      query.leftJoin(recent, eq(recent.userId, creditWallets.userId))
+        .orderBy(desc(recent.createdAt));
+    }
+    return query;
+  };
+  let rows = await read();
+  if (!rows[0]?.claimed) {
+    await ensureWalletWithSignupBonus(userId);
+    rows = await read();
+  }
+  const wallet = rows[0];
+  if (!wallet?.claimed) throw new Error("Credit wallet was not initialized");
+  const { order, purchaseDelta } = wallet;
+  return {
+    balance: wallet.balance,
+    ledger: rows.flatMap(({ entry }) => entry ? [entry] : []),
+    ...(order && {
+      order: {
+        ...order,
+        credited: order.status === "PAID" && order.creditsGranted > 0 && purchaseDelta === order.creditsGranted,
+      },
+    }),
+  };
 }
 
 async function readWalletBalance(userId: string): Promise<number> {

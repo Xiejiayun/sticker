@@ -306,6 +306,7 @@ flowchart LR
    - 后台手动退款只在本次实际退还积分时返回成功。若读取后作品已完成或另一请求先退款，返回 `409`。页面刷新列表，并提示核对作品状态和流水。回执中的作品 ID、退款标记或余额异常时，提示结果未确认。
 4. **支付结算 + 钱包入账 + `PURCHASE` 流水（`settlePaidOrderAndGrantCredits`）**：
    - 仅当订单 `status = 'PENDING'` 且无同 `ref_id` 的 `PURCHASE` 流水时，在单条 SQL 中将订单置 `PAID`、记录 `external_id` 与 `paid_at`、增加钱包余额并写入 `PURCHASE` 流水。
+   - `GET /api/credits` 在同一条 SQL 中读取余额、最近 30 条流水和所查订单。首次开户或补发欢迎积分后重新读取，避免把旧余额和新流水拼成一次响应。摘要模式省略近期流水，指定订单时独立核对对应的购买记录，即使它已不在最近 30 条内。
 5. **通用 `holdCredits` / `addCredits`**：同样采用单条 CTE 并按 `(user_id, type, ref_id)` 幂等防重（用于 AI 投稿物料生成等场景）。
    - 角色预览与投稿物料生成失败时，以原流水引用退回积分。首次退款和一次重试均未确认时，接口保留生成错误的 HTTP 状态、`code` 和 `creditsCost`，返回 `refundPending: true`，不返回 `remainingBalance`。前端提示核对余额并联系支持，刷新钱包但不自动重试生成。余额查询不证明某笔退款已到账，需按原流水对账。
 
