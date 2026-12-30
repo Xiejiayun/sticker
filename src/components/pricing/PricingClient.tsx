@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { errorCopy } from "@/i18n/errors";
 
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
@@ -75,17 +75,28 @@ const LEDGER_LABELS: Record<
   },
 };
 
-export function PricingClient({
-  checkoutStatus,
-  checkoutOrderId,
-  cost3x3 = 10,
-  cost4x4 = 15,
-}: {
+interface PricingClientProps {
   checkoutStatus?: string;
   checkoutOrderId?: string;
   cost3x3?: number;
   cost4x4?: number;
-}) {
+}
+
+export function PricingClient(props: PricingClientProps) {
+  const { data: session } = useSession();
+  const userId = session?.user?.id ?? null;
+  // Clear the previous receipt and history before the next buyer's first render.
+  const key = JSON.stringify([userId, props.checkoutStatus, props.checkoutOrderId]);
+  return <AccountPricing key={key} {...props} userId={userId} />;
+}
+
+function AccountPricing({
+  userId,
+  checkoutStatus,
+  checkoutOrderId,
+  cost3x3 = 10,
+  cost4x4 = 15,
+}: PricingClientProps & { userId: string | null }) {
   const copy = useCopy();
   const locale = useLocale();
   const numbers = new Intl.NumberFormat(locale);
@@ -116,8 +127,6 @@ export function PricingClient({
     // Historical or manually authored notes retain their original wording.
     return note;
   }
-  const { data: session } = useSession();
-  const userId = session?.user?.id ?? null;
 
   const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
@@ -130,6 +139,9 @@ export function PricingClient({
   const [confirmAttempt, setConfirmAttempt] = useState(0);
   const [buyingId, setBuyingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const checkout = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => () => checkout.current?.abort(), []);
 
   useEffect(() => {
     setActiveCost3x3(cost3x3);
@@ -144,7 +156,8 @@ export function PricingClient({
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     const verifyingOrder = checkoutStatus === "success" && Boolean(checkoutOrderId);
     if (verifyingOrder) {
@@ -164,10 +177,10 @@ export function PricingClient({
 
     async function loadCredits() {
       try {
-        const res = await fetch(endpoint);
-        if (!res.ok || cancelled) return;
+        const res = await fetch(endpoint, { signal, cache: "no-store" });
+        if (!res.ok || signal.aborted) return;
         const data = (await res.json()) as CreditsResponse;
-        if (cancelled) return;
+        if (signal.aborted) return;
 
         if (isCreditBalance(data.balance)) {
           setCachedBalance(data.balance, userId);
@@ -198,7 +211,7 @@ export function PricingClient({
           }
         }
       } catch {
-        if (!cancelled && verifyingOrder) {
+        if (!signal.aborted && verifyingOrder) {
           setConfirmState("delayed");
         }
       }
@@ -206,22 +219,26 @@ export function PricingClient({
 
     loadCredits();
     return () => {
-      cancelled = true;
+      controller.abort();
       if (pollTimer) clearTimeout(pollTimer);
     };
   }, [userId, checkoutStatus, checkoutOrderId, confirmAttempt]);
 
   async function handleBuy(packageId: string) {
+    if (checkout.current) return;
     setError(null);
-    if (!session?.user) {
+    if (!userId) {
       setError(copy("Please sign in before purchasing credits"));
       return;
     }
 
+    const controller = new AbortController();
+    checkout.current = controller;
     setBuyingId(packageId);
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ packageId, locale }),
       });
@@ -231,16 +248,18 @@ export function PricingClient({
         error?: string;
       };
 
+      if (controller.signal.aborted) return;
       if (!res.ok || !data.checkoutUrl) {
         setError(errorCopy(copy, data.error, "Failed to start checkout"));
         return;
       }
 
       window.location.href = data.checkoutUrl;
-    } catch (err) {
-      setError(copy("Could not connect to checkout. Please try again."));
+    } catch {
+      if (!controller.signal.aborted) setError(copy("Could not connect to checkout. Please try again."));
     } finally {
-      setBuyingId(null);
+      checkout.current = null;
+      if (!controller.signal.aborted) setBuyingId(null);
     }
   }
 
@@ -333,7 +352,7 @@ export function PricingClient({
           {copy("3×3 packs cost {value0} credits, 4×4 packs cost {value1} credits. Auto-refund on failure.", { value0: numbers.format(activeCost3x3), value1: numbers.format(activeCost4x4) })}
         </p>
 
-        {session?.user && balance !== null && (
+        {userId && balance !== null && (
           <div className="pt-2">
             <span className="inline-flex items-center gap-2 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-5 py-1.5 text-sm font-black">
               <Coins className="h-4 w-4 text-[#FB5607]" />
@@ -397,7 +416,7 @@ export function PricingClient({
                 </span>
               </div>
 
-              {session?.user ? (
+              {userId ? (
                 <button
                   type="button"
                   onClick={() => handleBuy(pkg.id)}
@@ -469,7 +488,7 @@ export function PricingClient({
       </p>
 
       {/* Credit Ledger History */}
-      {session?.user && ledger.length > 0 && (
+      {userId && ledger.length > 0 && (
         <section className="sticker-card p-6 space-y-4">
           <h2 className="text-lg font-black">{copy("Recent Credit History")}</h2>
           <div className="divide-y divide-[#1E1B2E]/10">
