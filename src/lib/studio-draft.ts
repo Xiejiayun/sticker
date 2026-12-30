@@ -239,13 +239,14 @@ function parseDraft(raw: string | null): Partial<StudioDraft> | null {
   }
 }
 
+/** null means no matching draft. On undefined the tab could not be read, so do not autosave. */
 export function readStudioDraft(
   userId: string | null,
   storage?: Pick<Storage, "getItem">
-): Partial<StudioDraft> | null {
+): Partial<StudioDraft> | null | undefined {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
-    if (!target) return null;
+    if (!target) return undefined;
     const own = parseDraft(target.getItem(studioDraftKey(userId)));
     if (own && (own.ownerUserId ?? null) === userId) return own;
     // A pre-upgrade tab may still have its only copy under the shared key.
@@ -255,7 +256,7 @@ export function readStudioDraft(
     const guest = parseDraft(target.getItem(studioDraftKey(null))) ?? legacy;
     return guest?.ownerUserId ? null : guest;
   } catch {
-    return null;
+    return undefined;
   }
 }
 

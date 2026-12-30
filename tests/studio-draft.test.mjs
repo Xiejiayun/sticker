@@ -50,6 +50,18 @@ function memoryStorage() {
   };
 }
 
+test("unread Studio drafts are distinct from an empty tab and can be retried", () => {
+  for (const owner of [null, "user-a"]) {
+    const storage = memoryStorage();
+    assert.equal(readStudioDraft(owner, storage), null);
+    const draft = { ownerUserId: owner, userPrompt: "Saved owl" };
+    storage.setItem(studioDraftKey(owner), JSON.stringify(draft));
+    const blocked = { getItem() { throw new DOMException("Unavailable", "SecurityError"); } };
+    assert.equal(readStudioDraft(owner, blocked), undefined);
+    assert.deepEqual(readStudioDraft(owner, storage), draft);
+  }
+});
+
 test("pack recovery preserves other owners and ignores late results for a superseded request", () => {
   const storage = memoryStorage();
   const first = { userId: "a", clientRequestId: "request-a", packId: "pack-a", gridSize: "3x3", createdAt: 100 };

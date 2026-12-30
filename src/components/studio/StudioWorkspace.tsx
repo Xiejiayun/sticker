@@ -573,7 +573,9 @@ export function StudioWorkspace({
     buildDefaultSlots(validInitialTheme, "4x4", getDefaultCaptionMode(locale))
   );
   const [editedIndices, setEditedIndices] = useState<number[]>([]);
-  const [draftStatus, setDraftStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [draftStatus, setDraftStatus] = useState<"loading" | "ready" | "failed" | "unreadable" | "temporary">("loading");
+  const temporaryDraft = draftStatus === "temporary";
+  const latestDraftPayloadRef = useRef<StudioDraft | null>(null);
   const draftEntryId = useRef<string | undefined>(undefined);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [showRemixBanner, setShowRemixBanner] = useState(isRemix);
@@ -659,12 +661,16 @@ export function StudioWorkspace({
   // Restore saved draft from sessionStorage once session state resolves
   // (isolates drafts across accounts and re-signs owned R2 references on reload / locale switch)
   useEffect(() => {
-    if (sessionLoading) return;
-    const controller = new AbortController();
+    if (sessionLoading || temporaryDraft) return;
     const currentUserId = session?.user?.id ?? null;
-
-    draftEntryId.current = initialStyleId || initialThemeId || isRemix ? getStudioEntryId() : undefined;
     const parsed = readStudioDraft(currentUserId);
+    if (parsed === undefined) {
+      latestDraftPayloadRef.current = null;
+      setDraftStatus("unreadable");
+      return;
+    }
+    const controller = new AbortController();
+    draftEntryId.current = initialStyleId || initialThemeId || isRemix ? getStudioEntryId() : undefined;
     if (parsed) {
       const resumingEntry = Boolean(parsed.entryId && parsed.entryId === draftEntryId.current);
       if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
@@ -790,10 +796,9 @@ export function StudioWorkspace({
     }
 
     return () => controller.abort();
-  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, initialLookExploreCost, restoreAttempt]);
+  }, [sessionLoading, session?.user?.id, initialStyleId, initialThemeId, validInitialTheme, isRemix, locale, initialLookExploreCost, restoreAttempt, temporaryDraft]);
 
   // Debounced draft persistence in sessionStorage (~300ms) with immediate flush on pagehide/beforeunload
-  const latestDraftPayloadRef = useRef<StudioDraft | null>(null);
   const draftFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -930,23 +935,23 @@ export function StudioWorkspace({
   const pendingRefinement = pendingPreview
     ? lookRefinements.find((edit) => edit.submittedLookId === pendingPreview.lookId)
     : undefined;
-  const lookToLoad = draftStatus === "ready" && workflowStep === 2 && !isGenerating &&
+  const lookToLoad = (draftStatus === "ready" || temporaryDraft) && workflowStep === 2 && !isGenerating &&
     pendingPreview?.candidates === undefined ? pendingPreview : null;
   const lookBusy = exploringLook || lockingLook || Boolean(lookToLoad);
   const workflowBusy = isGenerating || lookBusy;
   const hasInsufficientCredits =
     Boolean(session?.user) && balance !== null && balance < currentCost;
 
-  // A pending character upload also needs to finish before leaving the page.
+  // Temporary edits must never overwrite a draft we couldn't read.
   useEffect(() => {
-    if ((!isGenerating || statusCheck) && !lookBusy) return;
+    if ((!isGenerating || statusCheck) && !lookBusy && !temporaryDraft) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isGenerating, statusCheck, lookBusy]);
+  }, [isGenerating, statusCheck, lookBusy, temporaryDraft]);
 
   // Fetch credit balance (via shared dedup store) and recover any unfinished/lost-response generation request
   useEffect(() => {
@@ -2069,7 +2074,7 @@ export function StudioWorkspace({
     setError(null);
 
     if (!session?.user) {
-      setLookError(copy("Please sign in to generate (your draft is saved)"));
+      setLookError(temporaryDraft ? copy("Please sign in to continue.") : copy("Please sign in to generate (your draft is saved)"));
       return;
     }
 
@@ -2286,7 +2291,7 @@ export function StudioWorkspace({
     setError(null);
 
     if (!session?.user) {
-      setError(copy("Please sign in to generate (your draft is saved)"));
+      setError(temporaryDraft ? copy("Please sign in to continue.") : copy("Please sign in to generate (your draft is saved)"));
       return;
     }
 
@@ -2535,11 +2540,14 @@ export function StudioWorkspace({
     return <p role="status" className="py-12 text-center font-bold">{copy("Loading...")}</p>;
   }
 
-  if (draftStatus === "failed") {
+  if (draftStatus === "failed" || draftStatus === "unreadable") {
+    const unreadable = draftStatus === "unreadable";
     return (
       <div className="mx-auto max-w-xl px-4 py-12">
         <div className="sticker-card space-y-4 p-6 text-center">
-          <p role="alert">{copy("Could not restore the draft photos. Your draft is still saved.")}</p>
+          <p role="alert">{unreadable
+            ? copy("Could not read this tab’s draft. Your saved draft is unchanged.")
+            : copy("Could not restore the draft photos. Your draft is still saved.")}</p>
           <div className="flex flex-wrap justify-center gap-3">
             <button type="button" className="sticker-btn bg-[#FFF3C4] px-5 py-2"
               onClick={() => setRestoreAttempt((attempt) => attempt + 1)}>
@@ -2547,12 +2555,16 @@ export function StudioWorkspace({
             </button>
             <button type="button" className="sticker-btn bg-white px-5 py-2"
               onClick={() => {
+                if (unreadable) {
+                  setDraftStatus("temporary");
+                  return;
+                }
                 setReferences([]);
                 setLockedAnchor(null);
                 setWorkflowStep(1);
                 setDraftStatus("ready");
               }}>
-              {copy("Continue without photos")}
+              {unreadable ? copy("Use a temporary draft") : copy("Continue without photos")}
             </button>
           </div>
         </div>
@@ -2565,6 +2577,11 @@ export function StudioWorkspace({
       ref={studioTopRef}
       className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6 pb-32 scroll-mt-20"
     >
+      {temporaryDraft && (
+        <p role="status" className="rounded-xl bg-[#FFF3C4] px-4 py-3 text-sm font-bold">
+          {copy("Temporary draft. Leaving or reloading this page will discard your edits.")}
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -2923,7 +2940,9 @@ export function StudioWorkspace({
             {guestUploadNotice && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0F766E]/30 bg-[#E8FAF8] px-3.5 py-2.5 text-xs font-bold text-[#0F766E]">
                 <span>
-                  {copy("Draft saved. Please sign in to upload reference photos and generate.")}
+                  {temporaryDraft
+                    ? copy("Please sign in before uploading photos")
+                    : copy("Draft saved. Please sign in to upload reference photos and generate.")}
                 </span>
                 <Link
                   href="/auth"
