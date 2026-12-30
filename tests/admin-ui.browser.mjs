@@ -204,6 +204,45 @@ test("admin refunds require the selected pack, an explicit refund and a valid ba
   assert.equal(requests, cases.length);
 });
 
+test("drawer feedback stays with the active user until the next result or close", { timeout: 30_000 }, async t => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  let attempts = 0;
+  const page = await mountAdmin(t, dashboard, (route, url, method) => {
+    if (url.pathname === "/api/admin/overview") return route.fulfill({ json: { overview: overviewWithPack(id) } });
+    if (url.pathname === "/api/admin/users/target" && method === "GET") {
+      return route.fulfill({ json: {
+        user: { id: "target", name: "Local", email: "target@example.invalid", createdAt: "2026-01-01" },
+        wallet: { balance: attempts < 2 ? 5 : 8 }, accounts: [], sessions: [], ledger: [], orders: [], packs: [],
+      } });
+    }
+    if (url.pathname === "/api/admin/users/target/credits" && method === "POST") {
+      if (++attempts === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { ok: true, changed: true, oldBalance: 5, newBalance: 8, delta: 3 } });
+    }
+    return route.abort();
+  });
+  const open = page.getByRole("button", { name: "target@example.invalid" });
+  const submit = page.getByRole("button", { name: "Apply Adjustment" });
+  await open.click();
+  await page.getByRole("spinbutton").fill("3");
+  await page.getByRole("textbox").fill("Support");
+  await page.clock.install();
+  await submit.click();
+  const retry = page.getByRole("alert").filter({ hasText: "Retry in this form" });
+  await retry.waitFor({ timeout: 3000 });
+  await page.clock.fastForward(6500);
+  assert.equal(await retry.isVisible(), true);
+  await submit.click();
+  const success = page.getByRole("status").filter({ hasText: "Adjusted credits: 5 → 8" });
+  await success.waitFor();
+  assert.equal(await retry.count(), 0);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await open.click();
+  await submit.waitFor();
+  assert.equal(await success.count(), 0);
+  assert.equal(attempts, 2);
+});
+
 test("the same adjustment survives a lost response and a confirmed new grant gets its own ID", async t => {
   const calls = [];
   const received = new Set();
