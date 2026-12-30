@@ -616,6 +616,9 @@ export function StudioWorkspace({
   const [stepHint, setStepHint] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const addPhotoRef = useRef<HTMLButtonElement | null>(null);
+  const photoRoleRefs = useRef<(HTMLSelectElement | null)[]>([]);
+  const photoFocusIndex = useRef<number | null>(null);
   const studioTopRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const removedRefIdsRef = useRef<Set<string>>(new Set());
@@ -627,6 +630,18 @@ export function StudioWorkspace({
   const planningRef = useRef<AbortController | null>(null);
   const copyRef = useRef(copy);
   copyRef.current = copy;
+
+  // Retry and remove both unmount the activating button. Wait for photo numbers
+  // to update before focusing the remaining control at that position.
+  useLayoutEffect(() => {
+    const index = photoFocusIndex.current;
+    if (index === null) return;
+    photoFocusIndex.current = null;
+    const target = references.length
+      ? photoRoleRefs.current[Math.min(index, references.length - 1)]
+      : addPhotoRef.current;
+    target?.focus();
+  }, [references]);
 
   // Uploads and local preparation belong to this editor. Once a paid POST
   // starts, its own timeout and receipt recovery must survive navigation.
@@ -1585,9 +1600,10 @@ export function StudioWorkspace({
     }
   }
 
-  function retryPhotoUpload(photo: UploadedReference) {
+  function retryPhotoUpload(photo: UploadedReference, index: number) {
     const signal = preparationRef.current;
     if (!signal || signal.aborted || photo.uploading || photo.url || !photo.blob) return;
+    photoFocusIndex.current = index;
     setError(null);
     setReferences((prev) => prev.map((ref) =>
       ref.id === photo.id ? { ...ref, uploading: true, uploadError: undefined } : ref
@@ -1595,7 +1611,8 @@ export function StudioWorkspace({
     void uploadPreparedPhoto(photo, signal);
   }
 
-  function removeReference(id: string) {
+  function removeReference(id: string, index: number) {
+    photoFocusIndex.current = index;
     const removed = referencesRef.current.find((r) => r.id === id);
     if (removed?.uploading) removedRefIdsRef.current.add(id);
     if (removed) revokePreviewUrl(removed.previewUrl);
@@ -2878,9 +2895,11 @@ export function StudioWorkspace({
             )}
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {references.map((ref) => (
+              {references.map((ref, index) => (
                 <div
                   key={ref.id}
+                  role="group"
+                  aria-label={copy("Reference photo {value0}", { value0: index + 1 })}
                   className="sticker-panel relative bg-[#FFFDF7] p-1.5 space-y-1.5"
                 >
                   <div className="relative aspect-square overflow-hidden rounded-lg bg-neutral-100">
@@ -2896,18 +2915,21 @@ export function StudioWorkspace({
                     )}
                     <button
                       type="button"
-                      onClick={() => removeReference(ref.id)}
+                      aria-label={copy("Remove photo {value0}", { value0: index + 1 })}
+                      onClick={() => removeReference(ref.id, index)}
                       className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#1E1B2E] bg-white text-[#1E1B2E] hover:bg-[#E04848] hover:text-white cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                   <select
+                    ref={(node) => { photoRoleRefs.current[index] = node; }}
+                    aria-label={copy("Role of photo {value0}", { value0: index + 1 })}
                     value={ref.role}
                     onChange={(e) =>
                       updateReferenceRole(ref.id, e.target.value as UploadedReference["role"])
                     }
-                    className="w-full rounded-lg border border-[#1E1B2E]/30 bg-white px-1.5 py-1 text-[11px] font-bold outline-none"
+                    className="w-full rounded-lg border border-[#1E1B2E]/30 bg-white px-1.5 py-1 text-[11px] font-bold focus-visible:ring-2 focus-visible:ring-[#1E1B2E]"
                   >
                     {ROLE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -2919,7 +2941,7 @@ export function StudioWorkspace({
                     <div className="space-y-2 text-xs font-bold text-[#942828]">
                       <p role="alert">{ref.uploadError}</p>
                       <button type="button" className="sticker-btn w-full bg-white px-2 py-2"
-                        onClick={() => retryPhotoUpload(ref)}>
+                        onClick={() => retryPhotoUpload(ref, index)}>
                         {copy("Retry")}
                       </button>
                     </div>
@@ -2929,6 +2951,7 @@ export function StudioWorkspace({
 
               {references.length < 4 && (
                 <button
+                  ref={addPhotoRef}
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#1E1B2E]/35 bg-[#FFFDF7] text-[#645E78] hover:border-[#1E1B2E] hover:bg-[#FFF3C4]/50 transition-colors cursor-pointer"

@@ -3973,6 +3973,44 @@ async function selectStudioPhoto(page) {
   });
 }
 
+test('Studio names each photo action and keeps keyboard focus when retrying or removing photos', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({width:320, height:740});
+  let attempts = 0;
+  await page.route('**/api/uploads/presign', route => {
+    attempts++;
+    if (attempts <= 2) return route.fulfill({status:503, json:{}});
+    const objectUrl = new URL(`/media/refs/${user.id}/photo-${attempts}.webp`, origin).href;
+    return route.fulfill({json:{objectUrl, alreadyExists:true}});
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-stage-1').waitFor();
+  const card = n => page.getByRole('group', {name:`Reference photo ${n}`, exact:true});
+  const remove = n => card(n).getByRole('button', {name:`Remove photo ${n}`, exact:true});
+  const role = n => card(n).getByRole('combobox', {name:`Role of photo ${n}`, exact:true});
+  const retry = n => card(n).getByRole('button', {name:'Retry', exact:true});
+  const focused = control => control.evaluate(node => node === document.activeElement);
+  for (const n of [1, 2]) {
+    await selectStudioPhoto(page);
+    await retry(n).waitFor({timeout:5000});
+  }
+  await role(2).selectOption('pet');
+  await retry(2).press('Enter');
+  await retry(2).waitFor({state:'hidden'});
+  assert.equal(await focused(role(2)), true);
+  assert.equal(await retry(1).count(), 1);
+  await remove(1).press('Enter');
+  assert.equal(await focused(role(1)), true);
+  assert.equal(await role(1).inputValue(), 'pet');
+  assert.equal(await card(2).count(), 0);
+  await selectStudioPhoto(page);
+  await remove(2).press('Space');
+  assert.equal(await focused(role(1)), true);
+  await remove(1).press('Enter');
+  assert.equal(await focused(page.getByRole('button', {name:'Add Photo', exact:true})), true);
+  assert.equal(await card(1).count(), 0);
+});
+
 test('Studio protects local reference photos until an explicit retry succeeds or the photo is removed', async suite => {
   const page = await browserFixture(suite);
   const key = studioDraftKey(user.id);
