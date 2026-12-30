@@ -269,6 +269,40 @@ test("studio-draft keeps only owned paid look metadata, without signed URLs or c
   assert.equal(readStudioDraft("user-b", storage).lookHistory, undefined);
 });
 
+test("look history, edits, pending receipts and rebates share the stored UUID spelling", () => {
+  const storage = memoryStorage();
+  const author = "Artist";
+  const lookId = "aabbccdd-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const pendingId = "aabbccdd-bbbb-4ccc-8ddd-ffffffffffff";
+  const sheet = `${ORIGIN}/media/looks/${author}/${lookId}/sheet.webp`;
+  const look = {
+    lookId: lookId.toUpperCase(), canonicalSheetUrl: sheet, mode: "single_refine",
+    styleId: "cute", candidateStyleIds: ["cute"], selectedCellIndex: 0, rebateAmount: 2,
+  };
+  const draft = {
+    ownerUserId: author, userPrompt: "cat", slots: [], activeLookId: lookId.toUpperCase(),
+    lookHistory: [
+      look, { ...look, lookId, canonicalSheetUrl: null },
+      { ...look, lookId: pendingId.toUpperCase(), canonicalSheetUrl: null },
+    ],
+    rebateLookId: lookId.toUpperCase(), rebateAmount: 2,
+    lookRefinements: [{ lookId, cellIndex: 0, submittedLookId: pendingId.toUpperCase(), tweakInstruction: "Keep" }],
+  };
+  function check(saved) {
+    assert.deepEqual(saved.lookHistory.map(item => item.lookId), [lookId, pendingId]);
+    assert.equal(saved.lookHistory[0].canonicalSheetUrl, sheet);
+    assert.equal(saved.activeLookId, lookId);
+    assert.equal(saved.rebateLookId, lookId);
+    assert.equal(saved.lookRefinements[0].submittedLookId, pendingId);
+    assert.equal(saved.lookRefinements[0].tweakInstruction, "Keep");
+  }
+  storage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  check(readStudioDraft(author, storage));
+  assert.equal(writeStudioDraft(draft, storage), true);
+  check(JSON.parse(storage.getItem(studioDraftKey(author))));
+  assert.equal(readStudioDraft(author.toLowerCase(), storage), null);
+});
+
 test("unfinished look edits belong to an owned candidate in the current project", () => {
   const storage = memoryStorage();
   const lookId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
