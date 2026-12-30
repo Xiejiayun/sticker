@@ -31,6 +31,7 @@ import {
   subscribeCreditsBalance,
 } from "../src/lib/credits-client.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import { buildCustomActionPose, buildDefaultSlots, restoreDraftSlots } from "../src/config/themes.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
 
 const require = createRequire(import.meta.url);
@@ -49,6 +50,57 @@ function memoryStorage() {
     },
   };
 }
+
+test("partial draft slots recover from their theme, library source or custom action", () => {
+  const defaults = buildDefaultSlots("daily-essentials", "4x4", "ja", 1);
+  const library = buildDefaultSlots("family-check-in", "4x4", "ja", 2)[11];
+  const input = [
+    null, false, [], { caption: "", pose: 42, customPose: {} },
+    { index: 1, customPose: "Wave", caption: "手書き" },
+    { sourceThemeId: "family-check-in", sourceSlotIndex: 11, sourceVariantIndex: 2 },
+    { sourceThemeId: "unknown", sourceSlotIndex: 9, sourceVariantIndex: -1, poseZh: 14, caption: "Keep me" },
+    { sourceThemeId: "daily-essentials", sourceSlotIndex: 42, pose: "Legacy pose", caption: null },
+  ];
+  const slots = restoreDraftSlots("daily-essentials", "ja", 1, input);
+  assert.equal(slots.length, 16);
+  assert.deepEqual(slots.map(slot => slot.index), defaults.map(slot => slot.index));
+  assert.deepEqual(slots.slice(0, 3), defaults.slice(0, 3));
+  assert.equal(slots[3].caption, "");
+  assert.equal(slots[3].pose, defaults[3].pose);
+  assert.equal(slots[3].customPose, undefined);
+  assert.equal(slots[4].caption, "手書き");
+  assert.equal(slots[4].pose, buildCustomActionPose("Wave", 1).pose);
+  assert.equal(slots[5].sourceThemeId, "family-check-in");
+  assert.equal(slots[5].sourceSlotIndex, 11);
+  assert.equal(slots[5].pose, library.pose);
+  assert.equal(slots[5].caption, library.caption);
+  assert.equal(slots[6].sourceThemeId, undefined);
+  assert.equal(slots[6].poseZh, defaults[6].poseZh);
+  assert.equal(slots[6].caption, "Keep me");
+  assert.equal(slots[7].sourceSlotIndex, undefined);
+  assert.equal(slots[7].pose, "Legacy pose");
+  assert.equal(slots[7].caption, defaults[7].caption);
+  assert.deepEqual(slots.slice(8), defaults.slice(8));
+});
+
+test("restoring a custom draft preserves wordless edits and library poses in their original cells", () => {
+  const library = buildDefaultSlots("family-check-in", "4x4", "zh")[11];
+  const input = [
+    { pose: "", poseZh: "", customPose: "", caption: "Hidden words" },
+    { ...library, sourceThemeId: "family-check-in", sourceSlotIndex: 11, caption: "" },
+    { pose: "wave", customPose: "Wave", caption: "👋" },
+  ];
+  const slots = restoreDraftSlots("custom", "none", 0, input);
+  assert.equal(slots[0].caption, "Hidden words");
+  assert.equal(slots[0].customPose, "");
+  assert.equal(slots[1].index, 1);
+  assert.equal(slots[1].customPose, undefined);
+  assert.equal(slots[1].pose, library.pose);
+  assert.equal(slots[1].caption, "");
+  assert.equal(slots[2].customPose, "Wave");
+  assert.equal(slots[2].caption, "👋");
+  assert.deepEqual(slots.slice(3), buildDefaultSlots("custom", "4x4", "none").slice(3));
+});
 
 test("unread Studio drafts are distinct from an empty tab and can be retried", () => {
   for (const owner of [null, "user-a"]) {
