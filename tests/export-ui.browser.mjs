@@ -111,6 +111,100 @@ async function inspectFile(page, bytes, type) {
   }, { bytes:[...bytes],type });
 }
 
+for (const path of [`/en/packs/view?id=${id}`, `/en/packs/${id}`]) {
+  test(`pack viewer drops the previous account's artwork and editor on ${path}`, { timeout:60000 }, async suite => {
+    const page = await browserFixture(suite);
+    const other = { ...user, id:'another-viewer' };
+    const reads = [];
+    let author = user;
+    await page.clock.install();
+    await page.route('**/api/auth/get-session*', route => route.fulfill({
+      json:author && { user:author, session:{ userId:author.id } },
+    }));
+    await page.route('**/api/auth/sign-out', route => {
+      author = null;
+      return route.fulfill({ json:{ success:true } });
+    });
+    await page.route(`**/api/packs/${id}`, route => {
+      reads.push(author?.id);
+      return author === user ? route.fallback() : route.fulfill({ status:404, json:{} });
+    });
+    const changeSession = async next => {
+      await page.clock.fastForward(6100);
+      author = next;
+      await Promise.all([
+        page.waitForResponse('**/api/auth/get-session*'),
+        page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+      ]);
+    };
+    const card = page.getByTestId('sticker-card-0');
+    const zip = page.getByRole('button', { name:/Download native PNG ZIP/ });
+    const modal = page.getByRole('dialog');
+    await page.goto(new URL(path, origin).href);
+    await card.waitFor();
+    await page.getByTitle('Click to polish').first().click();
+    await modal.waitFor();
+    await changeSession(user);
+    assert.equal(await modal.isVisible(), true);
+    await changeSession(other);
+    await page.getByText('Sticker pack not found', { exact:true }).waitFor({ timeout:5000 });
+    assert.equal(await modal.count(), 0);
+    assert.equal(await card.count(), 0);
+    assert.equal(await zip.count(), 0);
+    await changeSession(user);
+    await card.waitFor();
+    await zip.waitFor();
+    assert.equal(await modal.count(), 0);
+    await page.getByRole('button', { name:'Sign Out', exact:true }).click();
+    await page.locator('main a[href$="/auth"]').waitFor({ timeout:5000 });
+    assert.equal(await card.count(), 0);
+    assert.equal(await zip.count(), 0);
+    await page.reload();
+    await page.locator('main a[href$="/auth"]').waitFor();
+    assert.deepEqual(reads, [user.id, other.id, user.id]);
+  });
+}
+
+test('signing out while a PNG is encoding prevents a late download', async suite => {
+  const page = await browserFixture(suite);
+  let signedIn = true;
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:signedIn ? { user, session:{ userId:user.id } } : null,
+  }));
+  await page.route('**/api/auth/sign-out', route => {
+    signedIn = false;
+    return route.fulfill({ json:{ success:true } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-0');
+  await card.waitFor();
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (type !== 'image/png') return encode.call(this, done, type, quality);
+      HTMLCanvasElement.prototype.toBlob = encode;
+      encode.call(this, blob => { window.finishPng = () => done(blob); }, type, quality);
+    };
+    window.saved = [];
+    document.addEventListener('click', event => {
+      if (event.target instanceof HTMLAnchorElement && event.target.download) {
+        event.preventDefault();
+        window.saved.push(event.target.download);
+      }
+    });
+  });
+  await card.getByTitle(/^Save sticker/).first().click();
+  await page.waitForFunction(() => Boolean(window.finishPng));
+  await page.getByRole('button', { name:'Sign Out', exact:true }).click();
+  await page.locator('header a[href$="/auth"]').waitFor();
+  const saved = await page.evaluate(async () => {
+    window.finishPng();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.saved;
+  });
+  assert.deepEqual(saved, []);
+});
+
 test('exporter retries a transient poll but stops immediately on 401 or 404', async suite => {
   const page=await browserFixture(suite);
   await page.clock.install();

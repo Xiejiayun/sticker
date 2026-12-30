@@ -220,6 +220,7 @@ flowchart LR
   - 公共页由 `env.ASSETS` 直接响应（实测仅 0–2 ms CPU），不加载 OpenNext SSR 包；公共页不含任何个人数据，用户态通过前端调用 `/api/*` 获取；不支持 Server Actions；未知路径返回 404 不触发 SSR。
   - **游客会话快速路径**：无 `session_token=` Cookie 的 `GET /api/auth/get-session` 直接在边缘返回 `null` JSON（标记 `X-Sticker-Auth-Fastpath: 1`），跳过 OpenNext 冷启动与 Neon 查询。
   - 作品详情统一使用静态壳 `/packs/view?id=...`，历史 `/packs/{id}` 路径自动 `307` 重定向至 `/packs/view?id=...`。
+  - 详情页确认当前账号后才查询作品，访客看到登录入口。切换账号时关闭原编辑器和精修弹窗，按新账号重新查询。离开编辑器后完成的本地编码不会再触发下载、复制或分享。已经交给浏览器的下载不受影响。
 - **Workers Free 限制边界**：Workers Free 单次调用 CPU 上限为 10 ms，且响应结束后 `after()/waitUntil()` 仅存活 30 秒。因此长耗时生图必须保持在 `POST /api/packs` 请求连接内完成；对于高并发或重度动态 API 负载，生产保障建议升级 Workers Paid。
 
 ### 3.4 仓库目录结构

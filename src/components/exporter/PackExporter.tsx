@@ -135,17 +135,6 @@ function masterSheetFileExtension(masterImageUrl: string): "png" | "webp" | "jpg
   return "png";
 }
 
-function triggerDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 const THUMB_MAX_BYTES = 256 * 1024;
 const THUMB_SIZE = 480;
 const uploadedThumbPackIds = new Set<string>();
@@ -193,21 +182,73 @@ async function uploadPackThumbFromImage(packId: string, img: HTMLImageElement): 
   }
 }
 
-export function PackExporter({
-  packId,
-  initialPack,
-  justCompleted = false,
-  onStartNew,
-}: {
+interface PackExporterProps {
   packId: string;
   initialPack?: PackDetail | null;
   justCompleted?: boolean;
   onStartNew?: () => void;
-}) {
+}
+
+function PackLoading() {
+  const copy = useCopy();
+  return (
+    <div role="status" className="mx-auto flex min-h-[60vh] max-w-5xl items-center justify-center px-4">
+      <div className="flex items-center gap-2 text-sm font-extrabold text-[#645E78]">
+        <Loader2 className="h-5 w-5 animate-spin text-[#FF6B6B]" />
+        <span>{copy("Loading sticker pack...")}</span>
+      </div>
+    </div>
+  );
+}
+
+export function PackExporter(props: PackExporterProps) {
+  const copy = useCopy();
+  const { data: session, isPending } = useSession();
+  const owner = session?.user?.id;
+  if (!owner) {
+    if (isPending) return <PackLoading />;
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <div className="sticker-card space-y-4 p-10 text-center">
+          <h1 className="text-2xl font-black">{copy("Sign in to view your Sticker Packs")}</h1>
+          <Link href="/auth" className="sticker-btn inline-flex bg-[#FF6B6B] px-6 py-2.5 text-sm font-extrabold">
+            {copy("Sign In")}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+  return <PackWorkspace key={owner} {...props} assetOwner={owner} />;
+}
+
+function PackWorkspace({
+  packId,
+  initialPack,
+  justCompleted = false,
+  onStartNew,
+  assetOwner,
+}: PackExporterProps & { assetOwner: string }) {
   const copy = useCopy();
   const locale = useLocale();
   const isZh = locale === "zh";
-  const { data: session } = useSession();
+  // Local encoders can finish after sign-out, even when the network requests were aborted.
+  const viewerActive = useRef(false);
+  useLayoutEffect(() => {
+    viewerActive.current = true;
+    return () => { viewerActive.current = false; };
+  }, []);
+
+  const triggerDownload = useCallback((blob: Blob, filename: string) => {
+    if (!viewerActive.current) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
 
   const matchingInitialPack = isUsableInitialPack(initialPack, packId) ? initialPack : null;
   const initialPackRef = useRef<PackDetail | null>(matchingInitialPack);
@@ -418,7 +459,10 @@ export function PackExporter({
       }
     } else {
       setLoading(true);
-      fetchPack();
+      // A session change or React's strict-mode remount can discard this viewer immediately.
+      queueMicrotask(() => {
+        if (active) void fetchPack();
+      });
     }
 
     return () => {
@@ -724,11 +768,10 @@ export function PackExporter({
     setAiChoices((current) => current[kind] === useAi ? current : { ...current, [kind]: useAi });
   }
 
-  const assetOwner = session?.user?.id ?? null;
   const handleAssetGenerated = useCallback((kind: StoreAssetKind, imageUrl: string) => {
     if (prevPackIdRef.current !== packId) return;
     setAiAssets((prev) => ({ ...prev, [kind]: imageUrl }));
-    if (assetOwner) void fetchCreditsBalanceSummary({ userId: assetOwner, force: true });
+    void fetchCreditsBalanceSummary({ userId: assetOwner, force: true });
   }, [packId, assetOwner]);
 
   function handleEnterStoreMode() {
@@ -877,6 +920,7 @@ export function PackExporter({
         sliceOptions,
         getSingleExportPreset()
       );
+      if (!viewerActive.current) return;
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
       setCopiedIndex(index);
       setTimeout(() => {
@@ -894,6 +938,7 @@ export function PackExporter({
     setError(null);
     try {
       const { blob, ext } = await renderDownload(index);
+      if (!viewerActive.current) return;
       const mimeType = ext === "webp" ? "image/webp" : "image/png";
       const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       const file = new File(
@@ -928,16 +973,7 @@ export function PackExporter({
     return arranged.length === stickers.length ? arranged : stickers;
   }, [stickers, effectiveStickerOrder]);
 
-  if (loading) {
-    return (
-      <div className="mx-auto flex min-h-[60vh] max-w-5xl items-center justify-center px-4">
-        <div className="flex items-center gap-2 text-sm font-extrabold text-[#645E78]">
-          <Loader2 className="h-5 w-5 animate-spin text-[#FF6B6B]" />
-          <span>{copy("Loading sticker pack...")}</span>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <PackLoading />;
 
   const missingSheet = pack?.status === "COMPLETED" && !masterImageUrl;
   if (loadError || !pack || missingSheet) {
