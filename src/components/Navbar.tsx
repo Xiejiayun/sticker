@@ -15,6 +15,7 @@ import {
   subscribeIsAdmin,
 } from "@/lib/credits-client";
 import { LocaleSelector } from "./LocaleSwitchLink";
+import { useHydrated } from "./useHydrated";
 import { extractLocalePrefix } from "@/i18n/locales";
 
 export function Navbar() {
@@ -24,6 +25,7 @@ export function Navbar() {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
+  const hydrated = useHydrated();
   const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const isAdmin = useSyncExternalStore(subscribeIsAdmin, () => getCachedIsAdmin(userId), () => false);
 
@@ -81,7 +83,7 @@ export function Navbar() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-3">
-          <LocaleSelector />
+          <LocaleSelector disabled={!hydrated} />
 
           {session?.user ? (
             <div className="flex items-center gap-2">
@@ -115,10 +117,11 @@ export function Navbar() {
 
           <button
             type="button"
+            disabled={!hydrated}
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
             aria-label={menuOpen ? t("nav.closeMenu") : t("nav.openMenu")}
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] hover:bg-[#FFF3C4] lg:hidden"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 lg:hidden"
           >
             {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>

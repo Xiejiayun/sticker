@@ -4,7 +4,7 @@ import { Globe } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { extractLocalePrefix, getLocaleDirection, getLocaleLabel, isAppLocale, supportedLocales } from "@/i18n/locales";
 
-export function LocaleSelector() {
+export function LocaleSelector({ disabled }: { disabled: boolean }) {
   const locale = useLocale();
   const t = useTranslations("nav");
 
@@ -28,9 +28,10 @@ export function LocaleSelector() {
       <Globe aria-hidden="true" className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-[#1E1B2E]" />
       <select
         aria-label={t("language")}
+        disabled={disabled}
         value={locale}
         onChange={(event) => handleSwitch(event.target.value)}
-        className="h-9 w-9 cursor-pointer appearance-none rounded-full border-2 border-[#1E1B2E] bg-white ps-8 pe-2 text-xs font-bold text-transparent hover:bg-[#FFF3C4] sm:w-36 sm:text-[#1E1B2E]"
+        className="h-9 w-9 cursor-pointer appearance-none rounded-full border-2 border-[#1E1B2E] bg-white ps-8 pe-2 text-xs font-bold text-transparent enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 sm:w-36 sm:text-[#1E1B2E]"
       >
         {supportedLocales.map((value) => (
           <option key={value} value={value} lang={value} dir={getLocaleDirection(value)} className="text-[#1E1B2E]">
