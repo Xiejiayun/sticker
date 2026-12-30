@@ -187,13 +187,25 @@ async function readWalletBalance(userId: string): Promise<number> {
   return rows[0]?.balance ?? 0;
 }
 
+// Older store requests kept the submitted UUID spelling. Compare those references
+// case-insensitively without changing how other operations identify a hold.
+function holdRefMatches(column: SQL, refId: string) {
+  return refId.includes(":asset:")
+    ? sql`${column} is not null and lower(${column}) = ${refId.toLowerCase()}`
+    : sql`${column} = ${refId}`;
+}
+
 // A failed debit can see the balance after a concurrent transaction but
 // still have an older ledger snapshot. Check the operation in a fresh read.
 async function hasCreditEntry(userId: string, type: CreditLedgerType, refId: string): Promise<boolean> {
   const rows = await getDb()
     .select({ id: creditLedger.id })
     .from(creditLedger)
-    .where(and(eq(creditLedger.userId, userId), eq(creditLedger.type, type), eq(creditLedger.refId, refId)))
+    .where(and(
+      eq(creditLedger.userId, userId),
+      eq(creditLedger.type, type),
+      type === "HOLD" ? holdRefMatches(sql`${creditLedger.refId}`, refId) : eq(creditLedger.refId, refId)
+    ))
     .limit(1);
   return rows.length > 0;
 }
@@ -208,21 +220,32 @@ async function readCreditReceipt(userId: string, ref: string, rebate?: string) {
     })
     .from(creditLedger)
     .innerJoin(creditWallets, eq(creditLedger.userId, creditWallets.userId))
-    .where(and(eq(creditLedger.userId, userId), inArray(creditLedger.refId, rebate ? [ref, rebate] : [ref])));
-  const hold = rows.find((row) => row.ref === ref && row.type === "HOLD" && row.delta < 0);
-  if (!hold) return null;
-  const refunded = rows.some((row) => row.ref === ref && row.type === "REFUND" && row.delta === -hold.delta);
+    .where(and(
+      eq(creditLedger.userId, userId),
+      rebate ? inArray(creditLedger.refId, [ref, rebate]) : holdRefMatches(sql`${creditLedger.refId}`, ref)
+    ));
+  // Multiple spellings could have been billed separately before normalization.
+  // Only the exact original reference can disambiguate those holds and refunds.
+  const holds = rows.filter((row) => row.type === "HOLD" && row.delta < 0);
+  const hold = holds.find((row) => row.ref === ref) ?? (!rebate && holds.length === 1 ? holds[0] : null);
+  if (!hold?.ref) return null;
+  const refunded = rows.some((row) => row.ref === hold.ref && row.type === "REFUND" && row.delta === -hold.delta);
   const redeemed = rows.some((row) => row.ref === rebate && row.type === "ADJUSTMENT");
-  return { remainingBalance: hold.balance, refunded, rebateAmount: refunded || redeemed ? 0 : -hold.delta };
+  return { refId: hold.ref, remainingBalance: hold.balance, refunded, rebateAmount: refunded || redeemed ? 0 : -hold.delta };
 }
 
-export function getLookCreditReceipt(userId: string, lookId: string) {
-  return readCreditReceipt(userId, `look:${lookId}`, `look-rebate:${lookId}`);
+export async function getLookCreditReceipt(userId: string, lookId: string) {
+  const receipt = await readCreditReceipt(userId, `look:${lookId}`, `look-rebate:${lookId}`);
+  if (!receipt) return null;
+  const { remainingBalance, refunded, rebateAmount } = receipt;
+  return { remainingBalance, refunded, rebateAmount };
 }
 
 export async function getAssetCreditReceipt(userId: string, ref: string) {
   const receipt = await readCreditReceipt(userId, ref);
-  return receipt && { remainingBalance: receipt.remainingBalance, refunded: receipt.refunded };
+  if (!receipt) return null;
+  const { refId, remainingBalance, refunded } = receipt;
+  return { refId, remainingBalance, refunded };
 }
 
 export function hasCreditHold(userId: string, refId: string): Promise<boolean> {
@@ -266,7 +289,7 @@ export async function holdCredits(
             select 1 from ${creditLedger} cl
             where cl.user_id = ${userId}
               and cl.type = 'HOLD'
-              and cl.ref_id = ${refId}
+              and ${holdRefMatches(sql`cl.ref_id`, refId)}
           )
         returning cw.user_id, cw.balance
       ),

@@ -950,6 +950,36 @@ test('a repeated store request shows the localized duplicate message without res
   assert.equal(posts, 1);
 });
 
+test('store recovery matches UUID spelling changes but requires the billed filename', async suite => {
+  const page = await browserFixture(suite);
+  const key = `sticker:pending-asset:${user.id}:${id}`;
+  const request = { kind:'icon', clientRequestId:'AABB2222-CCCC-4333-8444-555555555555' };
+  await page.addInitScript(({ key, request }) => sessionStorage.setItem(key, JSON.stringify(request)), { key, request });
+  const receipt = storeReceipt({ ...request, clientRequestId:request.clientRequestId.toLowerCase() });
+  const checks = [];
+  await page.route(`**/api/packs/${id}/assets*`, route => {
+    const req = route.request();
+    const params = new URL(req.url()).searchParams;
+    if (req.method() === 'GET' && !params.size) return route.fallback();
+    checks.push([req.method(), Object.fromEntries(params)]);
+    const imageUrl = checks.length === 1 ? storeReceipt(request).imageUrl : receipt.imageUrl;
+    return route.fulfill({ json:{ ...receipt, status:'COMPLETED', imageUrl } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const retry = panel.getByRole('alert').getByRole('button', { name:'Retry' });
+  await retry.waitFor();
+  assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key), request);
+  await Promise.all([page.waitForRequest(receipt.imageUrl, { timeout:5000 }), retry.click()]);
+  await retry.waitFor({ state:'hidden', timeout:5000 });
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByRole('button', { name:/Regenerate/ }).waitFor();
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), null);
+  assert.deepEqual(checks, [['GET', request], ['GET', request]]);
+});
+
 test('store recovers one paid request across disconnect, reload and mismatched receipts without overriding a crop', async suite => {
   const page = await browserFixture(suite);
   let original;

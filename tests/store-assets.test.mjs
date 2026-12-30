@@ -10,6 +10,7 @@ import * as direction from '../src/lib/slicer/text-direction.ts';
 import { DEFAULT_STYLE_ID, STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import { THEME_PACKS, getThemePackById } from "../src/config/themes.ts";
 import * as studioRequest from "../src/lib/studio-request.ts";
+import { UUID_RE } from "../src/lib/pack-request-id.ts";
 import * as media from "../src/lib/storage/media.ts";
 import { MockImageProvider } from "../src/lib/ai/mock-provider.ts";
 import { evaluatePlatformChecklist } from "../src/lib/slicer/platform-specs.ts";
@@ -55,7 +56,7 @@ const { getExportPresetDimensions } = loadModule("../src/lib/slicer/sticker-proc
   './text-direction': direction,
 });
 
-const VALID_UUID = "11111111-2222-4333-8444-555555555555";
+const VALID_UUID = "aa11bb22-2222-4333-8444-555555555555";
 const ORIGIN = "https://sticker.example";
 const MASTER_URL = imageUrl(`packs/user-a/${VALID_UUID}/master.png`, ORIGIN);
 
@@ -309,14 +310,16 @@ function assetRouteFixture(generateAsset, options = {}) {
       getServerSession: async () => (options.anonymous ? null : { user: { id: "user-a" } }),
     },
     "@/lib/studio-request": studioRequest,
+    "@/lib/pack-request-id": { UUID_RE },
     "@/lib/storage/media": media,
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "user_id" } },
     "@/config/pricing": { getStoreAssetCreditCost: () => 5 },
     "@/lib/credits": {
       getAssetCreditReceipt: options.readReceipt ?? (async (userId, refId) => {
         assert.equal(userId, "user-a");
-        return heldRefs.has(refId) ? {
-          refunded: state.refunds > 0 && state.refundAttempts.includes(refId), remainingBalance: state.balance,
+        const stored = refId.toLowerCase();
+        return heldRefs.has(stored) ? {
+          refId: stored, refunded: state.refunds > 0 && state.refundAttempts.includes(stored), remainingBalance: state.balance,
         } : null;
       }),
       hasCreditHold: async (userId, refId) => userId === "user-a" && heldRefs.has(refId),
@@ -492,11 +495,72 @@ test("asset receipts only look up the owner's original request, without billing 
     readReceipt: async (userId, refId) => {
       assert.equal(userId, "user-a");
       assert.equal(refId, `${VALID_UUID}:asset:icon:${request.clientRequestId}`);
-      return { remainingBalance: 10, refunded: false };
+      return { refId, remainingBalance: 10, refunded: false };
     },
     readAsset: async () => { throw new Error("R2 unavailable"); },
   });
   assert.equal((await read(outage)).status, 503);
+});
+
+test("asset generation, listing and receipts share one canonical pack and request UUID", async () => {
+  const requestId = "e113bb22-4444-4333-8444-555555555555";
+  const route = (id) => ({ params: Promise.resolve({ id }) });
+  const path = (id) => `${ORIGIN}/api/packs/${id}/assets`;
+  let renders = 0;
+  const api = assetRouteFixture(async () => {
+    renders++;
+    return { imageBytes: new Uint8Array([1]), mimeType: "image/png" };
+  }, {
+    listAssets: async (_, id) => {
+      assert.equal(id, VALID_UUID);
+      return {};
+    },
+    priorKeys: async (_, id) => {
+      assert.equal(id, VALID_UUID);
+      return [];
+    },
+  });
+  const submit = (id, clientRequestId) => api.POST(new Request(path(id), {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "icon", clientRequestId }),
+  }), route(id));
+  const upper = VALID_UUID.toUpperCase();
+  const generated = await submit(upper, requestId.toUpperCase());
+  assert.equal(generated.status, 201);
+  const original = await generated.json();
+  assert.equal(original.clientRequestId, requestId);
+  assert.equal(api.state.uploaded[0].packId, VALID_UUID);
+  assert.equal(api.state.uploaded[0].clientRequestId, requestId);
+  assert.equal((await api.GET(new Request(path(upper)), route(upper))).status, 200);
+  for (const [id, clientRequestId] of [[VALID_UUID, requestId], [upper, requestId], [VALID_UUID, requestId.toUpperCase()]]) {
+    const duplicate = await submit(id, clientRequestId);
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).code, "DUPLICATE_REQUEST");
+    const query = new URLSearchParams({ kind: "icon", clientRequestId });
+    const result = await api.GET(new Request(`${path(id)}?${query}`), route(id));
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), {
+      kind: "icon", status: "COMPLETED", clientRequestId: requestId,
+      remainingBalance: 45, imageUrl: original.imageUrl,
+    });
+  }
+  assert.deepEqual([renders, api.state.holds, api.state.balance], [1, 1, 45]);
+});
+
+test("an old hold cannot borrow an image billed under a different pack UUID spelling", async () => {
+  const id = VALID_UUID.toUpperCase();
+  const clientRequestId = crypto.randomUUID();
+  const api = assetRouteFixture(assert.fail, {
+    readReceipt: async (_, refId) => {
+      assert.equal(refId, `${id}:asset:icon:${clientRequestId}`);
+      return { refId, remainingBalance: 40, refunded: false };
+    },
+    readAsset: async (_, packId) => packId === VALID_UUID ? "other-charge.png" : null,
+  });
+  const url = `${ORIGIN}/api/packs/${id}/assets?kind=icon&clientRequestId=${clientRequestId}`;
+  const result = await api.GET(new Request(url), { params: Promise.resolve({ id }) });
+  assert.equal(result.status, 202);
+  assert.deepEqual(await result.json(), { status: "PENDING", kind: "icon", clientRequestId });
 });
 
 test("an asset request using the final credits is a duplicate on replay", async () => {
