@@ -10,6 +10,7 @@ import type { ProcessedSticker, SliceOptions } from "@/lib/slicer/sticker-proces
 
 interface StoryWorkshopProps {
   initialMode?: StoryMode;
+  stickerCount: number;
   stickers: ProcessedSticker[];
   masterImageUrl: string;
   sliceOptions: SliceOptions;
@@ -19,7 +20,7 @@ interface StoryWorkshopProps {
 }
 
 export function StoryWorkshop({
-  initialMode, stickers, masterImageUrl, sliceOptions, slicing, downloadPrefix, onDownload,
+  initialMode, stickerCount, stickers, masterImageUrl, sliceOptions, slicing, downloadPrefix, onDownload,
 }: StoryWorkshopProps) {
   const copy = useCopy();
   const [mode, setMode] = useState(initialMode);
@@ -30,17 +31,22 @@ export function StoryWorkshop({
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState(0);
-  const storyboard = useMemo(() => mode && groupStories(stickers, mode), [stickers, mode]);
+  // Group display positions up front so loading the images doesn't move the tools below.
+  const storyboard = useMemo(() => mode && groupStories(
+    Array.from({ length: stickerCount }, (_, position) => position), mode
+  ), [stickerCount, mode]);
   const groups = storyboard?.groups;
+  const ready = stickers.length === stickerCount;
   const job = useMemo(() => {
-    if (!mode || !groups?.[selected] || slicing) return null;
+    if (!mode || !groups?.[selected] || !ready || slicing) return null;
     return {
       async render(index: number, signal: AbortSignal) {
         const { renderStoryGif } = await import("@/lib/slicer/story-gif");
-        return renderStoryGif(masterImageUrl, sliceOptions, mode, groups[index].map((cell) => cell.index), signal);
+        const frames = groups[index].map((position) => stickers[position].index);
+        return renderStoryGif(masterImageUrl, sliceOptions, mode, frames, signal);
       },
     };
-  }, [masterImageUrl, sliceOptions, groups, mode, selected, slicing]);
+  }, [masterImageUrl, sliceOptions, groups, mode, selected, ready, stickers, slicing]);
   const [preview, setPreview] = useState<{
     job: NonNullable<typeof job>; blob: Blob; url: string; signal: AbortSignal;
   } | null>(null);
@@ -116,7 +122,7 @@ export function StoryWorkshop({
             >
               <span aria-hidden="true">{theme.emoji}</span>
               {copy(theme.nameEn)}
-              <span dir="ltr" className="text-[10px] text-[#645E78]">× {Math.floor(stickers.length / STORY_LENGTH[theme.storyMode])}</span>
+              <span dir="ltr" className="text-[10px] text-[#645E78]">× {Math.floor(stickerCount / STORY_LENGTH[theme.storyMode])}</span>
             </button>
           ))}
           {mode && (
@@ -132,11 +138,11 @@ export function StoryWorkshop({
           <div className="min-w-0 space-y-3">
             <div className="space-y-1 text-xs font-bold text-[#645E78]">
               <p className="font-black text-[#0F766E]">
-                {copy("{value0} stickers + {value1} GIFs · No extra credits", { value0: stickers.length, value1: groups.length })}
+                {copy("{value0} stickers + {value1} GIFs · No extra credits", { value0: stickerCount, value1: groups.length })}
               </p>
               <p>
                 {copy("Reorder the stickers below to change the story.")}{" "}
-                {storyboard.remaining.length > 0 && copy("Sticker #{value0} is static only.", { value0: stickers.length })}
+                {storyboard.remaining.length > 0 && copy("Sticker #{value0} is static only.", { value0: stickerCount })}
               </p>
             </div>
             <div dir="ltr" className={`grid grid-cols-2 gap-2 ${mode === "flip" ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
@@ -147,17 +153,19 @@ export function StoryWorkshop({
                   data-testid={`story-group-${index}`}
                   aria-label={copy("Preview story {value0}", { value0: index + 1 })}
                   aria-pressed={index === selected}
-                  disabled={progress > 0}
+                  disabled={!ready || progress > 0}
                   onClick={() => setSelected(index)}
                   className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-xl border-2 p-1.5 disabled:cursor-wait ${
                     index === selected ? "border-[#1E1B2E] bg-[#FFF3C4]" : "border-[#1E1B2E]/10 bg-white hover:border-[#1E1B2E]/50"
                   }`}
                 >
                   <span className="text-[10px] font-black text-[#645E78]">{index + 1}</span>
-                  {group.map((sticker, position) => (
-                    <span key={sticker.index} className="flex min-w-0 items-center gap-0.5">
-                      {position > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-[#E04848]" />}
-                      <img src={sticker.dataUrl} alt="" className="aspect-square w-10 min-w-0 object-contain" />
+                  {group.map((position, frame) => (
+                    <span key={position} className="flex min-w-0 items-center gap-0.5">
+                      {frame > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-[#E04848]" />}
+                      <span className={`aspect-square w-10 min-w-0 ${ready ? "" : "rounded-lg bg-[#F4EFE6]"}`}>
+                        {ready && <img src={stickers[position].dataUrl} alt="" className="h-full w-full object-contain" />}
+                      </span>
                     </span>
                   ))}
                 </button>
@@ -167,7 +175,7 @@ export function StoryWorkshop({
           <div className="flex flex-wrap items-center justify-center gap-4 rounded-2xl bg-[#F4EFE6] p-3">
             <div className="grid aspect-square w-40 place-items-center overflow-hidden rounded-xl bg-white">
               {current ? (
-                <img data-testid="story-preview" src={playing ? current.url : groups[selected][0].dataUrl}
+                <img data-testid="story-preview" src={playing ? current.url : stickers[groups[selected][0]].dataUrl}
                   alt={`${copy("Story GIFs")} ${selected + 1}`} className="h-full w-full object-contain" />
               ) : failed ? (
                 <button type="button" className="sticker-btn bg-white px-3 py-2 text-xs font-bold" onClick={() => setRetry(retry + 1)}>
@@ -176,15 +184,15 @@ export function StoryWorkshop({
               ) : <Loader2 role="status" aria-label={copy("Rendering preview...")} className="h-6 w-6 animate-spin text-[#E04848]" />}
             </div>
             <div className="min-w-0 flex-1 basis-36 space-y-2 text-xs font-black">
-              <div dir="ltr" className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-[#645E78]">
+              <div dir="ltr" className="flex min-h-7 items-center justify-center gap-1.5 text-center text-[11px] leading-3.5 text-[#645E78]">
                 {current && (
                   <button type="button" onClick={() => setPlaying(!playing)}
                     aria-label={playing ? copy("Stop preview") : copy("Play preview")}
-                    className="cursor-pointer rounded-full bg-[#1E1B2E] p-2 text-white">
+                    className="shrink-0 cursor-pointer rounded-full bg-[#1E1B2E] p-2 text-white">
                     {playing ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
                   </button>
                 )}
-                <span>GIF {selected + 1} · 240×240 {current && `· ${Math.ceil(current.blob.size / 1024)} KB`}</span>
+                <span>GIF {selected + 1} · 240×240{current && <span className="whitespace-nowrap"> · {Math.ceil(current.blob.size / 1024)} KB</span>}</span>
               </div>
               <button type="button" data-testid="download-story" disabled={!current || !!progress}
                 onClick={() => current && onDownload(current.blob, `${downloadPrefix}_${filename(selected)}`)}

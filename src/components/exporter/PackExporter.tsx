@@ -1103,11 +1103,20 @@ function PackWorkspace({
           <p className="text-xs font-bold text-[#645E78]">
             {pack.gridSize} ({copy("{value0} stickers", { value0: totalCount })}) · {style ? (copy(style.nameEn)) : pack.styleId} ·{" "}
             {themeDisplayName}
-            {masterDims && (
-              <span>
-                {" "}
-                · {copy("Sheet")} {masterDims.w}×{masterDims.h}
-                {' · '}{copy("Each cell ≈")} {Math.round(masterDims.w / gridSide)}×{Math.round(masterDims.h / gridSide)} px
+            {pack.status === "COMPLETED" && pack.masterImageUrl && (
+              <span className="flex flex-wrap gap-x-3 tabular-nums">
+                <span>
+                  {copy("Sheet")}{" "}
+                  <bdi dir="ltr" className="inline-block min-w-[10ch]">
+                    {masterDims ? `${masterDims.w}×${masterDims.h}` : "…"}
+                  </bdi>
+                </span>
+                <span>
+                  {copy("Each cell ≈")}{" "}
+                  <bdi dir="ltr" className="inline-block min-w-[12ch] whitespace-nowrap">
+                    {masterDims ? `${Math.round(masterDims.w / gridSide)}×${Math.round(masterDims.h / gridSide)} px` : "…"}
+                  </bdi>
+                </span>
               </span>
             )}
           </p>
@@ -1160,10 +1169,11 @@ function PackWorkspace({
         </div>
       )}
 
-      {pack.status === "COMPLETED" && pack.masterImageUrl && orderedStickers.length === totalCount && (
+      {pack.status === "COMPLETED" && pack.masterImageUrl && (
         <StoryWorkshop
           key={pack.id}
           initialMode={getThemePackById(pack.themeId)?.storyMode}
+          stickerCount={totalCount}
           masterImageUrl={pack.masterImageUrl}
           sliceOptions={sliceOptions}
           stickers={orderedStickers}
