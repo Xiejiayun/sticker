@@ -1886,6 +1886,77 @@ test('studio: dropped POST response recovers completed pack by derived ID withou
   assert.match(requests[0].clientRequestId, UUID_RE);
 });
 
+test('studio keeps the pack request through early 404s, a reload and gateway timeouts until a matching retry completes', async suite => {
+  const requests = [], lookups = [];
+  let packId;
+  const page = await browserFixture(suite, async (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    packId = await derivePackIdFromRequest(user.id, body.clientRequestId);
+    if (requests.length === 1) return route.abort('connectionreset');
+    if (requests.length === 2) return route.fulfill({ status:524, contentType:'text/html', body:'Gateway timeout' });
+    if (requests.length === 3) return route.fulfill({ status:408, json:{} });
+    if (requests.length === 4) return route.fulfill({ status:429, json:{} });
+    return route.fulfill({ json:{ pack:{ ...pack, id:packId }, remainingBalance:90, deduplicated:true } });
+  });
+  await page.route('**/api/packs/*', route => {
+    lookups.push(new URL(route.request().url()).pathname);
+    if (requests.length === 2) return route.fulfill({ json:{ pack:{ id, status:'FAILED', gridSize:'3x3' } } });
+    return route.fulfill({ status:404, json:{ error:'Pack not found' } });
+  });
+  const pending = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('stickerjam_pending_generation_v1')));
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A slow reference upload');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  const alert = page.getByRole('alert');
+  await generate.click();
+  await alert.filter({ hasText:'Connection lost' }).waitFor({ timeout:5000 });
+  const original = requests[0].clientRequestId;
+  assert.equal((await pending())?.clientRequestId, original);
+  await page.reload();
+  await alert.filter({ hasText:'Sticker pack not found' }).waitFor({ timeout:5000 });
+  assert.equal((await pending())?.clientRequestId, original);
+  assert.equal(requests.length, 1);
+  for (const [attempt, message] of [[2, 'Generation timed out'], [3, 'Generation timed out'], [4, 'service is busy']]) {
+    const before = lookups.length;
+    await generate.click();
+    await alert.filter({ hasText:message }).waitFor({ timeout:5000 });
+    if (attempt <= 3) assert.ok(lookups.length > before);
+    assert.equal(requests.length, attempt);
+    assert.equal((await pending())?.clientRequestId, original);
+  }
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.deepEqual(requests.map(body => body.clientRequestId), Array(5).fill(original));
+  assert.deepEqual([...new Set(lookups)], [`/api/packs/${packId}`]);
+  assert.equal(await pending(), null);
+});
+
+test('studio can submit a changed pack after an early 404 without replaying the old draft', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ status:201, json:{ pack, remainingBalance:90 } });
+  });
+  await page.route('**/api/packs/*', route => route.fulfill({ status:404, json:{} }));
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('First cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByRole('alert').filter({ hasText:'Connection lost' }).waitFor({ timeout:5000 });
+  await page.getByTestId('stepper-step-1').click();
+  await page.locator('#studio-prompt').fill('Second cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.deepEqual(requests.map(body => body.userPrompt), ['First cat', 'Second cat']);
+  assert.notEqual(requests[0].clientRequestId, requests[1].clientRequestId);
+});
+
 test('exporter: dragging stickers reorders cards, chat ZIP, WeChat bundle, and resets cleanly', async suite => {
   const page = await browserFixture(suite, undefined, { dims: 3, cellSize: 100, distinctCells: true });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

@@ -962,7 +962,8 @@ export function StudioWorkspace({
         });
         if (cancelled) return;
         if (res.status === 401 || res.status === 404) {
-          if (res.status === 404) clearPendingGeneration();
+          // A lookup can beat the original POST to the insert. Release the UI,
+          // but keep the request ID so retrying the same draft stays idempotent.
           setStatusCheck(null);
           setError(
             errorCopy(
@@ -2175,19 +2176,16 @@ export function StudioWorkspace({
   async function probeExpectedPack(
     packIdToProbe: string,
     ownerUserId: string
-  ): Promise<{ recovered: boolean; confirmedMissing: boolean }> {
+  ): Promise<boolean> {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) {
         await new Promise((resolve) => setTimeout(resolve, 900));
       }
       try {
         const probe = await fetch(`/api/packs/${encodeURIComponent(packIdToProbe)}`);
-        if (probe.status === 404) {
-          return { recovered: false, confirmedMissing: true };
-        }
         if (probe.ok) {
           const probed = (await probe.json()) as { pack?: ActivePackJob };
-          if (probed.pack) {
+          if (probed.pack?.id === packIdToProbe) {
             setActiveJob(probed.pack);
             setRecoveredNotice(true);
             if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
@@ -2199,14 +2197,14 @@ export function StudioWorkspace({
                 if (typeof nextBalance === "number") setBalance(nextBalance);
               }
             );
-            return { recovered: true, confirmedMissing: false };
+            return true;
           }
         }
       } catch {
         // Retry once on transient network error
       }
     }
-    return { recovered: false, confirmedMissing: false };
+    return false;
   }
 
   async function handleGenerate() {
@@ -2354,7 +2352,7 @@ export function StudioWorkspace({
 
       const resolvedErrorCode =
         data.code ??
-        (!res.ok && (res.status === 504 || res.status === 524)
+        (!res.ok && (res.status === 408 || res.status === 504 || res.status === 524)
           ? "UPSTREAM_TIMEOUT"
           : !res.ok && res.status === 429
             ? "UPSTREAM_RATE_LIMITED"
@@ -2386,17 +2384,11 @@ export function StudioWorkspace({
       }
 
       if (!res.ok) {
-        if (!data.pack && res.status >= 400 && res.status < 500) {
+        if (!data.pack && (res.status === 408 || res.status >= 500)) {
+          if (await probeExpectedPack(expectedPackId, session.user.id)) return;
+        } else if (!data.pack && !existingPending && res.status >= 400 && res.status < 500) {
+          // A rejected retry doesn't tell us whether the earlier POST succeeded.
           clearPendingGeneration();
-        } else if (!data.pack && res.status >= 500 && expectedPackId) {
-          // Cloudflare 524 / 502 HTML page or Worker error: probe GET /api/packs/:id before deciding!
-          const probeOutcome = await probeExpectedPack(expectedPackId, session.user.id);
-          if (probeOutcome.recovered) {
-            return;
-          }
-          if (probeOutcome.confirmedMissing) {
-            clearPendingGeneration();
-          }
         }
         const nextBase = data.baseCreditCost ?? data.creditCost;
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
@@ -2418,19 +2410,10 @@ export function StudioWorkspace({
     } catch (err) {
       // Connection dropped before receiving the response: immediately probe the server
       // for the derived packId so a completed or in-flight pack is recovered instead of re-charged.
-      let recovered = false;
-      if (packPostStarted && expectedPackId) {
-        const probeOutcome = await probeExpectedPack(expectedPackId, session.user.id);
-        recovered = probeOutcome.recovered;
-        if (probeOutcome.confirmedMissing) {
-          clearPendingGeneration();
-        }
-      }
-      if (!recovered) {
-        setError(
-          copy("Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.", { value0: errorCopy(copy, err, "Network error") })
-        );
-      }
+      if (packPostStarted && await probeExpectedPack(expectedPackId, session.user.id)) return;
+      setError(
+        copy("Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.", { value0: errorCopy(copy, err, "Network error") })
+      );
     } finally {
       workflowActionRef.current = false;
       setSubmitting(false);
