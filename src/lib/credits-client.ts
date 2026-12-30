@@ -90,6 +90,20 @@ export function setCachedBalance(balance: number | null, userId: string | null):
   notifyListeners(balance);
 }
 
+// A receipt describes the wallet at the time of the transaction. After another
+// update or a sign-out and return, re-read the wallet instead of replaying it.
+export function createReceiptBalanceUpdater(userId: string) {
+  const epoch = cacheEpoch;
+  return (balance: number) => {
+    if (cachedUserId !== userId) return;
+    if (epoch === cacheEpoch) {
+      setCachedBalance(balance, userId);
+    } else {
+      void fetchCreditsBalanceSummary({ userId, force: true });
+    }
+  };
+}
+
 export function invalidateCreditsCache(): void {
   cacheEpoch++;
   cachedAt = 0;

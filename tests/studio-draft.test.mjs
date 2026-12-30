@@ -19,6 +19,7 @@ import {
   writeStudioDraft,
 } from "../src/lib/studio-draft.ts";
 import {
+  createReceiptBalanceUpdater,
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
   getCachedIsAdmin,
@@ -385,6 +386,50 @@ test("studio-draft ignores unsaved local blob/empty references while preserving 
 
   const restored = filterDraftReferencesForUser(readStudioDraft("user-a", storage), "user-a");
   assert.deepEqual(restored, [{ url: shaRef, mimeType: "image/webp", role: "character" }]);
+});
+
+test("a late transaction balance cannot replace a newer wallet snapshot, even after returning", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const queries = [];
+  globalThis.fetch = () => {
+    const response = Promise.withResolvers();
+    queries.push(response);
+    return response.promise;
+  };
+  resetCreditsStore("owner");
+  const seen = [];
+  const unsubscribe = subscribeCreditsBalance(value => seen.push(value));
+  t.after(() => {
+    unsubscribe();
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+  const earlier = createReceiptBalanceUpdater("owner");
+  const later = createReceiptBalanceUpdater("owner");
+  later(72);
+  assert.equal(queries.length, 0);
+  earlier(32);
+  assert.deepEqual(seen, [72]);
+  assert.equal(queries.length, 1);
+  const refreshed = fetchCreditsBalanceSummary({ userId:"owner", ttlMs:0 });
+  queries[0].resolve(Response.json({ balance:75 }));
+  assert.equal(await refreshed, 75);
+  assert.deepEqual(seen, [72, 75]);
+
+  const switched = createReceiptBalanceUpdater("owner");
+  const returning = createReceiptBalanceUpdater("owner");
+  resetCreditsStore("other");
+  switched(31);
+  assert.equal(queries.length, 1);
+  resetCreditsStore("owner");
+  setCachedBalance(80, "owner");
+  returning(30);
+  assert.equal(queries.length, 2);
+  const offline = fetchCreditsBalanceSummary({ userId:"owner", ttlMs:0 });
+  queries[1].resolve(Response.json({}, { status:503 }));
+  assert.equal(await offline, null);
+  assert.equal(getCachedCreditsBalance("owner"), 80);
+  assert.deepEqual(seen, [72, 75, null, null, 80]);
 });
 
 test("only the latest credit summary may publish balances, prices and admin visibility", async (t) => {

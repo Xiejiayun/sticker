@@ -78,12 +78,12 @@ import type { ThemePlanTone } from "@/lib/prompt/theme-planner";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 import { useSession } from "@/lib/auth-client";
 import {
+  createReceiptBalanceUpdater,
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
   getCachedStudioCosts,
   isCreditCost,
   refreshUnconfirmedBalance,
-  setCachedBalance,
   subscribeCreditsBalance,
   type StudioCreditCosts,
 } from "@/lib/credits-client";
@@ -1918,9 +1918,10 @@ export function StudioWorkspace({
       try {
         if (entry.canonicalSheetUrl === null) {
           if (!userId) throw new Error("Missing look owner");
+          const applyBalance = createReceiptBalanceUpdater(userId);
           const receipt = await readLookReceipt(entry.lookId, userId, signal);
           if (signal.aborted) return;
-          setCachedBalance(receipt.remainingBalance, userId);
+          applyBalance(receipt.remainingBalance);
           if (receipt.refunded) {
             setLookHistory((history) => history.filter((item) => item !== entry));
             setActiveLookIndex((index) => Math.max(0, index - 1));
@@ -2037,6 +2038,7 @@ export function StudioWorkspace({
         rebateAmount: 0,
       };
       setSubmittedLook(submitted);
+      const applyBalance = createReceiptBalanceUpdater(session.user.id);
       const res = await fetch("/api/characters/explore", {
         method: "POST",
         signal: AbortSignal.timeout(4 * 60_000),
@@ -2090,7 +2092,7 @@ export function StudioWorkspace({
         return;
       }
       if (typeof data.remainingBalance === "number") {
-        setCachedBalance(data.remainingBalance, session.user.id);
+        applyBalance(data.remainingBalance);
       }
       if (!res.ok || !canonicalSheetUrl) {
         const nextCost = data.creditCost;
@@ -2297,6 +2299,7 @@ export function StudioWorkspace({
         payloadFingerprint,
       });
 
+      const applyBalance = createReceiptBalanceUpdater(session.user.id);
       packPostStarted = true;
       const res = await fetch("/api/packs", {
         method: "POST",
@@ -2351,7 +2354,7 @@ export function StudioWorkspace({
         data.status === pack.status &&
         typeof remainingBalance === "number" && Number.isSafeInteger(remainingBalance) && remainingBalance >= 0
       ) {
-        setCachedBalance(remainingBalance, session.user.id);
+        applyBalance(remainingBalance);
         if (data.deduplicated === true) setRecoveredNotice(true);
         setActiveJob({
           ...pack,

@@ -2172,6 +2172,57 @@ for (const delayed of ['summary', 'submission', 'recovery']) {
   });
 }
 
+test('studio rechecks a late receipt after returning to the original wallet', { timeout:45000 }, async suite => {
+  let author = user, submitted, currentBalance = 42;
+  const other = { ...user, id:'another-author' };
+  const release = Promise.withResolvers(), started = Promise.withResolvers();
+  const page = await browserFixture(suite, async (route, pack) => {
+    submitted = pack;
+    started.resolve(route.request());
+    await release.promise;
+    return route.fulfill({ status:201, json:packReceipt(pack, 32) });
+  });
+  await page.clock.install();
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:{ user:author, session:{ userId:author.id } },
+  }));
+  await page.route('**/api/credits?summary=1', route => route.fulfill({
+    json:{ balance:author === other ? 82 : currentBalance },
+  }));
+  await page.route('**/api/packs/*', route => route.fulfill({ json:{ pack:submitted } }));
+  const switchTo = async account => {
+    // Better Auth throttles repeated focus refetches.
+    await page.clock.fastForward(6100);
+    author = account;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  const balance = page.getByTestId('studio-credit-balance');
+  const header = page.locator('header a[aria-label*="Credits"]');
+  try {
+    await page.goto(new URL('/en/studio', origin).href);
+    await balance.getByText('Credits: 42', { exact:true }).waitFor();
+    await page.locator('#studio-prompt').fill('Dancing fox');
+    await page.getByTestId('step1-skip-to-pack-btn').click();
+    await page.getByTestId('generate-pack-btn').click();
+    const pending = await started.promise;
+    await switchTo(other);
+    await balance.getByText('Credits: 82', { exact:true }).waitFor();
+    currentBalance = 72;
+    await switchTo(user);
+    await page.getByTestId('generation-complete').waitFor();
+    await header.filter({ hasText:'72' }).waitFor();
+    currentBalance = 75;
+    const refreshed = page.waitForResponse('**/api/credits?summary=1', { timeout:5000 });
+    release.resolve();
+    await (await pending.response()).finished();
+    await refreshed;
+    await header.filter({ hasText:'75' }).waitFor();
+    assert.equal(await pendingPack(page), null);
+  } finally {
+    release.resolve();
+  }
+});
+
 test('studio restores each author’s interrupted pack after submissions in another account', async suite => {
   let author = user;
   const requests = [], probes = [];
