@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, checkCandidate, checkConfig, deployedCommit, receiptVersion } from '../scripts/worker-release.mjs';
+import { activeVersion, checkCandidate, checkConfig, deployedCommit, receiptVersion, createDeploymentCheck } from '../scripts/worker-release.mjs';
 
 const previousId = 'aaaaaaaa-1111-2222-3333-444444444444';
 const nextId = 'bbbbbbbb-1111-2222-3333-444444444444';
@@ -13,6 +13,34 @@ function version(id, sha, bindings) {
 }
 const previous = version(previousId, baseline, runtime);
 const candidate = version(nextId, commit, [...runtime, secret]);
+
+test('only stale public builds get extra time, shared across routes', async () => {
+  let elapsed = 0;
+  const check = createDeploymentCheck('expected-build', {
+    now: () => elapsed,
+    wait: async ms => { elapsed += ms; },
+  });
+  let calls = 0;
+  await check(async () => ++calls === 5 ? 'current expected-build' : 'previous', '/');
+  assert.equal(calls, 5);
+  assert.equal(elapsed, 20_000);
+  await assert.rejects(check(async () => 'still old', '/auth'), /\/auth: old build/);
+  assert.equal(elapsed, 90_000);
+  await assert.rejects(check(async () => 'old', '/studio'), /\/studio: old build/);
+  assert.equal(elapsed, 100_000);
+});
+
+test('verification keeps ordinary failures bounded and rejects an empty build ID', async () => {
+  assert.throws(() => createDeploymentCheck(''), /build ID/);
+  const check = createDeploymentCheck('expected-build', { wait: async () => {} });
+  let calls = 0;
+  await assert.rejects(check(async () => {
+    calls++;
+    throw new Error('wrong locale');
+  }, '/'), /wrong locale/);
+  assert.equal(calls, 3);
+  await check(async () => 'API response');
+});
 
 test('requires a single live version at 100%, never the newest uploaded version', () => {
   const traffic = { version_id: previousId, percentage: 100 };
