@@ -1836,7 +1836,7 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
           mode: body.mode,
           styleId: body.styleId,
           candidateStyleIds: body.candidateStyleIds ?? [body.styleId],
-          sheetImageUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href,
+          sheetImageUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png?signature=initial`, origin).href,
           canonicalSheetUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href,
           mimeType: 'image/png',
           creditsCost: cost,
@@ -1876,6 +1876,48 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
   await page.getByTestId('character-lookbook-panel').waitFor();
   return { page, exploreRequests, packRequests, lookId1, anchorUrl };
 }
+
+test('studio retries the paid look image without generating again and keeps its rebate', async suite => {
+  const { page, exploreRequests, packRequests, lookId1, anchorUrl } = await openLookbook(suite);
+  const panel = page.getByTestId('character-lookbook-panel');
+  const sheet = new URL(`/media/looks/${user.id}/${lookId1}/sheet.png`, origin).href;
+  const refreshed = `${sheet}?signature=refreshed`;
+  const reads = [];
+  const previews = [];
+  await page.route('**/media/looks/**', route => {
+    reads.push(route.request().url());
+    if (reads.length === 1) return route.fulfill({ status:503 });
+    return route.fallback();
+  });
+  await page.route('**/api/uploads/preview', route => {
+    previews.push(route.request().postDataJSON().urls);
+    if (previews.length === 1) return route.fulfill({ status:503 });
+    return route.fulfill({ json:{ items:[{ url:sheet, previewUrl:refreshed }] } });
+  });
+
+  await page.getByTestId('generate-look-btn').click();
+  const alert = panel.getByRole('alert');
+  await alert.waitFor();
+  assert.match(await alert.innerText(), /without using more credits/i);
+  assert.match(await page.getByTestId('studio-credit-balance').innerText(), /98/);
+  assert.equal(await page.getByTestId('generate-look-btn').count(), 0);
+  const retry = alert.getByRole('button', { name:'Retry' });
+  await retry.click();
+  await retry.click();
+  await page.getByTestId('look-candidate-2').click();
+  assert.equal(await alert.count(), 0);
+  assert.deepEqual(previews, [[sheet], [sheet]]);
+  assert.deepEqual(reads, [`${sheet}?signature=initial`, refreshed]);
+  assert.equal(exploreRequests.length, 1);
+
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByRole('button', { name:/Generate HD Pack \(8 Credits\)/ }).click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(packRequests.length, 1);
+  assert.equal(packRequests[0].rebateLookId, lookId1);
+  assert.equal(packRequests[0].references[0].url, anchorUrl);
+  assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[2]);
+});
 
 test('studio waits for a preview or lock before allowing other actions and can retry a failed lock', async suite => {
   const { page, exploreRequests, packRequests, anchorUrl } = await openLookbook(suite);

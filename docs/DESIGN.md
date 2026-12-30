@@ -295,7 +295,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | `/api/auth/[...all]` | GET/POST | Better Auth；邮箱密码接口强制返回 `400 EMAIL_PASSWORD_DISABLED`；`sign-in/social` 按配置验 Turnstile | Google OAuth 登录、回调、登出与会话读取 |
 | `/api/uploads/presign` | POST | 已登录 + `application/json` + 同源 `Origin` | 校验 MIME/大小（≤10 MiB），签发 10 分钟限时 `PUT /media/refs/{uid}/{uuid}.{ext}` |
-| `/api/uploads/preview` | POST | 已登录 + `application/json` + 同源 `Origin` | 为本人既有参考图 URL 续签 1 小时可读预览 URL（草稿恢复/跨语切换用） |
+| `/api/uploads/preview` | POST | 已登录 + `application/json` + 同源 `Origin` | 为本人的参考图或定妆试画续签 1 小时的读取链接。试画生成成功后，即使图片加载或切图失败，仍保留抵扣。点击重试只会重新读取、切图，不会再次生成或扣分。 |
 | `/api/packs` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | GET 游标分页检索作品库；POST 原子扣费并同步等待 AI 生图落盘 R2 |
 | `/api/packs/[id]` | GET / DELETE | 已登录 + 所有权 + UUID 校验 | GET 签发 1 小时母图/参考图读链接；DELETE 拒绝删除进行中任务（409），存储优先可重试删除 |
 | `/api/packs/[id]/thumb` | POST | 已登录 + 同源 `Origin` + `image/webp` | 上传作品库轻量 WebP 缩略图至 R2 |

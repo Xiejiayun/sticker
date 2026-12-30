@@ -430,6 +430,31 @@ async function computeBlobSha256Hex(blob: Blob): Promise<string | undefined> {
   }
 }
 
+type GeneratedLook = Omit<LookHistoryEntry, "candidates">;
+
+async function getStudioPreviews(urls: string[], signal?: AbortSignal) {
+  // A remount can cancel draft restoration in the same turn.
+  if (signal) {
+    await Promise.resolve();
+    signal.throwIfAborted();
+  }
+  const timeout = AbortSignal.timeout(20_000);
+  const res = await fetch("/api/uploads/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ urls }),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { items } = (await res.json()) as { items?: Array<{ url: string; previewUrl: string }> };
+  if (!Array.isArray(items) || items.some((item) =>
+    !urls.includes(item?.url) || typeof item.previewUrl !== "string" || !item.previewUrl
+  )) {
+    throw new Error("Invalid preview response");
+  }
+  return new Map(items.map((item) => [item.url, item.previewUrl]));
+}
+
 export function StudioWorkspace({
   initialStyleId,
   initialThemeId,
@@ -515,6 +540,7 @@ export function StudioWorkspace({
   const [rebateLookId, setRebateLookId] = useState<string | null>(null);
   const [rebateAmount, setRebateAmount] = useState<number>(0);
   const [lookHistory, setLookHistory] = useState<LookHistoryEntry[]>([]);
+  const [pendingPreview, setPendingPreview] = useState<GeneratedLook | null>(null);
   const [activeLookIndex, setActiveLookIndex] = useState(0);
   const [exploringLook, setExploringLook] = useState(false);
   const [exploringMode, setExploringMode] = useState<LookExploreMode>("style_grid_2x2");
@@ -650,22 +676,9 @@ export function StudioWorkspace({
       );
       if (urlsToSign.length > 0) {
         setDraftStatus("loading");
-        fetch("/api/uploads/preview", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ urls: urlsToSign }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
-        })
-          .then(async (res) => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const json = (await res.json()) as { items?: Array<{ url: string; previewUrl: string }> };
+        getStudioPreviews(urlsToSign, controller.signal)
+          .then((previewMap) => {
             if (controller.signal.aborted) return;
-            if (!Array.isArray(json.items) || json.items.some((item) =>
-              !urlsToSign.includes(item?.url) || typeof item.previewUrl !== "string" || !item.previewUrl
-            )) {
-              throw new Error("Invalid preview response");
-            }
-            const previewMap = new Map(json.items.map((item) => [item.url, item.previewUrl]));
             const restored: UploadedReference[] = ownedRefs
               .filter((ref) => previewMap.has(ref.url))
               .map((ref) => ({
@@ -869,6 +882,7 @@ export function StudioWorkspace({
     setLookHistory((history) => history.map((entry) =>
       entry.lookId === rebateLookId ? { ...entry, rebateAmount: 0 } : entry
     ));
+    setPendingPreview((entry) => entry?.lookId === rebateLookId ? { ...entry, rebateAmount: 0 } : entry);
     setRebateLookId(null);
     setRebateAmount(0);
   }, [rebateLookId]);
@@ -1853,6 +1867,34 @@ export function StudioWorkspace({
       : copy("Insufficient credits (needs {value0}).", { value0: cost });
   }
 
+  async function loadGeneratedLook(entry: GeneratedLook, initialUrl?: string) {
+    try {
+      const sheetImageUrl = initialUrl ??
+        (await getStudioPreviews([entry.canonicalSheetUrl])).get(entry.canonicalSheetUrl);
+      if (!sheetImageUrl) throw new Error("Look preview unavailable");
+      const candidates = await sliceLookSheetToCells({ ...entry, sheetImageUrl, copy });
+      for (const item of candidates) objectUrlsRef.current.add(item.previewUrl);
+      setActiveLookIndex(lookHistoryLengthRef.current);
+      setLookHistory((prev) => [...prev, { ...entry, candidates }]);
+      setPendingPreview(null);
+    } catch {
+      // Generation succeeded. Keep the paid sheet for a read-only retry.
+      setPendingPreview(entry);
+    }
+  }
+
+  async function retryLookPreview() {
+    if (!pendingPreview || workflowActionRef.current || workflowBusy) return;
+    workflowActionRef.current = true;
+    setExploringLook(true);
+    try {
+      await loadGeneratedLook(pendingPreview);
+    } finally {
+      workflowActionRef.current = false;
+      setExploringLook(false);
+    }
+  }
+
   async function handleGenerateLook(params: {
     mode: LookExploreMode;
     styleId: string;
@@ -1861,7 +1903,7 @@ export function StudioWorkspace({
     quickTweaks?: string[];
     tweakInstruction?: string;
   }) {
-    if (workflowActionRef.current || workflowBusy) return;
+    if (pendingPreview || workflowActionRef.current || workflowBusy) return;
     setLookError(null);
     setError(null);
 
@@ -1942,7 +1984,8 @@ export function StudioWorkspace({
         setCachedBalance(data.remainingBalance, session.user.id);
       }
 
-      if (!res.ok || !data.lookId || !data.sheetImageUrl) {
+      const canonicalSheetUrl = data.canonicalSheetUrl || data.sheetImageUrl;
+      if (!res.ok || !data.lookId || !canonicalSheetUrl) {
         const nextCost = data.creditCost;
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextCost)) {
           setUpdatedCosts((costs) => ({ ...costs, lookExploreCost: nextCost }));
@@ -1960,38 +2003,22 @@ export function StudioWorkspace({
       const candidateStyleIds =
         data.candidateStyleIds ?? params.candidateStyleIds ?? [effectiveStyleId];
 
-      const candidates = await sliceLookSheetToCells({
-        sheetImageUrl: data.sheetImageUrl,
-        mode,
-        styleId: effectiveStyleId,
-        candidateStyleIds,
-        copy,
-      });
-      for (const item of candidates) {
-        objectUrlsRef.current.add(item.previewUrl);
-      }
-
-      const entry: LookHistoryEntry = {
+      const entry: GeneratedLook = {
         lookId: data.lookId,
         rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
         mode,
         styleId: effectiveStyleId,
         candidateStyleIds,
-        sheetImageUrl: data.sheetImageUrl,
-        canonicalSheetUrl: data.canonicalSheetUrl ?? data.sheetImageUrl,
-        candidates,
+        canonicalSheetUrl,
         tweakSummary: params.tweakInstruction || undefined,
         createdAt: Date.now(),
       };
-
-      const nextIndex = lookHistoryLengthRef.current;
-      setLookHistory((prev) => [...prev, entry]);
-      setActiveLookIndex(nextIndex);
 
       if (!rebateLookId && entry.rebateAmount > 0) {
         setRebateLookId(entry.lookId);
         setRebateAmount(entry.rebateAmount);
       }
+      await loadGeneratedLook(entry, data.sheetImageUrl);
     } catch (err) {
       setLookError(errorCopy(copy, err, "Look preview generation failed"));
     } finally {
@@ -2979,6 +3006,10 @@ export function StudioWorkspace({
           exploringMode={exploringMode}
           locking={lockingLook}
           lookError={lookError}
+          previewRecovery={pendingPreview ? {
+            retry: retryLookPreview,
+            dismiss: () => setPendingPreview(null),
+          } : null}
         />
       </fieldset>
       )}
