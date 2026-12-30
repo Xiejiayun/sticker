@@ -171,6 +171,7 @@ function createPacksRouteFixture(generateGrid, options = {}) {
     uploadedKeys: [],
     deletedUrls: [],
     deletedThumbs: [],
+    cleanupOrder: [],
     seenGridReq: null,
     initialStatuses: [],
     headCalls: 0,
@@ -346,10 +347,13 @@ function createPacksRouteFixture(generateGrid, options = {}) {
         return media.imageUrl(params.key, ORIGIN);
       },
       deleteR2Object: async (url) => {
+        await Promise.resolve();
         state.deletedUrls.push(url);
+        state.cleanupOrder.push("master");
       },
       deletePackThumb: async (userId, packId) => {
         state.deletedThumbs.push(`${userId}/${packId}`);
+        state.cleanupOrder.push("thumb");
       },
       getObjectReadUrl: async (url) => {
         if (options.failSigningAfterUpload && url.includes("/master.")) {
@@ -517,6 +521,7 @@ test("POST /api/packs guards COMPLETED against already-FAILED race, cleans up or
   assert.equal(raceFx.state.uploadedKeys.length, 1);
   assert.equal(raceFx.state.deletedUrls.length, 1);
   assert.equal(raceFx.state.deletedThumbs.length, 1);
+  assert.deepEqual(raceFx.state.cleanupOrder, ["master", "thumb"]);
 
   // Case 2: Signing runs BEFORE COMPLETED update; if signing fails, master is cleaned up & refunded.
   const signFailFx = createPacksRouteFixture(
@@ -539,6 +544,7 @@ test("POST /api/packs guards COMPLETED against already-FAILED race, cleans up or
   );
   assert.equal(signFailRes.status, 502);
   assert.equal(signFailFx.state.deletedUrls.length, 1);
+  assert.deepEqual(signFailFx.state.cleanupOrder, ["master", "thumb"]);
   assert.equal(signFailFx.state.refundCalls, 1);
 
   // Case 3: If an error happens AFTER COMPLETED was persisted (e.g. post-commit side effect),

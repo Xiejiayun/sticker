@@ -508,7 +508,7 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
   const bucket = {
     async put(key, body, options) {
       puts.push({ key, body, options });
-      return { key };
+      return { key, version: "original" };
     },
     async list({ prefix }) {
       return { objects: listed.filter((o) => o.key.startsWith(prefix)), truncated: false };
