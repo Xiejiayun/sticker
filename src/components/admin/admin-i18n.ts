@@ -1,5 +1,10 @@
 export type AdminLang = "zh" | "en";
 
+export interface AdminNotice {
+  message: string;
+  tone: "success" | "error";
+}
+
 export function resolveAdminLang(locale: string): AdminLang {
   return locale.toLowerCase().startsWith("zh") ? "zh" : "en";
 }

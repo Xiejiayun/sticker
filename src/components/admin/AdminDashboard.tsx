@@ -13,6 +13,7 @@ import { isCreditBalance } from "@/lib/credits-client";
 import {
   ADMIN_TEXT,
   resolveAdminLang,
+  type AdminNotice,
   type AdminOverviewData,
 } from "./admin-i18n";
 import { OverviewTab } from "./OverviewTab";
@@ -39,17 +40,27 @@ export function AdminDashboard({
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [toast, setToast] = useState<{
-    message: string;
-    tone: "success" | "error";
-  } | null>(null);
+  const [drawer, setDrawer] = useState<{ userId: string; notice?: AdminNotice } | null>(null);
+  const [toast, setToast] = useState<AdminNotice | null>(null);
+  const selectedUserId = drawer?.userId;
+
+  function openUser(userId: string) {
+    setToast(null);
+    setDrawer({ userId });
+  }
 
   const notify = useCallback(
-    (message: string, tone: "success" | "error" = "success") => {
-      setToast({ message, tone });
+    (message: string, tone: AdminNotice["tone"] = "success") => {
+      if (!selectedUserId) {
+        setToast({ message, tone });
+        return;
+      }
+      // A drawer action can finish after the operator has moved to another user.
+      setDrawer(current => current?.userId === selectedUserId
+        ? { ...current, notice: { message, tone } }
+        : current);
     },
-    []
+    [selectedUserId]
   );
 
   useEffect(() => {
@@ -250,7 +261,7 @@ export function AdminDashboard({
                 <OverviewTab
                   lang={lang}
                   data={overview}
-                  onSelectUser={(uid) => setSelectedUserId(uid)}
+                  onSelectUser={openUser}
                   onFailRefundPack={(packId) => handleFailRefundPack(packId)}
                 />
               )
@@ -262,7 +273,7 @@ export function AdminDashboard({
           <UsersTab
             lang={lang}
             refreshKey={refreshKey}
-            onSelectUser={(uid) => setSelectedUserId(uid)}
+            onSelectUser={openUser}
           />
         )}
 
@@ -270,7 +281,7 @@ export function AdminDashboard({
           <PacksTab
             lang={lang}
             refreshKey={refreshKey}
-            onSelectUser={(uid) => setSelectedUserId(uid)}
+            onSelectUser={openUser}
             onFailRefundPack={handleFailRefundPack}
             onDeletePack={handleDeletePack}
           />
@@ -280,18 +291,19 @@ export function AdminDashboard({
           <BillingTab
             lang={lang}
             refreshKey={refreshKey}
-            onSelectUser={(uid) => setSelectedUserId(uid)}
+            onSelectUser={openUser}
           />
         )}
       </div>
 
       {/* User Detail Drawer */}
-      {selectedUserId && (
+      {drawer && (
         <UserDetailDrawer
           lang={lang}
-          userId={selectedUserId}
+          userId={drawer.userId}
+          notice={drawer.notice}
           adminEmail={adminEmail}
-          onClose={() => setSelectedUserId(null)}
+          onClose={() => setDrawer(null)}
           onDataChanged={triggerRefresh}
           onNotify={notify}
           onFailRefundPack={(packId) => handleFailRefundPack(packId)}

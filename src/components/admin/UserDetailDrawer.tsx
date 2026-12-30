@@ -15,12 +15,14 @@ import {
   formatDateTime,
   formatMoney,
   type AdminLang,
+  type AdminNotice,
   type AdminUserDetailData,
 } from "./admin-i18n";
 
 interface UserDetailDrawerProps {
   lang: AdminLang;
   userId: string;
+  notice?: AdminNotice;
   adminEmail: string;
   onClose: () => void;
   onDataChanged: () => void;
@@ -37,6 +39,7 @@ export function UserDetailDrawer(props: UserDetailDrawerProps) {
 function AccountDrawer({
   lang,
   userId,
+  notice,
   adminEmail,
   onClose,
   onDataChanged,
@@ -219,7 +222,7 @@ function AccountDrawer({
         className="flex h-full w-full max-w-2xl flex-col border-l-2 border-[#1E1B2E] bg-[#FFFDF7] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b-2 border-[#1E1B2E] bg-white px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b-2 border-[#1E1B2E] bg-white px-5 py-4">
           <h2 className="text-base font-black text-[#1E1B2E]">{t.drawer.title}</h2>
           <button
             type="button"
@@ -231,6 +234,18 @@ function AccountDrawer({
           </button>
         </div>
 
+        {notice && (
+          <div
+            role={notice.tone === "error" ? "alert" : "status"}
+            className={`max-h-[30dvh] shrink-0 overflow-y-auto border-b-2 px-5 py-3 text-sm font-bold [overflow-wrap:anywhere] ${
+              notice.tone === "error"
+                ? "border-rose-600 bg-rose-50 text-rose-800"
+                : "border-emerald-700 bg-emerald-50 text-emerald-900"
+            }`}
+          >
+            {notice.message}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
           {loading ? (
             <div className="py-16 text-center text-sm font-bold text-[#1E1B2E]/60">
