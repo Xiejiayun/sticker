@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Coins,
   LogOut,
@@ -18,16 +18,7 @@ import {
   type AdminUserDetailData,
 } from "./admin-i18n";
 
-export function UserDetailDrawer({
-  lang,
-  userId,
-  adminEmail,
-  onClose,
-  onDataChanged,
-  onNotify,
-  onFailRefundPack,
-  onDeletePack,
-}: {
+interface UserDetailDrawerProps {
   lang: AdminLang;
   userId: string;
   adminEmail: string;
@@ -36,7 +27,23 @@ export function UserDetailDrawer({
   onNotify: (msg: string, tone?: "success" | "error") => void;
   onFailRefundPack: (packId: string) => Promise<void>;
   onDeletePack: (packId: string) => Promise<void>;
-}) {
+}
+
+export function UserDetailDrawer(props: UserDetailDrawerProps) {
+  // Remount before rendering a new account so even unsaved edits and retry IDs stay with their owner.
+  return <AccountDrawer key={props.userId} {...props} />;
+}
+
+function AccountDrawer({
+  lang,
+  userId,
+  adminEmail,
+  onClose,
+  onDataChanged,
+  onNotify: notify,
+  onFailRefundPack,
+  onDeletePack,
+}: UserDetailDrawerProps) {
   const t = ADMIN_TEXT[lang];
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,26 +57,44 @@ export function UserDetailDrawer({
   const pendingAdjustment = useRef<{ key: string; requestId: string } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  const loadDetail = useCallback(async () => {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const active = useRef(false);
+
+  function refreshDetail() {
     setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as AdminUserDetailData;
-      setDetail(json);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.messages.requestFailed);
-    } finally {
-      setLoading(false);
-    }
-  }, [t.messages.requestFailed, userId]);
+    setRefreshKey(key => key + 1);
+  }
+
+  function onNotify(message: string, tone: "success" | "error") {
+    if (active.current) notify(message, tone);
+  }
 
   useEffect(() => {
-    loadDetail();
-  }, [loadDetail]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.current = true;
+    setError(null);
+    async function loadDetail() {
+      try {
+        const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+          cache: "no-store", signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as AdminUserDetailData;
+        if (json?.user?.id !== userId) throw new Error(t.messages.requestFailed);
+        if (!signal.aborted) setDetail(json);
+      } catch (err) {
+        if (!signal.aborted) setError(err instanceof Error ? err.message : t.messages.requestFailed);
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    void loadDetail();
+    return () => {
+      active.current = false;
+      controller.abort();
+    };
+  }, [refreshKey, t.messages.requestFailed, userId]);
 
   const currentBalance = detail?.wallet?.balance ?? 0;
   const parsedAmount =
@@ -143,7 +168,7 @@ export function UserDetailDrawer({
       }
       setAmountInput("");
       setReason("");
-      await loadDetail();
+      refreshDetail();
       onDataChanged();
     } catch {
       onNotify(t.messages.adjustUnconfirmed, "error");
@@ -176,7 +201,7 @@ export function UserDetailDrawer({
         return;
       }
       onNotify(t.messages.revokeSuccess(json.revokedCount ?? 0), "success");
-      await loadDetail();
+      refreshDetail();
       onDataChanged();
     } catch {
       onNotify(t.messages.requestFailed, "error");
@@ -517,7 +542,7 @@ export function UserDetailDrawer({
                                 type="button"
                                 onClick={async () => {
                                   await onFailRefundPack(p.id);
-                                  await loadDetail();
+                                  refreshDetail();
                                 }}
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-1 text-[11px] font-extrabold"
                               >
@@ -530,7 +555,7 @@ export function UserDetailDrawer({
                                 onClick={async () => {
                                   if (!window.confirm(t.packs.confirmDelete)) return;
                                   await onDeletePack(p.id);
-                                  await loadDetail();
+                                  refreshDetail();
                                 }}
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#E04848] bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-[#B91C1C]"
                               >
