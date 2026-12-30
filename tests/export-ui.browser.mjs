@@ -3321,6 +3321,59 @@ test('studio keeps separate drafts through sign-out, guest editing and switching
   await openAs(other, 'Second author dog');
 });
 
+for (const asGuest of [false, true]) {
+  test(`unread Studio draft is protected during ${asGuest ? 'temporary guest editing' : 'author retry'}`, async suite => {
+    const page = await browserFixture(suite);
+    if (asGuest) await page.route('**/api/auth/get-session*', route => route.fulfill({json:null}));
+    const owner = asGuest ? null : user.id;
+    const key = studioDraftKey(owner);
+    const original = JSON.stringify({ownerUserId:owner, userPrompt:'Saved owl', workflowStep:1});
+    await page.addInitScript(({key, original}) => {
+      const getItem = Storage.prototype.getItem;
+      sessionStorage.setItem(key, original);
+      window.blockDraftRead = true;
+      Storage.prototype.getItem = function(name) {
+        if (this === sessionStorage && name === key && window.blockDraftRead) {
+          throw new DOMException('Unavailable', 'SecurityError');
+        }
+        return getItem.call(this, name);
+      };
+    }, {key, original});
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.getByRole('alert').filter({hasText:'Could not read'}).waitFor({timeout:5000});
+    const retry = page.getByRole('button', {name:'Retry', exact:true});
+    await retry.click();
+    const temporary = page.getByRole('button', {name:'Use a temporary draft'});
+    await temporary.waitFor();
+    const prompt = page.locator('#studio-prompt');
+    assert.equal(await prompt.count(), 0);
+    const flush = () => page.evaluate(key => {
+      window.dispatchEvent(new Event('pagehide'));
+      return sessionStorage.getItem(key);
+    }, key);
+    await page.evaluate(() => { window.blockDraftRead = false; });
+    assert.equal(await flush(), original);
+    if (!asGuest) {
+      await retry.click();
+      assert.equal(await prompt.inputValue(), 'Saved owl');
+      await prompt.fill('Edited owl');
+      await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key)).userPrompt === 'Edited owl', key);
+      assert.equal(JSON.parse(await flush()).userPrompt, 'Edited owl');
+      return;
+    }
+    await temporary.click();
+    await page.getByRole('status').filter({hasText:'Temporary draft'}).waitFor();
+    await prompt.fill('Temporary fox');
+    await page.locator('input[type="file"]').first().setInputFiles({
+      name:'sample.png', mimeType:'image/png', buffer:Buffer.from('guest'),
+    });
+    await page.getByText('Please sign in before uploading photos').waitFor();
+    assert.equal(await page.getByText(/draft (is )?saved/i).count(), 0);
+    assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), false);
+    assert.equal(await flush(), original);
+  });
+}
+
 test('studio preserves draft photos and the locked look until previews can be restored', async suite => {
   const page = await browserFixture(suite);
   const key = 'stickerjam_studio_draft_v1';
