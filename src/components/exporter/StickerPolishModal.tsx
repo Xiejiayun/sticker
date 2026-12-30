@@ -1,8 +1,8 @@
 "use client";
+
+import { EditorDialog } from "@/components/EditorDialog";
 import { truncateCaption } from "@/config/captions.mjs";
 import { useCopy } from "@/i18n/useCopy";
-
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
@@ -140,10 +140,6 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   useEffect(() => {
     if (stickerIndex === null) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-        return;
-      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowLeft") {
@@ -156,7 +152,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [stickerIndex, totalCount, onClose, onSelectIndex, onPrevious, onNext]);
+  }, [stickerIndex, totalCount, onSelectIndex, onPrevious, onNext]);
 
   useEffect(() => {
     return () => {
@@ -244,14 +240,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           : { backgroundColor: "#EDEDED" };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B2E]/65 p-3 sm:p-6 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
+    <EditorDialog
+      className="bg-[#1E1B2E]/65 p-3 sm:p-6"
       aria-label={copy("Polish sticker #{value0}", { value0: displayNumber })}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClose={onClose}
     >
       <div className="sticker-card relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden bg-[#FFFDF7]">
         {/* Modal Header */}
@@ -288,6 +280,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             </button>
             <button
               type="button"
+              data-initial-focus
               onClick={onClose}
               className="ms-1 flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-[#FFF0F0] text-[#E04848] hover:bg-[#FFE1E1] cursor-pointer"
               aria-label={copy("Close")}
@@ -688,6 +681,6 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           </div>
         </div>
       </div>
-    </div>
+    </EditorDialog>
   );
 }

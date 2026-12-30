@@ -54,7 +54,7 @@ button, h1, h2, h3, p {
   pointer-events: none;
 }
 
-html:has(.verification-dialog[open]) {
+html:has(.verification-dialog[open], .editor-dialog[open]) {
   overflow: hidden;
 }
 

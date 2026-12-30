@@ -195,6 +195,62 @@ test('export cards fit localized copy feedback and download labels at 320px', as
   assert.deepEqual(clipped, []);
 });
 
+for (const editor of ['sticker polish', 'action library']) {
+  test(`${editor} keeps focus inside the dialog and returns it to the opener`, async suite => {
+    const page = await browserFixture(suite);
+    await page.setViewportSize({ width:390, height:730 });
+    const polish = editor === 'sticker polish';
+    const modal = page.getByRole('dialog');
+    const trigger = polish
+      ? page.getByTitle('Click to polish').first()
+      : page.getByRole('button', { name:'Pick library action for slot 1', exact:true });
+    const close = modal.getByRole('button', { name:polish ? 'Close' : 'Close action library', exact:true });
+    const initial = polish ? close : modal.getByRole('searchbox');
+    if (polish) {
+      await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+    } else {
+      await page.goto(new URL('/en/studio', origin).href);
+      await page.locator('#studio-prompt').fill('An expressive tabby');
+      await page.getByTestId('step1-skip-to-pack-btn').click();
+      await page.getByTestId('toggle-slot-editor-btn').click();
+    }
+    const focused = element => element.evaluate(node => node === document.activeElement);
+    const opener = await trigger.elementHandle();
+    await trigger.press('Enter');
+    await modal.waitFor();
+    assert.ok(await focused(initial));
+    assert.ok(await modal.evaluate(node => node.matches(':modal')));
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), 'hidden');
+    await opener.evaluate(node => node.focus());
+    assert.ok(await focused(initial), 'background controls should be inert');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await modal.evaluate(node => node.contains(document.activeElement)));
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(initial));
+    await initial.dispatchEvent('keydown', { key:'Escape', isComposing:true, keyCode:229 });
+    assert.ok(await modal.isVisible());
+    if (polish) {
+      const next = modal.getByRole('button', { name:'Next sticker' });
+      await next.press('Enter');
+      assert.equal(await modal.getAttribute('aria-label'), 'Polish sticker #2');
+      assert.ok(await focused(next));
+    }
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state:'detached' });
+    assert.ok(await focused(trigger));
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), 'hidden');
+
+    await trigger.press('Enter');
+    await close.click();
+    assert.ok(await focused(trigger));
+    await trigger.press('Enter');
+    await modal.waitFor();
+    await page.mouse.click(4, 4);
+    await modal.waitFor({ state:'detached' });
+    assert.ok(await focused(trigger));
+  });
+}
+
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {
   const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
@@ -1614,9 +1670,11 @@ test('studio keeps the action library search when the credit balance arrives lat
   await library.getByRole('checkbox', { name:'Also update caption' }).uncheck();
   await search.fill('记得带伞');
   await umbrella.waitFor();
+  await umbrella.focus();
   balance.resolve();
   await page.getByTestId('studio-credit-balance').getByText('Credits: 88', { exact:true }).waitFor();
   assert.equal(await search.inputValue(), '记得带伞');
+  assert.ok(await umbrella.evaluate(node => node === document.activeElement));
   await umbrella.click();
   assert.match(await page.getByTestId('slot-preview-0').innerText(), /☔/);
   assert.equal(await caption.inputValue(), 'Custom caption');

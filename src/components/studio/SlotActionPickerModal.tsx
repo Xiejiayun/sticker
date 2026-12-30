@@ -1,9 +1,9 @@
 "use client";
-import { useCopy } from "@/i18n/useCopy";
 
-
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
+import { EditorDialog } from "@/components/EditorDialog";
+import { useCopy } from "@/i18n/useCopy";
 import {
   THEME_PACKS,
   getDefaultSlotCaption,
@@ -57,17 +57,6 @@ export function SlotActionPickerModal({
   const [themeFilter, setThemeFilter] = useState<string>("all");
   const [applyCaption, setApplyCaption] = useState(true);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
-
   const filteredEntries = useMemo(() => {
     if (!open || targetSlotIndex === null) return [];
     const q = searchQuery.trim().toLowerCase();
@@ -97,14 +86,10 @@ export function SlotActionPickerModal({
   if (!open || targetSlotIndex === null) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
+    <EditorDialog
+      className="bg-black/50 p-4"
       aria-labelledby="action-picker-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClose={onClose}
     >
       <div className="sticker-card flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden bg-[#FFFDF7]">
         {/* Header */}
@@ -140,7 +125,7 @@ export function SlotActionPickerModal({
                   copy("Search poses, captions, or themes (e.g., coffee, hug, meme...)")
                 }
                 className="w-full bg-transparent text-xs font-bold text-[#1E1B2E] outline-none"
-                autoFocus
+                data-initial-focus
               />
             </div>
 
@@ -244,6 +229,6 @@ export function SlotActionPickerModal({
           )}
         </div>
       </div>
-    </div>
+    </EditorDialog>
   );
 }
