@@ -166,6 +166,14 @@ function pendingJob(id: string, gridSize: GridSize): ActivePackJob {
   return { id, gridSize, status: "PENDING", masterImageUrl: null, errorMessage: null };
 }
 
+function isExpectedJob(job: ActivePackJob | undefined, id: string, gridSize: GridSize): job is ActivePackJob {
+  return job?.id === id && job.gridSize === gridSize &&
+    (job.status === "PENDING" || job.status === "PROCESSING" || job.status === "COMPLETED" || job.status === "FAILED") &&
+    (job.errorMessage == null || typeof job.errorMessage === "string") &&
+    (job.errorCode == null || typeof job.errorCode === "string") &&
+    (job.masterImageUrl == null || typeof job.masterImageUrl === "string");
+}
+
 function toInitialPackDetail(job: ActivePackJob): PackDetail | undefined {
   if (
     typeof job.styleId === "string" &&
@@ -924,6 +932,7 @@ export function StudioWorkspace({
 
   const activeJobId = activeJob?.id ?? null;
   const activeJobStatus = activeJob?.status ?? null;
+  const activeJobGridSize = activeJob?.gridSize;
 
   const clearUsedRebate = useCallback(() => {
     if (!rebateLookId) return;
@@ -936,7 +945,7 @@ export function StudioWorkspace({
 
   // Poll active generation job with chained backoff (2s -> 3s -> 5s), AbortController, and 6.5m ceiling
   useEffect(() => {
-    if (!userId || !activeJobId || statusCheck === "paused" || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
+    if (!userId || !activeJobId || !activeJobGridSize || statusCheck === "paused" || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
       return;
     }
 
@@ -978,7 +987,7 @@ export function StudioWorkspace({
         if (res.ok) {
           const data = (await res.json()) as { pack?: ActivePackJob };
           if (cancelled) return;
-          if (data.pack?.id === activeJobId) {
+          if (isExpectedJob(data?.pack, activeJobId, activeJobGridSize)) {
             setActiveJob(data.pack);
             if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
               setStatusCheck(null);
@@ -1009,7 +1018,7 @@ export function StudioWorkspace({
       clearTimeout(deadline);
       if (timer) clearTimeout(timer);
     };
-  }, [activeJobId, activeJobStatus, statusCheck, userId, clearUsedRebate]);
+  }, [activeJobId, activeJobGridSize, activeJobStatus, statusCheck, userId, clearUsedRebate]);
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     if (workflowActionRef.current || workflowBusy) return;
@@ -2185,7 +2194,7 @@ export function StudioWorkspace({
         const probe = await fetch(`/api/packs/${encodeURIComponent(packIdToProbe)}`);
         if (probe.ok) {
           const probed = (await probe.json()) as { pack?: ActivePackJob };
-          if (probed.pack?.id === packIdToProbe) {
+          if (isExpectedJob(probed?.pack, packIdToProbe, gridSize)) {
             setActiveJob(probed.pack);
             setRecoveredNotice(true);
             if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
@@ -2332,9 +2341,10 @@ export function StudioWorkspace({
         }),
       });
 
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = (await res.json().catch(() => null) ?? {}) as {
         pack?: ActivePackJob;
         packId?: string;
+        status?: string;
         refundPending?: boolean;
         deduplicated?: boolean;
         creditCost?: number;
@@ -2346,7 +2356,7 @@ export function StudioWorkspace({
       };
 
       const resolvedErrorCode =
-        data.code ??
+        (typeof data.code === "string" ? data.code : undefined) ??
         (!res.ok && (res.status === 408 || res.status === 504 || res.status === 524)
           ? "UPSTREAM_TIMEOUT"
           : !res.ok && res.status === 429
@@ -2355,54 +2365,56 @@ export function StudioWorkspace({
               ? "UPSTREAM_UNAVAILABLE"
               : undefined);
 
-      if (typeof data.remainingBalance === "number") {
-        setBalance(data.remainingBalance);
-        setCachedBalance(data.remainingBalance, session.user.id);
+      const { pack, remainingBalance } = data;
+      if (
+        !data.refundPending &&
+        data.packId === expectedPackId &&
+        isExpectedJob(pack, expectedPackId, gridSize) &&
+        data.status === pack.status &&
+        typeof remainingBalance === "number" && Number.isSafeInteger(remainingBalance) && remainingBalance >= 0
+      ) {
+        setBalance(remainingBalance);
+        setCachedBalance(remainingBalance, session.user.id);
+        if (data.deduplicated === true) setRecoveredNotice(true);
+        setActiveJob({
+          ...pack,
+          ...(resolvedErrorCode ? { errorCode: resolvedErrorCode } : {}),
+        });
+        if (pack.status === "COMPLETED" || pack.status === "FAILED") {
+          clearPendingGeneration(session.user.id, expectedPackId);
+          if (pack.status === "COMPLETED") clearUsedRebate();
+        }
+        return;
       }
-      if (data.refundPending) {
+
+      // A malformed success or a conflicting receipt cannot confirm a debit or a refund.
+      // Only query the ID derived before the POST, even if the response names another pack.
+      if (res.ok || data.refundPending || data.packId != null || pack != null) {
         setActiveJob(pendingJob(expectedPackId, gridSize));
         setStatusCheck("checking");
         return;
       }
-      if (data.deduplicated) setRecoveredNotice(true);
-      if (data.pack) {
-        setActiveJob({
-          ...data.pack,
-          ...(resolvedErrorCode ? { errorCode: resolvedErrorCode } : {}),
-        });
-        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
-          clearPendingGeneration(session.user.id, expectedPackId);
-          if (data.pack.status === "COMPLETED") clearUsedRebate();
-        }
-      }
 
-      if (!res.ok) {
-        if (!data.pack && (res.status === 408 || res.status >= 500)) {
-          if (await probeExpectedPack(expectedPackId, session.user.id)) return;
-          if (!requestSaved) {
-            setError(unsavedRequest);
-            return;
-          }
-        } else if (!data.pack && !existingPending && res.status >= 400 && res.status < 500) {
-          // A rejected retry doesn't tell us whether the earlier POST succeeded.
-          clearPendingGeneration(session.user.id, expectedPackId);
+      if (res.status === 408 || res.status >= 500) {
+        if (await probeExpectedPack(expectedPackId, session.user.id)) return;
+        if (!requestSaved) {
+          setError(unsavedRequest);
+          return;
         }
-        const nextBase = data.baseCreditCost ?? data.creditCost;
-        if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
-          setUpdatedCosts((costs) => ({ ...costs, [gridSize === "4x4" ? "cost4x4" : "cost3x3"]: nextBase }));
-          if (rebateLookId && data.rebateAmount === 0) clearUsedRebate();
-          if (rebateLookId && isCreditCost(data.rebateAmount)) setRebateAmount(data.rebateAmount);
-          setError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
-        } else if (data.code === "INSUFFICIENT_CREDITS") {
-          setError(insufficientCreditsMessage(currentCost));
-        } else if (!data.pack) {
-          setError(errorCopy(copy, data.error, "Failed to start generation", resolvedErrorCode));
-        }
-        return;
+      } else if (!existingPending && res.status >= 400 && res.status < 500) {
+        // A rejected retry doesn't tell us whether the earlier POST succeeded.
+        clearPendingGeneration(session.user.id, expectedPackId);
       }
-
-      if (data.packId && !data.pack) {
-        setActiveJob(pendingJob(data.packId, gridSize));
+      const nextBase = data.baseCreditCost ?? data.creditCost;
+      if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
+        setUpdatedCosts((costs) => ({ ...costs, [gridSize === "4x4" ? "cost4x4" : "cost3x3"]: nextBase }));
+        if (rebateLookId && data.rebateAmount === 0) clearUsedRebate();
+        if (rebateLookId && isCreditCost(data.rebateAmount)) setRebateAmount(data.rebateAmount);
+        setError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
+      } else if (data.code === "INSUFFICIENT_CREDITS") {
+        setError(insufficientCreditsMessage(currentCost));
+      } else {
+        setError(errorCopy(copy, data.error, "Failed to start generation", resolvedErrorCode));
       }
     } catch (err) {
       // Connection dropped before receiving the response: immediately probe the server

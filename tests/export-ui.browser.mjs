@@ -17,6 +17,10 @@ function pendingPack(page, owner = user.id) {
   return page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), pendingGenerationKey(owner));
 }
 
+function packReceipt(pack, remainingBalance) {
+  return { packId:pack.id, status:pack.status, pack, remainingBalance };
+}
+
 async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector', themeId = 'daily-essentials', distinctCells = false } = {}) {
   const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
   suite.after(() => browser.close());
@@ -53,12 +57,15 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
   const pack = { id, status:'COMPLETED', gridSize:`${dims}x${dims}`, themeId, styleId, userPrompt:'fixture',
     masterImageUrl:new URL('/media/fixture.png',origin).href, errorMessage:null, createdAt:'2026-11-29T00:00:00Z',
     slotsConfig:Array.from({length:dims*dims},(_,index) => ({ index,pose:'jump in place',caption:'' })) };
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === '/api/auth/get-session') return route.fulfill({ json:{ user,session:{userId:user.id} }, headers:{'Access-Control-Allow-Origin':origin.origin,'Access-Control-Allow-Credentials':'true'} });
     if (url.origin !== origin.origin) return route.abort();
     if (url.pathname === '/api/credits') return route.fulfill({json:{balance:100}});
-    if (request.method() === 'POST' && url.pathname === '/api/packs' && submit) return submit(route,pack);
+    if (request.method() === 'POST' && url.pathname === '/api/packs' && submit) {
+      const packId = await derivePackIdFromRequest(user.id, request.postDataJSON().clientRequestId);
+      return submit(route, { ...pack, id:packId });
+    }
     if (request.method() !== 'GET') return route.abort();
     if (url.pathname === `/api/packs/${id}`) return route.fulfill({json:{pack}});
     if (url.pathname === `/api/packs/${id}/assets`) return route.fulfill({json:{assets:{},creditCost:5}});
@@ -1240,7 +1247,7 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   const requests=[];
   const page=await browserFixture(suite,(route,pack)=>{
     const body=route.request().postDataJSON(); requests.push(body);
-    return route.fulfill({status:201,json:{pack:{...pack, gridSize:body.gridSize,themeId:body.themeId},remainingBalance:90}});
+    return route.fulfill({status:201,json:packReceipt({...pack, gridSize:body.gridSize,themeId:body.themeId},90)});
   });
   await page.goto(new URL('/en/studio',origin).href);
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact: true }).waitFor();
@@ -1264,7 +1271,7 @@ test('studio uses runtime prices and asks again before charging a changed look o
     if (packs.length === 1) return route.fulfill({ status:409, json:{
       code:'CREDIT_COST_CHANGED', creditCost:11, baseCreditCost:11, rebateAmount:0,
     } });
-    return route.fulfill({ status:201, json:{ pack, remainingBalance:89 } });
+    return route.fulfill({ status:201, json:packReceipt(pack, 89) });
   });
   await page.route('**/api/credits?summary=1', route => route.fulfill({ json:{
     balance:100, lookExploreCost:7, gridCosts:{ '3x3':13, '4x4':21 },
@@ -1311,7 +1318,7 @@ test('studio re-quotes a restored draft, keeping an eligible rebate and dropping
     if (requests.length <= 2) return route.fulfill({ status:409, json:{
       code:'CREDIT_COST_CHANGED', baseCreditCost:14, rebateAmount, creditCost:14 - rebateAmount,
     } });
-    return route.fulfill({ status:201, json:{ pack, remainingBalance:86 } });
+    return route.fulfill({ status:201, json:packReceipt(pack, 86) });
   });
   await page.setViewportSize({ width:320, height:640 });
   await page.addInitScript(draft => sessionStorage.setItem('stickerjam_studio_draft_v1', JSON.stringify(draft)), {
@@ -1334,6 +1341,83 @@ test('studio re-quotes a restored draft, keeping an eligible rebate and dropping
   assert.deepEqual(requests.map(body => [body.expectedCreditCost, body.rebateLookId]), [
     [8, rebateLookId], [12, rebateLookId], [14, undefined],
   ]);
+});
+
+test('studio checks malformed pack receipts by the original ID before updating credits or reporting a refund', async suite => {
+  const variants = [
+    () => ({ contentType:'text/html', body:'Gateway unavailable' }),
+    () => ({ json:{ remainingBalance:95 } }),
+    receipt => ({ json:{ ...receipt, packId:id } }),
+    receipt => ({ status:409, json:{ ...receipt, pack:{ ...receipt.pack, id } } }),
+    receipt => ({ json:{ ...receipt, pack:{ ...receipt.pack, gridSize:'4x4' } } }),
+    receipt => ({ json:{ ...receipt, status:'COMPLETED' } }),
+    receipt => ({ json:{ ...receipt, status:'UNKNOWN', pack:{ ...receipt.pack, status:'UNKNOWN' } } }),
+    receipt => ({ json:{ ...receipt, remainingBalance:-10 } }),
+    receipt => ({ json:{ ...receipt, remainingBalance:2.5 } }),
+  ];
+  const requests = [], lookups = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    const variant = variants[requests.length];
+    requests.push(route.request().postDataJSON().clientRequestId);
+    const receipt = packReceipt({ ...pack, status:'FAILED', masterImageUrl:null }, 90);
+    return route.fulfill(variant ? variant(receipt) : { status:422, json:receipt });
+  });
+  await page.route('**/api/packs/*', route => {
+    lookups.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status:404, json:{} });
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  const balance = page.getByTestId('studio-credit-balance');
+  await balance.getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A curious orange cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  const refunded = page.getByText('Generation Failed (Credits Auto-Refunded)');
+  for (const [index] of variants.entries()) {
+    await Promise.all([page.waitForResponse('**/api/packs/*', { timeout:5000 }), generate.click()]);
+    await generate.waitFor();
+    assert.equal(await refunded.count(), 0, `invalid receipt ${index}`);
+    assert.equal(await balance.innerText(), 'Credits: 100');
+    assert.equal((await pendingPack(page))?.clientRequestId, requests[0]);
+  }
+  const original = await derivePackIdFromRequest(user.id, requests[0]);
+  assert.deepEqual([...new Set(lookups)], [`/api/packs/${original}`]);
+  await generate.click();
+  await refunded.waitFor();
+  await balance.getByText('Credits: 90', { exact:true }).waitFor();
+  assert.equal(await pendingPack(page), null);
+  assert.deepEqual(requests, Array(variants.length + 1).fill(requests[0]));
+});
+
+test('studio ignores mismatched grids and unknown statuses during both recovery and polling', async suite => {
+  let original, posts = 0, reads = 0;
+  const page = await browserFixture(suite, (route, pack) => {
+    posts++;
+    original = pack.id;
+    return route.abort('connectionreset');
+  });
+  await page.route('**/api/packs/*', route => {
+    assert.equal(new URL(route.request().url()).pathname, `/api/packs/${original}`);
+    reads++;
+    const pack = { id:original, gridSize:'3x3', status:'FAILED', masterImageUrl:null, errorMessage:null };
+    if (reads === 1 || reads === 3) pack.gridSize = '4x4';
+    if (reads === 2 || reads === 4) pack.status = 'UNKNOWN';
+    return route.fulfill({ json:{ pack } });
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('Sleeping cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByText(/Connection lost/).waitFor({ timeout:6000 });
+  assert.equal(reads, 2);
+  assert.equal((await pendingPack(page))?.packId, original);
+  await page.reload();
+  await page.getByText('Checking your request. No need to submit again.').waitFor();
+  await page.getByText('Generation Failed (Credits Auto-Refunded)').waitFor();
+  assert.equal(reads, 5);
+  assert.equal(posts, 1);
+  assert.equal(await pendingPack(page), null);
 });
 
 test('studio checks an unconfirmed refund across reload and poll timeout without resubmitting', async suite => {
@@ -1616,7 +1700,7 @@ test('studio restores authored captions and language after No Text without submi
   const page = await browserFixture(suite, (route, pack) => {
     const body = route.request().postDataJSON();
     requests.push(body);
-    return route.fulfill({ status:201, json:{ pack:{ ...pack, slotsConfig:body.slots }, remainingBalance:90 } });
+    return route.fulfill({ status:201, json:packReceipt({ ...pack, slotsConfig:body.slots }, 90) });
   });
   await page.setViewportSize({ width:390, height:844 });
   await page.goto(new URL('/en/studio?theme=daily-essentials', origin).href);
@@ -1729,7 +1813,7 @@ test('studio: open a family theme, filter care packs and mix a wordless reaction
   const page = await browserFixture(suite, (route, pack) => {
     const body = route.request().postDataJSON();
     requests.push(body);
-    return route.fulfill({ status: 201, json: { pack: { ...pack, themeId: body.themeId, slotsConfig: body.slots }, remainingBalance: 90 } });
+    return route.fulfill({ status: 201, json: packReceipt({ ...pack, themeId: body.themeId, slotsConfig: body.slots }, 90) });
   });
   await page.goto(new URL('/en/studio?theme=family-check-in', origin).href);
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact: true }).waitFor();
@@ -1770,7 +1854,7 @@ test('studio: switch storyboard sizes, edit a comic, generate once and download 
   const page = await browserFixture(suite, (route, pack) => {
     const body = route.request().postDataJSON();
     requests.push(body);
-    return route.fulfill({ status:201, json:{ pack:{ ...pack, gridSize:body.gridSize, themeId:body.themeId, slotsConfig:body.slots }, remainingBalance:90 } });
+    return route.fulfill({ status:201, json:packReceipt({ ...pack, gridSize:body.gridSize, themeId:body.themeId, slotsConfig:body.slots }, 90) });
   }, { distinctCells:true });
   await page.goto(new URL('/en/studio', origin).href);
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
@@ -1901,7 +1985,7 @@ test('studio keeps the pack request through early 404s, a reload and gateway tim
     if (requests.length === 2) return route.fulfill({ status:524, contentType:'text/html', body:'Gateway timeout' });
     if (requests.length === 3) return route.fulfill({ status:408, json:{} });
     if (requests.length === 4) return route.fulfill({ status:429, json:{} });
-    return route.fulfill({ json:{ pack:{ ...pack, id:packId }, remainingBalance:90, deduplicated:true } });
+    return route.fulfill({ json:{ ...packReceipt({ ...pack, id:packId }, 90), deduplicated:true } });
   });
   await page.route('**/api/packs/*', route => {
     lookups.push(new URL(route.request().url()).pathname);
@@ -1990,7 +2074,7 @@ test('studio retries a disconnected pack in memory when browser storage is unava
     if (posts.length === 1) return route.abort('connectionreset');
     if (posts.length === 2) return route.fulfill({ status:524, contentType:'text/html', body:'Timeout' });
     const packId = await derivePackIdFromRequest(user.id, body.clientRequestId);
-    return route.fulfill({ json:{ pack:{ id:packId, status:'FAILED', gridSize:body.gridSize }, remainingBalance:100 } });
+    return route.fulfill({ json:packReceipt({ id:packId, status:'FAILED', gridSize:body.gridSize }, 100) });
   });
   await page.addInitScript(() => {
     Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
@@ -2027,7 +2111,7 @@ test('studio can submit a changed pack after an early 404 without replaying the 
   const page = await browserFixture(suite, (route, pack) => {
     requests.push(route.request().postDataJSON());
     if (requests.length === 1) return route.abort('connectionreset');
-    return route.fulfill({ status:201, json:{ pack, remainingBalance:90 } });
+    return route.fulfill({ status:201, json:packReceipt(pack, 90) });
   });
   await page.route('**/api/packs/*', route => route.fulfill({ status:404, json:{} }));
   await page.goto(new URL('/en/studio', origin).href);
@@ -2135,7 +2219,7 @@ test('studio: caption font picker and per-slot rough style previews update live 
     requests.push(body);
     return route.fulfill({
       status: 201,
-      json: { pack: { ...pack, gridSize: body.gridSize, themeId: body.themeId }, remainingBalance: 90 },
+      json: packReceipt({ ...pack, gridSize: body.gridSize, themeId: body.themeId }, 90),
     });
   });
 
@@ -2601,10 +2685,9 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
     return route.fulfill({
       status: 201,
       json: {
-        pack: { ...pack, gridSize: body.gridSize, themeId: body.themeId, creditsCost },
+        ...packReceipt({ ...pack, gridSize: body.gridSize, themeId: body.themeId, creditsCost }, packRequests.length === 1 ? 88 : 78),
         creditsCost,
         rebateApplied: 10 - creditsCost,
-        remainingBalance: packRequests.length === 1 ? 88 : 78,
       },
     });
   });
