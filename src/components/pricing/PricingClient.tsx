@@ -11,6 +11,7 @@ import { BRAND } from "@/config/brand";
 import { DEFAULT_CREDIT_PACKAGES, formatCreditPackageSummary } from "@/config/pricing";
 import { getStylePresetById } from "@/config/styles";
 import { useSession } from "@/lib/auth-client";
+import { UUID_RE } from "@/lib/pack-request-id";
 import {
   getCachedCreditsBalance,
   isCreditBalance,
@@ -42,7 +43,15 @@ interface CreditsResponse {
   order?: OrderStatusPayload;
 }
 
-type CheckoutConfirmState = "idle" | "confirming" | "confirmed" | "delayed" | "failed" | "unverified";
+type CheckoutConfirmState = "idle" | "confirming" | "delayed" | "failed" | "unverified" | { credited: number };
+
+function orderConfirmation(order: OrderStatusPayload | undefined, orderId: string): CheckoutConfirmState {
+  if (order?.id !== orderId || !isCreditCost(order.creditsGranted)) return "unverified";
+  if (order.status === "PAID" && order.credited === true) return { credited: order.creditsGranted };
+  if (order.status === "FAILED" && order.credited === false) return "failed";
+  if (order.status === "PENDING" && order.credited === false) return "confirming";
+  return "unverified";
+}
 
 const LEDGER_LABELS: Record<
   LedgerEntry["type"],
@@ -132,10 +141,11 @@ function AccountPricing({
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [activeCost3x3, setActiveCost3x3] = useState(cost3x3);
   const [activeCost4x4, setActiveCost4x4] = useState(cost4x4);
+  const id = checkoutOrderId?.trim().toLowerCase();
+  const orderId = checkoutStatus === "success" && id && UUID_RE.test(id) ? id : null;
   const [confirmState, setConfirmState] = useState<CheckoutConfirmState>(
-    checkoutStatus === "success" ? (checkoutOrderId ? "confirming" : "unverified") : "idle"
+    checkoutStatus === "success" ? (userId && orderId ? "confirming" : "unverified") : "idle"
   );
-  const [confirmedCredits, setConfirmedCredits] = useState<number | null>(null);
   const [confirmAttempt, setConfirmAttempt] = useState(0);
   const [buyingId, setBuyingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -149,28 +159,12 @@ function AccountPricing({
   }, [cost3x3, cost4x4]);
 
   useEffect(() => {
-    if (!userId) {
-      if (checkoutStatus === "success") {
-        setConfirmState("unverified");
-      }
-      return;
-    }
+    if (!userId) return;
 
     const controller = new AbortController();
     const { signal } = controller;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    const verifyingOrder = checkoutStatus === "success" && Boolean(checkoutOrderId);
-    if (verifyingOrder) {
-      setConfirmState("confirming");
-    } else if (checkoutStatus === "success") {
-      setConfirmState("unverified");
-    } else {
-      setConfirmState("idle");
-    }
-
-    const endpoint = verifyingOrder
-      ? `/api/credits?orderId=${encodeURIComponent(checkoutOrderId!)}`
-      : "/api/credits";
+    const endpoint = orderId ? `/api/credits?orderId=${orderId}` : "/api/credits";
 
     let polls = 0;
     const MAX_POLLS = 15;
@@ -193,14 +187,10 @@ function AccountPricing({
           setActiveCost4x4(data.gridCosts["4x4"]);
         }
 
-        if (verifyingOrder) {
-          if (data.order?.credited) {
-            setConfirmedCredits(data.order.creditsGranted);
-            setConfirmState("confirmed");
-            return;
-          }
-          if (data.order?.status === "FAILED") {
-            setConfirmState("failed");
+        if (orderId) {
+          const result = orderConfirmation(data.order, orderId);
+          if (result !== "confirming") {
+            setConfirmState(result);
             return;
           }
           polls++;
@@ -211,7 +201,7 @@ function AccountPricing({
           }
         }
       } catch {
-        if (!signal.aborted && verifyingOrder) {
+        if (!signal.aborted && orderId) {
           setConfirmState("delayed");
         }
       }
@@ -222,7 +212,7 @@ function AccountPricing({
       controller.abort();
       if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [userId, checkoutStatus, checkoutOrderId, confirmAttempt]);
+  }, [userId, orderId, confirmAttempt]);
 
   async function handleBuy(packageId: string) {
     if (checkout.current) return;
@@ -263,6 +253,19 @@ function AccountPricing({
     }
   }
 
+  const recheck = userId && orderId && (
+    <button
+      type="button"
+      onClick={() => {
+        setConfirmState("confirming");
+        setConfirmAttempt((n) => n + 1);
+      }}
+      className="sticker-btn bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer"
+    >
+      {copy("Recheck")}
+    </button>
+  );
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 space-y-10">
       {/* Checkout feedback banners (verified against owner's settled order & ledger) */}
@@ -278,16 +281,14 @@ function AccountPricing({
         </div>
       )}
 
-      {checkoutStatus === "success" && confirmState === "confirmed" && (
+      {typeof confirmState === "object" && (
         <div
           role="status"
           className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2EC4B6] bg-[#E8FAF8] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
         >
           <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <span>
-            {confirmedCredits !== null
-              ? copy("Payment confirmed! {value0} credits have been added to your wallet.", { value0: numbers.format(confirmedCredits) })
-              : copy("Payment confirmed! Your credits have been added to your wallet.")}
+            {copy("Payment confirmed! {value0} credits have been added to your wallet.", { value0: numbers.format(confirmState.credited) })}
           </span>
         </div>
       )}
@@ -303,13 +304,7 @@ function AccountPricing({
               {copy("Payment settlement is still processing and credits have not posted yet. Recheck in a moment or check the ledger below.")}
             </span>
           </span>
-          <button
-            type="button"
-            onClick={() => setConfirmAttempt((n) => n + 1)}
-            className="sticker-btn bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer"
-          >
-            {copy("Recheck")}
-          </button>
+          {recheck}
         </div>
       )}
 
@@ -328,12 +323,13 @@ function AccountPricing({
       {checkoutStatus === "success" && confirmState === "unverified" && (
         <div
           role="status"
-          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E]/30 bg-[#FFFDF7] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+          className="flex flex-wrap items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E]/30 bg-[#FFFDF7] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
         >
           <ShieldCheck className="h-5 w-5 shrink-0 text-[#0F766E]" />
-          <span>
+          <span className="min-w-0 flex-1 basis-52">
             {copy("If you completed checkout, your credits will appear in your balance and ledger once confirmed.")}
           </span>
+          {recheck}
         </div>
       )}
 

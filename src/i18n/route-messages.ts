@@ -102,7 +102,6 @@ const PRICING_COPY_MESSAGES: readonly string[] = [
   "Instant wallet refund if generation fails",
   "One-Time Credit Packs · Never Expire",
   "Pack Generation",
-  "Payment confirmed! Your credits have been added to your wallet.",
   "Payment confirmed! {value0} credits have been added to your wallet.",
   "Payment settlement is still processing and credits have not posted yet. Recheck in a moment or check the ledger below.",
   "Please sign in before purchasing credits",
