@@ -177,6 +177,91 @@ for (const path of [`/en/packs/view?id=${id}`, `/en/packs/${id}`]) {
   });
 }
 
+test('confirmed sign-out hides artwork even when session refresh stalls or fails', { timeout:30000 }, async suite => {
+  const page = await browserFixture(suite);
+  const release = Promise.withResolvers();
+  let current = 'first-session';
+  await page.clock.install();
+  await page.route('**/api/auth/get-session*', async route => {
+    if (current === null) {
+      await release.promise;
+      return route.fulfill({ status:503, json:{} });
+    }
+    return route.fulfill({ json:{ user, session:{ id:current, userId:user.id } } });
+  });
+  await page.route('**/api/auth/sign-out', route => {
+    current = null;
+    return route.fulfill({ json:{ success:true } });
+  });
+  const card = page.getByTestId('sticker-card-0');
+  const zip = page.getByRole('button', { name:/Download native PNG ZIP/ });
+  const guest = page.locator('main a[href$="/auth"]');
+  const signOut = page.getByRole('button', { name:'Sign Out', exact:true });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await card.waitFor();
+  await zip.waitFor();
+  try {
+    await Promise.all([page.waitForRequest('**/api/auth/get-session*'), signOut.click()]);
+    await guest.waitFor({ timeout:5000 });
+    assert.equal(await card.count(), 0);
+    assert.equal(await zip.count(), 0);
+    assert.equal(await signOut.count(), 0);
+    const failedRefresh = page.waitForResponse('**/api/auth/get-session*');
+    release.resolve();
+    assert.equal((await failedRefresh).status(), 503);
+    await page.clock.fastForward(6100);
+    assert.ok(await guest.isVisible());
+    assert.equal(await card.count(), 0);
+  } finally {
+    release.resolve();
+  }
+
+  // A later login by the same user must be able to open the artwork again.
+  current = 'next-session';
+  await Promise.all([
+    page.waitForResponse('**/api/auth/get-session*'),
+    page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+  ]);
+  await card.waitFor({ timeout:5000 });
+  await signOut.waitFor();
+  assert.equal(await guest.count(), 0);
+});
+
+test('a late sign-out cannot restore a newer signed-out account', { timeout:30000 }, async suite => {
+  const page = await browserFixture(suite);
+  const first = Promise.withResolvers();
+  const second = { ...user, id:'second-author', name:'Second Author' };
+  let current = user;
+  await page.clock.install();
+  await page.route('**/api/auth/get-session*', route => current
+    ? route.fulfill({ json:{ user:current, session:{ id:current.id + '-login', userId:current.id } } })
+    : route.fulfill({ status:503, json:{} }));
+  await page.route('**/api/auth/sign-out', async route => {
+    if (current === user) await first.promise;
+    else current = null;
+    return route.fulfill({ json:{ success:true } });
+  });
+  const button = page.getByRole('button', { name:'Sign Out', exact:true });
+  const guest = page.locator('header a[href="/auth"]');
+  await page.goto(new URL('/en/terms', origin).href);
+  try {
+    await Promise.all([page.waitForRequest('**/api/auth/sign-out'), button.click()]);
+    await page.clock.fastForward(6100);
+    current = second;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('header a[aria-label*="Second Author"]').waitFor();
+    await Promise.all([page.waitForResponse('**/api/auth/get-session*'), button.click()]);
+    await guest.waitFor({ timeout:5000 });
+    const refresh = page.waitForResponse('**/api/auth/get-session*');
+    first.resolve();
+    await refresh;
+    assert.ok(await guest.isVisible());
+    assert.equal(await button.count(), 0);
+  } finally {
+    first.resolve();
+  }
+});
+
 test('signing out while a PNG is encoding prevents a late download', async suite => {
   const page = await browserFixture(suite);
   let signedIn = true;
