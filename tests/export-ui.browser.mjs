@@ -2955,13 +2955,28 @@ test('gallery keeps the previous draft until Remix loads and saves the requested
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), prior);
     assert.equal(await remix.isEnabled(), true);
   }
-  await page.evaluate(() => { Storage.prototype.setItem = window.originalSave; });
+  // Keep the exact draft the gallery saved before Studio can rewrite it on mount.
+  await page.evaluate(key => {
+    Storage.prototype.setItem = function (name, value) {
+      window.originalSave.call(this, name, value);
+      if (this === sessionStorage && name === key) {
+        Storage.prototype.setItem = window.originalSave;
+        sessionStorage.setItem('gallery-remix', value);
+      }
+    };
+  }, key);
   await remix.click();
   await page.getByTestId('studio-stage-3').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('remix'), '1');
   const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key);
   assert.equal(saved.userPrompt, pack.userPrompt);
   assert.equal(saved.slots[0].caption, pack.slotsConfig[0].caption);
+
+  // Reopen Studio as if navigation had been interrupted immediately after saving.
+  await page.addInitScript(key => sessionStorage.setItem(key, sessionStorage.getItem('gallery-remix')), key);
+  await page.goto(new URL('/studio', origin).href);
+  await page.getByTestId('studio-stage-3').waitFor({ timeout:5000 });
+  assert.equal(await page.getByLabel('Caption for #1', { exact:true }).inputValue(), pack.slotsConfig[0].caption);
 });
 
 test('a first Remix leaves the separate guest project available after sign-out', async suite => {
