@@ -463,10 +463,9 @@ export const ADMIN_TEXT = {
       adjustNoChange: (balance: number) => `本次未追加调账，当前余额为 ${balance}。再次调账前请核对积分流水。`,
       adjustUnconfirmed: "未能确认调账结果。请在当前表单中保持内容不变重试，以免重复调账。",
       revokeSuccess: (count: number) => `已吊销 ${count} 条会话`,
-      failRefundSuccess: (refunded: boolean, balance: number) =>
-        refunded
-          ? `已标记为失败并退还积分，用户当前余额 ${balance}`
-          : `状态已更新（积分此前已退还），当前余额 ${balance}`,
+      failRefundSuccess: (balance: number) => `已标记为失败并退还积分，用户当前余额 ${balance}`,
+      refundConflict: "本次请求未退还积分。请核对作品状态和积分流水。",
+      refundUnconfirmed: "未能确认退款结果。请先核对作品状态和积分流水。",
       deleteSuccess: "贴纸包及云端图片已清理",
       requestFailed: "操作失败，请稍后重试",
     },
@@ -631,10 +630,9 @@ export const ADMIN_TEXT = {
       adjustNoChange: (balance: number) => `No additional adjustment applied. Current balance is ${balance}. Check the ledger before adjusting again.`,
       adjustUnconfirmed: "Adjustment unconfirmed. Retry in this form without changing the details to avoid applying it twice.",
       revokeSuccess: (count: number) => `Revoked ${count} session(s)`,
-      failRefundSuccess: (refunded: boolean, balance: number) =>
-        refunded
-          ? `Marked failed & refunded. User balance: ${balance}`
-          : `Updated (already refunded). User balance: ${balance}`,
+      failRefundSuccess: (balance: number) => `Marked failed & refunded. User balance: ${balance}`,
+      refundConflict: "No credits were refunded by this request. Check the pack status and credit ledger.",
+      refundUnconfirmed: "Refund unconfirmed. Check the pack status and credit ledger before trying again.",
       deleteSuccess: "Pack and R2 objects deleted",
       requestFailed: "Action failed, please try again",
     },

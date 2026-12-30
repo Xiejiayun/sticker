@@ -354,6 +354,44 @@ test("admin adjustment replays preserve subsequent credits and respect the origi
   });
 });
 
+test("admin refund conflicts if generation completes or another refund wins after the initial read", async t => {
+  const fx = await createAdminFixture(t);
+  fx.setSession({ user: { id: "operator", email: accessControl.DEFAULT_ADMIN_EMAIL }, session: { id: "local" } });
+  await fx.pg.exec(`
+    insert into "user" (id, name, email) values ('target', 'Local', 'target@example.invalid');
+    insert into credit_wallets (user_id, balance, signup_bonus_claimed) values ('target', 20, true);
+  `);
+  const refund = fx.credits.failPackAndRefundCredits;
+  for (const winner of ["completion", "refund"]) {
+    const id = crypto.randomUUID();
+    await fx.pg.query(`
+      insert into sticker_packs (id, user_id, status, style_id, theme_id, slots_config, credits_cost)
+      values ($1, 'target', 'PROCESSING', 'chibi-handdrawn', 'daily-essentials', '[]', 10)
+    `, [id]);
+    // Interleave a real database transition between the service read and the conditional update.
+    t.mock.method(fx.credits, "failPackAndRefundCredits", async params => {
+      if (winner === "completion") {
+        await fx.pg.query("update sticker_packs set status = 'COMPLETED' where id = $1", [id]);
+      } else {
+        assert.equal((await refund(params)).refunded, true);
+      }
+      return refund(params);
+    }, { times: 1 });
+    const response = await fx.routes.packFailRefundRoute.POST(
+      new Request(`${ORIGIN}/api/admin/packs/${id}/fail-and-refund`, {
+        method: "POST", headers: { "content-type": "application/json", origin: ORIGIN }, body: "{}",
+      }),
+      { params: Promise.resolve({ id }) }
+    );
+    assert.equal(response.status, 409);
+    const { rows } = await fx.pg.query("select status from sticker_packs where id = $1", [id]);
+    assert.equal(rows[0].status, winner === "completion" ? "COMPLETED" : "FAILED");
+    const refunds = (await fx.credits.getCreditLedger("target")).filter(row => row.type === "REFUND" && row.refId === id);
+    assert.equal(refunds.length, winner === "completion" ? 0 : 1);
+    assert.equal(await fx.credits.getCreditBalance("target"), winner === "completion" ? 20 : 30);
+  }
+});
+
 test("admin balance sort treats missing wallets as displayed zero without changing nullable balances", async context => {
   const { pg, adminService } = await createAdminFixture(context);
   await pg.exec(`

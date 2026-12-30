@@ -300,6 +300,7 @@ flowchart LR
    - 浏览器禁用存储或空间不足时，当前页面在内存中保留请求号，沿用相同的账号、内容与过期检查。断线或超时后若仍无法确认结果，提示在本页原样重试。此时刷新或关闭页面可能丢失记录。
 3. **失败终态 + 全额退款 + `REFUND` 流水（`failPackAndRefundCredits`）**：
    - 仅当 `status IN ('PENDING', 'PROCESSING')` 且不存在同 `ref_id` 的 `REFUND` 流水时，在单条 SQL 中置为 `FAILED`、退回余额并记账，确保最多退款一次。
+   - 后台手动退款只在本次实际退还积分时返回成功。若读取后作品已完成或另一请求先退款，返回 `409`。页面刷新列表，并提示核对作品状态和流水。回执中的作品 ID、退款标记或余额异常时，提示结果未确认。
 4. **支付结算 + 钱包入账 + `PURCHASE` 流水（`settlePaidOrderAndGrantCredits`）**：
    - 仅当订单 `status = 'PENDING'` 且无同 `ref_id` 的 `PURCHASE` 流水时，在单条 SQL 中将订单置 `PAID`、记录 `external_id` 与 `paid_at`、增加钱包余额并写入 `PURCHASE` 流水。
 5. **通用 `holdCredits` / `addCredits`**：同样采用单条 CTE 并按 `(user_id, type, ref_id)` 幂等防重（用于 AI 投稿物料生成等场景）。

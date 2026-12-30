@@ -5,32 +5,14 @@ import { chromium } from "playwright-core";
 
 // Render the real client component without creating a public admin route.
 // All page and API responses are local fixtures.
-async function openDrawer(t, onAdjustment, getBalance = () => 5, onRead) {
+async function mountAdmin(t, fixture, onRequest) {
   const { outputFiles } = await build({
     stdin: {
       resolveDir: process.cwd(),
       loader: "tsx",
       contents: `
         import { createRoot } from "react-dom/client";
-        import { useState } from "react";
-        import { UserDetailDrawer } from "./src/components/admin/UserDetailDrawer";
-
-        function Fixture() {
-          const [open, setOpen] = useState(false);
-          const [userId, setUserId] = useState("target");
-          window.selectUser = setUserId;
-          return <>
-            <button onClick={() => setOpen(true)}>View account</button>
-            {open && <UserDetailDrawer lang="en" userId={userId} adminEmail="admin@example.invalid"
-              onClose={() => setOpen(false)} onDataChanged={() => window.refreshes++}
-              onNotify={(message, tone) => {
-                window.lastMessage = message;
-                window.notifications.push(tone);
-              }} />}
-          </>;
-        }
-        window.refreshes = 0;
-        window.notifications = [];
+        ${fixture}
         createRoot(document.getElementById("root")).render(<Fixture />);
       `,
     },
@@ -54,6 +36,35 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5, onRead) {
     if (url.pathname === "/") {
       return route.fulfill({ contentType: "text/html", body: '<!DOCTYPE html><div id="root"></div>' });
     }
+    return onRequest(route, url, method);
+  });
+  await page.goto(origin);
+  await page.addScriptTag({ content: outputFiles[0].text });
+  return page;
+}
+
+async function openDrawer(t, onAdjustment, getBalance = () => 5, onRead) {
+  const page = await mountAdmin(t, `
+    import { useState } from "react";
+    import { UserDetailDrawer } from "./src/components/admin/UserDetailDrawer";
+
+    function Fixture() {
+      const [open, setOpen] = useState(false);
+      const [userId, setUserId] = useState("target");
+      window.selectUser = setUserId;
+      return <>
+        <button onClick={() => setOpen(true)}>View account</button>
+        {open && <UserDetailDrawer lang="en" userId={userId} adminEmail="admin@example.invalid"
+          onClose={() => setOpen(false)} onDataChanged={() => window.refreshes++}
+          onNotify={(message, tone) => {
+            window.lastMessage = message;
+            window.notifications.push(tone);
+          }} />}
+      </>;
+    }
+    window.refreshes = 0;
+    window.notifications = [];
+  `, (route, url, method) => {
     const userId = url.pathname.match(/^\/api\/admin\/users\/(\w+)$/)?.[1];
     if (userId && method === "GET") {
       const detail = {
@@ -65,8 +76,6 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5, onRead) {
     if (url.pathname === "/api/admin/users/target/credits" && method === "POST") return onAdjustment(route);
     return route.abort();
   });
-  await page.goto(origin);
-  await page.addScriptTag({ content: outputFiles[0].text });
   await page.getByRole("button", { name: "View account" }).click();
   await page.getByRole("spinbutton").waitFor();
   return page;
@@ -142,6 +151,57 @@ test("admin detail with another account ID never exposes the adjustment form", a
   await page.getByText("Action failed, please try again").waitFor({ timeout: 3000 });
   assert.equal(await page.getByRole("spinbutton").count(), 0);
   assert.equal(await page.getByText(/@example.invalid/).count(), 0);
+});
+
+const dashboard = `
+  import { AdminDashboard } from "./src/components/admin/AdminDashboard";
+  function Fixture() {
+    return <AdminDashboard locale="en" adminEmail="operator@example.invalid" currentSessionId={null} />;
+  }
+`;
+
+function overviewWithPack(id) {
+  return {
+    users: { total: 1, new24h: 0, new7d: 0, active24h: 1, active7d: 1, withPacks: 1 },
+    sessions: { active: 1, logins24h: 1, logins7d: 1 },
+    packs: { total: 1, completed: 0, failed: 0, stuck: 1, avgPerUser: 1, successRate: null,
+      last7d: 1, last24h: 1, grid3x3: 1, grid4x4: 0 },
+    credits: { totalBalance: 20, netConsumed: 10, lookbookExplores: 0, storeAssetGenerations: 0 },
+    billing: { revenueByCurrency: [], pendingOrders: 0, failedOrders: 0, paidOrders: 0 },
+    dailyTrends: [], topStyles: [], topThemes: [], topCreators: [], recentLogins: [],
+    runtimeConfig: { adminCount: 1, adminEmail: "operator@example.invalid", allowlistEmails: [],
+      gridCosts: { "3x3": 10, "4x4": 15 }, allowlistCount: 0 },
+    stuckPacks: [{ id, userId: "target", userEmail: "target@example.invalid", status: "PROCESSING",
+      gridSize: "3x3", styleId: "chibi-handdrawn", creditsCost: 10, updatedAt: "2026-01-01" }],
+  };
+}
+
+test("admin refunds require the selected pack, an explicit refund and a valid balance", { timeout: 30_000 }, async t => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const receipt = { ok: true, refunded: true, packId: id, balance: 30 };
+  const cases = [
+    [{ json: { ...receipt, refunded: false } }, "Refund unconfirmed"],
+    [{ json: { ...receipt, packId: "another" } }, "Refund unconfirmed"],
+    [{ json: { ...receipt, balance: -1 } }, "Refund unconfirmed"],
+    [{ status: 503, json: {} }, "Refund unconfirmed"],
+    [{ status: 409, json: {} }, "No credits were refunded by this request"],
+    [{ json: receipt }, "Marked failed & refunded. User balance: 30"],
+  ];
+  let requests = 0;
+  const page = await mountAdmin(t, dashboard, (route, url, method) => {
+    if (url.pathname === "/api/admin/overview") return route.fulfill({ json: { overview: overviewWithPack(id) } });
+    if (url.pathname === `/api/admin/packs/${id}/fail-and-refund` && method === "POST") {
+      return route.fulfill(cases[requests++][0]);
+    }
+    return route.abort();
+  });
+  const action = page.getByRole("button", { name: "Fail & Refund" });
+  for (const [, message] of cases) {
+    await action.waitFor();
+    await Promise.all([page.waitForResponse("**/api/admin/overview", { timeout: 5000 }), action.click()]);
+    await page.getByRole("status").filter({ hasText: message }).waitFor({ timeout: 3000 });
+  }
+  assert.equal(requests, cases.length);
 });
 
 test("the same adjustment survives a lost response and a confirmed new grant gets its own ID", async t => {
