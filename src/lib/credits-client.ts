@@ -23,7 +23,6 @@ let cachedStudioCosts: StudioCreditCosts | null = null;
 let cachedIsAdmin = false;
 let cachedUserId: string | null = null;
 let cachedAt = 0;
-let inFlightUserId: string | null = null;
 let inFlightRequest: Promise<number | null> | null = null;
 let cacheEpoch = 0;
 
@@ -50,11 +49,8 @@ function notifyAdminListeners(isAdmin: boolean) {
   }
 }
 
-export function getCachedCreditsBalance(userId?: string | null): number | null {
-  if (userId && cachedUserId && cachedUserId !== userId) {
-    return null;
-  }
-  return cachedBalance;
+export function getCachedCreditsBalance(userId: string | null): number | null {
+  return userId && cachedUserId === userId ? cachedBalance : null;
 }
 
 export function getCachedStudioCosts(userId: string | null): StudioCreditCosts | null {
@@ -86,27 +82,11 @@ export function subscribeIsAdmin(
   };
 }
 
-export function setCachedBalance(balance: number | null, userId?: string | null): void {
-  cacheEpoch++;
-  if (userId !== undefined && userId !== cachedUserId) cachedStudioCosts = null;
-  if (balance === null) {
-    cachedBalance = null;
-    cachedUserId = userId ?? null;
-    cachedAt = 0;
-    inFlightRequest = null;
-    inFlightUserId = null;
-    notifyListeners(null);
-    return;
-  }
+export function setCachedBalance(balance: number | null, userId: string | null): void {
+  if (!userId || userId !== cachedUserId) return;
+  invalidateCreditsCache();
   cachedBalance = balance;
-  if (userId !== undefined) {
-    if (cachedUserId && cachedUserId !== userId) {
-      cachedIsAdmin = false;
-      notifyAdminListeners(false);
-    }
-    cachedUserId = userId;
-  }
-  cachedAt = Date.now();
+  if (balance !== null) cachedAt = Date.now();
   notifyListeners(balance);
 }
 
@@ -114,57 +94,51 @@ export function invalidateCreditsCache(): void {
   cacheEpoch++;
   cachedAt = 0;
   inFlightRequest = null;
-  inFlightUserId = null;
 }
 
 export function refreshUnconfirmedBalance(userId: string): void {
-  if (cachedUserId && cachedUserId !== userId) return;
+  if (cachedUserId !== userId) return;
   setCachedBalance(null, userId);
   void fetchCreditsBalanceSummary({ userId, force: true });
 }
 
-export function resetCreditsStore(): void {
-  cacheEpoch++;
+// Only the current session may select an owner. A delayed payment or generation
+// response must never switch the store back to the account that submitted it.
+export function resetCreditsStore(userId: string | null = null): void {
+  if (cachedUserId === userId) return;
+  invalidateCreditsCache();
+  cachedUserId = userId;
   cachedBalance = null;
   cachedStudioCosts = null;
   cachedIsAdmin = false;
-  cachedUserId = null;
-  cachedAt = 0;
-  inFlightRequest = null;
-  inFlightUserId = null;
   notifyListeners(null);
   notifyAdminListeners(false);
 }
 
-export async function fetchCreditsBalanceSummary(options?: {
-  userId?: string | null;
+export async function fetchCreditsBalanceSummary(options: {
+  userId: string;
   force?: boolean;
   ttlMs?: number;
 }): Promise<number | null> {
-  const userId = options?.userId ?? null;
-  const force = options?.force ?? false;
-  const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
-
-  if (userId && cachedUserId && cachedUserId !== userId) {
-    resetCreditsStore();
-  }
+  const { userId, force = false, ttlMs = DEFAULT_TTL_MS } = options;
+  if (!userId || userId !== cachedUserId) return null;
 
   const now = Date.now();
   if (
     !force &&
     cachedBalance !== null &&
     cachedAt > 0 &&
-    now - cachedAt < ttlMs &&
-    (!userId || !cachedUserId || cachedUserId === userId)
+    now - cachedAt < ttlMs
   ) {
     return cachedBalance;
   }
 
-  if (!force && inFlightRequest && inFlightUserId === userId) {
+  if (!force && inFlightRequest) {
     return inFlightRequest;
   }
 
-  const requestEpoch = cacheEpoch;
+  // Advance only after coalescing callers, so a forced refresh supersedes older reads.
+  const requestEpoch = ++cacheEpoch;
   const request = fetch("/api/credits?summary=1")
     .then(async (res) => {
       if (!res.ok) return null;
@@ -191,7 +165,6 @@ export async function fetchCreditsBalanceSummary(options?: {
         cachedBalance = summary.balance;
         cachedStudioCosts = summary.costs;
         cachedIsAdmin = summary.isAdmin;
-        cachedUserId = userId;
         cachedAt = Date.now();
         notifyListeners(summary.balance);
         notifyAdminListeners(summary.isAdmin);
@@ -202,11 +175,9 @@ export async function fetchCreditsBalanceSummary(options?: {
     .finally(() => {
       if (inFlightRequest === request) {
         inFlightRequest = null;
-        inFlightUserId = null;
       }
     });
 
-  inFlightUserId = userId;
   inFlightRequest = request;
   return request;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { NavigationLink as Link } from "./NavigationLink";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
@@ -24,45 +24,12 @@ export function Navbar() {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => getCachedIsAdmin(userId));
+  const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
+  const isAdmin = useSyncExternalStore(subscribeIsAdmin, () => getCachedIsAdmin(userId), () => false);
 
   useEffect(() => {
-    if (!userId) {
-      resetCreditsStore();
-      setBalance(null);
-      setIsAdmin(false);
-      return;
-    }
-
-    let active = true;
-    const unsubscribe = subscribeCreditsBalance((nextBalance) => {
-      if (active) setBalance(nextBalance);
-    });
-    const unsubscribeAdmin = subscribeIsAdmin((nextIsAdmin) => {
-      if (active) setIsAdmin(nextIsAdmin);
-    });
-
-    const cached = getCachedCreditsBalance(userId);
-    if (cached !== null) {
-      setBalance(cached);
-    }
-    setIsAdmin(getCachedIsAdmin(userId));
-
-    fetchCreditsBalanceSummary({ userId }).then((nextBalance) => {
-      if (active && typeof nextBalance === "number") {
-        setBalance(nextBalance);
-      }
-      if (active) {
-        setIsAdmin(getCachedIsAdmin(userId));
-      }
-    });
-
-    return () => {
-      active = false;
-      unsubscribe();
-      unsubscribeAdmin();
-    };
+    resetCreditsStore(userId);
+    if (userId) void fetchCreditsBalanceSummary({ userId });
   }, [userId]);
 
   const normalizedPath = extractLocalePrefix(pathname)?.pathname ?? pathname;
