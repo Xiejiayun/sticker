@@ -31,6 +31,9 @@ interface PackSummary extends RemixSource {
 }
 
 async function fetchPacksPage(url: string, signal: AbortSignal) {
+  // Let an immediate unmount (including Strict Mode's effect replay) cancel before sending.
+  await Promise.resolve();
+  signal.throwIfAborted();
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = (await response.json()) as {
@@ -122,21 +125,53 @@ interface PacksGalleryProps {
   themeNames: Record<string, string>;
 }
 
-export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
+function GalleryLoading() {
+  return (
+    <div className="mx-auto flex min-h-[50vh] max-w-5xl items-center justify-center px-4">
+      <Loader2 className="h-6 w-6 animate-spin text-[#FF6B6B]" />
+    </div>
+  );
+}
+
+export function PacksGallery(props: PacksGalleryProps) {
+  const copy = useCopy();
+  const { data: session, isPending } = useSession();
+  const userId = session?.user?.id;
+  if (isPending) return <GalleryLoading />;
+  if (!userId) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <div className="sticker-card p-10 text-center space-y-4">
+          <Sparkles className="mx-auto h-10 w-10 text-[#FF6B6B]" />
+          <h1 className="text-2xl font-black">
+            {copy("Sign in to view your Sticker Packs")}
+          </h1>
+          <Link
+            href="/auth"
+            className="sticker-btn inline-flex items-center gap-2 bg-[#FF6B6B] px-6 py-2.5 text-sm font-extrabold text-white"
+          >
+            {copy("Sign In")}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return <UserPacksGallery key={userId} userId={userId} {...props} />;
+}
+
+function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps & { userId: string }) {
   const copy = useCopy();
   const locale = useLocale();
   const router = useRouter();
-  const { data: session, isPending: sessionLoading } = useSession();
-  const userId = session?.user?.id ?? null;
 
   const [packs, setPacks] = useState<PackSummary[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [filteredCount, setFilteredCount] = useState<number>(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<"initial" | "refresh" | null>("initial");
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<"initial" | "more" | null>(null);
-  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const queryRequest = useRef<AbortController | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -161,20 +196,14 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   }
 
   useEffect(() => {
-    setConfirmDeleteId(null);
-    setDeletingId(null);
-    setDeleteError(null);
-    setRemixingId(null);
-    setRemixFailedId(null);
     return () => {
       remixRequest.current?.abort();
       deleteRequest.current?.abort();
-      deleteRequest.current = null;
     };
-  }, [userId]);
+  }, []);
 
   async function handleRemix(pack: PackSummary) {
-    if (remixingId || !userId) return;
+    if (remixingId) return;
     const controller = new AbortController();
     remixRequest.current = controller;
     setRemixingId(pack.id);
@@ -238,21 +267,12 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
   }
 
   useEffect(() => {
-    if (sessionLoading) return;
     setLoadError(null);
     setLoadingMore(false);
     setNextCursor(null);
-    if (!userId) {
-      setLoadedUserId(null);
-      setPacks([]);
-      setTotalCount(0);
-      setFilteredCount(0);
-      setLoading(false);
-      return;
-    }
     const controller = new AbortController();
     queryRequest.current = controller;
-    setLoading(true);
+    setLoading((current) => current ?? "refresh");
     fetchPacksPage(buildPacksUrl(), controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
@@ -269,11 +289,10 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
       })
       .finally(() => {
         if (controller.signal.aborted) return;
-        setLoadedUserId(userId);
-        setLoading(false);
+        setLoading(null);
       });
     return () => controller.abort();
-  }, [userId, sessionLoading, loadAttempt, statusFilter, debouncedQuery, locale]);
+  }, [loadAttempt, statusFilter, debouncedQuery, locale]);
 
   async function handleLoadMore() {
     const signal = queryRequest.current?.signal;
@@ -300,7 +319,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
 
   async function handleDelete(pack: PackSummary) {
     const originalQuery = queryRequest.current?.signal;
-    if (!userId || !originalQuery || originalQuery.aborted || deleteRequest.current) return;
+    if (!originalQuery || originalQuery.aborted || deleteRequest.current) return;
     const controller = new AbortController();
     deleteRequest.current = controller;
     const { signal } = controller;
@@ -344,32 +363,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
     }
   }
 
-  if (sessionLoading || (userId && loadedUserId !== userId)) {
-    return (
-      <div className="mx-auto flex min-h-[50vh] max-w-5xl items-center justify-center px-4">
-        <Loader2 className="h-6 w-6 animate-spin text-[#FF6B6B]" />
-      </div>
-    );
-  }
-
-  if (!session?.user) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
-        <div className="sticker-card p-10 text-center space-y-4">
-          <Sparkles className="mx-auto h-10 w-10 text-[#FF6B6B]" />
-          <h1 className="text-2xl font-black">
-            {copy("Sign in to view your Sticker Packs")}
-          </h1>
-          <Link
-            href="/auth"
-            className="sticker-btn inline-flex items-center gap-2 bg-[#FF6B6B] px-6 py-2.5 text-sm font-extrabold text-white"
-          >
-            {copy("Sign In")}
-          </Link>
-        </div>
-      </div>
-    );
-  }
+  if (loading === "initial") return <GalleryLoading />;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
