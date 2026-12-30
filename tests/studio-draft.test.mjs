@@ -83,6 +83,41 @@ test("studio-draft stores stable reference URLs without signatures/image bytes a
   assert.deepEqual(filterDraftReferencesForUser(draft, null), []);
 });
 
+test("studio-draft keeps only owned paid look metadata, without signed URLs or candidates", () => {
+  const storage = memoryStorage();
+  const lookId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const canonicalSheetUrl = `${ORIGIN}/media/looks/user-a/${lookId}/sheet.webp`;
+  const look = {
+    lookId, canonicalSheetUrl, mode: "style_grid_2x2", styleId: "cute", rebateAmount: 0,
+    candidateStyleIds: ["cute", "flat", "pixel", "anime"], selectedCellIndex: 2,
+  };
+  const draft = {
+    ownerUserId: "user-a", activeLookId: lookId, userPrompt: "bird", slots: [],
+    lookHistory: [
+      null,
+      { ...look, canonicalSheetUrl: canonicalSheetUrl.replace("user-a", "user-b") },
+      { ...look, lookId: "wrong-id" },
+      { ...look, mode: "invalid" },
+      { ...look, candidateStyleIds: [null] },
+      { ...look, canonicalSheetUrl: canonicalSheetUrl + "?signature=temporary",
+        initialUrl: "private", candidates: [{ previewUrl: "blob:private", blob: "bytes" }] },
+      { ...look, selectedCellIndex: 3 },
+    ],
+  };
+  assert.equal(writeStudioDraft(draft, storage), true);
+  const raw = storage.getItem(studioDraftKey("user-a"));
+  assert.doesNotMatch(raw, /private|signature|candidates|bytes|user-b/);
+  assert.equal(readStudioDraft("user-a", storage).activeLookId, lookId);
+  assert.deepEqual(readStudioDraft("user-a", storage).lookHistory, [look]);
+  assert.equal(readStudioDraft("user-b", storage), null);
+  assert.equal(readStudioDraft(null, storage), null);
+
+  storage.setItem(studioDraftKey("user-a"), JSON.stringify(draft));
+  assert.deepEqual(readStudioDraft("user-a", storage).lookHistory, [look]);
+  assert.equal(writeStudioDraft({ ...draft, ownerUserId: null }, storage), true);
+  assert.equal(readStudioDraft("user-b", storage).lookHistory, undefined);
+});
+
 test("an existing tab keeps its legacy draft until its owner successfully saves a scoped copy", () => {
   const storage = memoryStorage();
   const original = { ownerUserId: "user-a", userPrompt: "cat", slots: [], references: [

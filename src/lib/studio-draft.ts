@@ -1,3 +1,4 @@
+import type { LookExploreMode } from "@/lib/ai/types";
 import type { CaptionFontId } from "@/config/fonts";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
@@ -22,6 +23,16 @@ export interface SavedLockedAnchor {
   sourceLookId?: string;
 }
 
+export interface SavedLook {
+  lookId: string;
+  mode: LookExploreMode;
+  styleId: string;
+  candidateStyleIds: string[];
+  canonicalSheetUrl: string;
+  selectedCellIndex: number;
+  rebateAmount: number;
+}
+
 export type StudioWorkflowStep = 1 | 2 | 3;
 
 export interface StudioDraft {
@@ -39,6 +50,8 @@ export interface StudioDraft {
   editedIndices?: number[];
   references?: SavedDraftReference[];
   lockedAnchor?: SavedLockedAnchor;
+  lookHistory?: SavedLook[];
+  activeLookId?: string;
   rebateLookId?: string;
   rebateAmount?: number;
   workflowStep?: StudioWorkflowStep;
@@ -107,11 +120,49 @@ export function sanitizeDraftReferences(
   return result;
 }
 
+// Apply on both read and write. The server still verifies ownership before signing.
+function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookHistory" | "activeLookId"> {
+  if (!draft.ownerUserId || !Array.isArray(draft.lookHistory)) return {};
+  const history: SavedLook[] = [];
+  const seen = new Set<string>();
+  const isStyleId = (id: unknown) => typeof id === "string" && /^[a-z0-9_-]+$/i.test(id);
+  for (const item of draft.lookHistory) {
+    if (!item || typeof item !== "object") continue;
+    const { lookId, mode, styleId, candidateStyleIds, selectedCellIndex, rebateAmount } = item;
+    if (typeof lookId !== "string" || !/^[a-f0-9-]+$/i.test(lookId) || seen.has(lookId)) continue;
+    if (mode !== "style_grid_2x2" && mode !== "variant_grid_2x2" && mode !== "single_refine") continue;
+    if (!isStyleId(styleId) || !Array.isArray(candidateStyleIds) ||
+      candidateStyleIds.length < 1 || candidateStyleIds.length > 4 || !candidateStyleIds.every(isStyleId)) continue;
+    let sheet: URL;
+    try {
+      sheet = new URL(item.canonicalSheetUrl);
+    } catch {
+      continue;
+    }
+    if (sheet.protocol !== "https:" && sheet.protocol !== "http:") continue;
+    const prefix = `/media/looks/${draft.ownerUserId}/${lookId}/`;
+    if (!sheet.pathname.startsWith(prefix) || !/^sheet\.(png|webp|jpg|svg)$/.test(sheet.pathname.slice(prefix.length))) continue;
+    seen.add(lookId);
+    history.push({
+      lookId, mode, styleId, candidateStyleIds,
+      canonicalSheetUrl: sheet.origin + sheet.pathname,
+      selectedCellIndex: Number.isInteger(selectedCellIndex) && selectedCellIndex >= 0 &&
+        selectedCellIndex < (mode === "single_refine" ? 1 : 4) ? selectedCellIndex : 0,
+      rebateAmount: Number.isSafeInteger(rebateAmount) && rebateAmount > 0 ? rebateAmount : 0,
+    });
+  }
+  if (!history.length) return {};
+  const activeLookId = draft.activeLookId && seen.has(draft.activeLookId) ? draft.activeLookId : history.at(-1)?.lookId;
+  return { lookHistory: history, activeLookId };
+}
+
 function parseDraft(raw: string | null): Partial<StudioDraft> | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const { lookHistory, activeLookId, ...draft } = parsed as Partial<StudioDraft>;
+    return { ...draft, ...savedLookHistory({ ownerUserId: draft.ownerUserId, lookHistory, activeLookId }) };
   } catch {
     return null;
   }
@@ -191,6 +242,7 @@ export function writeStudioDraft(
       editedIndices: draft.editedIndices,
       references: cleanRefs.length > 0 ? cleanRefs : undefined,
       lockedAnchor: cleanAnchor,
+      ...savedLookHistory(draft),
       rebateLookId: typeof draft.rebateLookId === "string" && draft.rebateLookId ? draft.rebateLookId : undefined,
       rebateAmount: typeof draft.rebateAmount === "number" && draft.rebateAmount > 0 ? draft.rebateAmount : undefined,
       workflowStep:

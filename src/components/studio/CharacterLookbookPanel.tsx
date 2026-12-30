@@ -28,6 +28,7 @@ import {
   pickDefaultCompareStyleIds,
 } from "@/lib/prompt/look-builder";
 import type { LookExploreMode } from "@/lib/ai/types";
+import type { SavedLook } from "@/lib/studio-draft";
 import { GenerationProgressCard } from "./GenerationProgressCard";
 
 export interface LookCandidateItem {
@@ -40,16 +41,10 @@ export interface LookCandidateItem {
   hint?: string;
 }
 
-export interface LookHistoryEntry {
-  lookId: string;
-  rebateAmount: number;
-  mode: LookExploreMode;
-  styleId: string;
-  candidateStyleIds: string[];
-  canonicalSheetUrl: string;
-  candidates: LookCandidateItem[];
-  tweakSummary?: string;
-  createdAt: number;
+export interface LookHistoryEntry extends SavedLook {
+  // Runtime only. Undefined candidates need loading, null means the read failed.
+  initialUrl?: string;
+  candidates?: LookCandidateItem[] | null;
 }
 
 export interface LockedCharacterAnchor {
@@ -76,6 +71,7 @@ interface CharacterLookbookPanelProps {
   history: LookHistoryEntry[];
   activeLookIndex: number;
   onSelectHistoryIndex: (index: number) => void;
+  onSelectCandidate: (cellIndex: number) => void;
   onStyleChange: (styleId: string) => void;
   onGenerateLook: (params: {
     mode: LookExploreMode;
@@ -277,6 +273,7 @@ export function CharacterLookbookPanel({
   history,
   activeLookIndex,
   onSelectHistoryIndex,
+  onSelectCandidate,
   onStyleChange,
   onGenerateLook,
   onLockCandidate,
@@ -304,8 +301,7 @@ export function CharacterLookbookPanel({
     pickDefaultCompareStyleIds(styleId, recommendedStyleIds)
   );
   const [showComparePicker, setShowComparePicker] = useState(false);
-  const [selectedCellIndex, setSelectedCellIndex] = useState<number>(0);
-  const [showRefinePanel, setShowRefinePanel] = useState(false);
+  const [refiningLookId, setRefiningLookId] = useState<string | null>(null);
   const [selectedTweaks, setSelectedTweaks] = useState<string[]>([]);
   const [tweakInstruction, setTweakInstruction] = useState("");
   const [showExplorerControls, setShowExplorerControls] = useState(
@@ -318,7 +314,7 @@ export function CharacterLookbookPanel({
   }, [lockedAnchor, history.length]);
 
   // Only a new refinement in history confirms that the user received a result.
-  const latest = history.at(-1);
+  const latest = history.findLast((entry) => entry.candidates?.length);
   const refinementId = latest?.mode === "single_refine" ? latest.lookId : null;
   useEffect(() => {
     if (!refinementId) return;
@@ -337,14 +333,11 @@ export function CharacterLookbookPanel({
   const activeEntry = history[activeLookIndex] ?? null;
   const activeCandidates = activeEntry?.candidates ?? [];
   const selectedCandidate =
-    activeCandidates.find((c) => c.cellIndex === selectedCellIndex) ??
+    activeCandidates.find((c) => c.cellIndex === activeEntry?.selectedCellIndex) ??
     activeCandidates[0] ??
     null;
 
-  useEffect(() => {
-    setSelectedCellIndex(0);
-    setShowRefinePanel(false);
-  }, [activeEntry?.lookId]);
+  const showRefinePanel = refiningLookId === activeEntry?.lookId;
 
   const activeStyle = useMemo(
     () => getStylePresetById(styleId) ?? STYLE_PRESETS[0],
@@ -783,6 +776,7 @@ export function CharacterLookbookPanel({
                   <button
                     key={entry.lookId}
                     type="button"
+                    aria-pressed={idx === activeLookIndex}
                     onClick={() => onSelectHistoryIndex(idx)}
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold cursor-pointer ${
                       idx === activeLookIndex
@@ -811,9 +805,10 @@ export function CharacterLookbookPanel({
                 <button
                   key={`${activeEntry.lookId}-${cand.cellIndex}`}
                   type="button"
+                  aria-pressed={selected}
                   data-testid={`look-candidate-${cand.cellIndex}`}
                   onClick={() => {
-                    setSelectedCellIndex(cand.cellIndex);
+                    onSelectCandidate(cand.cellIndex);
                     if (activeEntry.mode === "style_grid_2x2") {
                       onStyleChange(cand.styleId);
                     }
@@ -857,7 +852,7 @@ export function CharacterLookbookPanel({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E1B2E]/10 pt-4">
               <button
                 type="button"
-                onClick={() => setShowRefinePanel((v) => !v)}
+                onClick={() => setRefiningLookId(showRefinePanel ? null : activeEntry.lookId)}
                 data-testid="toggle-refine-look-btn"
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
