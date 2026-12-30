@@ -17,9 +17,8 @@ const PACK_USER_ID_RE = /^[A-Za-z0-9_-]+$/;
 const PACK_ID_RE = /^[a-f0-9-]+$/;
 const PACK_MASTER_KEY_RE = /^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg|svg)$/;
 const LOOK_SHEET_KEY_RE = /^looks\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/sheet\.(png|webp|jpg|svg)$/;
-const OBJECT_KEY_RE = new RegExp(
-  `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp|assets\\/(cover|banner|icon|reward_guide|reward_thanks)\\.(png|webp|jpg|svg)))$`
-);
+// Accept existing names and request-specific objects during a rolling upgrade.
+const STORE_ASSET_KEY_RE = /^packs\/[A-Za-z0-9_-]+\/[a-f0-9-]+\/assets\/(cover|banner|icon|reward_guide|reward_thanks)(?:-[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})?\.(?:png|webp|jpg|svg)$/;
 const IMMUTABLE_KEY_RE = new RegExp(
   `^(refs\\/[A-Za-z0-9_-]+\\/${REF_ID_RE}\\.(jpg|png|webp)|looks\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/sheet\\.(png|webp|jpg|svg)|packs\\/[A-Za-z0-9_-]+\\/[a-f0-9-]+\\/(master\\.(png|webp|jpg|svg)|thumb\\.webp))$`
 );
@@ -114,8 +113,13 @@ export function mediaCacheControlForKey(key: string): string {
   return isImmutableObjectKey(key) ? "private, max-age=3600, immutable" : "private, max-age=60";
 }
 
+export function storeAssetKindForKey(key: string): StoreAssetKind | null {
+  const match = STORE_ASSET_KEY_RE.exec(key);
+  return match ? match[1] as StoreAssetKind : null;
+}
+
 export function validObjectKey(key: string): boolean {
-  return OBJECT_KEY_RE.test(key);
+  return isImmutableObjectKey(key) || STORE_ASSET_KEY_RE.test(key);
 }
 
 export function imageUrl(key: string, origin: string): string {
