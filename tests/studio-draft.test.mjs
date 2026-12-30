@@ -10,6 +10,7 @@ import {
   readStudioDraft,
   sanitizeDraftReferences,
   studioDraftKey,
+  writeRemixDraft,
   writeStudioDraft,
 } from "../src/lib/studio-draft.ts";
 import {
@@ -116,6 +117,48 @@ test("studio-draft keeps only owned paid look metadata, without signed URLs or c
   assert.deepEqual(readStudioDraft("user-a", storage).lookHistory, [look]);
   assert.equal(writeStudioDraft({ ...draft, ownerUserId: null }, storage), true);
   assert.equal(readStudioDraft("user-b", storage).lookHistory, undefined);
+});
+
+test("Remix retains only the same author's paid history, pending receipts and unspent discount", () => {
+  const storage = memoryStorage();
+  const lookId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const pendingId = "aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff";
+  const look = {
+    lookId, mode: "single_refine", styleId: "cute", candidateStyleIds: ["cute"],
+    canonicalSheetUrl: `${ORIGIN}/media/looks/user-a/${lookId}/sheet.webp`, selectedCellIndex: 0, rebateAmount: 2,
+  };
+  const pending = { ...look, lookId: pendingId, canonicalSheetUrl: null, rebateAmount: 0 };
+  const original = {
+    ownerUserId: "user-a", userPrompt: "cat", slots: [], references: [{ url: REF_A1, role: "pet" }],
+    activeLookId: pendingId, lookHistory: [look, pending], rebateLookId: lookId, rebateAmount: 2,
+  };
+  const remix = { ownerUserId: "user-a", userPrompt: "dog", slots: [], lockedAnchor: { url: REF_A2, styleId: "flat" } };
+  storage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(original));
+  assert.equal(writeRemixDraft(remix, storage), true);
+  const saved = readStudioDraft("user-a", storage);
+  assert.deepEqual(saved.lookHistory, [look, pending]);
+  assert.equal(saved.activeLookId, pendingId);
+  assert.equal(saved.rebateLookId, lookId);
+  assert.equal(saved.rebateAmount, 2);
+  assert.equal(saved.userPrompt, "dog");
+  assert.equal(saved.references, undefined);
+  assert.equal(saved.lockedAnchor.url, REF_A2);
+
+  assert.equal(writeStudioDraft({ ...saved, rebateLookId: undefined, rebateAmount: undefined,
+    lookHistory: [{ ...look, rebateAmount: 0 }, pending] }, storage), true);
+  assert.equal(writeRemixDraft(remix, storage), true);
+  const spent = readStudioDraft("user-a", storage);
+  assert.equal(spent.lookHistory[0].rebateAmount, 0);
+  assert.equal(spent.rebateLookId, undefined);
+  assert.equal(spent.rebateAmount, undefined);
+
+  storage.setItem(studioDraftKey("user-b"), JSON.stringify(original));
+  assert.equal(writeRemixDraft({ ownerUserId: "user-b", userPrompt: "another pack", slots: [] }, storage), true);
+  const other = readStudioDraft("user-b", storage);
+  assert.equal(other.lookHistory, undefined);
+  assert.equal(other.activeLookId, undefined);
+  assert.equal(other.rebateLookId, undefined);
+  assert.deepEqual(readStudioDraft("user-a", storage), spent);
 });
 
 test("an existing tab keeps its legacy draft until its owner successfully saves a scoped copy", () => {

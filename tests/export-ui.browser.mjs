@@ -2190,6 +2190,52 @@ for (const searchState of ['loaded', 'pending']) {
   });
 }
 
+test('gallery Remix keeps the paid look and discount without reusing an unrelated locked character', async suite => {
+  const { page, exploreRequests, packRequests, lookIds } = await openLookbook(suite);
+  const reviews = [];
+  await page.route('**/api/uploads/preview', route => {
+    const { urls } = route.request().postDataJSON();
+    reviews.push(urls);
+    return route.fulfill({ json:{ items:urls.map(url => ({ url, previewUrl:url })) } });
+  });
+  const pack = {
+    id, status:'COMPLETED', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
+    userPrompt:'Cloud puppy', masterImageUrl:'/media/fixture.png', createdAt:'2026-12-01T00:00:00Z',
+    captionMode:'en', referenceImages:[],
+    slotsConfig:Array.from({ length:9 }, (_, index) => ({ index, pose:'wave', caption:`Hello ${index}` })),
+  };
+  await page.route('**/api/packs?*', route => route.fulfill({ json:{ packs:[pack], totalCount:1 } }));
+  await page.route(new URL(`/api/packs/${id}`, origin).href, route => route.fulfill({ json:{ pack } }));
+
+  const candidate = page.getByTestId('look-candidate-2');
+  const generate = page.getByTestId('generate-pack-btn');
+  await page.getByTestId('generate-look-btn').click();
+  await candidate.click();
+  await page.getByTestId('lock-look-btn').click();
+  assert.match(await generate.innerText(), /8 Credits/);
+  await page.goto(new URL('/packs', origin).href);
+  await page.getByRole('button', { name:'Remix', exact:true }).click();
+  await page.getByTestId('studio-stage-3').waitFor();
+  assert.match(await generate.innerText(), /8 Credits/);
+  assert.equal(await page.getByLabel('Caption for #1', { exact:true }).inputValue(), 'Hello 0');
+  assert.deepEqual(reviews, [], 'the previous lock should not be restored onto this pack');
+
+  await page.getByTestId('stepper-step-2').click();
+  await candidate.waitFor({ timeout:5000 });
+  assert.equal(await candidate.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(reviews, [[new URL(`/media/looks/${user.id}/${lookIds[0]}/sheet.png`, origin).href]]);
+  await page.getByTestId('skip-lookbook-btn').click();
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(packRequests.length, 1);
+  assert.equal(packRequests[0].userPrompt, pack.userPrompt);
+  assert.equal(packRequests[0].styleId, pack.styleId);
+  assert.deepEqual(packRequests[0].references, []);
+  assert.equal(packRequests[0].rebateLookId, lookIds[0]);
+  assert.equal(packRequests[0].expectedCreditCost, 8);
+});
+
 test('gallery keeps the previous draft until Remix loads and saves the requested pack', async suite => {
   const page = await browserFixture(suite);
   const key = studioDraftKey(user.id);

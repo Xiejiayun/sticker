@@ -230,17 +230,35 @@ export function sanitizeDraftLockedAnchor(
   };
 }
 
-export function writeStudioDraft(
-  draft: StudioDraft,
-  storage?: Pick<Storage, "setItem" | "getItem" | "removeItem">
-): boolean {
+type DraftStorage = Pick<Storage, "setItem" | "getItem" | "removeItem">;
+
+export function writeStudioDraft(draft: StudioDraft, storage?: DraftStorage): boolean {
+  return saveDraft(draft, storage, "studio");
+}
+
+export function writeRemixDraft(draft: StudioDraft, storage?: DraftStorage): boolean {
+  if (!draft.ownerUserId) return false;
+  return saveDraft(draft, storage, "remix");
+}
+
+function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source: "studio" | "remix"): boolean {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
     if (!target) return false;
+    const owner = draft.ownerUserId ?? null;
+    const key = studioDraftKey(owner);
+    const legacy = parseDraft(target.getItem(DRAFT_STORAGE_KEY));
+    const existing = owner ? target.getItem(key) : null;
+    // Remix replaces the project, but paid previews and their receipts belong to the author.
+    let looks: Partial<StudioDraft> = draft;
+    if (source === "remix") {
+      const own = parseDraft(existing);
+      looks = own?.ownerUserId === owner ? own : legacy?.ownerUserId === owner ? legacy : {};
+    }
     const cleanRefs = sanitizeDraftReferences(draft.references);
     const cleanAnchor = sanitizeDraftLockedAnchor(draft.lockedAnchor);
     const payload: StudioDraft = {
-      ownerUserId: draft.ownerUserId ?? null,
+      ownerUserId: owner,
       entryId: draft.entryId,
       userPrompt: draft.userPrompt,
       styleId: draft.styleId,
@@ -254,9 +272,9 @@ export function writeStudioDraft(
       editedIndices: draft.editedIndices,
       references: cleanRefs.length > 0 ? cleanRefs : undefined,
       lockedAnchor: cleanAnchor,
-      ...savedLookHistory(draft),
-      rebateLookId: typeof draft.rebateLookId === "string" && draft.rebateLookId ? draft.rebateLookId : undefined,
-      rebateAmount: typeof draft.rebateAmount === "number" && draft.rebateAmount > 0 ? draft.rebateAmount : undefined,
+      ...savedLookHistory(looks),
+      rebateLookId: typeof looks.rebateLookId === "string" && looks.rebateLookId ? looks.rebateLookId : undefined,
+      rebateAmount: typeof looks.rebateAmount === "number" && looks.rebateAmount > 0 ? looks.rebateAmount : undefined,
       workflowStep:
         draft.workflowStep === 3
           ? 3
@@ -266,10 +284,7 @@ export function writeStudioDraft(
               ? 1
               : undefined,
     };
-    const owner = payload.ownerUserId ?? null;
-    const key = studioDraftKey(owner);
-    const legacy = parseDraft(target.getItem(DRAFT_STORAGE_KEY));
-    const adoptingGuest = owner && !target.getItem(key) && legacy?.ownerUserId !== owner;
+    const adoptingGuest = owner && !existing && legacy?.ownerUserId !== owner;
     target.setItem(key, JSON.stringify(payload));
     // A returning author's own work takes precedence. Keep any separate guest
     // draft available on sign-out unless we just adopted it into a new account.
