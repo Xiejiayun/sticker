@@ -321,6 +321,7 @@ flowchart LR
 1. **请求内同步生图（5 分钟截止）**：
    - `POST /api/packs` 保持 HTTP 连接开放，依次执行：校验参考图归属与存在性 → 原子预扣并建 `PENDING` 任务 → 置为 `PROCESSING` → 可选 LLM 角色描述润色（`src/lib/prompt/enhancer.ts`） → 组装宫格提示词 → 通过 R2 Binding 直读参考图字节 → 调用 AI Provider（最长 5 分钟期限，监听请求中断 `request.signal`）→ 写入 `packs/{userId}/{packId}/master.{ext}` → 更新 `COMPLETED` 返回 `201`。
    - **禁止迁移到 `after()` / `waitUntil()`**：Cloudflare Workers 会在响应结束后 30 秒强行取消后台任务。
+   - 浏览器最多等待整套生成响应 6 分钟，超时后按原请求查询，不自动重新提交。每次查单最多等待 20 秒，断线后最多立即查两次。常规轮询从开始起累计 6.5 分钟，排队转为处理中不重置计时，超时后可手动继续查单。浏览器超时不能证明生成失败或积分已退回。
 2. **提示词约束与防注入（`src/lib/prompt/builder.ts` & `src/config/themes.ts`）**：
    - 服务端通过 `resolveSlotsForGeneration` 严防客户端伪造 `pose` 注入指令：未修改配文的槽位强制还原配置表动作；用户编辑配文或提供 `customPose` 时做字符清洗并用安全模板封装。
    - 明确约束纯色干净背景、每格 **10% 安全边距**、均匀网格等分、**禁止绘制不透明场景底板**、**禁止贴纸白边与字符/主体内部白色分隔光晕（inner white separator halos）**。

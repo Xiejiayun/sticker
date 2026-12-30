@@ -166,6 +166,13 @@ function pendingJob(id: string, gridSize: GridSize): ActivePackJob {
   return { id, gridSize, status: "PENDING", masterImageUrl: null, errorMessage: null };
 }
 
+function fetchPackStatus(id: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(20_000);
+  return fetch(`/api/packs/${encodeURIComponent(id)}`, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+}
+
 function isExpectedJob(job: ActivePackJob | undefined, id: string, gridSize: GridSize): job is ActivePackJob {
   return job?.id === id && job.gridSize === gridSize &&
     (job.status === "PENDING" || job.status === "PROCESSING" || job.status === "COMPLETED" || job.status === "FAILED") &&
@@ -871,8 +878,8 @@ export function StudioWorkspace({
   const net4x4Cost = Math.max(1, cost4x4 - discount);
   const currentCost = gridSize === "4x4" ? net4x4Cost : net3x3Cost;
   const activeRebate = (gridSize === "4x4" ? cost4x4 : cost3x3) - currentCost;
-  const isGenerating =
-    submitting || activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
+  const jobInProgress = activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
+  const isGenerating = submitting || jobInProgress;
   const activeLook = lookHistory[activeLookIndex];
   const pendingPreview = activeLook && !activeLook.candidates ? activeLook : null;
   const lookToLoad = draftStatus === "ready" && workflowStep === 2 && !isGenerating &&
@@ -930,8 +937,8 @@ export function StudioWorkspace({
     };
   }, [userId]);
 
-  const activeJobId = activeJob?.id ?? null;
-  const activeJobStatus = activeJob?.status ?? null;
+  // Moving from queued to processing must not restart the polling deadline.
+  const activeJobId = jobInProgress ? activeJob.id : null;
   const activeJobGridSize = activeJob?.gridSize;
 
   const clearUsedRebate = useCallback(() => {
@@ -945,7 +952,7 @@ export function StudioWorkspace({
 
   // Poll active generation job with chained backoff (2s -> 3s -> 5s), AbortController, and 6.5m ceiling
   useEffect(() => {
-    if (!userId || !activeJobId || !activeJobGridSize || statusCheck === "paused" || activeJobStatus === "COMPLETED" || activeJobStatus === "FAILED") {
+    if (!userId || !activeJobId || !activeJobGridSize || statusCheck === "paused") {
       return;
     }
 
@@ -966,9 +973,7 @@ export function StudioWorkspace({
       if (cancelled) return;
       attempt++;
       try {
-        const res = await fetch(`/api/packs/${encodeURIComponent(activeJobId)}`, {
-          signal: controller.signal,
-        });
+        const res = await fetchPackStatus(activeJobId, controller.signal);
         if (cancelled) return;
         if (res.status === 401 || res.status === 404) {
           // A lookup can beat the original POST to the insert. Release the UI,
@@ -1000,9 +1005,9 @@ export function StudioWorkspace({
             }
           }
         }
-      } catch (err) {
-        if (cancelled || (err instanceof Error && err.name === "AbortError")) return;
-        // Transient network error: retry with backoff
+      } catch {
+        // Retry a timed-out read with backoff unless the entire poll was cancelled.
+        if (cancelled) return;
       }
 
       if (!cancelled) {
@@ -1018,7 +1023,7 @@ export function StudioWorkspace({
       clearTimeout(deadline);
       if (timer) clearTimeout(timer);
     };
-  }, [activeJobId, activeJobGridSize, activeJobStatus, statusCheck, userId, clearUsedRebate]);
+  }, [activeJobId, activeJobGridSize, statusCheck, userId, clearUsedRebate]);
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     if (workflowActionRef.current || workflowBusy) return;
@@ -2191,7 +2196,7 @@ export function StudioWorkspace({
         await new Promise((resolve) => setTimeout(resolve, 900));
       }
       try {
-        const probe = await fetch(`/api/packs/${encodeURIComponent(packIdToProbe)}`);
+        const probe = await fetchPackStatus(packIdToProbe);
         if (probe.ok) {
           const probed = (await probe.json()) as { pack?: ActivePackJob };
           if (isExpectedJob(probed?.pack, packIdToProbe, gridSize)) {
@@ -2324,6 +2329,8 @@ export function StudioWorkspace({
       packPostStarted = true;
       const res = await fetch("/api/packs", {
         method: "POST",
+        // Allow the server's five-minute generation window plus setup and delivery.
+        signal: AbortSignal.timeout(6 * 60_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientRequestId,
