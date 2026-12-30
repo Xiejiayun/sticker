@@ -1593,6 +1593,38 @@ test('studio preserves custom text through wordless action edits but respects ex
   assert.equal(await pose.inputValue(), '');
 });
 
+test('studio keeps the action library search when the credit balance arrives late', async suite => {
+  const page = await browserFixture(suite);
+  const balance = Promise.withResolvers();
+  await page.route('**/api/credits*', async route => {
+    await balance.promise;
+    return route.fulfill({ json:{ balance:88 } });
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.locator('#studio-prompt').fill('An expressive tabby');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('toggle-slot-editor-btn').click();
+  const open = page.getByRole('button', { name:'Pick library action for slot 1', exact:true });
+  const library = page.getByRole('dialog');
+  const search = library.getByRole('searchbox');
+  const umbrella = library.getByRole('button', { name:/Umbrella!/ });
+  const caption = page.getByLabel('Caption for #1', { exact:true });
+  await caption.fill('Custom caption');
+  await open.click();
+  await library.getByRole('checkbox', { name:'Also update caption' }).uncheck();
+  await search.fill('记得带伞');
+  await umbrella.waitFor();
+  balance.resolve();
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 88', { exact:true }).waitFor();
+  assert.equal(await search.inputValue(), '记得带伞');
+  await umbrella.click();
+  assert.match(await page.getByTestId('slot-preview-0').innerText(), /☔/);
+  assert.equal(await caption.inputValue(), 'Custom caption');
+  await open.click();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await library.getByRole('checkbox', { name:'Also update caption' }).isChecked(), true);
+});
+
 test('studio: open a family theme, filter care packs and mix a wordless reaction with a library pose', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {
