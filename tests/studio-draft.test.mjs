@@ -180,6 +180,24 @@ test("an existing tab keeps its legacy draft until its owner successfully saves 
   assert.equal(readStudioDraft(null, storage), null);
 });
 
+test("a first Remix keeps both current and legacy guest drafts until they are actually adopted", () => {
+  for (const guestKey of [studioDraftKey(null), DRAFT_STORAGE_KEY]) {
+    const storage = memoryStorage();
+    const guest = { userPrompt: "guest owl", slots: [{ index: 0, caption: "Stay up late" }] };
+    const remix = { ownerUserId: "user-a", userPrompt: "kitten", slots: [] };
+    storage.setItem(guestKey, JSON.stringify(guest));
+    assert.equal(writeRemixDraft(remix, { ...storage, setItem() { throw new Error("full"); } }), false);
+    assert.equal(storage.getItem(guestKey), JSON.stringify(guest));
+    assert.equal(writeRemixDraft(remix, storage), true);
+    assert.equal(writeStudioDraft(remix, storage), true);
+    assert.equal(readStudioDraft("user-a", storage).userPrompt, "kitten");
+    assert.deepEqual(readStudioDraft(null, storage), guest);
+    assert.equal(writeStudioDraft({ ...readStudioDraft("user-b", storage), ownerUserId: "user-b" }, storage), true);
+    assert.equal(readStudioDraft(null, storage), null);
+    assert.deepEqual(readStudioDraft("user-b", storage).slots, guest.slots);
+  }
+});
+
 test("a guest draft survives a returning author's visit and is adopted only once on first sign-in", () => {
   const storage = memoryStorage();
   const author = { ownerUserId: "user-a", userPrompt: "cat", slots: [] };

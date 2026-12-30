@@ -284,7 +284,8 @@ function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source
               ? 1
               : undefined,
     };
-    const adoptingGuest = owner && !existing && legacy?.ownerUserId !== owner;
+    // Remix starts from a pack and never reads the guest project.
+    const adoptingGuest = source === "studio" && owner && !existing && legacy?.ownerUserId !== owner;
     target.setItem(key, JSON.stringify(payload));
     // A returning author's own work takes precedence. Keep any separate guest
     // draft available on sign-out unless we just adopted it into a new account.
