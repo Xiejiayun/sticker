@@ -7,6 +7,9 @@ const authBaseURL =
 
 export const authClient = createAuthClient({
   baseURL: authBaseURL,
+  // AuthForm must check that the request is still current before navigating.
+  // The built-in redirect plugin runs before signIn.social resolves.
+  disableDefaultFetchPlugins: true,
 });
 
 export const { useSession, signIn, signOut } = authClient;

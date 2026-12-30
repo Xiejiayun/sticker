@@ -179,6 +179,7 @@ test("actual Better Auth routes and Postgres wallet: email auth disabled, Turnst
   const allowedGoogle = await post("sign-in/social", { provider: "google", callbackURL: "/studio" }, proof);
   assert.equal(allowedGoogle.status, 200);
   const googlePayload = await allowedGoogle.json();
+  assert.equal(googlePayload.redirect, true);
   assert.match(googlePayload.url, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
 
   // Reusing the same Turnstile token is rejected.
