@@ -835,9 +835,11 @@ test("r2.ts uploadPackStoreAsset preserves existing asset on PUT failure and upl
   let failPut = true;
   let thumbAttempts = 0;
   const waitUntilTasks = [];
+  const master = { key: "packs/user-a/11111111-2222-4333-8444-555555555555/master.png", version: "original" };
 
   const env = {
     STICKER_IMAGES: {
+      async head(key) { return key === master.key ? master : null; },
       async put(key, body) {
         if (failPut && (key.includes("/assets/") || key.includes("/master."))) {
           throw new Error("Simulated R2 PUT failure");
@@ -897,7 +899,7 @@ test("r2.ts uploadPackStoreAsset preserves existing asset on PUT failure and upl
   assert.deepEqual(previousKeys, ["packs/user-a/11111111-2222-4333-8444-555555555555/assets/cover.png"]);
   await assert.rejects(() =>
     r2.uploadPackStoreAsset({
-      clientRequestId, previousKeys,
+      clientRequestId, previousKeys, master,
       userId: "user-a",
       packId: "11111111-2222-4333-8444-555555555555",
       kind: "cover",
@@ -914,7 +916,7 @@ test("r2.ts uploadPackStoreAsset preserves existing asset on PUT failure and upl
   // 2. When PUT succeeds with new extension (.webp), old cover.png is deleted afterwards
   failPut = false;
   await r2.uploadPackStoreAsset({
-    clientRequestId, previousKeys,
+    clientRequestId, previousKeys, master,
     userId: "user-a",
     packId: "11111111-2222-4333-8444-555555555555",
     kind: "cover",

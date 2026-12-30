@@ -202,6 +202,8 @@ test("DELETE preserves DB record on R2 cleanup failure and succeeds cleanly on r
   assert.equal(counts.delete, 0);
   assert.equal(packMap.has(VALID_UUID), true);
   assert.equal(bucket.has(masterKey), true);
+  assert.equal(bucket.has(bannerKey), true);
+  assert.deepEqual(counts.deletedAssets, []);
 
   // Retry succeeds -> both R2 objects and DB record are removed.
   const retry = await DELETE(new Request(`${ORIGIN}/api/packs/${VALID_UUID}`, { method: "DELETE" }), ctx);

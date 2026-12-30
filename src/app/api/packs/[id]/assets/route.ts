@@ -22,6 +22,7 @@ import {
 } from "@/lib/r2";
 import { getImageProvider } from "@/lib/ai/factory";
 import { buildStoreAssetPrompt } from "@/lib/prompt/asset-builder";
+import { PackMasterUnavailableError } from "@/lib/storage/media";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -188,7 +189,7 @@ export async function POST(
 
   try {
     const startedAt = Date.now();
-    const [masterBlob, previousKeys] = await Promise.all([
+    const [master, previousKeys] = await Promise.all([
       getPackMasterImage(pack.masterImageUrl, userId),
       listPriorStoreAssetKeys(userId, id, data.kind),
     ]);
@@ -226,7 +227,7 @@ export async function POST(
       prompt,
       aspectRatio,
       resolution: "1K",
-      referenceImages: [{ image: masterBlob, role: "character" }],
+      referenceImages: [{ image: master.image, role: "character" }],
       background: transparentBackground ? "transparent" : "opaque",
       ...(transparentBackground ? { opaqueFallbackPrompt } : {}),
     });
@@ -237,6 +238,7 @@ export async function POST(
     const uploaded = await uploadPackStoreAsset({
       userId,
       packId: id,
+      master: master.source,
       kind: data.kind,
       clientRequestId,
       previousKeys,
@@ -266,11 +268,13 @@ export async function POST(
       }
     );
   } catch (err) {
-    const classified = classifyGenerationError(err, {
-      aborted: signal.aborted,
-      abortedMessage: "Asset generation timed out or was cancelled. Credits refunded.",
-      fallbackMessage: "Store asset generation failed",
-    });
+    const classified = err instanceof PackMasterUnavailableError
+      ? { status: 409, code: "GENERATION_FAILED" as const, message: err.message }
+      : classifyGenerationError(err, {
+          aborted: signal.aborted,
+          abortedMessage: "Asset generation timed out or was cancelled. Credits refunded.",
+          fallbackMessage: "Store asset generation failed",
+        });
     console.error(`[pack:${id}:asset:${data.kind}] Generation failed (${classified.code}):`, err);
 
     if (uploadedObjectUrl && typeof deleteR2Object === "function") {
