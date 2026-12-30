@@ -9,6 +9,7 @@
     "pricing": "积分充值",
     "signIn": "登录",
     "signOut": "退出登录",
+    "signOutFailed": "未能确认是否已退出，请重试。",
     "credits": "积分",
     "language": "语言",
     "mainNavigation": "主导航",

@@ -9,6 +9,7 @@
     "pricing": "Preise",
     "signIn": "Anmelden",
     "signOut": "Abmelden",
+    "signOutFailed": "Abmeldung nicht bestätigt. Bitte erneut versuchen.",
     "credits": "Credits",
     "language": "Sprache",
     "mainNavigation": "Hauptnavigation",

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { NavigationLink as Link } from "./NavigationLink";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
-import { Coins, Menu, Shield, X } from "lucide-react";
-import { useSession, signOut } from "@/lib/auth-client";
+import { Coins, LoaderCircle, Menu, Shield, X } from "lucide-react";
+import { useSession, useSignOut } from "@/lib/auth-client";
 import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
@@ -17,17 +17,21 @@ import {
 import { LocaleSelector } from "./LocaleSwitchLink";
 import { preventButtonRestore, useHydrated } from "./useHydrated";
 import { extractLocalePrefix } from "@/i18n/locales";
+import { useCopy } from "@/i18n/useCopy";
 
 export function Navbar() {
   const t = useTranslations();
+  const copy = useCopy();
   const locale = useLocale();
   const pathname = usePathname();
   const { data: session } = useSession();
+  const { signOut, pending, failed, dismissError } = useSignOut(session);
   const userId = session?.user?.id ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
   const menuButton = useRef<HTMLButtonElement>(null);
   const mobileMenu = useRef<HTMLElement>(null);
+  const mobileSignOut = useRef<HTMLButtonElement>(null);
   const hydrated = useHydrated();
   const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const isAdmin = useSyncExternalStore(subscribeIsAdmin, () => getCachedIsAdmin(userId), () => false);
@@ -40,6 +44,19 @@ export function Navbar() {
   useEffect(() => {
     setMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!userId) setMenuOpen(false);
+  }, [userId]);
+
+  useLayoutEffect(() => {
+    const menu = mobileMenu.current;
+    if (!failed || !menu) return;
+    // The alert shortens the menu. Keep the retry action or the user's next link in view.
+    const focused = document.activeElement;
+    const action = menu.contains(focused) ? focused : mobileSignOut.current;
+    action?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [failed, menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -83,6 +100,19 @@ export function Navbar() {
   function isActive(href: string) {
     return normalizedPath === href || normalizedPath.startsWith(`${href}/`);
   }
+
+  const signOutProps = {
+    ...preventButtonRestore,
+    onClick: signOut,
+    disabled: pending,
+    "aria-busy": pending,
+  };
+  const signOutLabel = (
+    <>
+      <span className={pending ? "opacity-0" : undefined}>{t("nav.signOut")}</span>
+      {pending && <LoaderCircle aria-hidden="true" className="absolute inset-0 m-auto h-4 w-4 motion-safe:animate-spin" />}
+    </>
+  );
 
   return (
     <header className="sticky top-0 z-40 border-b-2 border-[#1E1B2E] bg-[#FFFDF7]/95 backdrop-blur">
@@ -135,10 +165,10 @@ export function Navbar() {
               </Link>
               <button
                 type="button"
-                onClick={() => signOut(session)}
-                className="hidden rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-100 cursor-pointer md:block"
+                {...signOutProps}
+                className="relative hidden cursor-pointer rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold enabled:hover:bg-neutral-100 disabled:cursor-wait md:block"
               >
-                {t("nav.signOut")}
+                {signOutLabel}
               </button>
             </div>
           ) : (
@@ -165,6 +195,20 @@ export function Navbar() {
           </button>
         </div>
       </div>
+
+      {failed && (
+        <div className="flex items-center justify-center gap-2 bg-[#FFF0F0] px-4 py-1 text-sm font-bold text-[#991B1B]">
+          <p role="alert">{t("nav.signOutFailed")}</p>
+          <button
+            type="button"
+            onClick={dismissError}
+            aria-label={copy("Dismiss")}
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-red-100"
+          >
+            <X aria-hidden="true" className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {menuOpen && (
         <nav
@@ -201,8 +245,13 @@ export function Navbar() {
               );
             })}
             {session?.user && (
-              <button type="button" onClick={() => signOut(session)} className="rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold md:hidden">
-                {t("nav.signOut")}
+              <button
+                ref={mobileSignOut}
+                type="button"
+                {...signOutProps}
+                className="relative rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold disabled:cursor-wait md:hidden"
+              >
+                {signOutLabel}
               </button>
             )}
           </div>

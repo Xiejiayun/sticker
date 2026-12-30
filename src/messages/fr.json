@@ -9,6 +9,7 @@
     "pricing": "Tarifs",
     "signIn": "Se connecter",
     "signOut": "Se déconnecter",
+    "signOutFailed": "Impossible de confirmer la déconnexion. Veuillez réessayer.",
     "credits": "Crédits",
     "language": "Langue",
     "mainNavigation": "Navigation principale",

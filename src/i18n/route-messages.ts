@@ -41,12 +41,13 @@ const PUBLIC_ERROR_COPY_MESSAGES: readonly string[] = [
 ];
 
 /**
- * Copy keys rendered by `Footer` (shared across every route via `[locale]/layout.tsx`).
+ * Copy keys rendered by `Navbar` and `Footer` via `[locale]/layout.tsx`.
  */
 const LAYOUT_COPY_MESSAGES: readonly string[] = [
   "All rights reserved.",
   "Client-side lossless slicing · Auto credit refund on failure",
   "Contact:",
+  "Dismiss",
   "Footer",
   "My Packs",
   "Privacy Policy",

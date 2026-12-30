@@ -465,6 +465,121 @@ test("the mobile menu keeps its first and last actions reachable on a short scre
   ]);
 });
 
+test("sign-out shares one pending action across layouts and allows retry after a failed or stalled request", { timeout: 30000 }, async suite => {
+  const browser = await launchBrowser(suite);
+  const mobile = { width: 640, height: 240 };
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: mobile });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.clock.install();
+  await blockServices(page);
+  const user = { id: "nav-retry", name: "Retry Tester" };
+  const attempts = ["unavailable", "offline", "empty", "denied", "stalled", "confirmed"];
+  let calls = 0;
+  let ended = false;
+  let release;
+  await page.route("**/api/auth/get-session*", route => route.fulfill({
+    json: ended ? null : { user, session: { userId: user.id, id: "first" } },
+  }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 12, isAdmin: true } }));
+  await page.route("**/api/auth/sign-out", async route => {
+    const result = attempts[calls++];
+    await release.promise;
+    if (result === "unavailable") return route.fulfill({ status: 503, json: {} });
+    if (result === "offline") return route.abort();
+    if (result === "empty") return route.fulfill({ json: {} });
+    if (result !== "confirmed") return route.fulfill({ json: { success: false } });
+    ended = true;
+    return route.fulfill({ json: { success: true } });
+  });
+
+  await page.goto(new URL("/terms", origin).href);
+  const balance = page.locator('header a[aria-label*="Retry Tester"]');
+  await balance.waitFor();
+  await page.locator('header a[href="/admin"]').waitFor({ state: "attached" });
+  const toggle = page.locator("header button[aria-expanded]");
+  await toggle.click();
+  const button = page.getByRole("button", { name: "Sign Out", exact: true });
+  const alert = page.locator("header").getByRole("alert");
+  for (const [index, result] of attempts.entries()) {
+    release = Promise.withResolvers();
+    try {
+      await Promise.all([page.waitForRequest("**/api/auth/sign-out"), button.click()]);
+      assert.equal(await button.isDisabled(), true);
+      assert.equal(await button.getAttribute("aria-busy"), "true");
+      assert.equal(await alert.count(), 0);
+      if (index === 0) {
+        await page.setViewportSize({ width: 1140, height: 740 });
+        assert.equal(await button.isDisabled(), true);
+        await button.evaluate(el => el.click());
+      }
+      if (result === "stalled") await page.clock.fastForward(21000);
+      else release.resolve();
+      if (result !== "confirmed") {
+        await alert.waitFor({ timeout: 5000 });
+        assert.match(await alert.textContent(), /confirm sign-out/);
+        assert.ok(await balance.isVisible());
+        assert.ok(await button.isEnabled());
+        assert.ok(await button.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return box.bottom <= innerHeight && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        }), "The error must leave the retry action in view");
+        if (index === 0) {
+          await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+          assert.equal(await alert.count(), 0);
+          await page.setViewportSize(mobile);
+          await toggle.click();
+        }
+      }
+      assert.equal(calls, index + 1, result);
+    } finally {
+      release.resolve();
+    }
+  }
+  await page.locator('header a[href="/auth"]').waitFor();
+  await page.locator('header button[aria-expanded="false"]').waitFor();
+  assert.equal(await alert.count(), 0);
+  assert.equal(await balance.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("a failed sign-out from an earlier login cannot interrupt the new session", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 740 } });
+  await page.clock.install();
+  await blockServices(page);
+  const release = Promise.withResolvers();
+  let login = "old";
+  await page.route("**/api/auth/get-session*", route => route.fulfill({
+    json: { user: { id: "same-user", name: login }, session: { id: login, userId: "same-user" } },
+  }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 12 } }));
+  await page.route("**/api/auth/sign-out", async route => {
+    await release.promise;
+    return route.fulfill({ status: 503, json: {} });
+  });
+  await page.goto(new URL("/terms", origin).href);
+  await page.locator('header a[aria-label*="old"]').waitFor();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const button = page.getByRole("button", { name: "Sign Out", exact: true });
+  try {
+    await Promise.all([page.waitForRequest("**/api/auth/sign-out"), button.click()]);
+    await page.clock.fastForward(6100);
+    login = "new";
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.locator('header a[aria-label*="new"]').waitFor();
+    assert.ok(await button.isEnabled());
+    const response = page.waitForResponse("**/api/auth/sign-out");
+    release.resolve();
+    await (await response).finished();
+    await page.clock.fastForward(21000);
+    assert.ok(await button.isEnabled());
+    assert.equal(await page.locator("header [role=alert]").count(), 0);
+  } finally {
+    release.resolve();
+  }
+});
+
 test("French signed-in navigation fits 640px with a large balance and keeps sign-out in the menu", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "fr-FR", serviceWorkers: "block", viewport: { width: 640, height: 900 } });
