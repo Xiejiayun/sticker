@@ -103,6 +103,7 @@ import {
   savePendingGeneration,
   writeStudioDraft,
   type SavedDraftReference,
+  type SavedLookRefinement,
   type StudioDraft,
   type StudioWorkflowStep,
 } from "@/lib/studio-draft";
@@ -592,6 +593,7 @@ export function StudioWorkspace({
   const [rebateLookId, setRebateLookId] = useState<string | null>(null);
   const [rebateAmount, setRebateAmount] = useState<number>(0);
   const [lookHistory, setLookHistory] = useState<LookHistoryEntry[]>([]);
+  const [lookRefinements, setLookRefinements] = useState<SavedLookRefinement[]>([]);
   const [submittedLook, setSubmittedLook] = useState<LookHistoryEntry | null>(null);
   const [activeLookIndex, setActiveLookIndex] = useState(0);
   const [exploringLook, setExploringLook] = useState(false);
@@ -719,6 +721,7 @@ export function StudioWorkspace({
       const ownedAnchor = filterDraftLockedAnchorForUser(parsed, currentUserId);
       if (parsed.lookHistory?.length && parsed.ownerUserId === currentUserId) {
         setLookHistory(parsed.lookHistory);
+        setLookRefinements(parsed.lookRefinements ?? []);
         setActiveLookIndex(Math.max(0, parsed.lookHistory.findIndex((entry) => entry.lookId === parsed.activeLookId)));
       }
       if (typeof parsed.rebateLookId === "string" && parsed.rebateLookId) {
@@ -815,6 +818,7 @@ export function StudioWorkspace({
           }
         : undefined,
       lookHistory: submittedLook ? [...lookHistory, submittedLook] : lookHistory,
+      lookRefinements,
       activeLookId: submittedLook?.lookId ?? lookHistory[activeLookIndex]?.lookId,
       rebateLookId: rebateLookId ?? undefined,
       rebateAmount: rebateLookId && rebateAmount > 0 ? rebateAmount : undefined,
@@ -857,6 +861,7 @@ export function StudioWorkspace({
     references,
     lockedAnchor,
     lookHistory,
+    lookRefinements,
     submittedLook,
     activeLookIndex,
     rebateLookId,
@@ -902,7 +907,13 @@ export function StudioWorkspace({
   const jobInProgress = activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
   const isGenerating = submitting || jobInProgress;
   const activeLook = lookHistory[activeLookIndex];
+  const activeRefinement = lookRefinements.find((edit) =>
+    edit.lookId === activeLook?.lookId && edit.cellIndex === activeLook.selectedCellIndex
+  );
   const pendingPreview = activeLook && !activeLook.candidates ? activeLook : null;
+  const pendingRefinement = pendingPreview
+    ? lookRefinements.find((edit) => edit.submittedLookId === pendingPreview.lookId)
+    : undefined;
   const lookToLoad = draftStatus === "ready" && workflowStep === 2 && !isGenerating &&
     pendingPreview?.candidates === undefined ? pendingPreview : null;
   const lookBusy = exploringLook || lockingLook || Boolean(lookToLoad);
@@ -1935,6 +1946,15 @@ export function StudioWorkspace({
       : copy("Insufficient credits (needs {value0}).", { value0: cost });
   }
 
+  const dismissLookPreview = useCallback(() => {
+    if (!pendingPreview) return;
+    const source = pendingRefinement
+      ? lookHistory.findIndex((item) => item.lookId === pendingRefinement.lookId)
+      : -1;
+    setLookHistory((history) => history.filter((item) => item !== pendingPreview));
+    setActiveLookIndex(source >= 0 ? source : Math.max(0, activeLookIndex - 1));
+  }, [pendingPreview, pendingRefinement, lookHistory, activeLookIndex]);
+
   // Restore only the visible sheet. History entries keep their paid result and
   // selection without retaining private read links or image data in storage.
   useEffect(() => {
@@ -1952,8 +1972,7 @@ export function StudioWorkspace({
           if (signal.aborted) return;
           applyBalance(receipt.remainingBalance);
           if (receipt.refunded) {
-            setLookHistory((history) => history.filter((item) => item !== entry));
-            setActiveLookIndex((index) => Math.max(0, index - 1));
+            dismissLookPreview();
             setLookError(copyRef.current("Generation Failed (Credits Auto-Refunded)"));
             return;
           }
@@ -1982,13 +2001,17 @@ export function StudioWorkspace({
         return;
       }
       candidates?.forEach((item) => objectUrlsRef.current.add(item.previewUrl));
+      // A restored historical result must never clear a newer, unfinished edit.
+      if (candidates && entry.mode === "single_refine") {
+        setLookRefinements((edits) => edits.filter((edit) => edit.submittedLookId !== entry.lookId));
+      }
       setLookHistory((history) => history.map((item) =>
         item === entry ? { ...item, initialUrl: undefined, candidates } : item
       ));
     }
     void loadPreview();
     return () => controller.abort();
-  }, [lookToLoad, userId, rebateLookId]);
+  }, [lookToLoad, userId, rebateLookId, dismissLookPreview]);
 
   function updateActiveLook(changes: Partial<LookHistoryEntry>) {
     setLookHistory((history) => history.map((entry, index) =>
@@ -1996,9 +2019,11 @@ export function StudioWorkspace({
     ));
   }
 
-  function dismissLookPreview() {
-    setLookHistory((history) => history.filter((entry) => entry !== pendingPreview));
-    setActiveLookIndex(Math.max(0, activeLookIndex - 1));
+  function saveLookRefinement(edit: SavedLookRefinement) {
+    setLookRefinements((edits) => {
+      const others = edits.filter((item) => item.lookId !== edit.lookId || item.cellIndex !== edit.cellIndex);
+      return edit.expanded || edit.tweakInstruction || edit.quickTweaks.length ? [...others, edit] : others;
+    });
   }
 
   function addLook(entry: LookHistoryEntry) {
@@ -2072,6 +2097,9 @@ export function StudioWorkspace({
         rebateAmount: 0,
       };
       setSubmittedLook(submitted);
+      if (params.mode === "single_refine" && activeRefinement) {
+        saveLookRefinement({ ...activeRefinement, submittedLookId: lookId });
+      }
       const applyBalance = createReceiptBalanceUpdater(session.user.id);
       const res = await fetch("/api/characters/explore", {
         method: "POST",
@@ -3118,6 +3146,8 @@ export function StudioWorkspace({
           rebateAmount={rebateAmount}
           history={lookHistory}
           activeLookIndex={activeLookIndex}
+          refinement={activeRefinement}
+          onRefinementChange={saveLookRefinement}
           onSelectHistoryIndex={setActiveLookIndex}
           onSelectCandidate={(selectedCellIndex) => updateActiveLook({ selectedCellIndex })}
           onStyleChange={(nextStyle) => setStyleId(nextStyle)}
@@ -3132,6 +3162,7 @@ export function StudioWorkspace({
           lookError={lookError}
           previewRecovery={pendingPreview ? {
             unconfirmed: pendingPreview.canonicalSheetUrl === null,
+            refining: Boolean(pendingRefinement),
             retry: () => updateActiveLook({ candidates: undefined }),
             dismiss: dismissLookPreview,
           } : null}

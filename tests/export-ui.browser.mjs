@@ -3540,6 +3540,105 @@ test('studio waits for a preview or lock before allowing other actions and can r
   assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[1]);
 });
 
+test('studio keeps unfinished refinements per look and candidate until that result is visible', async suite => {
+  const { page, exploreRequests } = await openLookbook(suite);
+  await page.route('**/api/uploads/preview', route => route.fulfill({
+    json:{ items:route.request().postDataJSON().urls.map(url => ({ url, previewUrl:url + '?signature=fresh' })) },
+  }));
+  const candidate = n => page.getByTestId('look-candidate-' + n);
+  const history = n => page.getByTestId('look-review-stage').getByRole('button', { name:'#' + n, exact:true });
+  const toggle = page.getByTestId('toggle-refine-look-btn');
+  const instruction = page.getByTestId('look-refine-panel').locator('input');
+  const eyes = page.getByRole('button', { name:'Bigger eyes', exact:true });
+  const check = async (text, selected) => {
+    await instruction.waitFor({ timeout:5000 });
+    assert.equal(await instruction.inputValue(), text);
+    assert.equal(await eyes.getAttribute('aria-pressed'), String(selected));
+  };
+
+  await page.getByTestId('generate-look-btn').click();
+  await candidate(2).click();
+  await toggle.click();
+  await eyes.click();
+  await instruction.fill('Keep the scarf');
+  await page.getByTestId('step2-back-btn').click();
+  await page.getByTestId('step1-next-btn').click();
+  await check('Keep the scarf', true);
+  await candidate(1).click();
+  assert.equal(await instruction.count(), 0);
+  await toggle.click();
+  await check('', false);
+  await instruction.fill('Blue mittens');
+  await toggle.click();
+  await candidate(2).click();
+  await page.reload();
+  await check('Keep the scarf', true);
+  assert.equal(exploreRequests.length, 1);
+
+  await page.getByTestId('submit-refine-look-btn').click();
+  await page.getByText('Review Your Refined Look').waitFor();
+  assert.equal(exploreRequests[1].tweakInstruction, 'Keep the scarf');
+  assert.deepEqual(exploreRequests[1].quickTweaks, ['bigger-eyes']);
+  await toggle.click();
+  await instruction.fill('Keep the stripes');
+  await page.reload();
+  await check('Keep the stripes', false);
+  await history(1).click();
+  await candidate(2).waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await toggle.click();
+  await check('', false);
+  await candidate(1).click();
+  assert.equal(await instruction.count(), 0);
+  await toggle.click();
+  await check('Blue mittens', false);
+
+  // A failed refinement of #1 should reopen its input, even though #2 is newer.
+  await page.route('**/api/characters/explore', route => route.abort('connectionreset'), { times:1 });
+  await page.route('**/api/characters/explore?*', route => {
+    const lookId = new URL(route.request().url()).searchParams.get('lookId');
+    return route.fulfill({ json:{ lookId, status:'REFUNDED', remainingBalance:96 } });
+  });
+  await page.getByTestId('submit-refine-look-btn').click();
+  await page.getByText(/Credits Auto-Refunded/).waitFor({ timeout:5000 });
+  assert.equal(await history(1).getAttribute('aria-pressed'), 'true');
+  await check('Blue mittens', false);
+  await history(2).click();
+  await check('Keep the stripes', false);
+  assert.equal(exploreRequests.length, 2);
+});
+
+test('studio honors a closed locked editor and shows a recovered refinement without charging again', async suite => {
+  const { page, exploreRequests } = await openLookbook(suite);
+  await page.route('**/api/uploads/preview', route => route.fulfill({
+    json:{ items:route.request().postDataJSON().urls.map(url => ({ url, previewUrl:url + '?signature=fresh' })) },
+  }));
+  const summary = page.getByTestId('locked-anchor-summary');
+  const reopen = summary.getByRole('button', { name:'Try Another Look' });
+  const toggle = page.getByTestId('toggle-refine-look-btn');
+  const instruction = page.getByTestId('look-refine-panel').locator('input');
+  await page.getByTestId('generate-look-btn').click();
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByTestId('studio-stage-3').waitFor();
+  await page.getByTestId('stepper-step-2').click();
+  await reopen.click();
+  await toggle.click();
+  await instruction.fill('Longer scarf');
+  await summary.getByRole('button', { name:'Done' }).click();
+  await page.reload();
+  await reopen.click({ timeout:5000 });
+  await toggle.click();
+  assert.equal(await instruction.inputValue(), 'Longer scarf');
+
+  await page.route('**/media/looks/**', route => route.fulfill({ status:503 }), { times:1 });
+  await page.getByTestId('submit-refine-look-btn').click();
+  await page.getByText(/the preview could not load/).waitFor({ timeout:5000 });
+  await page.reload();
+  await page.getByText('Review Your Refined Look').waitFor({ timeout:5000 });
+  assert.equal(exploreRequests.length, 2);
+  assert.equal(await instruction.count(), 0);
+});
+
 for (const locked of [false, true]) {
   test(`studio keeps a ${locked ? 'locked' : 'new'} look refinement until the user accepts a new price`, async suite => {
     const { page, exploreRequests } = await openLookbook(suite, { refineCost:4 });

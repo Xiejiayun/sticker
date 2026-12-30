@@ -23,12 +23,13 @@ import {
   type StylePreset,
 } from "@/config/styles";
 import {
+  LOOK_QUICK_TWEAK_IDS,
   LOOK_QUICK_TWEAKS,
   LOOK_VARIANT_RECIPES,
   pickDefaultCompareStyleIds,
 } from "@/lib/prompt/look-builder";
 import type { LookExploreMode } from "@/lib/ai/types";
-import type { SavedLook } from "@/lib/studio-draft";
+import type { SavedLook, SavedLookRefinement } from "@/lib/studio-draft";
 import { GenerationProgressCard } from "./GenerationProgressCard";
 
 export interface LookCandidateItem {
@@ -70,6 +71,8 @@ interface CharacterLookbookPanelProps {
   rebateAmount: number;
   history: LookHistoryEntry[];
   activeLookIndex: number;
+  refinement?: SavedLookRefinement;
+  onRefinementChange: (edit: SavedLookRefinement) => void;
   onSelectHistoryIndex: (index: number) => void;
   onSelectCandidate: (cellIndex: number) => void;
   onStyleChange: (styleId: string) => void;
@@ -89,7 +92,7 @@ interface CharacterLookbookPanelProps {
   exploringMode: LookExploreMode;
   locking: boolean;
   lookError: string | null;
-  previewRecovery: { unconfirmed: boolean; retry: () => void; dismiss: () => void } | null;
+  previewRecovery: { unconfirmed: boolean; refining: boolean; retry: () => void; dismiss: () => void } | null;
 }
 
 const LookElapsedLabel = memo(function LookElapsedLabel({ active }: { active: boolean }) {
@@ -272,6 +275,8 @@ export function CharacterLookbookPanel({
   rebateAmount,
   history,
   activeLookIndex,
+  refinement,
+  onRefinementChange,
   onSelectHistoryIndex,
   onSelectCandidate,
   onStyleChange,
@@ -301,26 +306,17 @@ export function CharacterLookbookPanel({
     pickDefaultCompareStyleIds(styleId, recommendedStyleIds)
   );
   const [showComparePicker, setShowComparePicker] = useState(false);
-  const [refiningLookId, setRefiningLookId] = useState<string | null>(null);
-  const [selectedTweaks, setSelectedTweaks] = useState<string[]>([]);
-  const [tweakInstruction, setTweakInstruction] = useState("");
+  const showRefinePanel = refinement?.expanded ?? false;
+  const selectedTweaks = refinement?.quickTweaks.filter((id) => LOOK_QUICK_TWEAK_IDS.includes(id)) ?? [];
+  const tweakInstruction = refinement?.tweakInstruction ?? "";
   const [showExplorerControls, setShowExplorerControls] = useState(
-    () => !lockedAnchor && history.length === 0
+    () => lockedAnchor ? showRefinePanel || previewRecovery?.refining === true : history.length === 0
   );
 
   // Keep "Try Another Look" open while a previous anchor is still locked.
   useEffect(() => {
     if (!lockedAnchor) setShowExplorerControls(history.length === 0);
   }, [lockedAnchor, history.length]);
-
-  // Only a new refinement in history confirms that the user received a result.
-  const latest = history.findLast((entry) => entry.candidates?.length);
-  const refinementId = latest?.mode === "single_refine" ? latest.lookId : null;
-  useEffect(() => {
-    if (!refinementId) return;
-    setSelectedTweaks([]);
-    setTweakInstruction("");
-  }, [refinementId]);
 
   // Keep compareSlot 0 synced when user selects a primary style and hasn't manually pinned it out
   useEffect(() => {
@@ -336,8 +332,6 @@ export function CharacterLookbookPanel({
     activeCandidates.find((c) => c.cellIndex === activeEntry?.selectedCellIndex) ??
     activeCandidates[0] ??
     null;
-
-  const showRefinePanel = refiningLookId === activeEntry?.lookId;
 
   const activeStyle = useMemo(
     () => getStylePresetById(styleId) ?? STYLE_PRESETS[0],
@@ -367,14 +361,24 @@ export function CharacterLookbookPanel({
     });
   }
 
+  function changeRefinement(changes: Partial<Pick<SavedLookRefinement, "expanded" | "quickTweaks" | "tweakInstruction">>) {
+    if (!activeEntry || !selectedCandidate) return;
+    onRefinementChange({
+      lookId: activeEntry.lookId,
+      cellIndex: selectedCandidate.cellIndex,
+      expanded: showRefinePanel,
+      quickTweaks: selectedTweaks,
+      tweakInstruction,
+      ...changes,
+    });
+  }
+
   function toggleQuickTweak(id: string) {
-    setSelectedTweaks((prev) =>
-      prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : prev.length >= 6
-          ? prev
-          : [...prev, id]
-    );
+    if (selectedTweaks.includes(id)) {
+      changeRefinement({ quickTweaks: selectedTweaks.filter((item) => item !== id) });
+    } else if (selectedTweaks.length < 6) {
+      changeRefinement({ quickTweaks: [...selectedTweaks, id] });
+    }
   }
 
   async function handleRunExplore() {
@@ -486,7 +490,11 @@ export function CharacterLookbookPanel({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowExplorerControls((v) => !v)}
+              aria-expanded={showExplorerControls}
+              onClick={() => {
+                if (showExplorerControls && showRefinePanel) changeRefinement({ expanded: false });
+                setShowExplorerControls((v) => !v);
+              }}
               className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/35 bg-white px-3.5 py-2 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#FFFDF7] cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -860,7 +868,8 @@ export function CharacterLookbookPanel({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E1B2E]/10 pt-4">
               <button
                 type="button"
-                onClick={() => setRefiningLookId(showRefinePanel ? null : activeEntry.lookId)}
+                aria-expanded={showRefinePanel}
+                onClick={() => changeRefinement({ expanded: !showRefinePanel })}
                 data-testid="toggle-refine-look-btn"
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
@@ -933,7 +942,7 @@ export function CharacterLookbookPanel({
                   dir="auto"
                   maxLength={300}
                   value={tweakInstruction}
-                  onChange={(e) => setTweakInstruction(e.target.value)}
+                  onChange={(e) => changeRefinement({ tweakInstruction: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                       e.preventDefault();

@@ -205,6 +205,47 @@ test("studio-draft keeps only owned paid look metadata, without signed URLs or c
   assert.equal(readStudioDraft("user-b", storage).lookHistory, undefined);
 });
 
+test("unfinished look edits belong to an owned candidate in the current project", () => {
+  const storage = memoryStorage();
+  const lookId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const pendingId = "11111111-2222-4333-8444-555555555555";
+  const look = {
+    lookId, mode: "style_grid_2x2", styleId: "cute", candidateStyleIds: ["cute", "flat", "pixel", "bold"],
+    canonicalSheetUrl: `${ORIGIN}/media/looks/user-a/${lookId}/sheet.webp`, selectedCellIndex: 2, rebateAmount: 2,
+  };
+  const pending = { ...look, lookId: pendingId, mode: "single_refine", canonicalSheetUrl: null };
+  const edit = {
+    lookId, cellIndex: 2, expanded: true, quickTweaks: ["bigger-eyes"], tweakInstruction: "Keep the scarf",
+    submittedLookId: pendingId,
+  };
+  const draft = {
+    ownerUserId: "user-a", userPrompt: "cat", slots: [], lookHistory: [look, pending],
+    lookRefinements: [
+      null, { ...edit, lookId: pendingId }, { ...edit, cellIndex: 4 }, { ...edit, lookId: "not-in-history" },
+      { ...edit, quickTweaks: ["bigger-eyes", null, "bigger-eyes"], previewUrl: "blob:private" },
+    ],
+  };
+  assert.equal(writeStudioDraft(draft, storage), true);
+  assert.deepEqual(readStudioDraft("user-a", storage).lookRefinements, [edit]);
+  assert.equal(storage.getItem(studioDraftKey("user-a")).includes("blob:private"), false);
+  assert.equal(readStudioDraft("user-b", storage), null);
+  storage.setItem(studioDraftKey("user-a"), JSON.stringify(draft));
+  assert.deepEqual(readStudioDraft("user-a", storage).lookRefinements, [edit]);
+  const refined = { ...pending, canonicalSheetUrl: look.canonicalSheetUrl.replace(lookId, pendingId) };
+  const laterEdit = { ...edit, lookId: pendingId, cellIndex: 0 };
+  assert.equal(writeStudioDraft({
+    ...draft, lookHistory: [look, refined], lookRefinements: [laterEdit, { ...laterEdit, cellIndex: 1 }],
+  }, storage), true);
+  const edits = readStudioDraft("user-a", storage).lookRefinements;
+  assert.equal(edits.length, 1);
+  const [restored] = edits;
+  assert.equal(restored.submittedLookId, undefined, "opening a past result must not erase its new edit");
+  assert.equal(restored.tweakInstruction, edit.tweakInstruction);
+  assert.equal(writeRemixDraft({ ownerUserId: "user-a", userPrompt: "dog", slots: [] }, storage), true);
+  assert.equal(readStudioDraft("user-a", storage).lookRefinements, undefined);
+  assert.equal(readStudioDraft("user-a", storage).lookHistory.length, 2);
+});
+
 test("Remix retains only the same author's paid history, pending receipts and unspent discount", () => {
   const storage = memoryStorage();
   const lookId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";

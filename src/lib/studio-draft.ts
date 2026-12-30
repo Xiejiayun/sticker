@@ -35,6 +35,15 @@ export interface SavedLook {
   rebateAmount: number;
 }
 
+export interface SavedLookRefinement {
+  lookId: string;
+  cellIndex: number;
+  expanded: boolean;
+  quickTweaks: string[];
+  tweakInstruction: string;
+  submittedLookId?: string;
+}
+
 export type StudioWorkflowStep = 1 | 2 | 3;
 
 export interface StudioDraft {
@@ -57,6 +66,7 @@ export interface StudioDraft {
   references?: SavedDraftReference[];
   lockedAnchor?: SavedLockedAnchor;
   lookHistory?: SavedLook[];
+  lookRefinements?: SavedLookRefinement[];
   activeLookId?: string;
   rebateLookId?: string;
   rebateAmount?: number;
@@ -178,13 +188,44 @@ function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookH
   return { lookHistory: history, activeLookId };
 }
 
+function savedLookRefinements(edits?: SavedLookRefinement[], history?: SavedLook[]) {
+  if (!Array.isArray(edits) || !edits.length || !history?.length) return;
+  const indices = new Map(history.map((look, index) => [look.lookId, index]));
+  const saved: SavedLookRefinement[] = [];
+  const seen = new Set<string>();
+  for (const edit of edits) {
+    if (!edit || typeof edit !== "object") continue;
+    const { lookId, cellIndex, quickTweaks, tweakInstruction, submittedLookId } = edit;
+    const index = indices.get(lookId);
+    if (index === undefined || !history[index].canonicalSheetUrl) continue;
+    const cellCount = history[index].mode === "single_refine" ? 1 : 4;
+    if (!Number.isInteger(cellIndex) || cellIndex < 0 || cellIndex >= cellCount) continue;
+    const key = `${lookId}:${cellIndex}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const resultIndex = submittedLookId ? indices.get(submittedLookId) : undefined;
+    saved.push({
+      lookId, cellIndex, expanded: edit.expanded === true,
+      quickTweaks: Array.isArray(quickTweaks)
+        ? [...new Set(quickTweaks.filter((id) => typeof id === "string" && /^[a-z-]+$/.test(id)))].slice(0, 6)
+        : [],
+      tweakInstruction: typeof tweakInstruction === "string" ? tweakInstruction.slice(0, 300) : "",
+      ...(resultIndex !== undefined && resultIndex > index && history[resultIndex].mode === "single_refine"
+        ? { submittedLookId } : {}),
+    });
+  }
+  return saved.length ? saved : undefined;
+}
+
 function parseDraft(raw: string | null): Partial<StudioDraft> | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const { lookHistory, activeLookId, ...draft } = parsed as Partial<StudioDraft>;
-    return { ...draft, ...savedLookHistory({ ownerUserId: draft.ownerUserId, lookHistory, activeLookId }) };
+    const { lookHistory, activeLookId, lookRefinements, ...draft } = parsed as Partial<StudioDraft>;
+    const looks = savedLookHistory({ ownerUserId: draft.ownerUserId, lookHistory, activeLookId });
+    const edits = savedLookRefinements(lookRefinements, looks.lookHistory);
+    return { ...draft, ...looks, ...(edits ? { lookRefinements: edits } : {}) };
   } catch {
     return null;
   }
@@ -267,6 +308,7 @@ function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source
     }
     const cleanRefs = sanitizeDraftReferences(draft.references);
     const cleanAnchor = sanitizeDraftLockedAnchor(draft.lockedAnchor);
+    const paidLooks = savedLookHistory(looks);
     const payload: StudioDraft = {
       ownerUserId: owner,
       entryId: draft.entryId,
@@ -286,7 +328,8 @@ function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source
       editedIndices: draft.editedIndices,
       references: cleanRefs.length > 0 ? cleanRefs : undefined,
       lockedAnchor: cleanAnchor,
-      ...savedLookHistory(looks),
+      ...paidLooks,
+      lookRefinements: source === "studio" ? savedLookRefinements(draft.lookRefinements, paidLooks.lookHistory) : undefined,
       rebateLookId: typeof looks.rebateLookId === "string" && looks.rebateLookId ? looks.rebateLookId : undefined,
       rebateAmount: typeof looks.rebateAmount === "number" && looks.rebateAmount > 0 ? looks.rebateAmount : undefined,
       workflowStep:
