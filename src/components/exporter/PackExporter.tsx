@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { DisplayError, errorCopy } from "@/i18n/errors";
 
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -304,6 +304,8 @@ export function PackExporter({
   const [slicing, setSlicing] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
+  const [storeExportError, setStoreExportError] = useState<string | null>(null);
+  const storeRevision = useRef(0);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -570,10 +572,14 @@ export function PackExporter({
   }), [gridSize, softMatte, protectPaleColors, pixelEdges, removeBackground, tolerance, whiteBorderPx, smartSeam,
     autoCenter, cellAdjustments, overlayEnabled, overlayStyle, overlayPosition, resolvedOverlayFont, overlayCaptions]);
 
-  // Clear stale store-compliance results whenever slice, order, or companion settings change
-  useEffect(() => {
+  // Invalidate both the displayed result and any encoder still working on older settings.
+  useLayoutEffect(() => {
+    storeRevision.current++;
     setLastStoreResult(null);
+    setStoreExportError(null);
   }, [
+    packId,
+    masterImageUrl,
     sliceOptions,
     stickerOrder,
     storePlatform,
@@ -590,12 +596,11 @@ export function PackExporter({
     rewardGuideCells,
     rewardThanksCellIndex,
     rewardTemplateId,
-    useAiCover,
-    useAiIcon,
-    useAiBanner,
-    useAiRewardGuide,
-    useAiRewardThanks,
-    aiAssets,
+    useAiCover && aiAssets.cover,
+    useAiIcon && aiAssets.icon,
+    useAiBanner && aiAssets.banner,
+    useAiRewardGuide && aiAssets.reward_guide,
+    useAiRewardThanks && aiAssets.reward_thanks,
   ]);
 
   const prevPreviewRef = useRef<{
@@ -714,7 +719,6 @@ export function PackExporter({
 
   function handleChangeStorePlatform(nextPlatform: StorePlatformId) {
     setStorePlatform(nextPlatform);
-    setLastStoreResult(null);
     if (STORE_PLATFORM_SPECS[nextPlatform].requiresTransparency && !removeBackground) {
       toggleTransparentBackground(true);
     }
@@ -729,10 +733,12 @@ export function PackExporter({
   }
 
   async function handleExportZip() {
-    if (!pack?.masterImageUrl) return;
+    if (!pack?.masterImageUrl || exportingZip) return;
+    const revision = storeRevision.current;
     setExportingZip(true);
     setError(null);
     setLastStoreResult(null);
+    setStoreExportError(null);
     try {
       const captionsForNames = overlayEnabled
         ? overlayCaptions
@@ -772,7 +778,8 @@ export function PackExporter({
           aiRewardThanksUrl: aiAssets.reward_thanks,
           cellOrder: effectiveOrder,
         });
-        setLastStoreResult(result);
+        // Honor the requested download even if the user has since changed platforms.
+        if (storeRevision.current === revision) setLastStoreResult(result);
         if (result.allWithinLimits) {
           triggerDownload(result.blob, result.filename);
         }
@@ -790,7 +797,9 @@ export function PackExporter({
         );
       }
     } catch (err) {
-      setError(errorCopy(copy, err, "ZIP export failed. Please try again."));
+      const message = errorCopy(copy, err, "ZIP export failed. Please try again.");
+      if (exportMode === "chat") setError(message);
+      else if (storeRevision.current === revision) setStoreExportError(message);
     } finally {
       setExportingZip(false);
     }
@@ -1862,6 +1871,12 @@ export function PackExporter({
                     </>
                   )}
                 </button>
+
+                {storeExportError && (
+                  <div role="alert" className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] px-3 py-2 text-xs font-bold text-[#991B1B]">
+                    {storeExportError}
+                  </div>
+                )}
 
                 {lastStoreResult && lastStoreResult.allWithinLimits && (
                   <div

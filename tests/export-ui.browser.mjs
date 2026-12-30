@@ -799,6 +799,93 @@ test('rendering the store icon keeps the selected thumbnail in place', async sui
   assert.equal(await position(), before);
 });
 
+test('late ZIP results stay with the platform and options that were actually encoded', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const wechat = panel.getByRole('button', { name:/WeChat Sticker Store/ });
+  const bundle = panel.getByRole('button', { name:/^Export .* Bundle/ });
+  const draft = panel.getByRole('button', { name:'Download Draft ZIP Anyway' });
+  const failed = page.getByText('ZIP export failed. Please try again.');
+  await wechat.click();
+  await panel.getByText('5 credits / AI', { exact:true }).waitFor();
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      // Pause only the first WeChat sticker. Simulate an encoder failure or
+      // a JPEG over the byte budget when testing the other completion paths.
+      if (window.pauseNextSticker && this.width === 240 && type === 'image/png') {
+        window.pauseNextSticker = false;
+        window.resumeSticker = () => {
+          delete window.resumeSticker;
+          if (window.encodeFailure) done(null);
+          else encode.call(this, done, type, quality);
+        };
+        return;
+      }
+      if (window.padJpegs && this.width === 750 && type === 'image/jpeg') {
+        return encode.call(this, blob => done(new Blob([blob, new Uint8Array(512 * 1024)], { type })), type, quality);
+      }
+      return encode.call(this, done, type, quality);
+    };
+  });
+  async function pauseZip(outcome) {
+    await page.evaluate(result => {
+      window.pauseNextSticker = true;
+      window.encodeFailure = result === 'error';
+      window.padJpegs = result === 'oversized';
+    }, outcome);
+    await bundle.click();
+    await page.waitForFunction(() => Boolean(window.resumeSticker));
+  }
+  async function resumeZip() {
+    await page.evaluate(() => window.resumeSticker());
+    await bundle.waitFor();
+  }
+
+  await pauseZip('ok');
+  await panel.getByRole('button', { name:/^Discord/ }).click();
+  const [original] = await Promise.all([page.waitForEvent('download'), resumeZip()]);
+  assert.match(original.suggestedFilename(), /_wechat_store_/);
+  const zip = await JSZip.loadAsync(await readFile(await original.path()));
+  assert.ok(zip.file('07_赞赏致谢图_750x750.jpg'));
+  assert.equal(await panel.getByText(/All within platform byte limits|Verified compliant/).count(), 0);
+  await panel.getByText(/Target spec: 128×128/).waitFor();
+  await download(page, bundle, /_discord_emoji_store_/);
+  await panel.getByText(/Verified compliant: all files meet 128×128/).waitFor();
+  await panel.getByText(/Exported 16 files/).waitFor();
+  await panel.getByRole('button', { name:'Quick Chat', exact:true }).click();
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await panel.getByText(/Exported 16 files/).waitFor();
+
+  await wechat.click();
+  await pauseZip('oversized');
+  await page.getByLabel('Include in bundle').uncheck();
+  await resumeZip();
+  assert.equal(await draft.count(), 0);
+  assert.equal(await panel.getByText(/Over byte limit|Byte-limit check failed/).count(), 0);
+  await page.getByLabel('Include in bundle').check();
+  await bundle.click();
+  await draft.waitFor();
+  await panel.getByText(/Byte-limit check failed/).waitFor();
+  await pauseZip('error');
+  await panel.getByRole('button', { name:/^Discord/ }).click();
+  await resumeZip();
+  assert.equal(await failed.count(), 0);
+  assert.equal(await draft.count(), 0);
+  await wechat.click();
+  await pauseZip('error');
+  await resumeZip();
+  await failed.waitFor();
+  await panel.getByRole('button', { name:'Quick Chat', exact:true }).click();
+  assert.equal(await failed.isVisible(), false);
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await panel.getByRole('button', { name:/^Discord/ }).click();
+  assert.equal(await failed.count(), 0);
+});
+
 test('store cards identify the small file and offer native detail without changing cutout or store mode', async suite => {
   const page=await browserFixture(suite,undefined,{dims:4,cellSize:512});
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
