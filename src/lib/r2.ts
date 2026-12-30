@@ -207,6 +207,20 @@ async function* storeAssetEntries(bucket: R2Bucket, prefix: string) {
   } while (cursor);
 }
 
+// A newer asset of the same kind cannot confirm this particular charge.
+export async function getStoreAssetReadUrl(
+  userId: string, packId: string, kind: StoreAssetKind, clientRequestId: string
+) {
+  const { bucket, origin, secret } = storage();
+  const prefix = `packs/${userId}/${packId}/assets/${kind}-${clientRequestId}.`;
+  for await (const { obj } of storeAssetEntries(bucket, prefix)) {
+    if (obj.key.startsWith(prefix)) {
+      return storeAssetReadUrl(imageUrl(obj.key, origin), obj.version, secret);
+    }
+  }
+  return null;
+}
+
 export async function listPackStoreAssets(
   userId: string,
   packId: string,

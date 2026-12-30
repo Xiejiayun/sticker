@@ -697,6 +697,13 @@ export function PackExporter({
     setAiChoices((current) => current[kind] === useAi ? current : { ...current, [kind]: useAi });
   }
 
+  const assetOwner = session?.user?.id ?? null;
+  const handleAssetGenerated = useCallback((kind: StoreAssetKind, imageUrl: string) => {
+    if (prevPackIdRef.current !== packId) return;
+    setAiAssets((prev) => ({ ...prev, [kind]: imageUrl }));
+    if (assetOwner) void fetchCreditsBalanceSummary({ userId: assetOwner, force: true });
+  }, [packId, assetOwner]);
+
   function handleEnterStoreMode() {
     setHasOpenedStore(true);
     setExportMode("store");
@@ -1752,7 +1759,7 @@ export function PackExporter({
             {hasOpenedStore && (
               <div hidden={exportMode !== "store"} className="space-y-4">
                 <StoreAssetWorkshop
-                  key={pack.id}
+                  key={`${assetOwner}:${pack.id}`}
                   active={exportMode === "store"}
                   packId={pack.id}
                   masterImageUrl={pack.masterImageUrl}
@@ -1761,7 +1768,7 @@ export function PackExporter({
                   stickers={stickers}
                   stickerOrder={effectiveStickerOrder}
                   isZh={isZh}
-                  userId={session?.user?.id ?? null}
+                  userId={assetOwner}
                   assetCreditCost={currentAssetQuote?.creditCost ?? null}
                   assetsLoadFailed={currentAssetQuote?.creditCost === null}
                   onRefreshAssets={() => {
@@ -1832,14 +1839,7 @@ export function PackExporter({
                     chooseAssetSource("reward_thanks", false);
                   }}
                   onChangeUseAi={chooseAssetSource}
-                  onAiAssetGenerated={(kind, imageUrl) => {
-                    if (prevPackIdRef.current === pack.id) {
-                      setAiAssets((prev) => ({ ...prev, [kind]: imageUrl }));
-                    }
-                    if (session?.user?.id) {
-                      void fetchCreditsBalanceSummary({ userId: session.user.id, force: true });
-                    }
-                  }}
+                  onAiAssetGenerated={handleAssetGenerated}
                 />
 
                 <button

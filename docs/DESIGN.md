@@ -301,7 +301,7 @@ flowchart LR
 | `/api/packs` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | GET 游标分页检索作品库；POST 原子扣费并同步等待 AI 生图落盘 R2 |
 | `/api/packs/[id]` | GET / DELETE | 已登录 + 所有权 + UUID 校验 | GET 签发 1 小时母图/参考图读链接；DELETE 拒绝删除进行中任务（409），存储优先可重试删除 |
 | `/api/packs/[id]/thumb` | POST | 已登录 + 同源 `Origin` + `image/webp` | 上传作品库轻量 WebP 缩略图至 R2 |
-| `/api/packs/[id]/assets` | GET / POST | 已登录；POST 需 `application/json` + 同源 `Origin` | 列出或付费生成投稿物料（封面 `cover`、横幅 `banner`、图标 `icon`、赞赏引导图 `reward_guide` 和致谢图 `reward_thanks`）。GET 仅在成功查询后返回 `assets` 和 `creditCost`；存储未配置或查询失败返回 503，不将失败视作空列表。 |
+| `/api/packs/[id]/assets` | GET / POST | 已登录且拥有作品，POST 需 `application/json` + 同源 `Origin` | 列出或付费生成投稿物料（封面 `cover`、横幅 `banner`、图标 `icon`、赞赏引导图 `reward_guide` 和致谢图 `reward_thanks`）。无参数 GET 成功时返回 `assets` 和 `creditCost`，存储未配置或查询失败返回 503。`GET ?kind=…&clientRequestId=…` 仅读取该笔生成结果，见 §6.3。 |
 | `/api/themes/plan` | POST | 已登录 + `application/json` + 同源 `Origin` | 调用 LLM 按市场文化语境规划 9/16 格自定义动作与配文 |
 | `/api/credits` | GET | 已登录 | 返回钱包余额、最近账本流水及当前用户订单状态（用于结账回跳核实入账） |
 | `/api/billing/checkout` | POST | 已登录 | 按服务端套餐报价创建 `PENDING` 订单并跳转 Stripe Checkout（透传当前语言） |
@@ -384,6 +384,8 @@ flowchart LR
 
 - **编码后真实合规检查**：`exportStoreSubmissionZip` 在完成实际 PNG/WebP 编码与体积优化后，逐文件核验字节数，明确报告是否存在超限文件（绝不把超限包伪装为已达标），且不破坏半透明边缘平滑度。
 - **AI 投稿物料工坊（`POST /api/packs/[id]/assets`）**：以已完成母图为参考图，调用 `buildStoreAssetPrompt` 单独生成符合平台无字/构图要求的封面、图标、横幅以及微信赞赏引导图（`reward_guide`，750×560 ≤500KB，4:3）与赞赏致谢图（`reward_thanks`，750×750 ≤500KB，1:1），保持与表情包风格一致且无无关内容（均支持纯贴纸模板合成或 AI 生成，并在打包导出时默认包含、支持开关切换）；AI 物料结果持久化在 `packs/{userId}/{packId}/assets/` 供反复打包复用。
+  - 发起付费请求前，页面在当前标签页的 `sessionStorage` 按账户和作品保存物料类型与请求 UUID。断线、重复请求、响应不完整或刷新后重进工坊时，按原 ID 查询。等待确认期间仍可手动裁剪、切换模板和打包。点击重试只发 GET，确认结果或主动关闭提示后恢复付费按钮。存储不可用时仅当前页面保留请求。
+  - 查询先核对本人预扣流水。未查到返回 404，已全额退款返回 `REFUNDED`。只有精确匹配该请求的 R2 文件存在时才返回 `COMPLETED` 和可读地址，两种已确认状态均附当前余额。已预扣但查不到文件时返回 `202 PENDING`，包括文件已被后续生成替换的情况。此状态无法证明已退款或生成成功。
   - 新物料以 `{kind}-{clientRequestId}.{ext}` 存储，回执返回对应的请求 ID。旧客户端未提供 ID 时由服务端生成 UUID。生成和列表接口的读取地址都带有 R2 对象版本 `v`，让浏览器和导出器在同一签名时间段内也会读取新图。
   - 生图前，在读取母图的同时记录该用户、作品和物料类型下的旧键。写入并生成读取地址成功后，仅清理之前记录的键。记录旧键失败会跳过清理。并发生成的结果可以共存，下一次成功替换或删除作品时清理。回滚应选择支持两种文件名的版本（从 `e49c9e6` 起）。
   - 列表兼容 `{kind}.{ext}` 和 `{kind}-{requestId}.{ext}`，逐页按物料类型选择上传时间最新的对象。旧文件清理失败时，文件名排序不影响选择。上传时间精确到毫秒仍相同时，按对象键降序取首项。

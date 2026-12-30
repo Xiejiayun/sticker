@@ -58,7 +58,9 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
     if (request.method() !== 'GET') return route.abort();
     if (url.pathname === `/api/packs/${id}`) return route.fulfill({json:{pack}});
     if (url.pathname === `/api/packs/${id}/assets`) return route.fulfill({json:{assets:{},creditCost:5}});
-    if (url.pathname === '/media/fixture.png') return route.fulfill({contentType:'image/png',body:Buffer.from(master,'base64')});
+    if (url.pathname === '/media/fixture.png' || url.pathname.startsWith(`/media/packs/${user.id}/${id}/assets/`)) {
+      return route.fulfill({contentType:'image/png',body:Buffer.from(master,'base64')});
+    }
     return url.pathname.startsWith('/api/') ? route.abort() : route.continue();
   });
   return page;
@@ -319,19 +321,26 @@ test('late store assets restore untouched choices without replacing manual crops
   assert.deepEqual(requests, ['GET']);
 });
 
+function storeReceipt({ kind, clientRequestId }, remainingBalance = 93) {
+  const imageUrl = new URL(`/media/packs/${user.id}/${id}/assets/${kind}-${clientRequestId}.png?v=1`, origin).href;
+  return { kind, clientRequestId, remainingBalance, imageUrl };
+}
+
 test('late store generation keeps the chosen crop and replaces the previously listed AI image', async suite => {
   const page = await browserFixture(suite);
   const endpoint = `**/api/packs/${id}/assets`;
   const listing = Promise.withResolvers();
   const generation = Promise.withResolvers();
-  const newIcon = new URL('/media/fixture.png?new-icon', origin).href;
+  let newIcon;
   const requests = [];
   await page.route(endpoint, async route => {
     const method = route.request().method();
     requests.push(method);
     if (method === 'POST') {
       await generation.promise;
-      return route.fulfill({ json:{ imageUrl:newIcon, remainingBalance:95 } });
+      const result = storeReceipt(route.request().postDataJSON(), 95);
+      newIcon = result.imageUrl;
+      return route.fulfill({ status:201, json:result });
     }
     await listing.promise;
     return route.fulfill({ json:{ assets:{ icon:new URL('/media/fixture.png?old-icon', origin).href }, creditCost:7 } });
@@ -426,6 +435,121 @@ test('a repeated store request shows the localized duplicate message without res
   await icon.getByRole('button', { name:/Generate AI Icon/ }).click();
   await panel.getByText('We already received this request. No extra credits were charged.', { exact:true }).waitFor();
   assert.equal(posts, 1);
+});
+
+test('store recovers one paid request across disconnect, reload and mismatched receipts without overriding a crop', async suite => {
+  const page = await browserFixture(suite);
+  let original;
+  let posts = 0;
+  const checks = [];
+  await page.route(`**/api/packs/${id}/assets*`, route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      posts++;
+      original = req.postDataJSON();
+      return route.abort('connectionclosed');
+    }
+    const query = new URL(req.url()).searchParams;
+    if (!query.size) return route.fallback();
+    checks.push(Object.fromEntries(query));
+    const receipt = { ...storeReceipt(original), status:'COMPLETED' };
+    const other = crypto.randomUUID();
+    if (checks.length === 1) return route.fulfill({ status:202, json:{ ...checks.at(-1), status:'PENDING' } });
+    if (checks.length === 2) receipt.clientRequestId = other;
+    if (checks.length === 3) receipt.imageUrl = receipt.imageUrl.replace(original.clientRequestId, other);
+    if (checks.length === 4) receipt.kind = 'cover';
+    if (checks.length === 5) receipt.remainingBalance = -1;
+    return route.fulfill({ json:receipt });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const panel = page.getByRole('complementary');
+  const store = panel.getByRole('button', { name:'Store Pack', exact:true });
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  const ai = icon.getByRole('button', { name:'✨ AI' });
+  const generate = icon.getByRole('button', { name:/Generate AI Icon/ });
+  const retry = panel.getByRole('alert').getByRole('button', { name:'Retry' });
+  const saved = () => page.evaluate(() => Object.values(sessionStorage).filter(item => item.includes('clientRequestId')));
+  await page.getByTestId('sticker-card-8').waitFor();
+  await store.click();
+  await ai.click();
+  await icon.getByRole('textbox').fill('Keep this direction out of the receipt');
+  await generate.click();
+  await retry.waitFor();
+  assert.equal(await generate.isDisabled(), true);
+  assert.match(original.clientRequestId, UUID_RE);
+  const request = { kind:'icon', clientRequestId:original.clientRequestId };
+  assert.deepEqual((await saved()).map(item => JSON.parse(item)), [request]);
+  await page.reload();
+  await page.getByTestId('sticker-card-8').waitFor();
+  await store.click();
+  await retry.waitFor();
+  await ai.click();
+  for (let i=2; i<5; i++) {
+    assert.equal(checks.length, i);
+    assert.equal(await generate.isDisabled(), true);
+    await retry.click();
+    await retry.waitFor();
+  }
+  assert.equal(await generate.isDisabled(), true);
+  await icon.getByRole('button', { name:'Crop' }).click();
+  await icon.getByRole('button', { name:'Full Center' }).click();
+  await Promise.all([page.waitForResponse('**/api/credits?summary=1'), retry.click()]);
+  await retry.waitFor({ state:'hidden' });
+  assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
+  await Promise.all([page.waitForRequest(storeReceipt(original).imageUrl), ai.click()]);
+  assert.equal(await icon.getByRole('button', { name:/Regenerate/ }).isEnabled(), true);
+  assert.deepEqual(await saved(), []);
+  assert.deepEqual(checks, Array(6).fill(request));
+  assert.equal(posts, 1);
+});
+
+test('store checks a gateway error in memory when storage is blocked, and only confirms an explicit refund', async suite => {
+  const page = await browserFixture(suite);
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('sticker:pending-asset:')) throw new DOMException('Storage unavailable');
+      return save.call(this, key, value);
+    };
+  });
+  const posts = [];
+  const reads = [];
+  await page.route(`**/api/packs/${id}/assets*`, route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      posts.push(req.postDataJSON().clientRequestId);
+      return posts.length === 1
+        ? route.fulfill({ status:502, contentType:'text/html', body:'Bad Gateway' })
+        : route.fulfill({ status:201, json:{ ...storeReceipt(req.postDataJSON()), kind:'cover' } });
+    }
+    const query = new URL(req.url()).searchParams;
+    if (!query.size) return route.fallback();
+    reads.push(query.get('clientRequestId'));
+    if (reads.length !== 2) return route.fulfill({ status:404, json:{} });
+    return route.fulfill({ json:{ ...Object.fromEntries(query), status:'REFUNDED', remainingBalance:87 } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByRole('button', { name:'✨ AI' }).click();
+  const generate = icon.getByRole('button', { name:/Generate AI Icon/ });
+  await generate.click();
+  const alert = panel.getByRole('alert');
+  await alert.getByRole('button', { name:'Retry' }).waitFor();
+  assert.doesNotMatch(await alert.innerText(), /Auto-Refunded/);
+  await alert.getByRole('button', { name:'Retry' }).click();
+  await alert.getByText('Generation Failed (Credits Auto-Refunded)').waitFor();
+  await page.getByRole('link', { name:`Credits: 87 · ${user.name}` }).waitFor();
+  assert.equal(posts.length, 1);
+  assert.deepEqual(reads, [posts[0], posts[0]]);
+  await generate.click();
+  await alert.getByRole('button', { name:'Dismiss' }).click();
+  assert.equal(await generate.isEnabled(), true);
+  assert.equal(posts.length, 2);
+  assert.notEqual(posts[0], posts[1]);
+  assert.deepEqual(reads, [posts[0], posts[0], posts[1]]);
 });
 
 test('store price changes require a new click at the refreshed price', async suite => {
@@ -571,7 +695,7 @@ test('store drafts and paid generation stay with the pack across Quick Chat roun
 test('store completion during Quick Chat defers the AI preview until the workshop is visible', async suite => {
   const page = await browserFixture(suite);
   const endpoint = `**/api/packs/${id}/assets`;
-  const iconUrl = new URL('/media/fixture.png?finished-in-chat', origin).href;
+  let iconUrl;
   const generation = Promise.withResolvers();
   const methods = [];
   let previews = 0;
@@ -580,7 +704,9 @@ test('store completion during Quick Chat defers the AI preview until the worksho
     methods.push(route.request().method());
     if (route.request().method() === 'GET') return route.fulfill({ json:{ assets:{}, creditCost:7 } });
     await generation.promise;
-    return route.fulfill({ status:201, json:{ imageUrl:iconUrl, remainingBalance:93 } });
+    const result = storeReceipt(route.request().postDataJSON());
+    iconUrl = result.imageUrl;
+    return route.fulfill({ status:201, json:result });
   });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
   await page.getByTestId('sticker-card-8').waitFor();

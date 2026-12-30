@@ -60,6 +60,24 @@ async function createDbFixture(t, { unmigrated = false } = {}) {
   return { pg, db, credits };
 }
 
+test("store receipts require an exact owner and charge and reflect the current wallet and a matching refund", async (t) => {
+  const { pg, credits } = await createDbFixture(t);
+  await pg.exec(`insert into "user" (id, name, email) values
+    ('artist', 'Artist', 'artist@example.invalid'), ('other', 'Other', 'other@example.invalid');`);
+  const ref = `${crypto.randomUUID()}:asset:cover:${crypto.randomUUID()}`;
+  assert.equal(await credits.getAssetCreditReceipt("artist", ref), null);
+  assert.equal((await pg.query("select * from credit_wallets")).rows.length, 0);
+  await credits.getCreditBalance("artist");
+  await credits.getCreditBalance("other");
+  assert.equal(await credits.holdCredits("artist", 5, ref, "first"), 15);
+  assert.equal(await credits.getAssetCreditReceipt("other", ref), null);
+  assert.equal(await credits.holdCredits("artist", 5, "another", "second"), 10);
+  assert.deepEqual(await credits.getAssetCreditReceipt("artist", ref), { remainingBalance: 10, refunded: false });
+  assert.equal(await credits.addCredits("artist", 5, "REFUND", ref, "refund"), 15);
+  assert.deepEqual(await credits.getAssetCreditReceipt("artist", ref), { remainingBalance: 15, refunded: true });
+  assert.deepEqual(await credits.getAssetCreditReceipt("artist", "another"), { remainingBalance: 15, refunded: false });
+});
+
 test("Stripe webhook settlement commits order, wallet, and PURCHASE ledger atomically and tolerates retries", async (t) => {
   const { pg, credits } = await createDbFixture(t);
   const orderId = "11111111-2222-4333-8444-555555555555";

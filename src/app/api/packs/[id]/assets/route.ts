@@ -10,10 +10,11 @@ import {
 } from "@/lib/studio-request";
 import { getDb, stickerPacks } from "@/db";
 import { getStoreAssetCreditCost } from "@/config/pricing";
-import { addCredits, hasCreditHold, holdCredits } from "@/lib/credits";
+import { addCredits, getAssetCreditReceipt, hasCreditHold, holdCredits } from "@/lib/credits";
 import {
   deleteR2Object,
   getPackMasterImage,
+  getStoreAssetReadUrl,
   isR2Configured,
   listPackStoreAssets,
   listPriorStoreAssetKeys,
@@ -36,18 +37,27 @@ const GenerateAssetSchema = z.object({
     .default("auto"),
 });
 
+const ReceiptSchema = GenerateAssetSchema.pick({ clientRequestId: true, kind: true }).required();
+
+function assetRef(packId: string, kind: string, clientRequestId: string) {
+  return `${packId}:asset:${kind}:${clientRequestId}`;
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const reply = (body: object, status = 200) => NextResponse.json(body, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
   const session = await getServerSession(request.headers);
   if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return reply({ error: "Unauthorized" }, 401);
   }
 
   const { id } = await context.params;
   if (!UUID_RE.test(id)) {
-    return NextResponse.json({ error: "Pack not found" }, { status: 404 });
+    return reply({ error: "Pack not found" }, 404);
   }
 
   const db = getDb();
@@ -58,22 +68,32 @@ export async function GET(
     .limit(1);
 
   if (rows.length === 0) {
-    return NextResponse.json({ error: "Pack not found" }, { status: 404 });
+    return reply({ error: "Pack not found" }, 404);
   }
 
-  if (!isR2Configured()) {
-    return NextResponse.json({ error: "Image storage is not configured" }, { status: 503 });
+  const userId = session.user.id;
+  const query = new URL(request.url).searchParams;
+  if (query.has("clientRequestId") || query.has("kind")) {
+    const parsed = ReceiptSchema.safeParse({
+      kind: query.get("kind"), clientRequestId: query.get("clientRequestId"),
+    });
+    if (!parsed.success) return reply({ error: "Invalid asset request" }, 400);
+    const { kind, clientRequestId } = parsed.data;
+    const receipt = await getAssetCreditReceipt(userId, assetRef(id, kind, clientRequestId));
+    if (!receipt) return reply({ error: "Asset request not found" }, 404);
+    const { remainingBalance } = receipt;
+    if (receipt.refunded) return reply({ kind, clientRequestId, status: "REFUNDED", remainingBalance });
+    if (!isR2Configured()) return reply({ error: "Image storage is not configured" }, 503);
+    const imageUrl = await getStoreAssetReadUrl(userId, id, kind, clientRequestId).catch(() => undefined);
+    if (imageUrl === undefined) return reply({ error: "Store assets temporarily unavailable" }, 503);
+    if (!imageUrl) return reply({ kind, clientRequestId, status: "PENDING" }, 202);
+    return reply({ kind, clientRequestId, status: "COMPLETED", remainingBalance, imageUrl });
   }
 
-  const assets = await listPackStoreAssets(session.user.id, id).catch(() => null);
-  if (!assets) {
-    return NextResponse.json({ error: "Store assets temporarily unavailable" }, { status: 503 });
-  }
-
-  return NextResponse.json({
-    assets,
-    creditCost: getStoreAssetCreditCost(),
-  });
+  if (!isR2Configured()) return reply({ error: "Image storage is not configured" }, 503);
+  const assets = await listPackStoreAssets(userId, id).catch(() => null);
+  if (!assets) return reply({ error: "Store assets temporarily unavailable" }, 503);
+  return reply({ assets, creditCost: getStoreAssetCreditCost() });
 }
 
 export async function POST(
@@ -141,7 +161,7 @@ export async function POST(
     );
   }
   const clientRequestId = data.clientRequestId ?? crypto.randomUUID();
-  const refId = `${id}:asset:${data.kind}:${clientRequestId}`;
+  const refId = assetRef(id, data.kind, clientRequestId);
 
   const remainingBalance = await holdCredits(
     userId,

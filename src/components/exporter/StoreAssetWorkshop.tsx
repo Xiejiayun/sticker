@@ -43,6 +43,7 @@ import {
   type BannerTemplateId,
 } from "@/lib/slicer/store-assets";
 import { displayPositionOfCell } from "@/lib/slicer/order";
+import { assetReceipt, isBalance, pendingAsset, savePendingAsset, type AssetRequest } from "./store-asset-receipt";
 
 const CHECKER_BG: React.CSSProperties = {
   backgroundImage:
@@ -195,6 +196,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
   const generatingRef = useRef(false);
+  const receiptKey = `sticker:pending-asset:${userId}:${packId}`;
+  const [recovery, setRecovery] = useState<{ request: AssetRequest; checking: boolean } | null>(() => {
+    const request = userId && pendingAsset(receiptKey);
+    return request ? { request, checking: true } : null;
+  });
   const [assetError, setAssetError] = useState<string | null>(null);
   const assetErrorRef = useRef<HTMLDivElement>(null);
   const [coverPrompt, setCoverPrompt] = useState("");
@@ -518,21 +524,55 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [generatingKind]);
 
+  useEffect(() => () => { generatingRef.current = false; }, []);
+
   useEffect(() => {
-    if (assetError && document.activeElement === document.body) assetErrorRef.current?.focus();
-  }, [assetError]);
+    if (!recovery?.checking || !userId) return;
+    const { request } = recovery;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function checkReceipt(owner: string) {
+      try {
+        // Allow a remount to cancel this check before starting a network request.
+        await Promise.resolve();
+        signal.throwIfAborted();
+        const query = new URLSearchParams(request);
+        const res = await fetch(`/api/packs/${encodeURIComponent(packId)}/assets?${query}`, {
+          cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+        });
+        if (res.status !== 200) throw new Error("Asset status unconfirmed");
+        const receipt = assetReceipt(await res.json(), request, owner, packId);
+        if (signal.aborted) return;
+        savePendingAsset(receiptKey, null);
+        setRecovery(null);
+        setCachedBalance(receipt.remainingBalance, owner);
+        setAssetError(receipt.imageUrl ? null : copy("Generation Failed (Credits Auto-Refunded)"));
+        if (receipt.imageUrl) onAiAssetGenerated(request.kind, receipt.imageUrl);
+      } catch {
+        if (!signal.aborted) setRecovery({ request, checking: false });
+      }
+    }
+    void checkReceipt(userId);
+    return () => controller.abort();
+  }, [recovery, receiptKey, packId, userId, onAiAssetGenerated, copy]);
+
+  useEffect(() => {
+    if ((assetError || recovery) && document.activeElement === document.body) assetErrorRef.current?.focus();
+  }, [assetError, recovery]);
 
   if (!spec) return null;
 
-  const generationDisabled = generatingKind !== null || assetCreditCost === null;
+  const generationDisabled = generatingKind !== null || assetCreditCost === null || recovery !== null;
   const costLabel = assetCreditCost ?? "…";
 
   async function handleGenerateAiAsset(kind: StoreAssetKind) {
-    if (generatingRef.current || assetCreditCost === null) return;
+    if (generatingRef.current || generationDisabled || assetCreditCost === null) return;
     if (!userId) {
       setAssetError(copy("Please sign in to generate AI store assets"));
       return;
     }
+    const request = { kind, clientRequestId: crypto.randomUUID() };
+    savePendingAsset(receiptKey, request);
     generatingRef.current = true;
     setAssetError(null);
     setGeneratingKind(kind);
@@ -558,34 +598,43 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     try {
       const res = await fetch(`/api/packs/${encodeURIComponent(packId)}/assets`, {
         method: "POST",
+        signal: AbortSignal.timeout(200_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          clientRequestId: crypto.randomUUID(),
+          ...request,
           expectedCreditCost: assetCreditCost,
-          kind,
           platform,
           userPrompt: customPrompt.trim(),
           mood,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = (await res.json()) as {
+        kind?: string;
+        clientRequestId?: string;
         imageUrl?: string;
         remainingBalance?: number;
         refundPending?: boolean;
         error?: string;
         code?: string;
       };
+      if (!generatingRef.current) return;
       if (data.refundPending) {
         setAssetError(
           copy("Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.")
         );
+        setRecovery({ request, checking: false });
         refreshUnconfirmedBalance(userId);
         return;
       }
-      if (typeof data.remainingBalance === "number") {
-        setCachedBalance(data.remainingBalance, userId);
+      if (data.code === "DUPLICATE_REQUEST" || res.status === 408 ||
+        (res.status >= 500 && !isBalance(data.remainingBalance) && data.error !== "Image storage is not configured")) {
+        if (data.code === "DUPLICATE_REQUEST") setAssetError(errorCopy(copy, data, "Failed to generate"));
+        setRecovery({ request, checking: true });
+        return;
       }
-      if (!res.ok || !data.imageUrl) {
+      if (!res.ok) {
+        savePendingAsset(receiptKey, null);
+        if (isBalance(data.remainingBalance)) setCachedBalance(data.remainingBalance, userId);
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED") {
           setAssetError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
           onRefreshAssets();
@@ -598,9 +647,13 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         setAssetError(errorCopy(copy, data.error, "Failed to generate", data.code));
         return;
       }
-      onAiAssetGenerated(kind, data.imageUrl);
-    } catch (err) {
-      setAssetError(errorCopy(copy, err, "Failed to generate"));
+      const receipt = assetReceipt({ status: "COMPLETED", ...data }, request, userId, packId);
+      if (!receipt.imageUrl) throw new Error("Missing asset image");
+      savePendingAsset(receiptKey, null);
+      setCachedBalance(receipt.remainingBalance, userId);
+      onAiAssetGenerated(kind, receipt.imageUrl);
+    } catch {
+      if (generatingRef.current) setRecovery({ request, checking: true });
     } finally {
       generatingRef.current = false;
       setGeneratingKind(null);
@@ -683,14 +736,41 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         )}
       </div>
 
-      {assetError && (
+      {(assetError || recovery) && (
         <div
           ref={assetErrorRef}
           tabIndex={-1}
           role="alert"
           className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#991B1B] space-y-1"
         >
-          <div>{assetError}</div>
+          {assetError && <div>{assetError}</div>}
+          {recovery && (recovery.checking ? (
+            <div role="status">{copy("Checking your request. No need to submit again.")}</div>
+          ) : (
+            <>
+              <p>{copy("Generation and credit status are unconfirmed. Check again without resubmitting.")}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-lg border border-current bg-white px-3 py-2 cursor-pointer"
+                  onClick={() => setRecovery({ ...recovery, checking: true })}
+                >
+                  {copy("Retry")}
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 underline cursor-pointer"
+                  onClick={() => {
+                    savePendingAsset(receiptKey, null);
+                    setRecovery(null);
+                    setAssetError(null);
+                  }}
+                >
+                  {copy("Dismiss")}
+                </button>
+              </div>
+            </>
+          ))}
         </div>
       )}
 
