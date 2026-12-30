@@ -9,6 +9,7 @@
     "pricing": "요금",
     "signIn": "로그인",
     "signOut": "로그아웃",
+    "signOutFailed": "로그아웃 여부를 확인할 수 없습니다. 다시 시도해 주세요.",
     "credits": "크레딧",
     "language": "언어",
     "mainNavigation": "주 메뉴",

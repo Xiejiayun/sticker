@@ -16,8 +16,9 @@ export const authClient = createAuthClient({
 export const { signIn } = authClient;
 
 type Session = NonNullable<ReturnType<typeof authClient.useSession>["data"]>;
+type SignOutStatus = "pending" | "failed" | "confirmed";
 // Confirmations can arrive out of order after another tab switches accounts.
-const signedOut = new Set<string>();
+const signOuts = new Map<string, SignOutStatus>();
 const listeners = new Set<() => void>();
 
 function sessionKey(current: Session) {
@@ -29,23 +30,54 @@ function subscribeSignOut(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+function setSignOutStatus(key: string, status: SignOutStatus | null) {
+  if (status) signOuts.set(key, status);
+  else signOuts.delete(key);
+  for (const listener of listeners) listener();
+}
+
 // Better Auth keeps the last session while refreshing and after a failed refresh.
 // Hide only the confirmed sign-out, never a new login by the same person.
 export function useSession() {
   const state = authClient.useSession();
   const ended = useSyncExternalStore(
     subscribeSignOut,
-    () => signedOut.size > 0 && !!state.data?.user && signedOut.has(sessionKey(state.data)),
+    () => signOuts.size > 0 && !!state.data?.user && signOuts.get(sessionKey(state.data)) === "confirmed",
     () => false
   );
   return ended ? { ...state, data: null, isPending: false } : state;
 }
 
-export async function signOut(current: Session) {
-  const result = await authClient.signOut();
-  if (result.data?.success === true) {
-    signedOut.add(sessionKey(current));
-    for (const listener of listeners) listener();
+export function useSignOut(current: Session | null) {
+  const key = current?.user ? sessionKey(current) : null;
+  const status = useSyncExternalStore(
+    subscribeSignOut,
+    () => key ? signOuts.get(key) : undefined,
+    () => undefined
+  );
+
+  async function signOut() {
+    if (!key || signOuts.get(key) === "pending" || signOuts.get(key) === "confirmed") return;
+    setSignOutStatus(key, "pending");
+    // Cover the response body too. A second session can sign out independently.
+    const request = new AbortController();
+    const timeout = window.setTimeout(() => {
+      request.abort();
+      setSignOutStatus(key, "failed");
+    }, 20_000);
+    try {
+      const result = await authClient.signOut({ fetchOptions: { signal: request.signal } });
+      if (!request.signal.aborted) setSignOutStatus(key, result.data?.success === true ? "confirmed" : "failed");
+    } catch {
+      if (!request.signal.aborted) setSignOutStatus(key, "failed");
+    } finally {
+      window.clearTimeout(timeout);
+    }
   }
-  return result;
+
+  function dismissError() {
+    if (key && signOuts.get(key) === "failed") setSignOutStatus(key, null);
+  }
+
+  return { signOut, pending: status === "pending", failed: status === "failed", dismissError };
 }

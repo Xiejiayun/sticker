@@ -9,6 +9,7 @@
     "pricing": "Preços",
     "signIn": "Entrar",
     "signOut": "Sair",
+    "signOutFailed": "Não foi possível confirmar a saída. Tente novamente.",
     "credits": "Créditos",
     "language": "Idioma",
     "mainNavigation": "Navegação principal",

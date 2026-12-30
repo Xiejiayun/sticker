@@ -9,6 +9,7 @@
     "pricing": "積分儲值",
     "signIn": "登入",
     "signOut": "登出",
+    "signOutFailed": "無法確認是否已登出，請再試一次。",
     "credits": "積分",
     "language": "語言",
     "mainNavigation": "主要導覽",

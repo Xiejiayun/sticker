@@ -9,6 +9,7 @@
     "pricing": "Pricing",
     "signIn": "Sign In",
     "signOut": "Sign Out",
+    "signOutFailed": "Unable to confirm sign-out. Please try again.",
     "credits": "Credits",
     "language": "Language",
     "mainNavigation": "Main navigation",

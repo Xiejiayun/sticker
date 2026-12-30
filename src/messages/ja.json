@@ -9,6 +9,7 @@
     "pricing": "料金",
     "signIn": "サインイン",
     "signOut": "サインアウト",
+    "signOutFailed": "サインアウトを確認できませんでした。もう一度お試しください。",
     "credits": "クレジット",
     "language": "言語",
     "mainNavigation": "メインナビゲーション",
