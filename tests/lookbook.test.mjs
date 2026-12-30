@@ -197,6 +197,60 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   await credits.addCredits("alice", 2, "REFUND", `look:${lookFailed}`, "Auto refund failed look");
   assert.equal(await credits.getCreditBalance("alice"), 28);
 
+  await t.test("look receipts are read-only, session-scoped and distinguish pending, ready and refunded", async () => {
+    const origin = "https://sticker.example";
+    let userId = null;
+    const stored = new Set();
+    const reads = [];
+    const route = loadTs("src/app/api/characters/explore/route.ts", {
+      "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+      "@/lib/auth": { getServerSession: async () => userId ? { user: { id: userId } } : null },
+      "@/lib/studio-request": studioRequest,
+      "@/config/pricing": pricing,
+      "@/config/styles": styles,
+      "@/lib/credits": credits,
+      "@/lib/pack-request-id": packRequestId,
+      "@/lib/r2": {
+        isR2Configured: () => true,
+        buildObjectUrl: (key) => media.imageUrl(key, origin),
+        referenceExists: async (key) => { reads.push(key); return stored.has(key); },
+        getObjectReadUrl: async (url) => url + "?signature=fresh",
+      },
+      "@/lib/storage/media": media,
+      "@/lib/prompt/enhancer": {},
+      "@/lib/prompt/look-builder": lookBuilder,
+      "@/lib/ai/factory": { getImageProvider: () => assert.fail("Lookup must not generate") },
+    });
+    const read = (id) => route.GET(new Request(`${origin}/api/characters/explore?lookId=${id}`));
+    const ledger = await credits.getCreditLedger("alice");
+    assert.equal((await read(look1)).status, 401);
+    userId = "bob";
+    assert.equal((await read(look1)).status, 404);
+    userId = "alice";
+    assert.equal((await read("invalid")).status, 400);
+    const refund = await read(lookFailed);
+    assert.equal(refund.status, 200);
+    assert.deepEqual(await refund.json(), { lookId: lookFailed, status: "REFUNDED", remainingBalance: 28 });
+    assert.deepEqual(reads, []);
+
+    const pending = await read(look1);
+    assert.equal(pending.status, 202);
+    assert.equal((await pending.json()).status, "PENDING");
+    assert.ok(reads.length > 0 && reads.every(key => key.startsWith(`looks/alice/${look1}/`)));
+    const key = media.lookSheetKey("alice", look1, "jpg");
+    stored.add(key);
+    const found = await read(look1);
+    assert.equal(found.status, 200);
+    assert.match(found.headers.get("cache-control"), /no-store/);
+    const canonicalSheetUrl = media.imageUrl(key, origin);
+    assert.deepEqual(await found.json(), {
+      lookId: look1, status: "COMPLETED", remainingBalance: 28, rebateAmount: 2,
+      canonicalSheetUrl, sheetImageUrl: canonicalSheetUrl + "?signature=fresh",
+    });
+    assert.deepEqual(await credits.getCreditLedger("alice"), ledger);
+    assert.equal(await credits.getCreditBalance("alice"), 28);
+  });
+
   const basePack = {
     userId: "alice",
     gridSize: "3x3",
@@ -246,6 +300,8 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   });
   assert.deepEqual(resRebated, { balance: 10, creditsCost: 8, rebateApplied: 2 });
 
+  assert.equal((await credits.getLookCreditReceipt("alice", look1)).rebateAmount, 0);
+
   // 3. If pack2 fails, 8 credits are refunded (10 -> 18) AND look1 rebate becomes eligible again!
   const failed = await credits.failPackAndRefundCredits({
     packId: pack2,
@@ -255,6 +311,8 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     refundNote: `Auto refund for failed pack ${pack2}`,
   });
   assert.deepEqual(failed, { refunded: true, balance: 18 });
+
+  assert.equal((await credits.getLookCreditReceipt("alice", look1)).rebateAmount, 2);
 
   // 4. Retry pack3 with look1 gets the 2-credit rebate again (18 -> 10)
   const resRetry = await credits.holdCreditsAndCreatePackWithRebate({

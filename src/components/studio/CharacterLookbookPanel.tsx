@@ -89,7 +89,7 @@ interface CharacterLookbookPanelProps {
   exploringMode: LookExploreMode;
   locking: boolean;
   lookError: string | null;
-  previewRecovery: { retry: () => void; dismiss: () => void } | null;
+  previewRecovery: { unconfirmed: boolean; retry: () => void; dismiss: () => void } | null;
 }
 
 const LookElapsedLabel = memo(function LookElapsedLabel({ active }: { active: boolean }) {
@@ -721,7 +721,9 @@ export function CharacterLookbookPanel({
           <AlertCircle className="h-4 w-4 shrink-0" />
           {previewRecovery ? (
             <div className="space-y-3">
-              <p>{copy("Your character was generated, but the preview could not load. Retry without using more credits.")}</p>
+              <p>{previewRecovery.unconfirmed
+                ? copy("Generation and credit status are unconfirmed. Check again without resubmitting.")
+                : copy("Your character was generated, but the preview could not load. Retry without using more credits.")}</p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"

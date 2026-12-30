@@ -1785,8 +1785,7 @@ test('studio preserves draft photos and the locked look until previews can be re
 async function openLookbook(suite, { refineCost = 2 } = {}) {
   const exploreRequests = [];
   const packRequests = [];
-  const lookId1 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1';
-  const lookId2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2';
+  const lookIds = [];
   const anchorUrl = new URL(`/media/refs/${user.id}/anchor-fixture.webp`, origin).href;
 
   const page = await browserFixture(suite, (route, pack) => {
@@ -1820,14 +1819,15 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
     return c.toDataURL('image/png').split(',')[1];
   });
 
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request();
     const url = new URL(req.url());
     if (req.method() === 'POST' && url.pathname === '/api/characters/explore') {
       const body = req.postDataJSON();
       exploreRequests.push(body);
       const isRefine = body.mode === 'single_refine';
-      const id = isRefine ? lookId2 : lookId1;
+      const id = await derivePackIdFromRequest(user.id, body.clientRequestId);
+      lookIds.push(id);
       const cost = isRefine ? refineCost : 2;
       return route.fulfill({
         status: 201,
@@ -1874,11 +1874,78 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
   await page.locator('#studio-prompt').fill('Orange tabby cat with knit scarf');
   await page.getByTestId('step1-next-btn').click();
   await page.getByTestId('character-lookbook-panel').waitFor();
-  return { page, exploreRequests, packRequests, lookId1, lookId2, anchorUrl };
+  return { page, exploreRequests, packRequests, lookIds, anchorUrl };
 }
 
+test('studio checks a disconnected look across a reload, rejects a mismatched receipt and recovers without a second charge', async suite => {
+  const { page, packRequests } = await openLookbook(suite);
+  const posts = [], reads = [];
+  let lookId;
+  await page.route('**/api/characters/explore', async route => {
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    lookId = await derivePackIdFromRequest(user.id, body.clientRequestId);
+    return route.abort('connectionreset');
+  });
+  await page.route('**/api/characters/explore?*', route => {
+    const req = route.request();
+    reads.push([req.method(), new URL(req.url()).searchParams.get('lookId')]);
+    if (reads.length === 1) return route.fulfill({ status:202, json:{ lookId, status:'PENDING' } });
+    const sheet = new URL(`/media/looks/${user.id}/${lookId}/sheet.png`, origin).href;
+    return route.fulfill({ json:{
+      lookId:reads.length === 2 ? id : lookId, status:'COMPLETED', canonicalSheetUrl:sheet,
+      sheetImageUrl:(reads.length === 3 ? sheet.replace(lookId, id) : sheet) + '?signature=fresh',
+      rebateAmount:2, remainingBalance:reads.length < 4 ? 10 : 98,
+    } });
+  });
+  await page.getByTestId('generate-look-btn').click();
+  const alert = page.getByTestId('character-lookbook-panel').getByRole('alert');
+  await alert.waitFor({ timeout:5000 });
+  assert.match(await alert.innerText(), /status are unconfirmed/);
+  assert.equal(await page.getByTestId('generate-look-btn').count(), 0);
+  await page.reload();
+  await alert.waitFor({ timeout:5000 });
+  assert.match(await alert.innerText(), /status are unconfirmed/);
+  assert.match(await page.getByTestId('studio-credit-balance').innerText(), /100/);
+  await alert.getByRole('button', { name:'Retry' }).click();
+  await alert.waitFor();
+  assert.match(await page.getByTestId('studio-credit-balance').innerText(), /100/);
+  await alert.getByRole('button', { name:'Retry' }).click();
+  await page.getByTestId('look-candidate-1').click();
+  assert.deepEqual(reads, Array(4).fill(['GET', lookId]));
+  assert.match(await page.getByTestId('studio-credit-balance').innerText(), /98/);
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByRole('button', { name:/Generate HD Pack \(8 Credits\)/ }).click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(posts.length, 1);
+  assert.equal(packRequests[0].rebateLookId, lookId);
+  assert.equal(packRequests[0].styleId, posts[0].candidateStyleIds[1]);
+});
+
+test('studio recovers a confirmed refund after a look gateway error without billing again', async suite => {
+  const { page } = await openLookbook(suite);
+  let posts = 0, reads = 0;
+  await page.route('**/api/characters/explore', route => {
+    posts++;
+    return route.fulfill({ status:524, contentType:'text/html', body:'Gateway timeout' });
+  });
+  await page.route('**/api/characters/explore?*', route => {
+    reads++;
+    const lookId = new URL(route.request().url()).searchParams.get('lookId');
+    return route.fulfill({ json:{ lookId, status:'REFUNDED', remainingBalance:101 } });
+  });
+  await page.getByTestId('generate-look-btn').click();
+  const panel = page.getByTestId('character-lookbook-panel');
+  await panel.getByRole('alert').waitFor({ timeout:5000 });
+  assert.match(await panel.getByRole('alert').innerText(), /Credits Auto-Refunded/);
+  assert.match(await page.getByTestId('studio-credit-balance').innerText(), /101/);
+  assert.equal(await page.getByTestId('generate-look-btn').isEnabled(), true);
+  assert.equal(posts, 1);
+  assert.equal(reads, 1);
+});
+
 test('studio restores the selected paid look on reload, loads other sheets on demand and remembers spent rebates', async suite => {
-  const { page, exploreRequests, packRequests, lookId1, lookId2, anchorUrl } = await openLookbook(suite);
+  const { page, exploreRequests, packRequests, lookIds, anchorUrl } = await openLookbook(suite);
   const sheet = id => new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href;
   const previews = [];
   await page.route('**/api/uploads/preview', route => {
@@ -1905,17 +1972,17 @@ test('studio restores the selected paid look on reload, loads other sheets on de
   await alert.getByRole('button', { name:'Retry' }).click();
   await candidate.waitFor();
   assert.equal(await candidate.getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(previews, [[sheet(lookId1)], [sheet(lookId1)]]);
+  assert.deepEqual(previews, [[sheet(lookIds[0])], [sheet(lookIds[0])]]);
   await history(2).click();
   await page.getByText('Review Your Refined Look').waitFor();
   await history(1).click();
   assert.equal(await candidate.getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(previews.slice(2), [[sheet(lookId2)]]);
+  assert.deepEqual(previews.slice(2), [[sheet(lookIds[1])]]);
   await page.getByTestId('lock-look-btn').click();
   await page.getByRole('button', { name:/Generate HD Pack \(8 Credits\)/ }).click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[2]);
-  assert.equal(packRequests[0].rebateLookId, lookId1);
+  assert.equal(packRequests[0].rebateLookId, lookIds[0]);
 
   await page.getByRole('button', { name:'Create Another' }).click();
   await page.getByTestId('studio-stage-3').waitFor();
@@ -1932,10 +1999,8 @@ test('studio restores the selected paid look on reload, loads other sheets on de
 });
 
 test('studio retries the paid look image without generating again and keeps its rebate', async suite => {
-  const { page, exploreRequests, packRequests, lookId1, anchorUrl } = await openLookbook(suite);
+  const { page, exploreRequests, packRequests, lookIds, anchorUrl } = await openLookbook(suite);
   const panel = page.getByTestId('character-lookbook-panel');
-  const sheet = new URL(`/media/looks/${user.id}/${lookId1}/sheet.png`, origin).href;
-  const refreshed = `${sheet}?signature=refreshed`;
   const reads = [];
   const previews = [];
   await page.route('**/media/looks/**', route => {
@@ -1952,6 +2017,8 @@ test('studio retries the paid look image without generating again and keeps its 
   await page.getByTestId('generate-look-btn').click();
   const alert = panel.getByRole('alert');
   await alert.waitFor();
+  const sheet = new URL(`/media/looks/${user.id}/${lookIds[0]}/sheet.png`, origin).href;
+  const refreshed = `${sheet}?signature=refreshed`;
   assert.match(await alert.innerText(), /without using more credits/i);
   assert.match(await page.getByTestId('studio-credit-balance').innerText(), /98/);
   assert.equal(await page.getByTestId('generate-look-btn').count(), 0);
@@ -1968,7 +2035,7 @@ test('studio retries the paid look image without generating again and keeps its 
   await page.getByRole('button', { name:/Generate HD Pack \(8 Credits\)/ }).click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(packRequests.length, 1);
-  assert.equal(packRequests[0].rebateLookId, lookId1);
+  assert.equal(packRequests[0].rebateLookId, lookIds[0]);
   assert.equal(packRequests[0].references[0].url, anchorUrl);
   assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[2]);
 });
@@ -2083,7 +2150,7 @@ for (const locked of [false, true]) {
 }
 
 test('studio: character lookbook previews 4 styles, refines, locks anchors, and spends each preview rebate once', async suite => {
-  const { page, exploreRequests, packRequests, lookId1, anchorUrl } = await openLookbook(suite);
+  const { page, exploreRequests, packRequests, lookIds, anchorUrl } = await openLookbook(suite);
 
   // 1. Run 4-style look preview (2 credits)
   await page.getByTestId('generate-look-btn').click();
@@ -2120,7 +2187,7 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
   await page.getByTestId('generation-complete').waitFor();
 
   assert.equal(packRequests.length, 1);
-  assert.equal(packRequests[0].rebateLookId, lookId1);
+  assert.equal(packRequests[0].rebateLookId, lookIds[0]);
   assert.equal(packRequests[0].references[0].role, 'character_anchor');
   assert.equal(packRequests[0].references[0].url, anchorUrl);
 

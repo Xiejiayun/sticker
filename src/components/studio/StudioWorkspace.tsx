@@ -90,6 +90,7 @@ import {
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
 import type { PackDetail } from "../exporter/PackExporter";
 import {
+  canonicalLookSheet,
   clearPendingGeneration,
   computeGenerationPayloadFingerprint,
   filterDraftLockedAnchorForUser,
@@ -430,6 +431,35 @@ async function computeBlobSha256Hex(blob: Blob): Promise<string | undefined> {
   }
 }
 
+async function readLookReceipt(lookId: string, userId: string, signal: AbortSignal) {
+  const res = await fetch(`/api/characters/explore?lookId=${encodeURIComponent(lookId)}`, {
+    cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+  });
+  if (res.status !== 200) throw new Error("Look status unconfirmed");
+  const data = (await res.json()) as {
+    lookId?: string;
+    status?: string;
+    remainingBalance?: number;
+    rebateAmount?: number;
+    canonicalSheetUrl?: string;
+    sheetImageUrl?: string;
+  };
+  const { remainingBalance, rebateAmount, canonicalSheetUrl, sheetImageUrl } = data;
+  if (data.lookId !== lookId || typeof remainingBalance !== "number" ||
+    !Number.isSafeInteger(remainingBalance) || remainingBalance < 0) {
+    throw new Error("Invalid look receipt");
+  }
+  if (data.status === "REFUNDED") return { refunded: true, remainingBalance } as const;
+  if (data.status !== "COMPLETED" || !canonicalSheetUrl || !sheetImageUrl ||
+    canonicalLookSheet(canonicalSheetUrl, userId, lookId) !== canonicalSheetUrl ||
+    canonicalLookSheet(sheetImageUrl, userId, lookId) !== canonicalSheetUrl ||
+    (rebateAmount !== 0 && !isCreditCost(rebateAmount))) {
+    throw new Error("Incomplete look receipt");
+  }
+  return { refunded: false, remainingBalance, rebateAmount, canonicalSheetUrl, sheetImageUrl } as const;
+}
+
 async function getStudioPreviews(urls: string[], signal?: AbortSignal) {
   // A remount can cancel draft restoration in the same turn.
   if (signal) {
@@ -538,6 +568,7 @@ export function StudioWorkspace({
   const [rebateLookId, setRebateLookId] = useState<string | null>(null);
   const [rebateAmount, setRebateAmount] = useState<number>(0);
   const [lookHistory, setLookHistory] = useState<LookHistoryEntry[]>([]);
+  const [submittedLook, setSubmittedLook] = useState<LookHistoryEntry | null>(null);
   const [activeLookIndex, setActiveLookIndex] = useState(0);
   const [exploringLook, setExploringLook] = useState(false);
   const [exploringMode, setExploringMode] = useState<LookExploreMode>("style_grid_2x2");
@@ -742,8 +773,8 @@ export function StudioWorkspace({
             sourceLookId: lockedAnchor.sourceLookId,
           }
         : undefined,
-      lookHistory,
-      activeLookId: lookHistory[activeLookIndex]?.lookId,
+      lookHistory: submittedLook ? [...lookHistory, submittedLook] : lookHistory,
+      activeLookId: submittedLook?.lookId ?? lookHistory[activeLookIndex]?.lookId,
       rebateLookId: rebateLookId ?? undefined,
       rebateAmount: rebateLookId && rebateAmount > 0 ? rebateAmount : undefined,
       workflowStep,
@@ -781,6 +812,7 @@ export function StudioWorkspace({
     references,
     lockedAnchor,
     lookHistory,
+    submittedLook,
     activeLookIndex,
     rebateLookId,
     rebateAmount,
@@ -1883,6 +1915,30 @@ export function StudioWorkspace({
     async function loadPreview() {
       let candidates: LookCandidateItem[] | null;
       try {
+        if (entry.canonicalSheetUrl === null) {
+          if (!userId) throw new Error("Missing look owner");
+          const receipt = await readLookReceipt(entry.lookId, userId, signal);
+          if (signal.aborted) return;
+          setBalance(receipt.remainingBalance);
+          setCachedBalance(receipt.remainingBalance, userId);
+          if (receipt.refunded) {
+            setLookHistory((history) => history.filter((item) => item !== entry));
+            setActiveLookIndex((index) => Math.max(0, index - 1));
+            setLookError(copyRef.current("Generation Failed (Credits Auto-Refunded)"));
+            return;
+          }
+          if (!rebateLookId && receipt.rebateAmount > 0) {
+            setRebateLookId(entry.lookId);
+            setRebateAmount(receipt.rebateAmount);
+          }
+          setLookHistory((history) => history.map((item) => item === entry ? {
+            ...entry,
+            canonicalSheetUrl: receipt.canonicalSheetUrl,
+            initialUrl: receipt.sheetImageUrl,
+            rebateAmount: receipt.rebateAmount,
+          } : item));
+          return;
+        }
         const sheetImageUrl = entry.initialUrl ||
           (await getStudioPreviews([entry.canonicalSheetUrl], signal)).get(entry.canonicalSheetUrl);
         if (!sheetImageUrl) throw new Error("Look preview unavailable");
@@ -1902,7 +1958,7 @@ export function StudioWorkspace({
     }
     void loadPreview();
     return () => controller.abort();
-  }, [lookToLoad]);
+  }, [lookToLoad, userId, rebateLookId]);
 
   function updateActiveLook(changes: Partial<LookHistoryEntry>) {
     setLookHistory((history) => history.map((entry, index) =>
@@ -1913,6 +1969,15 @@ export function StudioWorkspace({
   function dismissLookPreview() {
     setLookHistory((history) => history.filter((entry) => entry !== pendingPreview));
     setActiveLookIndex(Math.max(0, activeLookIndex - 1));
+  }
+
+  function addLook(entry: LookHistoryEntry) {
+    if (!rebateLookId && entry.rebateAmount > 0) {
+      setRebateLookId(entry.lookId);
+      setRebateAmount(entry.rebateAmount);
+    }
+    setActiveLookIndex(lookHistory.length);
+    setLookHistory((prev) => [...prev, entry]);
   }
 
   async function handleGenerateLook(params: {
@@ -1947,6 +2012,7 @@ export function StudioWorkspace({
     workflowActionRef.current = true;
     setExploringLook(true);
     setExploringMode(params.mode);
+    let submitted: LookHistoryEntry | null = null;
     try {
       const refPayload = await ensureUploadedReferences();
       let baseLookUrl: string | undefined;
@@ -1959,11 +2025,24 @@ export function StudioWorkspace({
         baseLookUrl = uploadedBase.url;
       }
 
+      // Record the same user-scoped ID as the server before starting a paid request.
+      const clientRequestId = crypto.randomUUID();
+      submitted = {
+        lookId: await derivePackIdFromRequest(session.user.id, clientRequestId),
+        mode: params.mode,
+        styleId: params.styleId,
+        candidateStyleIds: params.candidateStyleIds ?? [params.styleId],
+        selectedCellIndex: 0,
+        canonicalSheetUrl: null,
+        rebateAmount: 0,
+      };
+      setSubmittedLook(submitted);
       const res = await fetch("/api/characters/explore", {
         method: "POST",
+        signal: AbortSignal.timeout(4 * 60_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          clientRequestId: crypto.randomUUID(),
+          clientRequestId,
           expectedCreditCost: lookExploreCost,
           mode: params.mode,
           styleId: params.styleId,
@@ -1999,13 +2078,22 @@ export function StudioWorkspace({
         refreshUnconfirmedBalance(session.user.id);
         return;
       }
+      const canonicalSheetUrl = canonicalLookSheet(
+        data.canonicalSheetUrl || data.sheetImageUrl, session.user.id, submitted.lookId
+      );
+      const invalidReceipt = data.lookId !== submitted.lookId || !canonicalSheetUrl ||
+        (data.sheetImageUrl && canonicalLookSheet(data.sheetImageUrl, session.user.id, submitted.lookId) !== canonicalSheetUrl);
+      const gatewayError = res.status >= 500 && typeof data.remainingBalance !== "number" &&
+        data.error !== "Image storage is not configured";
+      if ((res.ok && invalidReceipt) || data.code === "DUPLICATE_REQUEST" || res.status === 408 || gatewayError) {
+        addLook(submitted);
+        return;
+      }
       if (typeof data.remainingBalance === "number") {
         setBalance(data.remainingBalance);
         setCachedBalance(data.remainingBalance, session.user.id);
       }
-
-      const canonicalSheetUrl = data.canonicalSheetUrl || data.sheetImageUrl;
-      if (!res.ok || !data.lookId || !canonicalSheetUrl) {
+      if (!res.ok || !canonicalSheetUrl) {
         const nextCost = data.creditCost;
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextCost)) {
           setUpdatedCosts((costs) => ({ ...costs, lookExploreCost: nextCost }));
@@ -2018,31 +2106,20 @@ export function StudioWorkspace({
         return;
       }
 
-      const mode = data.mode ?? params.mode;
-      const effectiveStyleId = data.styleId ?? params.styleId;
-      const candidateStyleIds =
-        data.candidateStyleIds ?? params.candidateStyleIds ?? [effectiveStyleId];
-
-      const entry: LookHistoryEntry = {
-        lookId: data.lookId,
-        rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
-        mode,
-        styleId: effectiveStyleId,
-        candidateStyleIds,
+      addLook({
+        ...submitted,
+        mode: data.mode ?? params.mode,
+        styleId: data.styleId ?? params.styleId,
+        candidateStyleIds: data.candidateStyleIds ?? submitted.candidateStyleIds,
         canonicalSheetUrl,
         initialUrl: data.sheetImageUrl,
-        selectedCellIndex: 0,
-      };
-
-      if (!rebateLookId && entry.rebateAmount > 0) {
-        setRebateLookId(entry.lookId);
-        setRebateAmount(entry.rebateAmount);
-      }
-      setActiveLookIndex(lookHistory.length);
-      setLookHistory((prev) => [...prev, entry]);
+        rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
+      });
     } catch (err) {
-      setLookError(errorCopy(copy, err, "Look preview generation failed"));
+      if (submitted) addLook(submitted);
+      else setLookError(errorCopy(copy, err, "Look preview generation failed"));
     } finally {
+      setSubmittedLook(null);
       workflowActionRef.current = false;
       setExploringLook(false);
     }
@@ -3029,6 +3106,7 @@ export function StudioWorkspace({
           locking={lockingLook}
           lookError={lookError}
           previewRecovery={pendingPreview ? {
+            unconfirmed: pendingPreview.canonicalSheetUrl === null,
             retry: () => updateActiveLook({ candidates: undefined }),
             dismiss: dismissLookPreview,
           } : null}

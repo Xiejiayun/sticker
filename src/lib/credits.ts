@@ -1,4 +1,4 @@
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
   getDb,
   creditWallets,
@@ -122,6 +122,26 @@ async function hasCreditEntry(userId: string, type: CreditLedgerType, refId: str
     .where(and(eq(creditLedger.userId, userId), eq(creditLedger.type, type), eq(creditLedger.refId, refId)))
     .limit(1);
   return rows.length > 0;
+}
+
+export async function getLookCreditReceipt(userId: string, lookId: string) {
+  const ref = `look:${lookId}`;
+  const rebate = `look-rebate:${lookId}`;
+  const rows = await getDb()
+    .select({
+      ref: creditLedger.refId,
+      type: creditLedger.type,
+      delta: creditLedger.delta,
+      balance: creditWallets.balance,
+    })
+    .from(creditLedger)
+    .innerJoin(creditWallets, eq(creditLedger.userId, creditWallets.userId))
+    .where(and(eq(creditLedger.userId, userId), inArray(creditLedger.refId, [ref, rebate])));
+  const hold = rows.find((row) => row.ref === ref && row.type === "HOLD" && row.delta < 0);
+  if (!hold) return null;
+  const refunded = rows.some((row) => row.ref === ref && row.type === "REFUND" && row.delta === -hold.delta);
+  const redeemed = rows.some((row) => row.ref === rebate && row.type === "ADJUSTMENT");
+  return { remainingBalance: hold.balance, refunded, rebateAmount: refunded || redeemed ? 0 : -hold.delta };
 }
 
 export function hasCreditHold(userId: string, refId: string): Promise<boolean> {
