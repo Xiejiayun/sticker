@@ -276,6 +276,7 @@ export function PackExporter({
   );
   const [rewardTemplateId, setRewardTemplateId] = useState<BannerTemplateId>("warm-stage");
   const [aiAssets, setAiAssets] = useState<Partial<Record<StoreAssetKind, string>>>({});
+  const [failedAssetUrls, setFailedAssetUrls] = useState<Partial<Record<StoreAssetKind, string>> | null>(null);
   const [aiChoices, setAiChoices] = useState<Partial<Record<StoreAssetKind, boolean>>>({});
   const useAiCover = aiChoices.cover ?? Boolean(aiAssets.cover);
   const useAiIcon = aiChoices.icon ?? Boolean(aiAssets.icon);
@@ -457,6 +458,7 @@ export function PackExporter({
       setRewardThanksCellIndex(nextCount === 16 ? 6 : 2);
       setRewardTemplateId("warm-stage");
       setAssetQuote(null);
+      setFailedAssetUrls(null);
       setAiAssets({});
       setAiChoices({});
       setCellAdjustments({});
@@ -493,7 +495,17 @@ export function PackExporter({
         ) {
           throw new Error("Invalid store asset listing");
         }
-        setAiAssets((current) => ({ ...assets, ...current }));
+        // Only replace a failed URL if it is still the one we tried to refresh.
+        // A generation or a recovered receipt can finish while this list is in flight.
+        setAiAssets((current) => {
+          const next = { ...assets, ...current };
+          if (!failedAssetUrls) return next;
+          for (const kind of Object.keys(failedAssetUrls) as StoreAssetKind[]) {
+            if (assets[kind] && current[kind] === failedAssetUrls[kind]) next[kind] = assets[kind];
+          }
+          return next;
+        });
+        setFailedAssetUrls(null);
         setAssetQuote({ packId, creditCost });
       } catch {
         if (active) setAssetQuote({ packId, creditCost: null });
@@ -507,7 +519,7 @@ export function PackExporter({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [exportMode, packId, pack?.id, currentAssetQuote]);
+  }, [exportMode, packId, pack?.id, currentAssetQuote, failedAssetUrls]);
 
   const packStatus = pack?.status ?? null;
   const masterImageUrl = pack?.masterImageUrl === failedSheetUrl ? null : pack?.masterImageUrl ?? null;
@@ -1780,8 +1792,11 @@ export function PackExporter({
                   userId={assetOwner}
                   assetCreditCost={currentAssetQuote?.creditCost ?? null}
                   assetsLoadFailed={currentAssetQuote?.creditCost === null}
-                  onRefreshAssets={() => {
-                    if (prevPackIdRef.current === pack.id) setAssetQuote(null);
+                  refreshingAssetUrls={!currentAssetQuote && failedAssetUrls ? Object.values(failedAssetUrls) : undefined}
+                  onRefreshAssets={(failed) => {
+                    if (prevPackIdRef.current !== pack.id) return;
+                    if (failed) setFailedAssetUrls(failed);
+                    setAssetQuote(null);
                   }}
                   platform={storePlatform}
                   platformOrder={platformOrder}
