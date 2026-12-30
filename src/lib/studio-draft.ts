@@ -44,6 +44,13 @@ export interface SavedLookRefinement {
   submittedLookId?: string;
 }
 
+export interface SavedLookComparison {
+  mode?: Exclude<LookExploreMode, "single_refine">;
+  styleIds?: string[];
+  pickerOpen?: boolean;
+  editing?: boolean;
+}
+
 export type StudioWorkflowStep = 1 | 2 | 3;
 
 export interface StudioDraft {
@@ -66,6 +73,7 @@ export interface StudioDraft {
   references?: SavedDraftReference[];
   lockedAnchor?: SavedLockedAnchor;
   lookHistory?: SavedLook[];
+  lookComparison?: SavedLookComparison;
   lookRefinements?: SavedLookRefinement[];
   activeLookId?: string;
   rebateLookId?: string;
@@ -329,6 +337,7 @@ function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source
       references: cleanRefs.length > 0 ? cleanRefs : undefined,
       lockedAnchor: cleanAnchor,
       ...paidLooks,
+      lookComparison: source === "studio" ? draft.lookComparison : undefined,
       lookRefinements: source === "studio" ? savedLookRefinements(draft.lookRefinements, paidLooks.lookHistory) : undefined,
       rebateLookId: typeof looks.rebateLookId === "string" && looks.rebateLookId ? looks.rebateLookId : undefined,
       rebateAmount: typeof looks.rebateAmount === "number" && looks.rebateAmount > 0 ? looks.rebateAmount : undefined,

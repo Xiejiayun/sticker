@@ -103,6 +103,7 @@ import {
   savePendingGeneration,
   writeStudioDraft,
   type SavedDraftReference,
+  type SavedLookComparison,
   type SavedLookRefinement,
   type StudioDraft,
   type StudioWorkflowStep,
@@ -593,6 +594,7 @@ export function StudioWorkspace({
   const [rebateLookId, setRebateLookId] = useState<string | null>(null);
   const [rebateAmount, setRebateAmount] = useState<number>(0);
   const [lookHistory, setLookHistory] = useState<LookHistoryEntry[]>([]);
+  const [lookComparison, setLookComparison] = useState<SavedLookComparison>();
   const [lookRefinements, setLookRefinements] = useState<SavedLookRefinement[]>([]);
   const [submittedLook, setSubmittedLook] = useState<LookHistoryEntry | null>(null);
   const [activeLookIndex, setActiveLookIndex] = useState(0);
@@ -672,6 +674,18 @@ export function StudioWorkspace({
       setShowBulkPaste(parsed.showBulkPaste === true);
       if ((resumingEntry || !initialStyleId) && parsed.styleId && STYLE_PRESETS.some((style) => style.id === parsed.styleId)) {
         setStyleId(parsed.styleId);
+      }
+      if (parsed.lookComparison && (resumingEntry || (!initialStyleId && !isRemix))) {
+        const { mode, styleIds, pickerOpen } = parsed.lookComparison;
+        const manual = Array.isArray(styleIds)
+          ? [...new Set(styleIds.filter((id) => getStylePresetById(id)))].slice(0, 4)
+          : undefined;
+        setLookComparison({
+          mode: mode === "variant_grid_2x2" ? mode : "style_grid_2x2",
+          styleIds: manual,
+          pickerOpen: pickerOpen === true,
+          editing: parsed.lookComparison.editing === true,
+        });
       }
       const nextGrid: GridSize = parsed.gridSize === "4x4" ? "4x4" : "3x3";
       if (parsed.gridSize === "3x3" || parsed.gridSize === "4x4") {
@@ -818,6 +832,7 @@ export function StudioWorkspace({
           }
         : undefined,
       lookHistory: submittedLook ? [...lookHistory, submittedLook] : lookHistory,
+      lookComparison,
       lookRefinements,
       activeLookId: submittedLook?.lookId ?? lookHistory[activeLookIndex]?.lookId,
       rebateLookId: rebateLookId ?? undefined,
@@ -861,6 +876,7 @@ export function StudioWorkspace({
     references,
     lockedAnchor,
     lookHistory,
+    lookComparison,
     lookRefinements,
     submittedLook,
     activeLookIndex,
@@ -2004,6 +2020,9 @@ export function StudioWorkspace({
       // A restored historical result must never clear a newer, unfinished edit.
       if (candidates && entry.mode === "single_refine") {
         setLookRefinements((edits) => edits.filter((edit) => edit.submittedLookId !== entry.lookId));
+        if (pendingRefinement && lockedAnchor) {
+          setLookComparison((options) => ({ ...options, editing: true }));
+        }
       }
       setLookHistory((history) => history.map((item) =>
         item === entry ? { ...item, initialUrl: undefined, candidates } : item
@@ -2011,7 +2030,7 @@ export function StudioWorkspace({
     }
     void loadPreview();
     return () => controller.abort();
-  }, [lookToLoad, userId, rebateLookId, dismissLookPreview]);
+  }, [lookToLoad, userId, rebateLookId, dismissLookPreview, pendingRefinement, lockedAnchor]);
 
   function updateActiveLook(changes: Partial<LookHistoryEntry>) {
     setLookHistory((history) => history.map((entry, index) =>
@@ -2027,6 +2046,7 @@ export function StudioWorkspace({
   }
 
   function addLook(entry: LookHistoryEntry) {
+    if (!lockedAnchor && lookComparison?.editing) setLookComparison({ ...lookComparison, editing: false });
     if (!rebateLookId && entry.rebateAmount > 0) {
       setRebateLookId(entry.lookId);
       setRebateAmount(entry.rebateAmount);
@@ -2205,6 +2225,7 @@ export function StudioWorkspace({
         preparation,
         { needPreviewUrl: false }
       );
+      if (lookComparison?.editing) setLookComparison({ ...lookComparison, editing: false });
       setLockedAnchor({
         url: uploaded.url,
         previewUrl: candidate.previewUrl,
@@ -3145,6 +3166,8 @@ export function StudioWorkspace({
           rebateLookId={rebateLookId}
           rebateAmount={rebateAmount}
           history={lookHistory}
+          comparison={lookComparison}
+          onComparisonChange={setLookComparison}
           activeLookIndex={activeLookIndex}
           refinement={activeRefinement}
           onRefinementChange={saveLookRefinement}
@@ -3162,7 +3185,6 @@ export function StudioWorkspace({
           lookError={lookError}
           previewRecovery={pendingPreview ? {
             unconfirmed: pendingPreview.canonicalSheetUrl === null,
-            refining: Boolean(pendingRefinement),
             retry: () => updateActiveLook({ candidates: undefined }),
             dismiss: dismissLookPreview,
           } : null}

@@ -29,7 +29,7 @@ import {
   pickDefaultCompareStyleIds,
 } from "@/lib/prompt/look-builder";
 import type { LookExploreMode } from "@/lib/ai/types";
-import type { SavedLook, SavedLookRefinement } from "@/lib/studio-draft";
+import type { SavedLook, SavedLookComparison, SavedLookRefinement } from "@/lib/studio-draft";
 import { GenerationProgressCard } from "./GenerationProgressCard";
 
 export interface LookCandidateItem {
@@ -70,6 +70,8 @@ interface CharacterLookbookPanelProps {
   rebateLookId: string | null;
   rebateAmount: number;
   history: LookHistoryEntry[];
+  comparison?: SavedLookComparison;
+  onComparisonChange: (comparison: SavedLookComparison) => void;
   activeLookIndex: number;
   refinement?: SavedLookRefinement;
   onRefinementChange: (edit: SavedLookRefinement) => void;
@@ -92,7 +94,7 @@ interface CharacterLookbookPanelProps {
   exploringMode: LookExploreMode;
   locking: boolean;
   lookError: string | null;
-  previewRecovery: { unconfirmed: boolean; refining: boolean; retry: () => void; dismiss: () => void } | null;
+  previewRecovery: { unconfirmed: boolean; retry: () => void; dismiss: () => void } | null;
 }
 
 const LookElapsedLabel = memo(function LookElapsedLabel({ active }: { active: boolean }) {
@@ -274,6 +276,8 @@ export function CharacterLookbookPanel({
   rebateLookId,
   rebateAmount,
   history,
+  comparison,
+  onComparisonChange,
   activeLookIndex,
   refinement,
   onRefinementChange,
@@ -299,32 +303,17 @@ export function CharacterLookbookPanel({
     if ((lookError || previewFailed) && document.activeElement === document.body) lookErrorRef.current?.focus();
   }, [lookError, previewFailed]);
 
-  const [exploreTab, setExploreTab] = useState<"style_grid_2x2" | "variant_grid_2x2">(
-    "style_grid_2x2"
+  const exploreTab = comparison?.mode ?? "style_grid_2x2";
+  // Recommendations follow the primary style only until the author edits the list.
+  const compareStyleIds = useMemo(
+    () => comparison?.styleIds ?? pickDefaultCompareStyleIds(styleId, recommendedStyleIds),
+    [comparison?.styleIds, styleId, recommendedStyleIds]
   );
-  const [compareStyleIds, setCompareStyleIds] = useState<string[]>(() =>
-    pickDefaultCompareStyleIds(styleId, recommendedStyleIds)
-  );
-  const [showComparePicker, setShowComparePicker] = useState(false);
+  const showComparePicker = comparison?.pickerOpen ?? false;
   const showRefinePanel = refinement?.expanded ?? false;
   const selectedTweaks = refinement?.quickTweaks.filter((id) => LOOK_QUICK_TWEAK_IDS.includes(id)) ?? [];
   const tweakInstruction = refinement?.tweakInstruction ?? "";
-  const [showExplorerControls, setShowExplorerControls] = useState(
-    () => lockedAnchor ? showRefinePanel || previewRecovery?.refining === true : history.length === 0
-  );
-
-  // Keep "Try Another Look" open while a previous anchor is still locked.
-  useEffect(() => {
-    if (!lockedAnchor) setShowExplorerControls(history.length === 0);
-  }, [lockedAnchor, history.length]);
-
-  // Keep compareSlot 0 synced when user selects a primary style and hasn't manually pinned it out
-  useEffect(() => {
-    setCompareStyleIds((prev) => {
-      if (prev.includes(styleId)) return prev;
-      return [styleId, ...prev.slice(0, 3)];
-    });
-  }, [styleId]);
+  const showExplorerControls = Boolean(comparison?.editing || (lockedAnchor && showRefinePanel));
 
   const activeEntry = history[activeLookIndex] ?? null;
   const activeCandidates = activeEntry?.candidates ?? [];
@@ -349,16 +338,10 @@ export function CharacterLookbookPanel({
     (showExplorerControls || (!lockedAnchor && !hasCandidates));
 
   function toggleCompareStyle(targetStyleId: string) {
-    setCompareStyleIds((prev) => {
-      if (prev.includes(targetStyleId)) {
-        if (prev.length <= 1) return prev;
-        return prev.filter((id) => id !== targetStyleId);
-      }
-      if (prev.length < 4) {
-        return [...prev, targetStyleId];
-      }
-      return [...prev.slice(0, 3), targetStyleId];
-    });
+    const styleIds = compareStyleIds.includes(targetStyleId)
+      ? compareStyleIds.filter((id) => id !== targetStyleId)
+      : [...compareStyleIds.slice(0, 3), targetStyleId];
+    if (styleIds.length) onComparisonChange({ ...comparison, styleIds });
   }
 
   function changeRefinement(changes: Partial<Pick<SavedLookRefinement, "expanded" | "quickTweaks" | "tweakInstruction">>) {
@@ -493,7 +476,7 @@ export function CharacterLookbookPanel({
               aria-expanded={showExplorerControls}
               onClick={() => {
                 if (showExplorerControls && showRefinePanel) changeRefinement({ expanded: false });
-                setShowExplorerControls((v) => !v);
+                onComparisonChange({ ...comparison, editing: !showExplorerControls });
               }}
               className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/35 bg-white px-3.5 py-2 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#FFFDF7] cursor-pointer"
             >
@@ -532,7 +515,7 @@ export function CharacterLookbookPanel({
           </span>
           <button
             type="button"
-            onClick={() => setShowExplorerControls(true)}
+            onClick={() => onComparisonChange({ ...comparison, editing: true })}
             className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-[#FFFDF7] px-3 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -547,7 +530,7 @@ export function CharacterLookbookPanel({
         <div className="grid gap-3 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() => setExploreTab("style_grid_2x2")}
+            onClick={() => onComparisonChange({ ...comparison, mode: "style_grid_2x2" })}
             aria-pressed={exploreTab === "style_grid_2x2"}
             data-testid="look-mode-style-compare"
             className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
@@ -571,7 +554,7 @@ export function CharacterLookbookPanel({
 
           <button
             type="button"
-            onClick={() => setExploreTab("variant_grid_2x2")}
+            onClick={() => onComparisonChange({ ...comparison, mode: "variant_grid_2x2" })}
             aria-pressed={exploreTab === "variant_grid_2x2"}
             data-testid="look-mode-variant-takes"
             className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
@@ -603,7 +586,7 @@ export function CharacterLookbookPanel({
               </span>
               <button
                 type="button"
-                onClick={() => setShowComparePicker((v) => !v)}
+                onClick={() => onComparisonChange({ ...comparison, pickerOpen: !showComparePicker })}
                 aria-expanded={showComparePicker}
                 className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
@@ -743,7 +726,7 @@ export function CharacterLookbookPanel({
                   type="button"
                   className="sticker-btn bg-[#FFE066] px-4 py-2 text-[#1E1B2E]"
                   onClick={() => {
-                    if (lockedAnchor) setShowExplorerControls(true);
+                    if (lockedAnchor) onComparisonChange({ ...comparison, editing: true });
                     previewRecovery.retry();
                   }}
                 >

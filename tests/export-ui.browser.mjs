@@ -3187,6 +3187,57 @@ async function openLookbook(suite, { refineCost = 2, lookMetadata } = {}) {
   return { page, exploreRequests, packRequests, lookIds, anchorUrl };
 }
 
+test('studio remembers an incomplete manual style selection, its order and the preview mode', async suite => {
+  const { page, exploreRequests } = await openLookbook(suite);
+  const panel = page.getByTestId('character-lookbook-panel');
+  const preview = page.getByTestId('generate-look-btn');
+  const compare = page.getByTestId('look-mode-style-compare');
+  const variants = page.getByTestId('look-mode-variant-takes');
+  const customize = panel.getByRole('button', { name:'Customize 4 Styles' });
+  const done = panel.getByRole('button', { name:'Done', exact:true });
+  const styles = panel.getByRole('listitem');
+  await customize.click();
+  await panel.getByRole('button', { name:/Low-Poly 3D/ }).click();
+  await panel.getByRole('button', { name:/Photo Cutout$/, pressed:true }).click();
+  const manual = await styles.allTextContents();
+  assert.equal(manual.length, 3);
+  await page.getByTestId('step2-back-btn').click();
+  await page.getByTestId('step1-next-btn').click();
+  await compare.waitFor();
+  assert.deepEqual(await styles.allTextContents(), manual);
+  assert.equal(await done.getAttribute('aria-expanded'), 'true');
+  assert.equal(await preview.isEnabled(), false);
+  await variants.click();
+  await page.reload();
+  await variants.waitFor();
+  assert.equal(await variants.getAttribute('aria-pressed'), 'true');
+  assert.equal(await preview.isEnabled(), true);
+  await compare.click();
+  assert.deepEqual(await styles.allTextContents(), manual);
+  assert.equal(await preview.isEnabled(), false);
+  await panel.getByRole('button', { name:/Flat Vector Sticker/ }).click();
+  await done.click();
+  const ready = await styles.allTextContents();
+  await page.reload();
+  await customize.waitFor();
+  assert.deepEqual(await styles.allTextContents(), ready);
+  assert.equal(exploreRequests.length, 0);
+  await preview.click();
+  await page.getByTestId('look-candidate-3').waitFor();
+  assert.equal(exploreRequests.length, 1);
+  assert.deepEqual(exploreRequests[0].candidateStyleIds, ['y2k-glossy','chibi-handdrawn','low-poly-3d','flat-vector']);
+
+  await page.route('**/api/uploads/preview', route => route.fulfill({
+    json:{ items:route.request().postDataJSON().urls.map(url => ({ url, previewUrl:url })) },
+  }));
+  await panel.getByRole('button', { name:'Try Another Look' }).click();
+  await variants.click();
+  await page.reload();
+  await variants.waitFor({ timeout:5000 });
+  assert.equal(await variants.getAttribute('aria-pressed'), 'true');
+  assert.equal(exploreRequests.length, 1);
+});
+
 test('studio only bills a custom comparison after all four styles are selected', async suite => {
   const { page, exploreRequests } = await openLookbook(suite);
   const panel = page.getByTestId('character-lookbook-panel');
