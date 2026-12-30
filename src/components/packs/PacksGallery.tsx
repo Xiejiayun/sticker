@@ -34,7 +34,9 @@ async function fetchPacksPage(url: string, signal: AbortSignal) {
   // Let an immediate unmount (including Strict Mode's effect replay) cancel before sending.
   await Promise.resolve();
   signal.throwIfAborted();
-  const response = await fetch(url, { signal });
+  // Each page gets a fresh deadline. A slow page must not cancel its query or later retries.
+  const request = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+  const response = await fetch(url, { signal: request });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = (await response.json()) as {
     packs: PackSummary[];
@@ -42,6 +44,7 @@ async function fetchPacksPage(url: string, signal: AbortSignal) {
     totalCount?: number;
     filteredCount?: number;
   };
+  request.throwIfAborted();
   if (!Array.isArray(data.packs)) throw new Error("Invalid response");
   return data;
 }
@@ -374,6 +377,7 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
   }
 
   if (loading === "initial") return <GalleryLoading />;
+  const showFilters = totalCount > 0 || Boolean(debouncedQuery) || statusFilter !== "ALL";
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
@@ -413,6 +417,46 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
         </div>
       )}
 
+      {showFilters && (
+        <div className="sticker-panel flex flex-wrap items-center justify-between gap-3 p-3.5">
+          <div className="flex flex-1 min-w-[220px] items-center gap-2 rounded-xl border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-2 focus-within:border-[#1E1B2E] focus-within:bg-white">
+            <Search className="h-4 w-4 shrink-0 text-[#645E78]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label={copy("Search prompt, style, or theme...")}
+              placeholder={copy("Search prompt, style, or theme...")}
+              className="w-full bg-transparent text-xs font-bold text-[#1E1B2E] outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "ALL", label: copy("All ({value0})", { value0: totalCount }) },
+                { id: "COMPLETED", label: copy("Completed") },
+                { id: "OTHER", label: copy("In Progress / Failed") },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={statusFilter === tab.id}
+                onClick={() => setStatusFilter(tab.id)}
+                className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                  statusFilter === tab.id
+                    ? "bg-[#1E1B2E] text-white"
+                    : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {loadError === "initial" ? (
         <div role="alert" className="sticker-card p-8 text-center space-y-4">
           <p>{copy("Could not load your packs. The service may have reached its resource limit. Please retry later.")}</p>
@@ -424,7 +468,7 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
             {copy("Retry")}
           </button>
         </div>
-      ) : totalCount === 0 && !debouncedQuery && statusFilter === "ALL" ? (
+      ) : !showFilters && !loading ? (
         <div className="sticker-card p-12 text-center space-y-4">
           <p className="text-base font-bold text-[#645E78]">
             {copy("No sticker packs yet. Create your first one!")}
@@ -439,45 +483,6 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
         </div>
       ) : (
         <div className="space-y-5">
-          {/* Search & Status Filters */}
-          <div className="sticker-panel flex flex-wrap items-center justify-between gap-3 p-3.5">
-            <div className="flex flex-1 min-w-[220px] items-center gap-2 rounded-xl border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-2 focus-within:border-[#1E1B2E] focus-within:bg-white">
-              <Search className="h-4 w-4 shrink-0 text-[#645E78]" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label={copy("Search prompt, style, or theme...")}
-                placeholder={copy("Search prompt, style, or theme...")}
-                className="w-full bg-transparent text-xs font-bold text-[#1E1B2E] outline-none"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: "ALL", label: copy("All ({value0})", { value0: totalCount }) },
-                  { id: "COMPLETED", label: copy("Completed") },
-                  { id: "OTHER", label: copy("In Progress / Failed") },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={statusFilter === tab.id}
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
-                    statusFilter === tab.id
-                      ? "bg-[#1E1B2E] text-white"
-                      : "bg-[#F4EFE6] text-[#1E1B2E] hover:bg-[#FFF3C4]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {loading ? (
             <p role="status" className="p-10 text-center text-sm font-bold text-[#645E78]">{copy("Loading...")}</p>
           ) : packs.length === 0 ? (

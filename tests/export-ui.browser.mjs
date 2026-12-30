@@ -77,6 +77,18 @@ async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId
   return page;
 }
 
+async function installDeadlineClock(page) {
+  // Playwright advances window timers but cannot advance Chromium's native signal deadline.
+  await page.clock.install();
+  await page.addInitScript(() => {
+    AbortSignal.timeout = ms => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    };
+  });
+}
+
 async function download(page, button, filename) {
   const [file] = await Promise.all([page.waitForEvent('download'),button.click()]);
   assert.equal(await file.failure(),null);
@@ -1530,15 +1542,7 @@ test('studio releases stalled pack submissions and lookups without losing the or
     }
     return route.fulfill({ json:{ pack:{ id:requests[0], status:'FAILED', gridSize:'3x3' } } });
   });
-  // Playwright advances window timers but cannot advance Chromium's native signal deadline.
-  await page.clock.install();
-  await page.addInitScript(() => {
-    AbortSignal.timeout = ms => {
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), ms);
-      return controller.signal;
-    };
-  });
+  await installDeadlineClock(page);
   const nextLookup = () => page.waitForRequest('**/api/packs/*', { timeout:5000 });
   try {
     await page.goto(new URL('/en/studio', origin).href);
@@ -2726,6 +2730,70 @@ const packToDelete = {
   userPrompt:'Kitten', masterImageUrl:'/media/fixture.png', createdAt:'2026-12-01T00:00:00Z',
 };
 const otherPack = { ...packToDelete, id:'22222222-2222-4333-8444-555555555555', userPrompt:'Puppy' };
+
+test('gallery retries a stalled first page and cursor without dropping loaded results', { timeout:45000 }, async suite => {
+  const page = await browserFixture(suite);
+  await installDeadlineClock(page);
+  const cursors = [];
+  const release = Promise.withResolvers();
+  await page.route('**/api/packs?*', async route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    cursors.push(cursor);
+    if (cursors.length === 1 || cursors.length === 3) {
+      await release.promise;
+      return route.fulfill({ json:{ packs:[], totalCount:0 } });
+    }
+    return route.fulfill({ json:cursor ? { packs:[otherPack] } : {
+      packs:[packToDelete], totalCount:2, filteredCount:2, nextCursor:'page2',
+    } });
+  });
+  const first = page.getByText(packToDelete.userPrompt, { exact:true });
+  const more = page.getByRole('button', { name:'Load more (1 of 2)' });
+  try {
+    await Promise.all([page.waitForRequest('**/api/packs?*'), page.goto(new URL('/en/packs', origin).href)]);
+    await page.clock.fastForward(21_000);
+    await page.getByRole('alert').filter({ hasText:'Could not load your packs' }).waitFor({ timeout:5000 });
+    assert.equal(await page.getByText(/No sticker packs yet/).count(), 0);
+    await page.getByRole('button', { name:'Retry', exact:true }).click();
+    await first.waitFor();
+    await Promise.all([page.waitForRequest('**/api/packs?*cursor=page2'), more.click()]);
+    await page.clock.fastForward(21_000);
+    await page.getByText('Failed to load more packs. Please retry.').waitFor({ timeout:5000 });
+    assert.equal(await first.isVisible(), true);
+    await more.click();
+    await page.getByText(otherPack.userPrompt, { exact:true }).waitFor();
+    assert.equal(await first.isVisible(), true);
+    assert.equal(await more.count(), 0);
+    assert.deepEqual(cursors, [null, null, 'page2', 'page2']);
+  } finally {
+    release.resolve();
+  }
+});
+
+test('gallery keeps search editable when a filtered page fails', async suite => {
+  const page = await browserFixture(suite);
+  const queries = [];
+  await page.route('**/api/packs?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    queries.push([params.get('q'), params.get('status')]);
+    if (params.has('q')) return route.fulfill({ status:503, json:{} });
+    return route.fulfill({ json:{ packs:[packToDelete], totalCount:1 } });
+  });
+  await page.goto(new URL('/en/packs', origin).href);
+  const search = page.getByRole('searchbox');
+  const first = page.getByText(packToDelete.userPrompt, { exact:true });
+  const completed = page.getByRole('button', { name:'Completed', exact:true });
+  await Promise.all([page.waitForResponse('**/api/packs?*status=COMPLETED*'), completed.click()]);
+  await search.fill('unavailable');
+  await page.getByRole('alert').filter({ hasText:'Could not load your packs' }).waitFor();
+  assert.equal(await first.count(), 0);
+  assert.equal(await search.isVisible(), true);
+  assert.equal(await search.evaluate(input => input === document.activeElement), true);
+  assert.equal(await completed.getAttribute('aria-pressed'), 'true');
+  await search.clear();
+  await first.waitFor();
+  assert.deepEqual(queries, [[null, null], [null, 'COMPLETED'], ['unavailable', 'COMPLETED'], [null, 'COMPLETED']]);
+});
 
 test('gallery drops thumbnail repairs on account change and can retry on return', { timeout:45000 }, async suite => {
   const page = await browserFixture(suite);
