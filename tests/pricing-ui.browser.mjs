@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mountClient } from "./client-fixture.mjs";
 
-async function mountPricing(t, onCredits) {
+async function mountPricing(t, onCredits, { account = () => "owner", onCheckout, props = {} } = {}) {
   return mountClient(t, `
     import { NextIntlClientProvider } from "next-intl";
     import { PricingClient } from "./src/components/pricing/PricingClient";
@@ -13,15 +13,18 @@ async function mountPricing(t, onCredits) {
     setCachedBalance(42, "owner");
     function Fixture() {
       return <NextIntlClientProvider locale="en" messages={{}}>
-        <PricingClient />
+        <PricingClient {...${JSON.stringify(props)}} />
       </NextIntlClientProvider>;
     }
   `, (route, url, method) => {
     if (method === "GET" && url.pathname === "/api/auth/get-session") {
-      const user = { id: "owner", name: "Buyer", email: "buyer@example.invalid" };
+      const id = account();
+      if (!id) return route.fulfill({ json: null });
+      const user = { id, name: "Buyer", email: id + "@example.invalid" };
       return route.fulfill({ json: { user, session: { userId: user.id } } });
     }
     if (method === "GET" && url.pathname === "/api/credits") return onCredits(route, url);
+    if (method === "POST" && url.pathname === "/api/billing/checkout" && onCheckout) return onCheckout(route);
     return route.abort();
   });
 }
@@ -43,4 +46,90 @@ test("pricing publishes a settled zero balance and positive integer costs", { ti
   } }));
   await page.getByText("Current Balance: 0 Credits").waitFor();
   assert.match(await page.locator("body").innerText(), /3×3 packs cost 11 credits, 4×4 packs cost 17 credits/);
+});
+
+test("a failed wallet read after switching accounts cannot show the former buyer's ledger or receipt", { timeout: 30_000 }, async t => {
+  let owner = "owner";
+  const orderId = "11111111-2222-4333-8444-555555555555";
+  const page = await mountPricing(t, route => {
+    if (owner !== "owner") return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: {
+      balance: 92,
+      ledger: [{ id: "purchase", type: "PURCHASE", delta: 50, note: "First buyer only", createdAt: "2026-01-01" }],
+      order: { id: orderId, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z" },
+    } });
+  }, { account: () => owner, props: { checkoutStatus: "success", checkoutOrderId: orderId } });
+  await page.getByText("First buyer only").waitFor();
+  await page.getByText(/Payment confirmed/).waitFor();
+  owner = "other";
+  const failed = page.waitForResponse(response => response.url().includes("/api/credits") && response.status() === 503);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await (await failed).finished();
+  assert.doesNotMatch(await page.locator("body").innerText(), /First buyer only|Recent Credit History|Payment confirmed|92 Credits/);
+});
+
+test("sign-out cancels an in-flight order lookup and hides the payment status", { timeout: 30_000 }, async t => {
+  let owner = "owner";
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const orderId = "11111111-2222-4333-8444-555555555555";
+  const page = await mountPricing(t, async route => {
+    started.resolve(route.request());
+    await release.promise;
+    await route.fulfill({ json: {
+      balance: 92,
+      order: { id: orderId, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z" },
+    } });
+  }, { account: () => owner, props: { checkoutStatus: "success", checkoutOrderId: orderId } });
+  try {
+    const request = await started.promise;
+    const aborted = page.waitForEvent("requestfailed", { predicate: r => r === request });
+    owner = null;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByText("Sign In to Buy").first().waitFor();
+    await aborted;
+    assert.doesNotMatch(await page.locator("body").innerText(), /Confirming your payment|Payment confirmed|Current Balance/);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("an old checkout cannot disable purchases or redirect a new buyer", { timeout: 30_000 }, async t => {
+  let owner = "owner";
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  let checkouts = 0;
+  const page = await mountPricing(t, route => route.fulfill({ json: {
+    balance: 20,
+    ledger: [{ id: owner, type: "ADJUSTMENT", delta: 20, note: owner + " entry", createdAt: "2026-01-01" }],
+  } }), { account: () => owner, onCheckout: async route => {
+    if (++checkouts > 1) return route.fulfill({ status: 503, json: {} });
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: { orderId: "33333333-2222-4333-8444-555555555555", checkoutUrl: "/previous-order" } });
+    finished.resolve();
+  } });
+  try {
+    await page.getByText("owner entry").waitFor();
+    const buy = page.getByRole("button", { name: "Buy Now" }).first();
+    await buy.click();
+    await started.promise;
+    const aborted = page.waitForEvent("requestfailed", {
+      predicate: request => request.url().endsWith("/api/billing/checkout"),
+    });
+    owner = "other";
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByText("other entry").waitFor();
+    assert.ok(await buy.isEnabled());
+    await aborted;
+    release.resolve();
+    await finished.promise;
+    await buy.click();
+    await page.getByText("Failed to start checkout").waitFor();
+    assert.equal(checkouts, 2);
+    assert.equal(new URL(page.url()).pathname, "/");
+  } finally {
+    release.resolve();
+  }
 });
