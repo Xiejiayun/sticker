@@ -1919,6 +1919,59 @@ for (const remix of [false, true]) {
   });
 }
 
+test('Studio repairs partial draft slots without moving edits or filling deliberate blanks', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return route.fulfill({status:201, json:packReceipt({...pack, slotsConfig:body.slots}, 90)});
+  });
+  const key = studioDraftKey(user.id);
+  const slots = [
+    {index:4, pose:'wave', caption:'First'},
+    {pose:'jump', caption:'Custom second caption'},
+    {index:2, pose:'wave'},
+    {index:3, pose:23, customPose:30, caption:''},
+    {index:4, caption:'Fifth', customPose:'Dance'},
+    null,
+  ];
+  slots[15] = {caption:'Last', customPose:'Catch a star'};
+  const draft = {
+    ownerUserId:user.id, userPrompt:'Kitten', themeId:'daily-essentials', styleId:'flat-vector',
+    slots, gridSize:'3x3', captionMode:'en', editedIndices:[0,1,3,3,15,-1,16,'2',2.5], workflowStep:3,
+  };
+  await page.addInitScript(({key,draft}) => {
+    if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, JSON.stringify(draft));
+  }, {key,draft});
+  await page.goto(new URL('/en/studio',origin).href);
+  const caption = number => page.getByLabel(`Caption for #${number}`, {exact:true});
+  await page.getByTestId('studio-stage-3').waitFor({timeout:5000});
+  assert.equal(await caption(1).inputValue(), 'First');
+  assert.equal(await caption(2).inputValue(), 'Custom second caption');
+  assert.equal(await caption(3).inputValue(), 'Thanks!');
+  assert.equal(await caption(4).inputValue(), '');
+  await caption(1).fill('Edited first');
+  assert.equal(await caption(5).inputValue(), 'Fifth');
+  const restored = await page.evaluate(key => {
+    window.dispatchEvent(new Event('pagehide'));
+    return JSON.parse(sessionStorage.getItem(key));
+  }, key);
+  assert.deepEqual(restored.editedIndices, [0,1,3,15]);
+  assert.deepEqual(restored.slots.map(slot => slot.index), Array.from({length:16}, (_, i) => i));
+  assert.equal(restored.slots[15].caption, 'Last');
+  await page.reload();
+  assert.equal(await caption(1).inputValue(), 'Edited first');
+  await page.getByLabel('Sticker Captions', {exact:true}).selectOption('ja');
+  assert.equal(await caption(4).inputValue(), '');
+  assert.equal(await caption(5).inputValue(), 'Fifth');
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].slots.map(slot => slot.index), [0,1,2,3,4,5,6,7,8]);
+  assert.equal(requests[0].slots[4].customPose, 'Dance');
+  assert.ok(requests[0].slots.every(slot => typeof slot.pose === 'string' && typeof slot.caption === 'string'));
+});
+
 test('studio restores authored captions and language after No Text without submitting hidden text', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {

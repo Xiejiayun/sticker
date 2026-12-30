@@ -4445,6 +4445,51 @@ export function buildDefaultSlots(
   });
 }
 
+// Older drafts can have missing or duplicate indices. Use each cell's array
+// position to keep its controls and edits together.
+export function restoreDraftSlots(
+  themeId: string,
+  captionMode: CaptionMode,
+  variantIndex: number,
+  saved: unknown
+): StickerSlotSnapshot[] {
+  const defaults = buildDefaultSlots(themeId, "4x4", captionMode, variantIndex);
+  if (!Array.isArray(saved)) return defaults;
+
+  return defaults.map((fallback, index) => {
+    const raw: unknown = saved[index];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+    const slot = raw as Partial<StickerSlotSnapshot>;
+    const source = typeof slot.sourceThemeId === "string" && typeof slot.sourceSlotIndex === "number" &&
+      Number.isInteger(slot.sourceSlotIndex)
+      ? getThemePackById(slot.sourceThemeId)?.slots[slot.sourceSlotIndex]
+      : undefined;
+    const variant = typeof slot.sourceVariantIndex === "number" && Number.isInteger(slot.sourceVariantIndex) &&
+      slot.sourceVariantIndex >= 0 && slot.sourceVariantIndex < THEME_POSE_VARIANT_COUNT
+      ? slot.sourceVariantIndex
+      : undefined;
+    const customPose = typeof slot.customPose === "string" ? slot.customPose.slice(0, 60) : undefined;
+    const defaultPose = customPose?.trim()
+      ? buildCustomActionPose(customPose, variantIndex)
+      : source ? getSlotPoseVariant(source, variant ?? variantIndex) : fallback;
+    const pose = typeof slot.pose === "string" && slot.pose.length <= 4096 ? slot.pose : defaultPose.pose;
+    return {
+      index,
+      pose,
+      poseZh: typeof slot.poseZh === "string" && slot.poseZh.length <= 4096
+        ? slot.poseZh
+        : pose === defaultPose.pose ? defaultPose.poseZh : undefined,
+      caption: typeof slot.caption === "string"
+        ? truncateCaption(slot.caption)
+        : source ? getDefaultSlotCaption(source, captionMode) : fallback.caption,
+      customPose,
+      sourceThemeId: source ? slot.sourceThemeId : undefined,
+      sourceSlotIndex: source ? slot.sourceSlotIndex : undefined,
+      sourceVariantIndex: variant,
+    };
+  });
+}
+
 export function resolveSlotsForGeneration(input: {
   themeId: string;
   gridSize: GridSize;

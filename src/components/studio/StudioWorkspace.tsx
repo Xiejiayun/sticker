@@ -70,6 +70,7 @@ import {
   isSlotEmpty,
   normalizePoseVariant,
   parseBulkSlotLines,
+  restoreDraftSlots,
   sanitizeCustomAction,
   type ThemeCategory,
 } from "@/config/themes";
@@ -722,16 +723,13 @@ export function StudioWorkspace({
       ) {
         setThemeId(parsed.themeId);
         setPoseVariant(nextVariant);
-        const fullDefaults = buildDefaultSlots(parsed.themeId, "4x4", nextMode, nextVariant);
-        if (Array.isArray(parsed.slots) && parsed.slots.length > 0) {
-          setSlots(fullDefaults.map((def, idx) => parsed.slots?.[idx] ?? def));
-        } else {
-          setSlots(fullDefaults);
-        }
-        if (Array.isArray(parsed.editedIndices)) {
-          setEditedIndices(parsed.editedIndices);
-          if (parsed.editedIndices.length > 0) setShowSlotEditor(true);
-        }
+        const restored = restoreDraftSlots(parsed.themeId, nextMode, nextVariant, parsed.slots);
+        setSlots(restored);
+        const edits = Array.isArray(parsed.editedIndices)
+          ? parsed.editedIndices.filter((index) => Number.isInteger(index) && index >= 0 && index < restored.length)
+          : [];
+        setEditedIndices([...new Set(edits)]);
+        if (edits.length > 0) setShowSlotEditor(true);
       } else if (initialThemeId) {
         setPoseVariant(isRemix ? nextVariant : 0);
         setSlots(buildDefaultSlots(validInitialTheme, "4x4", nextMode, isRemix ? nextVariant : 0));
