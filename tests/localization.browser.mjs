@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./launch-browser.mjs";
 import { THEME_PACKS } from "../src/config/themes.ts";
 import { getLocaleDirection, supportedLocales } from "../src/i18n/locales.ts";
 import { createCopy } from "../src/i18n/copy.ts";
@@ -48,11 +48,10 @@ async function arrowDirection(container) {
 }
 
 test("static controls wait for hydration before accepting the first interaction", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
   await blockServices(page);
-  const release = Promise.withResolvers();
+  let release = Promise.withResolvers();
   await page.route("**/_next/static/chunks/**", async route => {
     if (route.request().resourceType() === "script") await release.promise;
     return route.fallback();
@@ -64,11 +63,12 @@ test("static controls wait for hydration before accepting the first interaction"
   try {
     await page.goto(target.href, { waitUntil: "commit" });
     await signIn.waitFor();
-    assert.equal(await menu.isDisabled(), true);
-    assert.equal(await signIn.isDisabled(), true);
+    for (const control of [menu, signIn, select]) {
+      assert.equal(await control.isDisabled(), true);
+      assert.equal(await control.getAttribute("autocomplete"), "off");
+    }
     assert.equal(await page.locator('main a[href="/terms"]').count(), 1);
     assert.equal(await select.inputValue(), "en");
-    assert.equal(await select.isDisabled(), true);
   } finally {
     release.resolve();
   }
@@ -76,8 +76,22 @@ test("static controls wait for hydration before accepting the first interaction"
   await menu.click();
   await page.getByRole("navigation", { name: "Mobile navigation" }).waitFor();
   await page.getByRole("button", { name: "Close menu" }).click();
-  await Promise.all([page.waitForNavigation({ waitUntil: "domcontentloaded" }), select.selectOption("zh")]);
+  // Inspect Firefox's restored form state before React can correct it.
+  release = Promise.withResolvers();
+  try {
+    await Promise.all([page.waitForNavigation({ waitUntil: "commit" }), select.selectOption("zh")]);
+    await page.locator('html[lang="zh"] main button').waitFor();
+    assert.equal(await select.inputValue(), "zh");
+    assert.equal(await select.isDisabled(), true);
+    assert.equal(await page.locator("header button[aria-expanded]").isDisabled(), true);
+    assert.equal(await page.locator("main button").isDisabled(), true);
+  } finally {
+    release.resolve();
+  }
+  await page.waitForLoadState("domcontentloaded");
   await page.locator('html[lang="zh"] header select:enabled').waitFor();
+  await page.locator('header button[aria-expanded]:enabled').waitFor();
+  await page.locator("main button:enabled").waitFor();
   assert.equal(await page.locator("html").getAttribute("lang"), "zh");
   assert.equal(await select.inputValue(), "zh");
   assert.equal((await page.context().cookies()).find(cookie => cookie.name === "NEXT_LOCALE")?.value, "zh");
@@ -85,8 +99,7 @@ test("static controls wait for hydration before accepting the first interaction"
 });
 
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await blockServices(page);
@@ -138,8 +151,7 @@ test("all languages can be selected and persist across refresh and navigation wi
 });
 
 test("browser regions choose the right script and Arabic critical pages use RTL", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   for (const [browserLocale, locale] of [["zh-HK", "zh-TW"], ["pt-BR", "pt"], ["ar-EG", "ar"], ["sv-SE", "en"]]) {
     await suite.test(browserLocale, async scenario => {
       const page = await browser.newPage({ locale: browserLocale, serviceWorkers: "block", viewport: { width: 390, height: 844 } });
@@ -158,8 +170,7 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
 });
 
 test("Studio arrows follow the step order without reversing GIF frames", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
   await blockServices(page);
   await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
@@ -184,8 +195,7 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
 });
 
 test("Studio character actions stay inside their card and navigate at 320px in every language", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
   await blockServices(page);
   await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
@@ -225,8 +235,7 @@ test("Studio character actions stay inside their card and navigate at 320px in e
 });
 
 test("signed-in gallery localizes filters and keeps card actions readable at 320px", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
   const user = { id: "filter-fixture", name: "Gallery Tester", email: "gallery@example.invalid" };
   const pack = {
@@ -293,8 +302,7 @@ test("signed-in gallery localizes filters and keeps card actions readable at 320
 });
 
 test("mobile navigation dismisses without moving the page or stealing the next interaction", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const viewport = { width: 390, height: 844 };
   const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport, hasTouch: true });
   const user = { id: "nav-fixture", name: "Menu Tester", email: "menu@example.invalid" };
@@ -362,8 +370,7 @@ test("mobile navigation dismisses without moving the page or stealing the next i
 });
 
 test("French signed-in navigation fits 640px with a large balance and keeps sign-out in the menu", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "fr-FR", serviceWorkers: "block", viewport: { width: 640, height: 900 } });
   const messages = JSON.parse(await readFile(new URL("../src/messages/fr.json", import.meta.url), "utf8"));
   const user = { id: "responsive-fixture", name: "Layout Tester", email: "layout@example.invalid" };
@@ -395,8 +402,7 @@ test("French signed-in navigation fits 640px with a large balance and keeps sign
 });
 
 test("Japanese drafts keep their caption language, edited text, curated poses and uploaded references when UI language changes", async suite => {
-  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
-  suite.after(() => browser.close());
+  const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "ja-JP", serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
   const japanese = createCopy(JSON.parse(await readFile(new URL("../src/messages/ja.json", import.meta.url), "utf8")));
   const user = { id: "localization-fixture", name: "Language Tester", email: "language@example.invalid" };

@@ -15,7 +15,7 @@ import {
   subscribeIsAdmin,
 } from "@/lib/credits-client";
 import { LocaleSelector } from "./LocaleSwitchLink";
-import { useHydrated } from "./useHydrated";
+import { preventButtonRestore, useHydrated } from "./useHydrated";
 import { extractLocalePrefix } from "@/i18n/locales";
 
 export function Navbar() {
@@ -153,6 +153,7 @@ export function Navbar() {
           <button
             ref={menuButton}
             type="button"
+            {...preventButtonRestore}
             disabled={!hydrated}
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-controls={menuOpen ? menuId : undefined}

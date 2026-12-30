@@ -145,7 +145,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 - **单一语言注册源**：`src/i18n/locales.json` 定义全部 12 种支持语言（默认 `en`）：
   `en`、`zh`、`zh-TW`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ar`（`direction: "rtl"`）、`hi`、`id`。
   Next.js 中间件、Cloudflare 静态 Worker、静态页构建脚本、导航栏选择器与部署验收脚本全部共用同一注册源。
-  静态页面中的语言选择器、移动菜单按钮和 Google 登录按钮在客户端接管后才启用，避免脚本加载期间的首次选择或点击丢失。普通链接可直接访问。
+  静态页面中的语言选择器、移动菜单按钮和 Google 登录按钮在客户端接管后才启用。仅对这三个控件关闭浏览器自动恢复，防止 Firefox 重载时恢复过期语言或提前启用控件。普通链接可直接访问。
 - **移动导航**：菜单在固定导航栏下方展开，不推移正文。按 Esc 收起并将焦点还给菜单按钮。点击菜单外、焦点移出菜单及其按钮、切换页面或进入桌面布局时收起，保留用户对外部控件的操作。
 - **语言协商优先级**：`NEXT_LOCALE` Cookie（有效期 1 年） > 浏览器带权重的 `Accept-Language` > 兜底 `en`。繁体中文地区或显式 `Hant` 映射至 `zh-TW`，`Hans` 映射至 `zh`。
 - **无前缀公共 URL 与隐私缓存**：
@@ -542,11 +542,13 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
 | `npm run test:slicer` | 浏览器真实 Canvas/PNG/ZIP 回归（合成图验证整数切格、柔边透明还原、白眼/浅色保护、文字孔洞清理、EDT 白边与 ZIP 解码；加 `-- --serve` 可交互查看） |
 | `npm run cf:build` + `npx wrangler deploy --dry-run` | OpenNext 构建、12 语全静态页产出校验与 Wrangler 打包预检 |
 | `npm run test:home-ui` | 本地回环 Worker（默认 `http://127.0.0.1:4387`）验证首页游客/登录态 |
-| `npm run test:localization-ui` | 本地 Worker 验证 12 语切换、持久性、移动端宽度与阿拉伯语 RTL |
+| `npm run test:localization-ui` | 本地 Worker 验证 12 语切换、首次加载与重载期间的控件状态、持久性、移动端宽度与阿拉伯语 RTL |
 | `npm run test:verification-ui` | 本地 Worker 验证 Turnstile 登录弹窗、取消重试及 Studio 不触发验证 |
 | `npm run test:admin-ui` | 单独挂载后台组件，用 Playwright 和本地接口夹具测试交互，无需管理员账号或线上数据 |
 | `npm run test:pricing-ui` | 用本地会话和积分接口夹具测试定价组件，无需开启付费页或连接 Stripe |
 | `npm run test:export-ui` | 本地 Worker 从真实工作台与导出按钮下载并解码 PNG/GIF/ZIP，校验剧情、转场、透明度、顺序和打包内容 |
+
+国际化测试在 Windows 默认使用 Edge，在其他系统默认使用 Chrome。可通过 `STICKER_TEST_BROWSER` 选择 `msedge`、`chrome`、`firefox` 或 `webkit`。本地 Worker 就绪后，运行 `npx --no-install playwright-core install firefox` 安装匹配版本，再设置 `STICKER_TEST_BROWSER=firefox` 运行 `npm run test:localization-ui`，可复测 Firefox 特有的表单状态恢复行为。
 
 ---
 

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { signIn } from "@/lib/auth-client";
-import { useHydrated } from "../useHydrated";
+import { preventButtonRestore, useHydrated } from "../useHydrated";
 import { useTurnstile, VerificationError } from "./useTurnstile";
 
 export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
@@ -102,6 +102,7 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
 
         <button
           type="button"
+          {...preventButtonRestore}
           onClick={handleGoogleSignIn}
           disabled={!hydrated || loading}
           className="sticker-btn flex w-full items-center justify-center gap-2.5 bg-white py-3 text-sm font-extrabold text-[#1E1B2E] cursor-pointer disabled:cursor-wait disabled:opacity-60"
