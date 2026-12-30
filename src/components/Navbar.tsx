@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { NavigationLink as Link } from "./NavigationLink";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
@@ -25,6 +25,9 @@ export function Navbar() {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuId = useId();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const mobileMenu = useRef<HTMLElement>(null);
   const hydrated = useHydrated();
   const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const isAdmin = useSyncExternalStore(subscribeIsAdmin, () => getCachedIsAdmin(userId), () => false);
@@ -33,6 +36,39 @@ export function Navbar() {
     resetCreditsStore(userId);
     if (userId) void fetchCreditsBalanceSummary({ userId });
   }, [userId]);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const desktop = window.matchMedia("(min-width: 64rem)"); // Tailwind lg
+
+    function dismissOutside(event: Event) {
+      const target = event.target;
+      if (!(target instanceof Node) || menuButton.current?.contains(target) || mobileMenu.current?.contains(target)) return;
+      setMenuOpen(false);
+    }
+
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setMenuOpen(false);
+      menuButton.current?.focus({ preventScroll: true });
+    }, { signal });
+    // A tap on non-interactive text in WebKit can end without a click.
+    document.addEventListener("pointerdown", dismissOutside, { capture: true, signal });
+    document.addEventListener("click", dismissOutside, { capture: true, signal });
+    document.addEventListener("focusin", dismissOutside, { capture: true, signal });
+    desktop.addEventListener("change", event => {
+      if (event.matches) setMenuOpen(false);
+    }, { signal });
+    if (desktop.matches) setMenuOpen(false);
+    return () => listeners.abort();
+  }, [menuOpen]);
 
   const normalizedPath = extractLocalePrefix(pathname)?.pathname ?? pathname;
 
@@ -53,7 +89,6 @@ export function Navbar() {
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
         <Link
           href={session?.user ? "/studio" : "/"}
-          onClick={() => setMenuOpen(false)}
           className="flex shrink-0 items-center gap-2 font-extrabold tracking-tight"
         >
           <img src="/brand-icon.svg" alt="" width={40} height={40} className="h-9 w-9 shrink-0 sm:h-10 sm:w-10" />
@@ -116,9 +151,11 @@ export function Navbar() {
           )}
 
           <button
+            ref={menuButton}
             type="button"
             disabled={!hydrated}
             onClick={() => setMenuOpen((prev) => !prev)}
+            aria-controls={menuOpen ? menuId : undefined}
             aria-expanded={menuOpen}
             aria-label={menuOpen ? t("nav.closeMenu") : t("nav.openMenu")}
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 lg:hidden"
@@ -130,8 +167,10 @@ export function Navbar() {
 
       {menuOpen && (
         <nav
+          ref={mobileMenu}
+          id={menuId}
           aria-label={t("nav.mobileNavigation")}
-          className="border-t-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 lg:hidden"
+          className="absolute inset-x-0 top-full border-y-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 lg:hidden"
         >
           <div className="flex flex-col gap-2">
             {navLinks.map((item) => {
