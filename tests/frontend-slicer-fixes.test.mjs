@@ -608,7 +608,7 @@ test("studio-draft pendingGeneration invalidates stale clientRequestId when inpu
   );
   assert.equal(readPendingGeneration("u1", fp1, storage, 2000)?.clientRequestId, "req-legacy");
 
-  clearPendingGeneration(storage);
+  clearPendingGeneration("u1", "pack-legacy", storage);
   assert.equal(readPendingGeneration("u1", fp1, storage, 2000), null);
 });
 

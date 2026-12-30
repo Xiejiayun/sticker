@@ -329,6 +329,10 @@ export function filterDraftLockedAnchorForUser(
 export const PENDING_GENERATION_STORAGE_KEY = "stickerjam_pending_generation_v1";
 export const PENDING_GENERATION_TTL_MS = 2 * 60 * 60 * 1000;
 
+export function pendingGenerationKey(userId: string): string {
+  return `${PENDING_GENERATION_STORAGE_KEY}:user:${userId}`;
+}
+
 export interface PendingGenerationRecord {
   userId: string;
   clientRequestId: string;
@@ -380,17 +384,9 @@ export function computeGenerationPayloadFingerprint(input: GenerationFingerprint
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-export function readPendingGeneration(
-  userId: string,
-  expectedFingerprint?: string,
-  storage?: Pick<Storage, "getItem" | "removeItem">,
-  now = Date.now()
-): PendingGenerationRecord | null {
+function parsePendingGeneration(raw: string | null, userId: string): PendingGenerationRecord | null {
+  if (!raw) return null;
   try {
-    const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
-    if (!target) return null;
-    const raw = target.getItem(PENDING_GENERATION_STORAGE_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingGenerationRecord>;
     if (
       parsed.userId !== userId ||
@@ -401,8 +397,27 @@ export function readPendingGeneration(
     ) {
       return null;
     }
+    return parsed as PendingGenerationRecord;
+  } catch {
+    return null;
+  }
+}
+
+export function readPendingGeneration(
+  userId: string,
+  expectedFingerprint?: string,
+  storage?: Pick<Storage, "getItem" | "removeItem">,
+  now = Date.now()
+): PendingGenerationRecord | null {
+  try {
+    const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+    if (!target) return null;
+    const key = pendingGenerationKey(userId);
+    const own = target.getItem(key);
+    const parsed = parsePendingGeneration(own ?? target.getItem(PENDING_GENERATION_STORAGE_KEY), userId);
+    if (!parsed) return null;
     if (now - parsed.createdAt > PENDING_GENERATION_TTL_MS) {
-      target.removeItem(PENDING_GENERATION_STORAGE_KEY);
+      target.removeItem(own === null ? PENDING_GENERATION_STORAGE_KEY : key);
       return null;
     }
     if (
@@ -413,7 +428,7 @@ export function readPendingGeneration(
     ) {
       return null;
     }
-    return parsed as PendingGenerationRecord;
+    return parsed;
   } catch {
     return null;
   }
@@ -421,22 +436,33 @@ export function readPendingGeneration(
 
 export function savePendingGeneration(
   record: PendingGenerationRecord,
-  storage?: Pick<Storage, "setItem">
+  storage?: DraftStorage
 ): void {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
     if (!target) return;
-    target.setItem(PENDING_GENERATION_STORAGE_KEY, JSON.stringify(record));
+    target.setItem(pendingGenerationKey(record.userId), JSON.stringify(record));
+    // Retire only this author's pre-upgrade receipt, and only after saving its replacement.
+    if (parsePendingGeneration(target.getItem(PENDING_GENERATION_STORAGE_KEY), record.userId)) {
+      target.removeItem(PENDING_GENERATION_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage errors
   }
 }
 
-export function clearPendingGeneration(storage?: Pick<Storage, "removeItem">): void {
+export function clearPendingGeneration(
+  userId: string,
+  packId: string,
+  storage?: Pick<Storage, "getItem" | "removeItem">
+): void {
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
     if (!target) return;
-    target.removeItem(PENDING_GENERATION_STORAGE_KEY);
+    // A response can outlive the workspace that sent it.
+    for (const key of [pendingGenerationKey(userId), PENDING_GENERATION_STORAGE_KEY]) {
+      if (parsePendingGeneration(target.getItem(key), userId)?.packId === packId) target.removeItem(key);
+    }
   } catch {
     // Ignore storage errors
   }

@@ -278,6 +278,7 @@ flowchart LR
    - 在单条 SQL 中校验 `balance >= cost`、扣减余额、插入作品并写入 `credit_ledger(HOLD)`。生成接口直接创建 `PROCESSING` 作品。预扣因余额不足返回 `null` 时，若请求带有 `clientRequestId`，先按当前用户和作品 ID 复查并发请求是否已受理。命中时返回原任务，未命中才返回 `402`，两种情况都不再调用 AI。
    - 配合前端传递的 `clientRequestId`（UUID），服务端经 `derivePackIdFromRequest`（`src/lib/pack-request-id.ts`）按用户确定性派生 `packId`：断线重试命中同一 `packId` 时直接返回既有任务状态（处理中/已完成/失败），避免重复扣费。
    - 工作台遇到断线、408 或网关错误时按派生 ID 查询。原请求可能仍在读取参考图，查询暂时返回 404 或重试被限流都不能证明原请求未受理。同一标签页内保留待确认的请求号至多 2 小时，刷新后只查询，原样重试复用请求号，修改生成内容后才使用新号。确认完成或失败后清除该记录。
+   - 每个账号分别保存一条待确认的整套生成记录。旧版共享记录只对原账号生效，保存新记录后才移除本人的旧记录。迟到的响应只能清除对应账号和作品的记录。
 3. **失败终态 + 全额退款 + `REFUND` 流水（`failPackAndRefundCredits`）**：
    - 仅当 `status IN ('PENDING', 'PROCESSING')` 且不存在同 `ref_id` 的 `REFUND` 流水时，在单条 SQL 中置为 `FAILED`、退回余额并记账，确保最多退款一次。
 4. **支付结算 + 钱包入账 + `PURCHASE` 流水（`settlePaidOrderAndGrantCredits`）**：
