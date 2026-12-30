@@ -9,6 +9,7 @@ import {
   Shield,
   Users,
 } from "lucide-react";
+import { isCreditBalance } from "@/lib/credits-client";
 import {
   ADMIN_TEXT,
   resolveAdminLang,
@@ -95,22 +96,25 @@ export function AdminDashboard({
         );
         const json = (await res.json()) as {
           ok?: boolean;
+          packId?: string;
           refunded?: boolean;
           balance?: number;
           error?: string;
         };
-        if (!res.ok || !json.ok) {
-          notify(json.error || t.messages.requestFailed, "error");
-          return;
+        if (res.status === 409) {
+          notify(t.messages.refundConflict, "error");
+        } else if (res.ok && json?.ok === true && json.packId === packId &&
+          json.refunded === true && isCreditBalance(json.balance)) {
+          notify(t.messages.failRefundSuccess(json.balance));
+        } else if (res.status >= 400 && res.status < 500 && typeof json?.error === "string") {
+          notify(json.error, "error");
+        } else {
+          notify(t.messages.refundUnconfirmed, "error");
         }
-        notify(
-          t.messages.failRefundSuccess(Boolean(json.refunded), json.balance ?? 0),
-          "success"
-        );
-        triggerRefresh();
       } catch {
-        notify(t.messages.requestFailed, "error");
+        notify(t.messages.refundUnconfirmed, "error");
       }
+      triggerRefresh();
     },
     [notify, t.messages, triggerRefresh]
   );

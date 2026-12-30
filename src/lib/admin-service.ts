@@ -1168,7 +1168,7 @@ export async function adminFailAndRefundPack(params: {
   adminEmail: string;
   reason?: string;
 }): Promise<
-  | { ok: true; refunded: boolean; balance: number; packId: string }
+  | { ok: true; refunded: true; balance: number; packId: string }
   | { ok: false; error: "NOT_FOUND" | "NOT_ACTIVE" }
 > {
   if (!UUID_RE.test(params.packId)) {
@@ -1205,9 +1205,12 @@ export async function adminFailAndRefundPack(params: {
     refundNote: `[admin:${params.adminEmail}] Manual fail & refund: ${cleanReason}`,
   });
 
+  // Completion and another refund can both win between the read and the conditional update.
+  if (!result.refunded) return { ok: false, error: "NOT_ACTIVE" };
+
   return {
     ok: true,
-    refunded: result.refunded,
+    refunded: true,
     balance: result.balance,
     packId: pack.id,
   };
