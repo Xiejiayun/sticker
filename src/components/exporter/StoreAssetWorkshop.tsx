@@ -405,9 +405,13 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     return () => controller.abort();
   }, [recovery, receiptKey, packId, userId, onAiAssetGenerated, copy]);
 
-  useEffect(() => {
-    if ((assetError || recovery) && document.activeElement === document.body) assetErrorRef.current?.focus();
-  }, [assetError, recovery]);
+  useLayoutEffect(() => {
+    const alert = assetErrorRef.current;
+    if (!alert || (document.activeElement !== document.body && document.activeElement !== alert)) return;
+    // Focus alone can leave the message above the viewport in WebKit.
+    if (document.activeElement !== alert) alert.focus({ preventScroll: true });
+    alert.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [assetError, recovery, props.active]);
 
   if (!spec) return null;
 
@@ -596,7 +600,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           ref={assetErrorRef}
           tabIndex={-1}
           role="alert"
-          className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#991B1B] space-y-1"
+          className="scroll-mt-20 scroll-mb-4 rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#991B1B] space-y-1"
         >
           {assetError && <div>{assetError}</div>}
           {recovery && (recovery.checking ? (
