@@ -91,6 +91,7 @@ import { derivePackIdFromRequest } from "@/lib/pack-request-id";
 import type { PackDetail } from "../exporter/PackExporter";
 import {
   canonicalLookSheet,
+  canApplyStudioEntry,
   clearPendingGeneration,
   computeGenerationPayloadFingerprint,
   filterDraftLockedAnchorForUser,
@@ -484,9 +485,9 @@ async function getStudioPreviews(urls: string[], signal?: AbortSignal) {
 }
 
 export function StudioWorkspace({
-  initialStyleId,
-  initialThemeId,
-  isRemix = false,
+  initialStyleId: linkedStyleId,
+  initialThemeId: linkedThemeId,
+  isRemix: linkedRemix = false,
   cost3x3: initialCost3x3,
   cost4x4: initialCost4x4,
   lookExploreCost: initialLookExploreCost = 2,
@@ -504,6 +505,14 @@ export function StudioWorkspace({
   const market = useMemo(() => getMarketProfile(locale), [locale]);
   const { data: session, isPending: sessionLoading } = useSession();
   const userId = session?.user?.id ?? null;
+  // StudioFromQuery remounts for each account and link. Decide before the
+  // restore effect marks a new history entry, even if the draft saves later.
+  const [applyLink] = useState(() =>
+    !(linkedStyleId || linkedThemeId || linkedRemix) || canApplyStudioEntry(userId)
+  );
+  const initialStyleId = applyLink ? linkedStyleId : undefined;
+  const initialThemeId = applyLink ? linkedThemeId : undefined;
+  const isRemix = applyLink && linkedRemix;
   const summaryCosts = useSyncExternalStore(subscribeCreditsBalance, () => getCachedStudioCosts(userId), () => null);
   const [updatedCosts, setUpdatedCosts] = useState<Partial<StudioCreditCosts> | null>(null);
   const {
