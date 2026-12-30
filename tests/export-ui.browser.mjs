@@ -3374,6 +3374,67 @@ for (const asGuest of [false, true]) {
   });
 }
 
+for (const asGuest of [false, true]) {
+  test(`failed Studio draft writes protect the latest ${asGuest ? 'guest' : 'author'} edits until saved`, async suite => {
+    const page = await browserFixture(suite);
+    if (asGuest) await page.route('**/api/auth/get-session*', route => route.fulfill({json:null}));
+    const key = studioDraftKey(asGuest ? null : user.id);
+    await page.addInitScript(key => {
+      const save = Storage.prototype.setItem;
+      window.rejectDraft = false;
+      window.rejectedWrites = 0;
+      Storage.prototype.setItem = function(name, value) {
+        if (this === sessionStorage && name === key && window.rejectDraft) {
+          window.rejectedWrites++;
+          throw new DOMException('Full', 'QuotaExceededError');
+        }
+        save.call(this, name, value);
+      };
+    }, key);
+    await page.goto(new URL('/en/studio', origin).href);
+    const prompt = page.locator('#studio-prompt');
+    const warning = page.getByRole('alert').filter({hasText:'Could not save your changes'});
+    const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
+    const saved = () => page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).userPrompt, key);
+    await prompt.fill('Original owl');
+    assert.equal(await guarded(), false);
+    assert.equal(await saved(), 'Original owl');
+    await page.evaluate(() => { window.rejectDraft = true; });
+    await prompt.fill('Edited owl');
+    if (asGuest) {
+      await page.locator('input[type="file"]').first().setInputFiles({
+        name:'sample.png', mimeType:'image/png', buffer:Buffer.from('guest'),
+      });
+      await page.getByText('Please sign in before uploading photos').waitFor({timeout:5000});
+      assert.equal(await page.getByText(/draft (is )?saved/i).count(), 0);
+    } else {
+      // The first failure may occur on exit before the autosave timer fires.
+      assert.equal(await guarded(), true);
+    }
+    await warning.waitFor({timeout:5000});
+    assert.equal(await guarded(), true);
+    assert.equal(await saved(), 'Original owl');
+    const retry = warning.getByRole('button', {name:'Retry', exact:true});
+    const rejected = await page.evaluate(() => window.rejectedWrites);
+    await retry.click();
+    assert.ok(await page.evaluate(() => window.rejectedWrites) > rejected);
+    assert.equal(await prompt.inputValue(), 'Edited owl');
+    if (!asGuest) {
+      const previous = await page.evaluate(() => window.rejectedWrites);
+      await prompt.fill('Latest owl');
+      await page.waitForFunction(previous => window.rejectedWrites > previous, previous);
+    }
+    await page.evaluate(() => { window.rejectDraft = false; });
+    if (asGuest) await prompt.fill('Latest owl');
+    else await retry.click();
+    await warning.waitFor({state:'hidden', timeout:5000});
+    assert.equal(await saved(), 'Latest owl');
+    assert.equal(await guarded(), false);
+    await page.reload();
+    assert.equal(await prompt.inputValue(), 'Latest owl');
+  });
+}
+
 test('studio preserves draft photos and the locked look until previews can be restored', async suite => {
   const page = await browserFixture(suite);
   const key = 'stickerjam_studio_draft_v1';

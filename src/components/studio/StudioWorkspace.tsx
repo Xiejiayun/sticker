@@ -800,6 +800,19 @@ export function StudioWorkspace({
 
   // Debounced draft persistence in sessionStorage (~300ms) with immediate flush on pagehide/beforeunload
   const draftFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
+  const flushDraft = useCallback(() => {
+    if (draftFlushTimerRef.current !== null) {
+      clearTimeout(draftFlushTimerRef.current);
+      draftFlushTimerRef.current = null;
+    }
+    const pending = latestDraftPayloadRef.current;
+    if (!pending) return true;
+    const saved = writeStudioDraft(pending);
+    if (saved) latestDraftPayloadRef.current = null;
+    setDraftSaveFailed(!saved);
+    return saved;
+  }, []);
 
   useEffect(() => {
     if (draftStatus !== "ready" || sessionLoading) return;
@@ -846,21 +859,16 @@ export function StudioWorkspace({
     };
     latestDraftPayloadRef.current = nextDraft;
 
-    if (draftFlushTimerRef.current) clearTimeout(draftFlushTimerRef.current);
-    draftFlushTimerRef.current = setTimeout(() => {
-      draftFlushTimerRef.current = null;
-      if (latestDraftPayloadRef.current) {
-        writeStudioDraft(latestDraftPayloadRef.current);
-      }
-    }, 300);
+    draftFlushTimerRef.current = setTimeout(flushDraft, 300);
 
     return () => {
-      if (draftFlushTimerRef.current) {
+      if (draftFlushTimerRef.current !== null) {
         clearTimeout(draftFlushTimerRef.current);
         draftFlushTimerRef.current = null;
       }
     };
   }, [
+    flushDraft,
     draftStatus,
     sessionLoading,
     session?.user?.id,
@@ -891,23 +899,20 @@ export function StudioWorkspace({
   ]);
 
   useEffect(() => {
-    const flushNow = () => {
-      if (draftFlushTimerRef.current) {
-        clearTimeout(draftFlushTimerRef.current);
-        draftFlushTimerRef.current = null;
-      }
-      if (latestDraftPayloadRef.current) {
-        writeStudioDraft(latestDraftPayloadRef.current);
-      }
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      // The first failed write can happen here, before the debounce expires.
+      if (flushDraft()) return;
+      event.preventDefault();
+      event.returnValue = "";
     };
-    window.addEventListener("pagehide", flushNow);
-    window.addEventListener("beforeunload", flushNow);
+    window.addEventListener("pagehide", flushDraft);
+    window.addEventListener("beforeunload", beforeUnload);
     return () => {
-      window.removeEventListener("pagehide", flushNow);
-      window.removeEventListener("beforeunload", flushNow);
-      flushNow();
+      window.removeEventListener("pagehide", flushDraft);
+      window.removeEventListener("beforeunload", beforeUnload);
+      flushDraft();
     };
-  }, []);
+  }, [flushDraft]);
 
   const activeSlotCount = gridSize === "4x4" ? 16 : 9;
 
@@ -2074,7 +2079,7 @@ export function StudioWorkspace({
     setError(null);
 
     if (!session?.user) {
-      setLookError(temporaryDraft ? copy("Please sign in to continue.") : copy("Please sign in to generate (your draft is saved)"));
+      setLookError(copy("Please sign in to continue."));
       return;
     }
 
@@ -2291,7 +2296,7 @@ export function StudioWorkspace({
     setError(null);
 
     if (!session?.user) {
-      setError(temporaryDraft ? copy("Please sign in to continue.") : copy("Please sign in to generate (your draft is saved)"));
+      setError(copy("Please sign in to continue."));
       return;
     }
 
@@ -2581,6 +2586,16 @@ export function StudioWorkspace({
         <p role="status" className="rounded-xl bg-[#FFF3C4] px-4 py-3 text-sm font-bold">
           {copy("Temporary draft. Leaving or reloading this page will discard your edits.")}
         </p>
+      )}
+      {draftStatus === "ready" && draftSaveFailed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FFF3C4] px-4 py-3 text-sm font-bold">
+          <p className="min-w-0 flex-1 basis-64">
+            {copy("Could not save your changes in this tab. Keep this page open and try again.")}
+          </p>
+          <button type="button" className="sticker-btn bg-white px-4 py-2" onClick={flushDraft}>
+            {copy("Retry")}
+          </button>
+        </div>
       )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -2939,11 +2954,7 @@ export function StudioWorkspace({
 
             {guestUploadNotice && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0F766E]/30 bg-[#E8FAF8] px-3.5 py-2.5 text-xs font-bold text-[#0F766E]">
-                <span>
-                  {temporaryDraft
-                    ? copy("Please sign in before uploading photos")
-                    : copy("Draft saved. Please sign in to upload reference photos and generate.")}
-                </span>
+                <span>{copy("Please sign in before uploading photos")}</span>
                 <Link
                   href="/auth"
                   className="rounded-full bg-[#E04848] px-3 py-1 text-[11px] font-black text-white"
