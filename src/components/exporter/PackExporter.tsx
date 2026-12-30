@@ -5,7 +5,7 @@ import { DisplayError, errorCopy } from "@/i18n/errors";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
+import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useLocale } from "next-intl";
 import {
   AlertCircle,
