@@ -2279,6 +2279,46 @@ test('gallery keeps the previous draft until Remix loads and saves the requested
   assert.equal(saved.slots[0].caption, pack.slotsConfig[0].caption);
 });
 
+test('a first Remix leaves the separate guest project available after sign-out', async suite => {
+  const page = await browserFixture(suite);
+  let signedIn = false;
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:signedIn ? { user, session:{ userId:user.id } } : null,
+  }));
+  await page.route('**/api/auth/sign-out', route => {
+    signedIn = false;
+    return route.fulfill({ json:{ success:true } });
+  });
+  const pack = {
+    ...otherPack, captionMode:'en', referenceImages:[],
+    slotsConfig:Array.from({ length:9 }, (_, index) => ({ index, pose:'wave', caption:`Puppy ${index}` })),
+  };
+  await page.route('**/api/packs?*', route => route.fulfill({ json:{ packs:[pack], totalCount:1 } }));
+  await page.route(new URL(`/api/packs/${pack.id}`, origin).href, route => route.fulfill({ json:{ pack } }));
+
+  await page.goto(new URL('/studio?theme=family-check-in', origin).href);
+  await page.locator('#studio-prompt').fill('Guest owl');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('toggle-slot-editor-btn').click();
+  const caption = page.getByLabel('Caption for #1', { exact:true });
+  await caption.fill('Stay up late');
+  signedIn = true;
+  await page.goto(new URL('/packs', origin).href);
+  const guest = () => page.evaluate(key => sessionStorage.getItem(key), studioDraftKey(null));
+  const before = await guest();
+  assert.equal(JSON.parse(before).slots[0].caption, 'Stay up late');
+  await page.getByRole('button', { name:'Remix', exact:true }).click();
+  assert.equal(await caption.inputValue(), 'Puppy 0');
+  await page.goto(new URL('/packs', origin).href);
+  assert.ok((await guest()) === before, 'Remix must not replace or remove the guest draft');
+  await page.getByRole('button', { name:'Sign Out', exact:true }).click();
+  await page.locator('header a[href$="/auth"]').waitFor();
+  await page.goto(new URL('/studio', origin).href);
+  assert.equal(await caption.inputValue(), 'Stay up late');
+  await page.getByTestId('stepper-step-1').click();
+  assert.equal(await page.locator('#studio-prompt').inputValue(), 'Guest owl');
+});
+
 test('studio keeps separate drafts through sign-out, guest editing and switching accounts', async suite => {
   const page = await browserFixture(suite);
   let activeUser = user;
