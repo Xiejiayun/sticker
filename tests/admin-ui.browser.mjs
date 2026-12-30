@@ -21,7 +21,10 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5) {
             <button onClick={() => setOpen(true)}>View account</button>
             {open && <UserDetailDrawer lang="en" userId="target" adminEmail="admin@example.invalid"
               onClose={() => setOpen(false)} onDataChanged={() => window.refreshes++}
-              onNotify={(message, tone) => window.notifications.push(tone)} />}
+              onNotify={(message, tone) => {
+                window.lastMessage = message;
+                window.notifications.push(tone);
+              }} />}
           </>;
         }
         window.refreshes = 0;
@@ -76,7 +79,9 @@ test("the same adjustment survives a lost response and a confirmed new grant get
     if (!body.requestId || !received.has(body.requestId)) balance += body.amount;
     received.add(body.requestId);
     if (calls.length === 1) return route.abort("connectionreset");
-    return route.fulfill({ json: { ok: true, changed: balance !== oldBalance, oldBalance, newBalance: balance } });
+    return route.fulfill({ json: {
+      ok: true, changed: balance !== oldBalance, oldBalance, newBalance: balance, delta: balance - oldBalance,
+    } });
   }, () => balance);
   const amount = page.getByRole("spinbutton");
   const reason = page.getByRole("textbox");
@@ -99,6 +104,71 @@ test("the same adjustment survives a lost response and a confirmed new grant get
   await page.waitForFunction(() => window.refreshes === 2);
   assert.notEqual(calls[2].requestId, calls[0].requestId);
   assert.equal(balance, 11);
+});
+
+test("incomplete or inconsistent adjustment receipts keep the form and original request ID", { timeout: 30_000 }, async t => {
+  const calls = [];
+  const receipt = { ok: true, changed: true, oldBalance: 5, newBalance: 8, delta: 3 };
+  const malformed = [
+    { ok: true },
+    { ...receipt, ok: "true" },
+    { ...receipt, changed: false },
+    { ...receipt, delta: undefined },
+    { ...receipt, oldBalance: -1, newBalance: 2 },
+    { ...receipt, oldBalance: 5.5, newBalance: 8.5 },
+    { ...receipt, newBalance: 10 },
+    { ...receipt, newBalance: 10, delta: 5 },
+  ];
+  const page = await openDrawer(t, route => {
+    calls.push(route.request().postDataJSON());
+    // The first grant was committed. Its replay reports the current wallet.
+    return route.fulfill({ json: malformed[calls.length - 1] ??
+      { ok: true, changed: false, oldBalance: 8, newBalance: 8, delta: 0 } });
+  }, () => calls.length ? 8 : 5);
+  const amount = page.getByRole("spinbutton");
+  const reason = page.getByRole("textbox");
+  const submit = page.getByRole("button", { name: "Apply Adjustment" });
+  await amount.fill("3");
+  await reason.fill("Support");
+  for (let i = 0; i < malformed.length; i++) {
+    await submit.click();
+    await page.waitForFunction(n => window.notifications.length === n, i + 1);
+    assert.equal(await page.evaluate(() => window.notifications.at(-1)), "error");
+    assert.match(await page.evaluate(() => window.lastMessage), /Retry in this form/);
+    assert.equal(await amount.inputValue(), "3");
+    assert.equal(await reason.inputValue(), "Support");
+    assert.equal(await page.evaluate(() => window.refreshes), 0);
+  }
+  await submit.click();
+  await page.waitForFunction(() => window.refreshes === 1);
+  assert.equal(calls.length, malformed.length + 1);
+  for (const call of calls) assert.deepEqual(call, calls[0]);
+  assert.equal(await page.evaluate(() => window.notifications.at(-1)), "success");
+  assert.match(await page.evaluate(() => window.lastMessage), /8.*ledger/);
+  assert.equal(await amount.inputValue(), "");
+});
+
+test("a set receipt must match the target but its replay can reflect a later purchase", async t => {
+  const calls = [];
+  const page = await openDrawer(t, route => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ json: calls.length === 1
+      ? { ok: true, changed: true, oldBalance: 5, newBalance: 4, delta: -1 }
+      : { ok: true, changed: false, oldBalance: 7, newBalance: 7, delta: 0 } });
+  }, () => calls.length ? 7 : 5);
+  await page.getByRole("button", { name: "Set Target" }).click();
+  const amount = page.getByRole("spinbutton");
+  await amount.fill("0");
+  await page.getByRole("textbox").fill("Correction");
+  const submit = page.getByRole("button", { name: "Apply Adjustment" });
+  await submit.click();
+  await page.waitForFunction(() => window.notifications.length === 1);
+  assert.equal(await page.evaluate(() => window.notifications[0]), "error");
+  assert.equal(await amount.inputValue(), "0");
+  await submit.click();
+  await page.waitForFunction(() => window.refreshes === 1);
+  assert.deepEqual(calls[1], calls[0]);
+  assert.match(await page.evaluate(() => window.lastMessage), /7.*ledger/);
 });
 
 test("adjustments cannot overlap and changing an unconfirmed amount starts a new request", { timeout: 30_000 }, async t => {
