@@ -12,8 +12,12 @@ export interface StudioCreditCosts {
   lookExploreCost: number;
 }
 
+export function isCreditBalance(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export function isCreditCost(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  return isCreditBalance(value) && value > 0;
 }
 
 const DEFAULT_TTL_MS = 15_000;

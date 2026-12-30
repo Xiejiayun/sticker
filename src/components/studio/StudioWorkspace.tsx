@@ -82,6 +82,7 @@ import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
   getCachedStudioCosts,
+  isCreditBalance,
   isCreditCost,
   refreshUnconfirmedBalance,
   subscribeCreditsBalance,
@@ -462,8 +463,7 @@ async function readLookReceipt(lookId: string, userId: string, signal: AbortSign
     sheetImageUrl?: string;
   };
   const { remainingBalance, rebateAmount, canonicalSheetUrl, sheetImageUrl } = data;
-  if (data.lookId !== lookId || typeof remainingBalance !== "number" ||
-    !Number.isSafeInteger(remainingBalance) || remainingBalance < 0) {
+  if (data.lookId !== lookId || !isCreditBalance(remainingBalance)) {
     throw new Error("Invalid look receipt");
   }
   if (data.status === "REFUNDED") return { refunded: true, remainingBalance } as const;
@@ -2097,6 +2097,7 @@ export function StudioWorkspace({
         canonicalSheetUrl?: string;
         rebateEligible?: boolean;
         rebateAmount?: number;
+        creditsCost?: number;
         creditCost?: number;
         remainingBalance?: number;
         refundPending?: boolean;
@@ -2104,7 +2105,7 @@ export function StudioWorkspace({
         code?: string;
       };
 
-      if (data.refundPending) {
+      if (!res.ok && data.refundPending) {
         setLookError(
           copy("Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.")
         );
@@ -2114,15 +2115,20 @@ export function StudioWorkspace({
       const canonicalSheetUrl = canonicalLookSheet(
         data.canonicalSheetUrl || data.sheetImageUrl, session.user.id, submitted.lookId
       );
+      // The POST grants the quoted amount. A later lookup can legitimately
+      // report a zero rebate if it has already been redeemed.
       const invalidReceipt = data.lookId !== submitted.lookId || !canonicalSheetUrl ||
-        (data.sheetImageUrl && canonicalLookSheet(data.sheetImageUrl, session.user.id, submitted.lookId) !== canonicalSheetUrl);
-      const gatewayError = res.status >= 500 && typeof data.remainingBalance !== "number" &&
+        (data.sheetImageUrl && canonicalLookSheet(data.sheetImageUrl, session.user.id, submitted.lookId) !== canonicalSheetUrl) ||
+        data.refundPending || !isCreditBalance(data.remainingBalance) ||
+        !isCreditCost(data.creditsCost) || data.creditsCost !== lookExploreCost ||
+        data.rebateEligible !== true || data.rebateAmount !== data.creditsCost;
+      const gatewayError = res.status >= 500 && !isCreditBalance(data.remainingBalance) &&
         data.error !== "Image storage is not configured";
       if ((res.ok && invalidReceipt) || data.code === "DUPLICATE_REQUEST" || res.status === 408 || gatewayError) {
         addLook(submitted);
         return;
       }
-      if (typeof data.remainingBalance === "number") {
+      if (isCreditBalance(data.remainingBalance)) {
         applyBalance(data.remainingBalance);
       }
       if (!res.ok || !canonicalSheetUrl) {
@@ -2143,7 +2149,7 @@ export function StudioWorkspace({
         ...submitted,
         canonicalSheetUrl,
         initialUrl: data.sheetImageUrl,
-        rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
+        rebateAmount: lookExploreCost,
       });
     } catch (err) {
       if (submitted) addLook(submitted);
@@ -2385,7 +2391,7 @@ export function StudioWorkspace({
         data.packId === expectedPackId &&
         isExpectedJob(pack, expectedPackId, gridSize) &&
         data.status === pack.status &&
-        typeof remainingBalance === "number" && Number.isSafeInteger(remainingBalance) && remainingBalance >= 0
+        isCreditBalance(remainingBalance)
       ) {
         applyBalance(remainingBalance);
         if (data.deduplicated === true) setRecoveredNotice(true);

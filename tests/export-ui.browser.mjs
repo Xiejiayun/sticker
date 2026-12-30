@@ -3213,6 +3213,43 @@ for (const variants of [false, true]) {
   });
 }
 
+for (const [field, value] of Object.entries({
+  remainingBalance:-10, creditsCost:99, rebateEligible:'false', rebateAmount:2.5,
+})) {
+  test('studio checks the original look before applying a receipt with invalid ' + field, async suite => {
+    const { page, exploreRequests, lookIds } = await openLookbook(suite, {
+      lookMetadata:() => ({ [field]:value }),
+    });
+    const reads = [];
+    const balance = page.getByTestId('studio-credit-balance');
+    await page.route('**/api/characters/explore?*', route => {
+      const req = route.request();
+      const lookId = new URL(req.url()).searchParams.get('lookId');
+      reads.push([req.method(), lookId]);
+      if (reads.length === 1) return route.fulfill({ status:202, json:{ lookId, status:'PENDING' } });
+      const sheet = new URL('/media/looks/' + user.id + '/' + lookId + '/sheet.png', origin).href;
+      return route.fulfill({ json:{
+        lookId, status:'COMPLETED', canonicalSheetUrl:sheet, sheetImageUrl:sheet + '?signature=fresh',
+        remainingBalance:98, rebateAmount:field === 'creditsCost' ? 0 : 2,
+      } });
+    });
+    await page.getByTestId('generate-look-btn').click();
+    const review = page.getByTestId('character-lookbook-panel');
+    await review.getByRole('alert').or(page.getByTestId('look-review-stage')).waitFor();
+    assert.deepEqual(reads, [['GET', lookIds[0]]]);
+    assert.equal(await balance.innerText(), 'Credits: 100');
+    assert.equal(await page.getByTestId('generate-look-btn').count(), 0);
+    await review.getByRole('button', { name:'Retry', exact:true }).click();
+    await page.getByTestId('look-candidate-0').waitFor();
+    assert.equal(await balance.innerText(), 'Credits: 98');
+    await page.getByTestId('lock-look-btn').click();
+    await page.getByTestId('studio-stage-3').waitFor();
+    assert.match(await page.getByTestId('generate-pack-btn').innerText(), field === 'creditsCost' ? /10 Credits/ : /8 Credits/);
+    assert.deepEqual(reads, Array(2).fill(['GET', lookIds[0]]));
+    assert.equal(exploreRequests.length, 1);
+  });
+}
+
 test('studio checks a disconnected look across a reload, rejects a mismatched receipt and recovers without a second charge', async suite => {
   const { page, packRequests } = await openLookbook(suite);
   const posts = [], reads = [];
