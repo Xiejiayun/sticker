@@ -99,6 +99,7 @@ import {
   filterDraftLockedAnchorForUser,
   filterDraftReferencesForUser,
   getStudioEntryId,
+  isReferenceUrlForUser,
   readPendingGeneration,
   readStudioDraft,
   savePendingGeneration,
@@ -1554,8 +1555,6 @@ export function StudioWorkspace({
     );
 
     // Phase 2: eagerly presign & upload all selected references in parallel.
-    // Server-side SHA-256 dedup (`alreadyExists: true`) and `putRes.status === 409` handling
-    // in `uploadPendingReference` safely handle identical files without client-side coalescing.
     await Promise.all(
       prepared.map(async (item) => {
         if (!item || signal.aborted) return;
@@ -1607,10 +1606,12 @@ export function StudioWorkspace({
             });
           });
         } catch (err) {
-          removedRefIdsRef.current.delete(item.tempId);
-          revokePreviewUrl(item.previewUrl);
+          if (signal.aborted || removedRefIdsRef.current.delete(item.tempId)) return;
+          // Keep the prepared blob for the next attempt. Only confirmed URLs enter the draft.
           setError(errorCopy(copy, err, "Failed to upload reference image"));
-          setReferences((prev) => prev.filter((ref) => ref.id !== item.tempId));
+          setReferences((prev) => prev.map((ref) =>
+            ref.id === item.tempId ? { ...ref, uploading: false } : ref
+          ));
         }
       })
     );
@@ -1655,71 +1656,15 @@ export function StudioWorkspace({
       throw new DisplayError("Failed to upload reference image");
     }
 
-    const presignRes = await fetch("/api/uploads/presign", {
-      method: "POST",
-      signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contentType: ref.mimeType,
-        fileSize: ref.blob.size,
-        ...(ref.sha256 ? { sha256: ref.sha256 } : {}),
-      }),
-    });
-
-    if (presignRes.status === 401) {
-      setGuestUploadNotice(true);
-      throw new DisplayError("Please sign in before uploading photos");
-    }
-
-    if (!presignRes.ok) {
-      const failure = (await presignRes.json().catch(() => null)) as { error?: string; code?: string } | null;
-      const err = new Error(failure?.error ?? "Failed to initialize upload") as Error & { code?: string };
-      if (failure?.code) err.code = failure.code;
-      throw err;
-    }
-
-    const presign = (await presignRes.json()) as {
-      mode?: "r2";
-      alreadyExists?: boolean;
-      uploadUrl?: string | null;
-      method?: string;
-      headers?: Record<string, string>;
-      objectUrl?: string;
-      url?: string;
-      previewUrl?: string | null;
-    };
-
-    const objectUrl = presign.objectUrl ?? presign.url;
-    if (!objectUrl) {
-      throw new DisplayError("Image storage is not configured");
-    }
-
-    const skipPut = presign.alreadyExists === true || !presign.uploadUrl;
-    if (!skipPut) {
-      const putRes = await fetch(presign.uploadUrl!, {
-        method: presign.method ?? "PUT",
-        signal,
-        headers: {
-          "Content-Type": ref.mimeType,
-          ...(presign.headers ?? {}),
-        },
-        body: ref.blob,
-      });
-      if (!putRes.ok && putRes.status !== 409) {
-        throw new DisplayError("Failed to upload reference image");
-      }
-    }
-
-    const nextPreviewUrl = presign.previewUrl || ref.previewUrl;
-    const replacedLocalPreview = Boolean(presign.previewUrl && presign.previewUrl !== ref.previewUrl);
-
+    const uploaded = await uploadReferenceBlob(ref.blob, ref.mimeType, signal, ref.sha256);
+    const previewUrl = uploaded.previewUrl || ref.previewUrl;
     return {
       id: ref.id,
-      url: objectUrl,
-      previewUrl: nextPreviewUrl,
+      url: uploaded.url,
+      previewUrl,
       mimeType: ref.mimeType,
       role: ref.role,
-      replacedLocalPreview,
+      replacedLocalPreview: previewUrl !== ref.previewUrl,
     };
   }
 
@@ -1800,31 +1745,27 @@ export function StudioWorkspace({
     [activeJob]
   );
 
-  async function uploadLookBlobAsReference(
+  // Both photos and generated candidates need a confirmed object before any
+  // downstream generation. The presign and PUT share one upload deadline.
+  async function uploadReferenceBlob(
     blob: Blob,
-    mimeType: "image/webp" | "image/png" | "image/jpeg",
+    mimeType: string,
     preparation: AbortSignal,
-    options?: { needPreviewUrl?: boolean }
-  ): Promise<{ url: string; previewUrl: string; mimeType: string }> {
-    const sha256 = await computeBlobSha256Hex(blob);
+    preparedHash?: string
+  ) {
+    const sha256 = preparedHash ?? await computeBlobSha256Hex(blob);
     preparation.throwIfAborted();
     const signal = AbortSignal.any([preparation, AbortSignal.timeout(60_000)]);
     const presignRes = await fetch("/api/uploads/presign", {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contentType: mimeType,
-        fileSize: blob.size,
-        ...(sha256 ? { sha256 } : {}),
-      }),
+      body: JSON.stringify({ contentType: mimeType, fileSize: blob.size, sha256 }),
     });
-
     if (presignRes.status === 401) {
       setGuestUploadNotice(true);
       throw new DisplayError("Please sign in before uploading photos");
     }
-
     if (!presignRes.ok) {
       const failure = (await presignRes.json().catch(() => null)) as { error?: string; code?: string } | null;
       const err = new Error(failure?.error ?? "Failed to initialize upload") as Error & { code?: string };
@@ -1840,40 +1781,32 @@ export function StudioWorkspace({
       objectUrl?: string;
       url?: string;
       previewUrl?: string | null;
-    };
-
-    const objectUrl = presign.objectUrl ?? presign.url;
-    if (!objectUrl) {
-      throw new DisplayError("Image storage is not configured");
+    } | null;
+    const url = presign?.objectUrl ?? presign?.url;
+    if (!presign || !userId || typeof url !== "string" || !isReferenceUrlForUser(url, userId)) {
+      throw new DisplayError("Failed to upload reference image");
     }
 
-    const skipPut = presign.alreadyExists === true || !presign.uploadUrl;
-    if (!skipPut) {
-      const putRes = await fetch(presign.uploadUrl!, {
-        method: presign.method ?? "PUT",
+    if (presign.alreadyExists !== true) {
+      if (typeof presign.uploadUrl !== "string" || !presign.uploadUrl.trim() ||
+          (presign.method !== undefined && presign.method !== "PUT")) {
+        throw new DisplayError("Failed to upload reference image");
+      }
+      const putRes = await fetch(presign.uploadUrl, {
+        method: "PUT",
         signal,
-        headers: {
-          "Content-Type": mimeType,
-          ...(presign.headers ?? {}),
-        },
+        headers: { ...presign.headers, "Content-Type": mimeType },
         body: blob,
       });
+      // The media Worker returns 409 if another upload already stored this file.
       if (!putRes.ok && putRes.status !== 409) {
         throw new DisplayError("Failed to upload reference image");
       }
     }
 
     signal.throwIfAborted();
-    let previewUrl = presign.previewUrl || "";
-    if (!previewUrl && options?.needPreviewUrl) {
-      previewUrl = URL.createObjectURL(blob);
-      objectUrlsRef.current.add(previewUrl);
-    }
-    return {
-      url: objectUrl,
-      previewUrl,
-      mimeType,
-    };
+    const previewUrl = typeof presign.previewUrl === "string" ? presign.previewUrl.trim() : "";
+    return { url, previewUrl, mimeType };
   }
 
   async function ensureUploadedReferences(signal: AbortSignal): Promise<
@@ -2102,11 +2035,10 @@ export function StudioWorkspace({
       if (preparation.aborted) return;
       let baseLookUrl: string | undefined;
       if (params.mode === "single_refine" && params.baseCandidate) {
-        const uploadedBase = await uploadLookBlobAsReference(
+        const uploadedBase = await uploadReferenceBlob(
           params.baseCandidate.blob,
           params.baseCandidate.mimeType,
-          preparation,
-          { needPreviewUrl: false }
+          preparation
         );
         baseLookUrl = uploadedBase.url;
       }
@@ -2227,11 +2159,10 @@ export function StudioWorkspace({
     setLookError(null);
     setLockingLook(true);
     try {
-      const uploaded = await uploadLookBlobAsReference(
+      const uploaded = await uploadReferenceBlob(
         candidate.blob,
         candidate.mimeType,
-        preparation,
-        { needPreviewUrl: false }
+        preparation
       );
       if (lookComparison?.editing) setLookComparison({ ...lookComparison, editing: false });
       setLockedAnchor({

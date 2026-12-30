@@ -3961,6 +3961,134 @@ test('studio retries the paid look image without generating again and keeps its 
   assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[2]);
 });
 
+async function selectStudioPhoto(page) {
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 160;
+    canvas.getContext('2d').fillRect(12, 18, 80, 100);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name:'fixture.png', mimeType:'image/png', buffer:Buffer.from(photo, 'base64'),
+  });
+}
+
+test('Studio retries an unconfirmed photo upload before submitting the pack', async suite => {
+  const requests = [], presigns = [], puts = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({status:201, json:packReceipt(pack, 90)});
+  });
+  const objectUrl = new URL(`/media/refs/${user.id}/photo.webp`, origin).href;
+  const uploadUrl = new URL('/media/fixture-photo-put', origin).href;
+  await page.route('**/api/uploads/presign', route => {
+    presigns.push(route.request().postDataJSON());
+    return route.fulfill({json:{objectUrl, alreadyExists:false, uploadUrl:presigns.length === 1 ? null : uploadUrl}});
+  });
+  await page.route(uploadUrl, route => {
+    puts.push([route.request().method(), route.request().postDataBuffer().length]);
+    return route.fulfill({status:puts.length === 1 ? 503 : 409});
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-stage-1').waitFor();
+  await selectStudioPhoto(page);
+  const alert = page.getByRole('alert').filter({hasText:'Failed to upload reference image'});
+  await alert.waitFor({timeout:5000});
+  await page.getByRole('img', {name:'Reference photo', exact:true}).waitFor();
+  assert.equal(await page.evaluate(key => {
+    window.dispatchEvent(new Event('pagehide'));
+    return JSON.parse(sessionStorage.getItem(key)).references;
+  }, studioDraftKey(user.id)), undefined);
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  await Promise.all([page.waitForResponse(uploadUrl), generate.click()]);
+  await alert.waitFor();
+  assert.equal(requests.length, 0);
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.deepEqual(presigns, [presigns[0], presigns[0], presigns[0]]);
+  assert.deepEqual(puts, [['PUT', presigns[0].fileSize], ['PUT', presigns[0].fileSize]]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].references, [{url:objectUrl, role:'character', mimeType:presigns[0].contentType}]);
+});
+
+for (const stage of ['presign','PUT']) {
+  test('Studio releases a stalled photo ' + stage + ' without persisting its URL', async suite => {
+    const page = await browserFixture(suite);
+    await installDeadlineClock(page);
+    const key = studioDraftKey(user.id);
+    const objectUrl = new URL(`/media/refs/${user.id}/stalled.webp`, origin).href;
+    const uploadUrl = new URL('/media/fixture-put', origin).href;
+    const release = Promise.withResolvers();
+    const sign = Promise.withResolvers();
+    let puts = 0;
+    await page.route('**/api/uploads/presign', async route => {
+      await sign.promise;
+      return route.fulfill({json:{objectUrl, uploadUrl, alreadyExists:false}});
+    });
+    await page.route(uploadUrl, async route => {
+      puts++;
+      await release.promise;
+      return route.fulfill({status:201});
+    });
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.getByTestId('studio-stage-1').waitFor();
+    try {
+      await Promise.all([page.waitForRequest('**/api/uploads/presign'), selectStudioPhoto(page)]);
+      await page.clock.fastForward(30_000);
+      if (stage === 'PUT') {
+        const put = page.waitForRequest(uploadUrl, {timeout:5000});
+        sign.resolve();
+        await put;
+      }
+      assert.equal(await page.getByRole('main').getByRole('alert').count(), 0);
+      await page.clock.fastForward(30_100);
+      await page.getByRole('alert').filter({hasText:'Failed to upload reference image'}).waitFor({timeout:5000});
+      assert.equal(await page.getByTestId('step1-skip-to-pack-btn').isEnabled(), true);
+      assert.equal(await page.getByRole('img', {name:'Reference photo', exact:true}).count(), 1);
+      assert.equal(puts, stage === 'PUT' ? 1 : 0);
+      const saved = await page.evaluate(key => {
+        window.dispatchEvent(new Event('pagehide'));
+        return JSON.parse(sessionStorage.getItem(key));
+      }, key);
+      assert.equal(saved.references, undefined);
+    } finally {
+      sign.resolve();
+      release.resolve();
+    }
+  });
+}
+
+test('Studio requires an upload target or confirmed existing object before locking a look', async suite => {
+  const { page, anchorUrl, exploreRequests, packRequests } = await openLookbook(suite);
+  const panel = page.getByTestId('character-lookbook-panel');
+  const lock = page.getByTestId('lock-look-btn');
+  const replies = [
+    {objectUrl:anchorUrl, alreadyExists:false},
+    {objectUrl:anchorUrl, alreadyExists:'true', uploadUrl:null},
+    {objectUrl:anchorUrl, alreadyExists:true, uploadUrl:null},
+  ];
+  let attempts = 0;
+  await page.route('**/api/uploads/presign', route => route.fulfill({json:replies[attempts++]}));
+  await page.getByTestId('generate-look-btn').click();
+  await page.getByTestId('look-candidate-1').click();
+  for (let i = 0; i < 2; i++) {
+    await Promise.all([page.waitForResponse('**/api/uploads/presign'), lock.click()]);
+    await panel.getByRole('alert').waitFor({timeout:5000});
+    assert.equal(await page.getByTestId('studio-stage-3').count(), 0);
+    assert.equal(await lock.isEnabled(), true);
+    assert.equal(packRequests.length, 0);
+  }
+  await lock.click();
+  await page.getByTestId('studio-stage-3').waitFor();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(attempts, 3);
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(packRequests.length, 1);
+  assert.equal(packRequests[0].references[0].url, anchorUrl);
+});
+
 test('studio waits for a preview or lock before allowing other actions and can retry a failed lock', async suite => {
   const { page, exploreRequests, packRequests, anchorUrl } = await openLookbook(suite);
   const panel = page.getByTestId('character-lookbook-panel');
