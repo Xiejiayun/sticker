@@ -148,6 +148,7 @@ interface UploadedReference {
   mimeType: string;
   role: "character" | "pet" | "outfit" | "prop";
   uploading: boolean;
+  uploadError?: string;
   blob?: Blob;
   sha256?: string;
   isLocalPreview?: boolean;
@@ -900,7 +901,8 @@ export function StudioWorkspace({
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
       // The first failed write can happen here, before the debounce expires.
-      if (flushDraft()) return;
+      const saved = flushDraft();
+      if (saved && referencesRef.current.every((ref) => ref.url)) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1495,11 +1497,9 @@ export function StudioWorkspace({
       return next;
     });
 
-    const placeholders = accepted;
-
     // Phase 1: compress and hash all selected files in parallel.
     const prepared = await Promise.all(
-      placeholders.map(async (entry) => {
+      accepted.map(async (entry): Promise<UploadedReference | null> => {
         try {
           const { blob, mimeType } = await compressReferenceImage(entry.file, 768);
           if (signal.aborted) return null;
@@ -1537,7 +1537,10 @@ export function StudioWorkspace({
 
           revokePreviewUrl(entry.previewUrl);
           return {
-            tempId: entry.tempId,
+            id: entry.tempId,
+            url: "",
+            uploading: true,
+            isLocalPreview: true,
             role: entry.role,
             previewUrl: compressedPreviewUrl,
             mimeType,
@@ -1545,7 +1548,7 @@ export function StudioWorkspace({
             sha256,
           };
         } catch (err) {
-          removedRefIdsRef.current.delete(entry.tempId);
+          if (signal.aborted || removedRefIdsRef.current.delete(entry.tempId)) return null;
           revokePreviewUrl(entry.previewUrl);
           setError(errorCopy(copy, err, "Failed to upload reference image"));
           setReferences((prev) => prev.filter((item) => item.id !== entry.tempId));
@@ -1554,72 +1557,47 @@ export function StudioWorkspace({
       })
     );
 
-    // Phase 2: eagerly presign & upload all selected references in parallel.
-    await Promise.all(
-      prepared.map(async (item) => {
-        if (!item || signal.aborted) return;
-        if (removedRefIdsRef.current.has(item.tempId)) {
-          removedRefIdsRef.current.delete(item.tempId);
-          revokePreviewUrl(item.previewUrl);
-          return;
-        }
+    // Phase 2: a failed photo can reuse its compressed blob without touching the others.
+    await Promise.all(prepared.map((item) => item && uploadPreparedPhoto(item, signal)));
+  }
 
-        try {
-          const uploaded = await uploadPendingReference({
-            id: item.tempId,
-            previewUrl: item.previewUrl,
-            url: "",
-            mimeType: item.mimeType,
-            role: item.role,
-            uploading: true,
-            blob: item.blob,
-            sha256: item.sha256,
-            isLocalPreview: true,
-          }, signal);
+  async function uploadPreparedPhoto(photo: UploadedReference, signal: AbortSignal) {
+    if (signal.aborted || removedRefIdsRef.current.delete(photo.id)) return;
+    try {
+      const uploaded = await uploadPendingReference(photo, signal);
+      if (signal.aborted || removedRefIdsRef.current.delete(photo.id)) return;
+      if (uploaded.replacedLocalPreview) revokePreviewUrl(photo.previewUrl);
+      setReferences((prev) => prev.map((ref) => ref.id === photo.id ? {
+        ...ref,
+        url: uploaded.url,
+        previewUrl: uploaded.previewUrl,
+        uploading: false,
+        uploadError: undefined,
+        blob: undefined,
+        isLocalPreview: uploaded.replacedLocalPreview ? false : ref.isLocalPreview,
+      } : ref));
+    } catch (err) {
+      if (signal.aborted || removedRefIdsRef.current.delete(photo.id)) return;
+      const uploadError = errorCopy(copy, err, "Failed to upload reference image");
+      setReferences((prev) => prev.map((ref) =>
+        ref.id === photo.id ? { ...ref, uploading: false, uploadError } : ref
+      ));
+    }
+  }
 
-          if (removedRefIdsRef.current.has(item.tempId)) {
-            removedRefIdsRef.current.delete(item.tempId);
-            revokePreviewUrl(item.previewUrl);
-            return;
-          }
-
-          setReferences((prev) => {
-            const exists = prev.some((ref) => ref.id === item.tempId);
-            if (!exists) {
-              revokePreviewUrl(item.previewUrl);
-              return prev;
-            }
-            return prev.map((ref) => {
-              if (ref.id !== item.tempId) return ref;
-              if (uploaded.replacedLocalPreview) {
-                revokePreviewUrl(ref.previewUrl);
-              }
-              return {
-                ...ref,
-                url: uploaded.url,
-                previewUrl: uploaded.previewUrl,
-                mimeType: uploaded.mimeType,
-                uploading: false,
-                blob: undefined,
-                isLocalPreview: uploaded.replacedLocalPreview ? false : ref.isLocalPreview,
-              };
-            });
-          });
-        } catch (err) {
-          if (signal.aborted || removedRefIdsRef.current.delete(item.tempId)) return;
-          // Keep the prepared blob for the next attempt. Only confirmed URLs enter the draft.
-          setError(errorCopy(copy, err, "Failed to upload reference image"));
-          setReferences((prev) => prev.map((ref) =>
-            ref.id === item.tempId ? { ...ref, uploading: false } : ref
-          ));
-        }
-      })
-    );
+  function retryPhotoUpload(photo: UploadedReference) {
+    const signal = preparationRef.current;
+    if (!signal || signal.aborted || photo.uploading || photo.url || !photo.blob) return;
+    setError(null);
+    setReferences((prev) => prev.map((ref) =>
+      ref.id === photo.id ? { ...ref, uploading: true, uploadError: undefined } : ref
+    ));
+    void uploadPreparedPhoto(photo, signal);
   }
 
   function removeReference(id: string) {
-    removedRefIdsRef.current.add(id);
     const removed = referencesRef.current.find((r) => r.id === id);
+    if (removed?.uploading) removedRefIdsRef.current.add(id);
     if (removed) revokePreviewUrl(removed.previewUrl);
     referencesRef.current = referencesRef.current.filter((r) => r.id !== id);
     setReferences((prev) => {
@@ -1863,6 +1841,7 @@ export function StudioWorkspace({
               url: uploaded.url,
               previewUrl: uploaded.previewUrl,
               uploading: false,
+              uploadError: undefined,
               blob: undefined,
               isLocalPreview: uploaded.replacedLocalPreview ? false : item.isLocalPreview,
             };
@@ -2516,6 +2495,11 @@ export function StudioWorkspace({
           {copy("Temporary draft. Leaving or reloading this page will discard your edits.")}
         </p>
       )}
+      {references.some((ref) => !ref.url) && (
+        <p role="status" className="rounded-xl bg-[#FFF3C4] px-4 py-3 text-sm font-bold">
+          {copy("Photos that haven’t finished uploading will be lost if you leave or reload this page.")}
+        </p>
+      )}
       {draftStatus === "ready" && draftSaveFailed && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FFF3C4] px-4 py-3 text-sm font-bold">
           <p className="min-w-0 flex-1 basis-64">
@@ -2931,6 +2915,15 @@ export function StudioWorkspace({
                       </option>
                     ))}
                   </select>
+                  {ref.uploadError && !ref.uploading && (
+                    <div className="space-y-2 text-xs font-bold text-[#942828]">
+                      <p role="alert">{ref.uploadError}</p>
+                      <button type="button" className="sticker-btn w-full bg-white px-2 py-2"
+                        onClick={() => retryPhotoUpload(ref)}>
+                        {copy("Retry")}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
 
