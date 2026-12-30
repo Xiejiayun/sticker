@@ -487,6 +487,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Locking character anchor & references",
   "Look",
   "Look locked",
+  "Your character was generated, but the preview could not load. Retry without using more credits.",
   "Look preview generation failed",
   "Matched: {value0}",
   "Mix & Match",

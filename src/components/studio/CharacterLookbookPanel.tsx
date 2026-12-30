@@ -46,7 +46,6 @@ export interface LookHistoryEntry {
   mode: LookExploreMode;
   styleId: string;
   candidateStyleIds: string[];
-  sheetImageUrl: string;
   canonicalSheetUrl: string;
   candidates: LookCandidateItem[];
   tweakSummary?: string;
@@ -94,6 +93,7 @@ interface CharacterLookbookPanelProps {
   exploringMode: LookExploreMode;
   locking: boolean;
   lookError: string | null;
+  previewRecovery: { retry: () => void; dismiss: () => void } | null;
 }
 
 const LookElapsedLabel = memo(function LookElapsedLabel({ active }: { active: boolean }) {
@@ -149,8 +149,18 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Failed to load look preview image"));
+    const timeout = window.setTimeout(() => {
+      img.removeAttribute("src");
+      reject(new Error("Look preview timed out"));
+    }, 30_000);
+    img.onload = () => {
+      clearTimeout(timeout);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timeout);
+      reject(new Error("Failed to load look preview image"));
+    };
     img.src = src;
   });
 }
@@ -176,7 +186,7 @@ export async function sliceLookSheetToCells(params: {
   const cellH = naturalH / dims;
   const outSize = isSingle ? Math.min(1024, Math.max(512, naturalW)) : 512;
 
-  const results: LookCandidateItem[] = [];
+  const results: Omit<LookCandidateItem, "previewUrl">[] = [];
   for (let idx = 0; idx < dims * dims; idx++) {
     const row = Math.floor(idx / dims);
     const col = idx % dims;
@@ -212,7 +222,6 @@ export async function sliceLookSheetToCells(params: {
     }
     if (!blob) throw new Error("Failed to extract look preview cell");
 
-    const previewUrl = URL.createObjectURL(blob);
     const cellStyleId =
       params.mode === "style_grid_2x2"
         ? params.candidateStyleIds[idx] ?? params.styleId
@@ -240,7 +249,6 @@ export async function sliceLookSheetToCells(params: {
 
     results.push({
       cellIndex: idx,
-      previewUrl,
       blob,
       mimeType,
       styleId: cellStyleId,
@@ -249,7 +257,8 @@ export async function sliceLookSheetToCells(params: {
     });
   }
 
-  return results;
+  // Do not allocate object URLs until every cell was extracted successfully.
+  return results.map((item) => ({ ...item, previewUrl: URL.createObjectURL(item.blob) }));
 }
 
 export function CharacterLookbookPanel({
@@ -278,13 +287,15 @@ export function CharacterLookbookPanel({
   exploringMode,
   locking,
   lookError,
+  previewRecovery,
 }: CharacterLookbookPanelProps) {
   const copy = useCopy();
   const lookErrorRef = useRef<HTMLDivElement>(null);
+  const previewFailed = Boolean(previewRecovery && !exploring);
 
   useEffect(() => {
-    if (lookError && document.activeElement === document.body) lookErrorRef.current?.focus();
-  }, [lookError]);
+    if ((lookError || previewFailed) && document.activeElement === document.body) lookErrorRef.current?.focus();
+  }, [lookError, previewFailed]);
 
   const [exploreTab, setExploreTab] = useState<"style_grid_2x2" | "variant_grid_2x2">(
     "style_grid_2x2"
@@ -346,6 +357,7 @@ export function CharacterLookbookPanel({
   const hasCandidates = Boolean(activeEntry && activeCandidates.length > 0);
   const showGeneratorCard =
     !exploring &&
+    !previewRecovery &&
     (showExplorerControls || (!lockedAnchor && !hasCandidates));
 
   function toggleCompareStyle(targetStyleId: string) {
@@ -517,7 +529,7 @@ export function CharacterLookbookPanel({
       )}
 
       {/* Compact Re-Explore Bar when candidates exist and generator is collapsed */}
-      {!lockedAnchor && hasCandidates && !showGeneratorCard && !exploring && (
+      {!lockedAnchor && hasCandidates && !showGeneratorCard && !exploring && !previewRecovery && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/15 bg-white px-4 py-2.5">
           <span className="text-xs font-bold text-[#645E78]">
             {copy("Want to compare other art styles or roll a fresh batch?")}
@@ -706,23 +718,44 @@ export function CharacterLookbookPanel({
       )}
 
       {/* Look Error */}
-      {lookError && (
+      {(lookError || previewFailed) && (
         <div
           ref={lookErrorRef}
           tabIndex={-1}
           role="alert"
-          className="flex items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-xs sm:text-sm font-bold text-[#C93636]"
+          className="flex items-start gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-xs sm:text-sm font-bold text-[#C93636]"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{lookError}</span>
+          {previewRecovery ? (
+            <div className="space-y-3">
+              <p>{copy("Your character was generated, but the preview could not load. Retry without using more credits.")}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="sticker-btn bg-[#FFE066] px-4 py-2 text-[#1E1B2E]"
+                  onClick={() => {
+                    if (lockedAnchor) setShowExplorerControls(true);
+                    previewRecovery.retry();
+                  }}
+                >
+                  {copy("Retry")}
+                </button>
+                <button type="button" className="px-3 py-2 text-[#1E1B2E] underline" onClick={previewRecovery.dismiss}>
+                  {copy("Dismiss")}
+                </button>
+              </div>
+            </div>
+          ) : <span>{lookError}</span>}
         </div>
       )}
 
       {/* Live Look Generation Progress */}
-      {exploring && <LookProgressCardWithTimer lookMode={exploringMode} />}
+      {exploring && (previewRecovery
+        ? <p role="status" className="py-6 text-center font-bold">{copy("Loading...")}</p>
+        : <LookProgressCardWithTimer lookMode={exploringMode} />)}
 
       {/* Interactive Candidate Review Stage (focused: collapses once locked unless user clicks Try Another Look) */}
-      {activeEntry && activeCandidates.length > 0 && !exploring && (!lockedAnchor || showExplorerControls) && (
+      {activeEntry && activeCandidates.length > 0 && !exploring && !previewRecovery && (!lockedAnchor || showExplorerControls) && (
         <div
           className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 sm:p-5 space-y-4 shadow-[4px_4px_0px_#1E1B2E]"
           data-testid="look-review-stage"
