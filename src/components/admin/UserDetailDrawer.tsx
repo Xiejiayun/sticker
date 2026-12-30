@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { setCachedBalance } from "@/lib/credits-client";
+import { createReceiptBalanceUpdater } from "@/lib/credits-client";
 import {
   ADMIN_TEXT,
   formatDateTime,
@@ -99,6 +99,7 @@ export function UserDetailDrawer({
       if (pendingAdjustment.current?.key !== key) {
         pendingAdjustment.current = { key, requestId: crypto.randomUUID() };
       }
+      const applyBalance = createReceiptBalanceUpdater(userId);
       const res = await fetch(
         `/api/admin/users/${encodeURIComponent(userId)}/credits`,
         {
@@ -132,7 +133,7 @@ export function UserDetailDrawer({
         detail.user.email.toLowerCase() === adminEmail.toLowerCase() &&
         typeof json.newBalance === "number"
       ) {
-        setCachedBalance(json.newBalance, detail.user.id);
+        applyBalance(json.newBalance);
       }
       setAmountInput("");
       setReason("");
