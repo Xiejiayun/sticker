@@ -284,7 +284,8 @@ flowchart LR
 ### 4.3 作品库游标分页、搜索与缩略图（`src/lib/packs-list.ts`）
 
 - `GET /api/packs` 支持 `limit`（默认 24）、`status` 过滤、`q` 关键词检索（匹配提示词、槽位文案及画风/主题名称）以及基于 `(createdAt, id)` 稳定排序的 Base64 游标 `cursor`，彻底解决固定只取前 50 条的问题。
-- 列表响应剔除参考图数组与冗余提示词大字段，优先签发轻量的私有 WebP 缩略图（`packs/{userId}/{packId}/thumb.webp`，由客户端首次渲染完成后通过 `POST /api/packs/[id]/thumb` 回传，严格校验 `image/webp` 魔数与体积上限 `MAX_THUMB_BYTES`），显著降低作品库带宽与 CPU 开销。
+- 列表响应剔除参考图数组与冗余提示词大字段，优先签发私有 WebP 缩略图（`packs/{userId}/{packId}/thumb.webp`）。Worker 可在写入母图后异步生成缩略图，客户端也会在首次渲染后通过 `POST /api/packs/[id]/thumb` 回传。两条路径均校验 WebP 文件头与 `MAX_THUMB_BYTES`，只在文件不存在时写入。
+- 新缩略图写入后核对母图是否仍在，Worker 异步任务同时核对母图版本。若校验失败，清理前检查缩略图版本，避免误删别的任务写入的新图。客户端上传遇到母图已删除时返回 409，存储异常时返回 503。重复上传保留原图，无额外母图查询。
 
 ---
 

@@ -178,14 +178,22 @@ test("serveMedia serves thumb.webp as immutable when present and returns 404 whe
 
 function createThumbRouteFixture(options = {}) {
   const objects = new Map(options.initialObjects ?? []);
+  const masterKey = `packs/user-a/${VALID_UUID}/master.png`;
+  const checks = [];
   const env = {
     STICKER_IMAGES: {
       async put(key, body, opts) {
         if (opts?.onlyIf?.etagDoesNotMatch === "*" && objects.has(key)) {
           return null;
         }
-        objects.set(key, { bytes: new Uint8Array(body), options: opts });
-        return { key };
+        objects.set(key, { bytes: new Uint8Array(body), options: opts, version: "new-thumb" });
+        return { key, version: "new-thumb" };
+      },
+      async head(key) {
+        if (key !== masterKey) return objects.get(key) ?? null;
+        checks.push(key);
+        if (options.onMasterCheck) return options.onMasterCheck(objects);
+        return { key, version: "original" };
       },
       async delete(key) {
         objects.delete(key);
@@ -236,7 +244,7 @@ function createThumbRouteFixture(options = {}) {
     "@/lib/pack-request-id": { UUID_RE },
   });
 
-  return { POST: route.POST, objects, r2 };
+  return { POST: route.POST, objects, r2, checks };
 }
 
 test("POST /api/packs/[id]/thumb validates auth, origin, ownership, WebP magic bytes, 256 KiB cap, and write-once R2 put", async () => {
@@ -303,6 +311,68 @@ test("POST /api/packs/[id]/thumb validates auth, origin, ownership, WebP magic b
   assert.equal(second.status, 200);
   assert.deepEqual(await second.json(), { ok: true, created: false });
   assert.deepEqual(ok.objects.get(thumbKey).bytes, VALID_WEBP, "Existing thumb must never be overwritten");
+  assert.equal(ok.checks.length, 1, "Only a newly created thumbnail needs a master check");
+});
+
+test("thumbnail uploads roll back their own write if the master disappeared during upload", async () => {
+  const key = media.packThumbKey("user-a", VALID_UUID);
+  for (const mode of ["deleted", "unavailable", "recreated"]) {
+    const fixture = createThumbRouteFixture({
+      onMasterCheck(objects) {
+        assert.equal(objects.get(key).version, "new-thumb");
+        if (mode === "unavailable") throw new Error("Fixture HEAD failure");
+        if (mode === "recreated") objects.set(key, { version: "other" });
+        return null;
+      },
+    });
+    const result = await fixture.POST(new Request(`${ORIGIN}/api/packs/${VALID_UUID}/thumb`, {
+      method: "POST", headers: { "content-type": "image/webp", origin: ORIGIN }, body: VALID_WEBP,
+    }), { params: Promise.resolve({ id: VALID_UUID }) });
+    assert.equal(result.status, mode === "unavailable" ? 503 : 409);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.equal(fixture.objects.get(key)?.version, mode === "recreated" ? "other" : undefined);
+  }
+});
+
+test("a delayed background thumbnail does not outlive the master version that produced it", async () => {
+  const master = `packs/user-a/${VALID_UUID}/master.png`;
+  const thumb = media.packThumbKey("user-a", VALID_UUID);
+  for (const mode of ["deleted", "replaced", "unchanged"]) {
+    const objects = new Map();
+    const tasks = [];
+    const ready = Promise.withResolvers();
+    const env = {
+      R2_SIGNING_SECRET: SECRET, NEXT_PUBLIC_APP_URL: ORIGIN,
+      STICKER_IMAGES: {
+        async put(key, bytes) {
+          const object = { key, version: "initial", bytes };
+          objects.set(key, object);
+          return object;
+        },
+        async head(key) { return objects.get(key) ?? null; },
+        async delete(key) { objects.delete(key); },
+      },
+      IMAGES: { input: () => ({
+        transform() { return this; },
+        async output() {
+          await ready.promise;
+          return { response: () => new Response(VALID_WEBP) };
+        },
+      }) },
+    };
+    const r2 = loadTsModule("src/lib/r2.ts", {
+      "@opennextjs/cloudflare": { getCloudflareContext: () => ({ env, ctx: { waitUntil: p => tasks.push(p) } }) },
+      "./storage/media": media,
+    });
+    await r2.uploadBufferToR2({ key: master, body: VALID_PNG, contentType: "image/png" });
+    assert.equal(tasks.length, 1);
+    if (mode === "deleted") objects.delete(master);
+    if (mode === "replaced") objects.set(master, { key: master, version: "changed" });
+    ready.resolve();
+    await Promise.all(tasks);
+    assert.equal(objects.has(thumb), mode === "unchanged");
+    assert.equal(objects.has(master), mode !== "deleted");
+  }
 });
 
 test("DELETE /api/packs/[id] also deletes packs/{userId}/{packId}/thumb.webp cleanly", async () => {

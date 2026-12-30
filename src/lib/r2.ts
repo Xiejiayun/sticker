@@ -101,18 +101,57 @@ async function maybeTranscodePngToWebp(params: {
   }
 }
 
+async function checkPackMaster(bucket: R2Bucket, master: { key: string; version?: string }) {
+  const current = await bucket.head(master.key);
+  if (!current || (master.version !== undefined && current.version !== master.version)) {
+    throw new PackMasterUnavailableError();
+  }
+}
+
+async function discardUnconfirmedImage(bucket: R2Bucket, key: string, version?: string) {
+  // The pack's deletion may already be complete, leaving no later sweep.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      // A write-once thumbnail uses a shared key, unlike a request-specific store asset.
+      if (version !== undefined && (await bucket.head(key))?.version !== version) return;
+      await bucket.delete(key);
+      return;
+    } catch (err) {
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 150));
+      else console.error("[r2] Could not remove unconfirmed pack image:", err);
+    }
+  }
+}
+
+async function putPackThumbnail(
+  bucket: R2Bucket, key: string, body: Uint8Array, master: { key: string; version?: string }
+): Promise<boolean> {
+  const stored = await bucket.put(key, body, {
+    onlyIf: { etagDoesNotMatch: "*" },
+    httpMetadata: { contentType: "image/webp", cacheControl: mediaCacheControlForKey(key) },
+  });
+  if (!stored) return false;
+  try {
+    await checkPackMaster(bucket, master);
+    return true;
+  } catch (err) {
+    await discardUnconfirmedImage(bucket, key, stored.version);
+    throw err;
+  }
+}
+
 async function maybeGeneratePackThumb(params: {
   images?: CloudflareImagesBinding;
   bucket: R2Bucket;
-  masterKey: string;
+  master: Pick<R2Object, "key" | "version">;
   body: Uint8Array;
   contentType: string;
 }): Promise<void> {
-  const { images, bucket, masterKey, body, contentType } = params;
+  const { images, bucket, master, body, contentType } = params;
   if (!images || contentType === "image/svg+xml" || body.byteLength === 0) {
     return;
   }
-  const match = masterKey.match(/^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg)$/);
+  const match = master.key.match(/^packs\/([A-Za-z0-9_-]+)\/([a-f0-9-]+)\/master\.(png|webp|jpg)$/);
   if (!match) return;
   try {
     const transformed = await images
@@ -130,13 +169,7 @@ async function maybeGeneratePackThumb(params: {
       return;
     }
     const thumbKey = packThumbKey(match[1], match[2]);
-    await bucket.put(thumbKey, thumbBytes, {
-      onlyIf: { etagDoesNotMatch: "*" },
-      httpMetadata: {
-        contentType: "image/webp",
-        cacheControl: mediaCacheControlForKey(thumbKey),
-      },
-    });
+    await putPackThumbnail(bucket, thumbKey, thumbBytes, master);
   } catch (err) {
     console.warn("[r2] Optional IMAGES thumbnail generation failed:", err);
   }
@@ -295,19 +328,9 @@ export async function uploadPackStoreAsset(params: {
     readUrl = await storeAssetReadUrl(url, stored.version, secret);
     // Deletion removes the master before listing assets. Checking after PUT
     // catches late renders even when the deletion already finished its list.
-    const current = await bucket.head(params.master.key);
-    if (!current || current.version !== params.master.version) throw new PackMasterUnavailableError();
+    await checkPackMaster(bucket, params.master);
   } catch (err) {
-    // The pack's deletion may already be complete, leaving no later sweep.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await bucket.delete(key);
-        break;
-      } catch (cleanupErr) {
-        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 150));
-        else console.error("[r2] Could not remove unconfirmed store asset:", cleanupErr);
-      }
-    }
+    await discardUnconfirmedImage(bucket, key);
     throw err;
   }
   // Never delete a previous result until its replacement is stored and readable.
@@ -340,9 +363,10 @@ export async function deletePackStoreAssets(userId: string, packId: string): Pro
 export async function uploadPackThumb(params: {
   userId: string;
   packId: string;
+  masterImageUrl: string;
   body: Uint8Array;
 }): Promise<{ created: boolean; key: string; url: string }> {
-  const { bucket, origin } = storage();
+  const { bucket, origin, fallbackOrigin } = storage();
   if (params.body.byteLength === 0 || params.body.byteLength > MAX_THUMB_BYTES) {
     throw new Error("Invalid thumbnail size");
   }
@@ -350,15 +374,13 @@ export async function uploadPackThumb(params: {
     throw new Error("Thumbnail must be a valid WebP image");
   }
   const key = packThumbKey(params.userId, params.packId);
-  const stored = await bucket.put(key, params.body, {
-    onlyIf: { etagDoesNotMatch: "*" },
-    httpMetadata: {
-      contentType: "image/webp",
-      cacheControl: mediaCacheControlForKey(key),
-    },
-  });
+  const masterKey = objectKey(params.masterImageUrl, origin) ??
+    (fallbackOrigin ? objectKey(params.masterImageUrl, fallbackOrigin) : null);
+  if (!masterKey || packThumbKeyFromMasterUrl(params.masterImageUrl) !== key) {
+    throw new PackMasterUnavailableError();
+  }
   return {
-    created: Boolean(stored),
+    created: await putPackThumbnail(bucket, key, params.body, { key: masterKey }),
     key,
     url: imageUrl(key, origin),
   };
@@ -426,7 +448,7 @@ export async function uploadBufferToR2(params: {
     }
   }
 
-  await bucket.put(targetKey, body, {
+  const stored = await bucket.put(targetKey, body, {
     httpMetadata: {
       contentType,
       cacheControl: mediaCacheControlForKey(targetKey),
@@ -437,7 +459,7 @@ export async function uploadBufferToR2(params: {
     const thumbTask = maybeGeneratePackThumb({
       images,
       bucket,
-      masterKey: targetKey,
+      master: { key: targetKey, version: stored.version },
       body,
       contentType,
     });

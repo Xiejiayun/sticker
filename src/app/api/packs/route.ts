@@ -417,6 +417,12 @@ export async function POST(request: Request) {
   const db = getDb();
   const trimmedPrompt = data.userPrompt.trim();
 
+  async function discardUploadedMaster(url: string) {
+    // A background thumbnail may still be rendering. Its post-write check must see the deletion.
+    await deleteR2Object(url);
+    if (typeof deletePackThumb === "function") await deletePackThumb(userId, packId);
+  }
+
   async function findExistingOwnedPack() {
     const rows = await db
       .select({
@@ -750,13 +756,7 @@ export async function POST(request: Request) {
         uploadedMasterUrl = null;
         if (staleMasterUrl) {
           await fallbackRunWithWaitUntil(
-            () =>
-              Promise.all([
-                deleteR2Object(staleMasterUrl),
-                typeof deletePackThumb === "function"
-                  ? deletePackThumb(userId, packId)
-                  : Promise.resolve(),
-              ]),
+            () => discardUploadedMaster(staleMasterUrl),
             `pack:${packId}:conflict-master-cleanup`
           );
         }
@@ -863,13 +863,7 @@ export async function POST(request: Request) {
       if (uploadedMasterUrl && !completedPersisted) {
         const orphanUrl = uploadedMasterUrl;
         await fallbackRunWithWaitUntil(
-          () =>
-            Promise.all([
-              deleteR2Object(orphanUrl),
-              typeof deletePackThumb === "function"
-                ? deletePackThumb(userId, packId)
-                : Promise.resolve(),
-            ]),
+          () => discardUploadedMaster(orphanUrl),
           `pack:${packId}:master-cleanup`,
           0
         );

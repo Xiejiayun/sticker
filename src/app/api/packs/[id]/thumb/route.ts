@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getServerSession } from "@/lib/auth";
 import { getDb, stickerPacks } from "@/db";
 import { isR2Configured, uploadPackThumb } from "@/lib/r2";
-import { MAX_THUMB_BYTES, detectImageMimeType } from "@/lib/storage/media";
+import { MAX_THUMB_BYTES, PackMasterUnavailableError, detectImageMimeType } from "@/lib/storage/media";
 import { UUID_RE } from "@/lib/pack-request-id";
 
 function checkThumbOrigin(request: Request): Response | null {
@@ -149,17 +149,20 @@ export async function POST(
     return NextResponse.json({ error: "Invalid WebP image data" }, { status: 400 });
   }
 
-  const result = await uploadPackThumb({
-    userId: session.user.id,
-    packId: id,
-    body: bytes,
-  });
-
-  return NextResponse.json(
-    { ok: true, created: result.created },
-    {
-      status: result.created ? 201 : 200,
-      headers: { "Cache-Control": "no-store" },
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    const { created } = await uploadPackThumb({
+      userId: session.user.id,
+      packId: id,
+      masterImageUrl: pack.masterImageUrl,
+      body: bytes,
+    });
+    return NextResponse.json({ ok: true, created }, { status: created ? 201 : 200, headers });
+  } catch (err) {
+    if (err instanceof PackMasterUnavailableError) {
+      return NextResponse.json({ error: err.message }, { status: 409, headers });
     }
-  );
+    console.error("[thumb] Thumbnail upload failed:", err);
+    return NextResponse.json({ error: "Thumbnail storage unavailable" }, { status: 503, headers });
+  }
 }
