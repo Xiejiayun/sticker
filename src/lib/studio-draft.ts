@@ -28,7 +28,8 @@ export interface SavedLook {
   mode: LookExploreMode;
   styleId: string;
   candidateStyleIds: string[];
-  canonicalSheetUrl: string;
+  // Null until a generation receipt confirms the stored image.
+  canonicalSheetUrl: string | null;
   selectedCellIndex: number;
   rebateAmount: number;
 }
@@ -120,6 +121,19 @@ export function sanitizeDraftReferences(
   return result;
 }
 
+export function canonicalLookSheet(value: unknown, userId: string, lookId: string): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const sheet = new URL(value);
+    if (sheet.protocol !== "https:" && sheet.protocol !== "http:") return null;
+    const prefix = `/media/looks/${userId}/${lookId}/`;
+    if (!sheet.pathname.startsWith(prefix) || !/^sheet\.(png|webp|jpg|svg)$/.test(sheet.pathname.slice(prefix.length))) return null;
+    return sheet.origin + sheet.pathname;
+  } catch {
+    return null;
+  }
+}
+
 // Apply on both read and write. The server still verifies ownership before signing.
 function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookHistory" | "activeLookId"> {
   if (!draft.ownerUserId || !Array.isArray(draft.lookHistory)) return {};
@@ -129,23 +143,21 @@ function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookH
   for (const item of draft.lookHistory) {
     if (!item || typeof item !== "object") continue;
     const { lookId, mode, styleId, candidateStyleIds, selectedCellIndex, rebateAmount } = item;
-    if (typeof lookId !== "string" || !/^[a-f0-9-]+$/i.test(lookId) || seen.has(lookId)) continue;
+    if (typeof lookId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(lookId) || seen.has(lookId)) continue;
     if (mode !== "style_grid_2x2" && mode !== "variant_grid_2x2" && mode !== "single_refine") continue;
     if (!isStyleId(styleId) || !Array.isArray(candidateStyleIds) ||
       candidateStyleIds.length < 1 || candidateStyleIds.length > 4 || !candidateStyleIds.every(isStyleId)) continue;
-    let sheet: URL;
-    try {
-      sheet = new URL(item.canonicalSheetUrl);
-    } catch {
+    if (item.canonicalSheetUrl === null) {
+      seen.add(lookId);
+      history.push({ lookId, mode, styleId, candidateStyleIds, canonicalSheetUrl: null, selectedCellIndex: 0, rebateAmount: 0 });
       continue;
     }
-    if (sheet.protocol !== "https:" && sheet.protocol !== "http:") continue;
-    const prefix = `/media/looks/${draft.ownerUserId}/${lookId}/`;
-    if (!sheet.pathname.startsWith(prefix) || !/^sheet\.(png|webp|jpg|svg)$/.test(sheet.pathname.slice(prefix.length))) continue;
+    const canonicalSheetUrl = canonicalLookSheet(item.canonicalSheetUrl, draft.ownerUserId, lookId);
+    if (!canonicalSheetUrl) continue;
     seen.add(lookId);
     history.push({
       lookId, mode, styleId, candidateStyleIds,
-      canonicalSheetUrl: sheet.origin + sheet.pathname,
+      canonicalSheetUrl,
       selectedCellIndex: Number.isInteger(selectedCellIndex) && selectedCellIndex >= 0 &&
         selectedCellIndex < (mode === "single_refine" ? 1 : 4) ? selectedCellIndex : 0,
       rebateAmount: Number.isSafeInteger(rebateAmount) && rebateAmount > 0 ? rebateAmount : 0,

@@ -9,9 +9,10 @@ import {
 } from "@/lib/studio-request";
 import { getLookExploreCreditCost } from "@/config/pricing";
 import { getStylePresetById } from "@/config/styles";
-import { addCredits, hasCreditHold, holdCredits } from "@/lib/credits";
+import { addCredits, getLookCreditReceipt, hasCreditHold, holdCredits } from "@/lib/credits";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import {
+  buildObjectUrl,
   deleteR2Object,
   getLookSheetImage,
   getObjectReadUrl,
@@ -19,6 +20,7 @@ import {
   isOwnedLookSheetUrl,
   isOwnedReferenceUrl,
   isR2Configured,
+  referenceExists,
   uploadBufferToR2,
 } from "@/lib/r2";
 import { lookSheetKey } from "@/lib/storage/media";
@@ -67,6 +69,35 @@ const ExploreLookSchema = z.object({
   quickTweaks: z.array(z.enum(LOOK_QUICK_TWEAK_IDS)).max(6).default([]),
   tweakInstruction: z.string().max(300).default(""),
 });
+
+// Only read an existing, owner-scoped hold. A missing sheet may still be in flight.
+export async function GET(request: Request) {
+  const reply = (body: object, status = 200) => NextResponse.json(body, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
+  const session = await getServerSession(request.headers);
+  if (!session?.user) return reply({ error: "Unauthorized" }, 401);
+  const lookId = new URL(request.url).searchParams.get("lookId");
+  if (!lookId || !UUID_RE.test(lookId)) return reply({ error: "Invalid look ID" }, 400);
+  const userId = session.user.id;
+  const receipt = await getLookCreditReceipt(userId, lookId);
+  if (!receipt) return reply({ error: "Look not found" }, 404);
+  const { remainingBalance, rebateAmount } = receipt;
+  if (receipt.refunded) return reply({ lookId, status: "REFUNDED", remainingBalance });
+  if (!isR2Configured()) return reply({ error: "Image storage is not configured" }, 503);
+
+  for (const ext of ["webp", "png", "jpg", "svg"] as const) {
+    const key = lookSheetKey(userId, lookId, ext);
+    if (await referenceExists(key)) {
+      const canonicalSheetUrl = buildObjectUrl(key);
+      return reply({
+        lookId, status: "COMPLETED", remainingBalance, rebateAmount,
+        canonicalSheetUrl, sheetImageUrl: await getObjectReadUrl(canonicalSheetUrl),
+      });
+    }
+  }
+  return reply({ lookId, status: "PENDING" }, 202);
+}
 
 export async function POST(request: Request) {
   const session = await getServerSession(request.headers);
