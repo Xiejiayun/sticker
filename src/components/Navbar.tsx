@@ -171,7 +171,14 @@ export function Navbar() {
           ref={mobileMenu}
           id={menuId}
           aria-label={t("nav.mobileNavigation")}
-          className="absolute inset-x-0 top-full border-y-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 lg:hidden"
+          onFocus={event => {
+            // Firefox can clip a focused action. A tap may still hover after :active ends.
+            const action = event.target;
+            if (action.matches(":focus-visible") || !action.matches(":active, :hover")) {
+              action.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }
+          }}
+          className="absolute inset-x-0 top-full max-h-[calc(100dvh-100%)] scroll-py-1 overflow-y-auto overscroll-contain border-y-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 lg:hidden"
         >
           <div className="flex flex-col gap-2">
             {navLinks.map((item) => {
