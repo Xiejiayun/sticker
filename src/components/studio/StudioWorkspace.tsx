@@ -2093,9 +2093,6 @@ export function StudioWorkspace({
 
       const data = (await res.json().catch(() => ({}))) as {
         lookId?: string;
-        mode?: LookExploreMode;
-        styleId?: string;
-        candidateStyleIds?: string[];
         sheetImageUrl?: string;
         canonicalSheetUrl?: string;
         rebateEligible?: boolean;
@@ -2141,11 +2138,9 @@ export function StudioWorkspace({
         return;
       }
 
+      // Use the submitted layout and styles, just as when recovering the same look by ID.
       addLook({
         ...submitted,
-        mode: data.mode ?? params.mode,
-        styleId: data.styleId ?? params.styleId,
-        candidateStyleIds: data.candidateStyleIds ?? submitted.candidateStyleIds,
         canonicalSheetUrl,
         initialUrl: data.sheetImageUrl,
         rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
