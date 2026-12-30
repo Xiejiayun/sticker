@@ -773,12 +773,9 @@ export async function failPackAndRefundCredits(params: {
     const result = await db.execute<{
       balance: number | null;
       wallet_ready: boolean;
-      current_balance: number | null;
     }>(sql`
       with wallet_check as (
         select
-          user_id,
-          balance,
           coalesce((to_jsonb(cw)->>'signup_bonus_claimed')::boolean, true) as claimed
         from ${creditWallets} cw
         where cw.user_id = ${params.userId}
@@ -821,15 +818,12 @@ export async function failPackAndRefundCredits(params: {
       )
       select
         (select balance from refunded) as balance,
-        coalesce((select claimed from wallet_check), false) as wallet_ready,
-        (select balance from wallet_check) as current_balance
+        coalesce((select claimed from wallet_check), false) as wallet_ready
     `);
     return result.rows[0];
   };
 
-  let row:
-    | { balance: number | null; wallet_ready: boolean; current_balance: number | null }
-    | undefined;
+  let row: { balance: number | null; wallet_ready: boolean } | undefined;
   try {
     row = await attempt();
   } catch (err) {
@@ -852,9 +846,8 @@ export async function failPackAndRefundCredits(params: {
   if (row && row.balance !== null && row.balance !== undefined) {
     return { refunded: true, balance: Number(row.balance) };
   }
-  if (row && row.current_balance !== null && row.current_balance !== undefined) {
-    return { refunded: false, balance: Number(row.current_balance) };
-  }
+  // A competing refund may have committed while we waited for the pack
+  // lock. Its wallet update isn't visible in the original statement snapshot.
   return { refunded: false, balance: await readWalletBalance(params.userId) };
 }
 

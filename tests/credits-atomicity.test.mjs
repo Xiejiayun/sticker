@@ -135,7 +135,7 @@ test("Stripe webhook settlement commits order, wallet, and PURCHASE ledger atomi
 });
 
 test("holdCredits, addCredits, holdCreditsAndCreatePack, and failPackAndRefundCredits are atomic and idempotent", async (t) => {
-  const { pg, credits } = await createDbFixture(t, { unmigrated: true });
+  const { pg, db, credits } = await createDbFixture(t, { unmigrated: true });
   const packId = "22222222-3333-4444-8555-666666666666";
 
   await pg.exec(`insert into "user" (id, name, email) values ('creator', 'Creator', 'creator@example.invalid');`);
@@ -205,14 +205,25 @@ test("holdCredits, addCredits, holdCreditsAndCreatePack, and failPackAndRefundCr
   });
   assert.deepEqual(firstFail, { refunded: true, balance: 20 });
 
-  const secondFail = await credits.failPackAndRefundCredits({
+  const retry = {
     packId,
     userId: "creator",
     creditsCost: 10,
     errorMessage: "Provider timeout retry",
     refundNote: `Auto refund for failed pack ${packId}`,
-  });
+  };
+  const secondFail = await credits.failPackAndRefundCredits(retry);
   assert.deepEqual(secondFail, { refunded: false, balance: 20 });
+
+  await t.test("a concurrent retry reads the balance after the winning refund commits", async (t) => {
+    // PostgreSQL rechecks the locked pack row but retains the earlier wallet snapshot.
+    const connection = db.getDb();
+    t.mock.method(db, "getDb", () => connection);
+    t.mock.method(connection, "execute", async () => ({
+      rows: [{ balance: null, wallet_ready: true, current_balance: remaining }],
+    }), { times: 1 });
+    assert.deepEqual(await credits.failPackAndRefundCredits(retry), { refunded: false, balance: 20 });
+  });
 
   // 7. Standalone addCredits is also idempotent per (userId, type, refId).
   assert.equal(await credits.addCredits("creator", 5, "REFUND", "asset-ref-1", "asset refund"), 25);
