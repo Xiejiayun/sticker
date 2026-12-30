@@ -892,8 +892,12 @@ test("r2.ts uploadPackStoreAsset preserves existing asset on PUT failure and upl
   });
 
   // 1. uploadPackStoreAsset fails on PUT -> old cover.png MUST remain intact
+  const clientRequestId = crypto.randomUUID();
+  const previousKeys = await r2.listPriorStoreAssetKeys("user-a", "11111111-2222-4333-8444-555555555555", "cover");
+  assert.deepEqual(previousKeys, ["packs/user-a/11111111-2222-4333-8444-555555555555/assets/cover.png"]);
   await assert.rejects(() =>
     r2.uploadPackStoreAsset({
+      clientRequestId, previousKeys,
       userId: "user-a",
       packId: "11111111-2222-4333-8444-555555555555",
       kind: "cover",
@@ -910,6 +914,7 @@ test("r2.ts uploadPackStoreAsset preserves existing asset on PUT failure and upl
   // 2. When PUT succeeds with new extension (.webp), old cover.png is deleted afterwards
   failPut = false;
   await r2.uploadPackStoreAsset({
+    clientRequestId, previousKeys,
     userId: "user-a",
     packId: "11111111-2222-4333-8444-555555555555",
     kind: "cover",
@@ -917,7 +922,7 @@ test("r2.ts uploadPackStoreAsset preserves existing asset on PUT failure and upl
     contentType: "image/webp",
   });
   assert.equal(
-    objects.has("packs/user-a/11111111-2222-4333-8444-555555555555/assets/cover.webp"),
+    objects.has(`packs/user-a/11111111-2222-4333-8444-555555555555/assets/cover-${clientRequestId}.webp`),
     true
   );
   assert.equal(

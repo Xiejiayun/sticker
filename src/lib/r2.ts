@@ -188,12 +188,23 @@ export async function getPackMasterImage(url: string, userId: string): Promise<B
   return readPackMasterImage(bucket, url, userId, origin);
 }
 
-// Store assets overwrite the same key. An hourly URL alone would keep the old
-// pixels in both the browser cache and the exporter's decoded image cache.
+// Include the object version even for legacy names that can be overwritten.
 function storeAssetReadUrl(url: string, version: string, secret: string, expiresIn?: number) {
   const read = new URL(url);
   read.searchParams.set("v", version);
   return signedImageUrl({ url: read.href, secret, method: "GET", expiresIn });
+}
+
+async function* storeAssetEntries(bucket: R2Bucket, prefix: string) {
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix, cursor });
+    for (const obj of page.objects) {
+      const kind = storeAssetKindForKey(obj.key);
+      if (kind) yield { kind, obj };
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
 }
 
 export async function listPackStoreAssets(
@@ -205,20 +216,13 @@ export async function listPackStoreAssets(
   const prefix = `packs/${userId}/${packId}/assets/`;
   // Stale formats can survive a failed cleanup. R2 lists by key, not upload time.
   const latest = new Map<StoreAssetKind, R2Object>();
-  let cursor: string | undefined;
-  do {
-    const page = await bucket.list({ prefix, cursor });
-    for (const obj of page.objects) {
-      const kind = storeAssetKindForKey(obj.key);
-      if (!kind) continue;
-      const previous = latest.get(kind);
-      if (!previous || obj.uploaded > previous.uploaded ||
-        (obj.uploaded.getTime() === previous.uploaded.getTime() && obj.key > previous.key)) {
-        latest.set(kind, obj);
-      }
+  for await (const { kind, obj } of storeAssetEntries(bucket, prefix)) {
+    const previous = latest.get(kind);
+    if (!previous || obj.uploaded > previous.uploaded ||
+      (obj.uploaded.getTime() === previous.uploaded.getTime() && obj.key > previous.key)) {
+      latest.set(kind, obj);
     }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  }
 
   const assets: Partial<Record<StoreAssetKind, string>> = {};
   await Promise.all(Array.from(latest, async ([kind, obj]) => {
@@ -228,10 +232,28 @@ export async function listPackStoreAssets(
   return assets;
 }
 
+// Capture cleanup candidates before generation. A later list could include
+// another tab's overlapping upload, even if that request started after this one.
+export async function listPriorStoreAssetKeys(userId: string, packId: string, kind: StoreAssetKind) {
+  const { bucket } = storage();
+  const keys: string[] = [];
+  try {
+    for await (const entry of storeAssetEntries(bucket, `packs/${userId}/${packId}/assets/${kind}`)) {
+      if (entry.kind === kind) keys.push(entry.obj.key);
+    }
+  } catch (err) {
+    console.warn("[r2] Cannot list previous store assets, skipping cleanup:", err);
+    return [];
+  }
+  return keys;
+}
+
 export async function uploadPackStoreAsset(params: {
   userId: string;
   packId: string;
   kind: StoreAssetKind;
+  clientRequestId: string;
+  previousKeys: readonly string[];
   body: Uint8Array;
   contentType: string;
 }): Promise<{ url: string; readUrl: string }> {
@@ -243,27 +265,27 @@ export async function uploadPackStoreAsset(params: {
     maxDim: STORE_ASSET_MAX_DIMENSION,
   });
   const ext = extensionForMime(prepared.contentType);
-  const key = `packs/${params.userId}/${params.packId}/assets/${params.kind}.${ext}`;
+  const prefix = `packs/${params.userId}/${params.packId}/assets/`;
+  const key = `${prefix}${params.kind}-${params.clientRequestId}.${ext}`;
+  const url = imageUrl(key, origin);
   const stored = await bucket.put(key, prepared.body, {
     httpMetadata: {
       contentType: prepared.contentType,
       cacheControl: mediaCacheControlForKey(key),
     },
   });
-  // Clean up any stale objects for this asset kind with a different extension
-  // AFTER the new object is safely stored so a failed PUT never wipes existing assets.
+  const readUrl = await storeAssetReadUrl(url, stored.version, secret);
+  // Never delete a previous result until its replacement is stored and readable.
   try {
-    const prefix = `packs/${params.userId}/${params.packId}/assets/${params.kind}.`;
-    const existing = await bucket.list({ prefix });
-    const staleKeys = existing.objects.map((o) => o.key).filter((k) => k !== key);
+    const staleKeys = params.previousKeys.filter((k) =>
+      k !== key && k.startsWith(prefix) && storeAssetKindForKey(k) === params.kind
+    );
     if (staleKeys.length > 0) {
       await bucket.delete(staleKeys);
     }
   } catch (cleanupErr) {
     console.warn(`[r2] Best-effort stale store asset cleanup failed for ${key}:`, cleanupErr);
   }
-  const url = imageUrl(key, origin);
-  const readUrl = await storeAssetReadUrl(url, stored.version, secret);
   return { url, readUrl };
 }
 
