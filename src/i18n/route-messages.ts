@@ -190,6 +190,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "2. Companion Store Assets",
   "Loading...",
   "Could not load AI images or pricing. You can still export without AI.",
+  "Preview unavailable. Retry without using credits.",
   "The AI price changed. No credits were charged. Check the new price before trying again.",
   "Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.",
   "AI Banner",

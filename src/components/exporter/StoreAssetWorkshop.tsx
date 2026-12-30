@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { errorCopy } from "@/i18n/errors";
 
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,6 +21,7 @@ import {
   STORE_PLATFORM_SPECS,
   evaluatePlatformChecklist,
   type DiscordMode,
+  type PlatformCompanionSpec,
   type StorePlatformId,
   type StoreSizeCheckResult,
 } from "@/lib/slicer/platform-specs";
@@ -76,7 +77,8 @@ interface StoreAssetWorkshopProps {
   userId: string | null;
   assetCreditCost: number | null;
   assetsLoadFailed: boolean;
-  onRefreshAssets: () => void;
+  refreshingAssetUrls?: readonly string[];
+  onRefreshAssets: (failed?: Partial<Record<StoreAssetKind, string>>) => void;
   platform: StorePlatformId;
   platformOrder?: StorePlatformId[];
   discordMode: DiscordMode;
@@ -124,6 +126,56 @@ interface StoreAssetWorkshopProps {
   }) => void;
   onChangeUseAi: (kind: StoreAssetKind, useAi: boolean) => void;
   onAiAssetGenerated: (kind: StoreAssetKind, imageUrl: string) => void;
+}
+
+function useStorePreview(
+  target: PlatformCompanionSpec | undefined,
+  source: string | null,
+  render: (target: PlatformCompanionSpec) => Promise<HTMLCanvasElement>,
+  delay: number
+) {
+  const [preview, setPreview] = useState<{ source: string; url: string | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => () => revokePreviewUrl(preview?.url), [preview]);
+
+  useEffect(() => {
+    if (!target || !source) {
+      setPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const canvas = await render(target);
+        try {
+          if (cancelled) return;
+          const url = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
+          if (cancelled) revokePreviewUrl(url);
+          else setPreview({ source, url });
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      } catch {
+        if (!cancelled) setPreview({ source, url: null });
+      }
+    }, delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [target, source, render, delay, attempt]);
+
+  // Keep a live crop on screen while the slider moves, never across image sources.
+  const current = target && preview?.source === source ? preview : null;
+  return {
+    url: current?.url,
+    failed: current?.url === null,
+    retry: () => {
+      setPreview(null);
+      setAttempt((n) => n + 1);
+    },
+  };
 }
 
 export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
@@ -183,17 +235,6 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   })();
   const displayNumberForCell = (cellIndex: number) =>
     (stickerOrder ? displayPositionOfCell(stickerOrder, cellIndex) : cellIndex) + 1;
-  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
-  const [iconPreviewUrl, setIconPreviewUrl] = useState<string | null>(null);
-  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
-  const [rewardGuidePreviewUrl, setRewardGuidePreviewUrl] = useState<string | null>(null);
-  const [rewardThanksPreviewUrl, setRewardThanksPreviewUrl] = useState<string | null>(null);
-  const coverUrlRef = useRef<string | null>(null);
-  const iconUrlRef = useRef<string | null>(null);
-  const bannerUrlRef = useRef<string | null>(null);
-  const rewardGuideUrlRef = useRef<string | null>(null);
-  const rewardThanksUrlRef = useRef<string | null>(null);
-
   const [generatingKind, setGeneratingKind] = useState<StoreAssetKind | null>(null);
   const generatingRef = useRef(false);
   const receiptKey = `sticker:pending-asset:${userId}:${packId}`;
@@ -216,302 +257,100 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   const [rewardThanksPrompt, setRewardThanksPrompt] = useState("");
   const [rewardThanksMood, setRewardThanksMood] = useState<StoreAssetMood>("auto");
 
-  // Revoke any active preview object URLs on unmount
-  useEffect(() => {
-    return () => {
-      revokePreviewUrl(coverUrlRef.current);
-      revokePreviewUrl(iconUrlRef.current);
-      revokePreviewUrl(bannerUrlRef.current);
-      revokePreviewUrl(rewardGuideUrlRef.current);
-      revokePreviewUrl(rewardThanksUrlRef.current);
-      coverUrlRef.current = null;
-      iconUrlRef.current = null;
-      bannerUrlRef.current = null;
-      rewardGuideUrlRef.current = null;
-      rewardThanksUrlRef.current = null;
-    };
-  }, []);
+  const aiCoverUrl = useAiCover ? aiAssets.cover : undefined;
+  const aiIconUrl = useAiIcon ? aiAssets.icon : undefined;
+  const aiBannerUrl = useAiBanner ? aiAssets.banner : undefined;
+  const aiGuideUrl = useAiRewardGuide ? aiAssets.reward_guide : undefined;
+  const aiThanksUrl = useAiRewardThanks ? aiAssets.reward_thanks : undefined;
 
-  // Render Cover preview
-  useEffect(() => {
-    if (!spec?.cover) {
-      revokePreviewUrl(coverUrlRef.current);
-      coverUrlRef.current = null;
-      setCoverPreviewUrl(null);
-      return;
-    }
-    let cancelled = false;
-    const t = setTimeout(async () => {
-      try {
-        const c = await renderStoreCoverCanvas({
-          masterImageUrl,
-          sliceOptions,
-          coverCellIndex,
-          aiCoverUrl: useAiCover ? aiAssets.cover : null,
-          size: spec.cover!.width,
-        });
-        let nextUrl: string;
-        try {
-          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
-        } finally {
-          c.width = 0;
-          c.height = 0;
-        }
-        if (cancelled) {
-          revokePreviewUrl(nextUrl);
-          return;
-        }
-        const prevUrl = coverUrlRef.current;
-        coverUrlRef.current = nextUrl;
-        setCoverPreviewUrl(nextUrl);
-        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
-      } catch {
-        // Ignore transient preview errors
-      }
-    }, 80);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [spec?.cover, masterImageUrl, sliceOptions, coverCellIndex, useAiCover, aiAssets.cover]);
+  // Wait for renewed links. A successful list may return the same URL after
+  // a transient media error, so the preview also retries in that case.
+  function previewSource(aiUrl?: string) {
+    return aiUrl && props.refreshingAssetUrls?.includes(aiUrl) ? null : aiUrl ?? masterImageUrl;
+  }
 
-  // Render Icon preview
-  useEffect(() => {
-    if (!spec?.icon) {
-      revokePreviewUrl(iconUrlRef.current);
-      iconUrlRef.current = null;
-      setIconPreviewUrl(null);
-      return;
-    }
-    let cancelled = false;
-    const t = setTimeout(async () => {
-      try {
-        const c = await renderStoreIconCanvas({
-          masterImageUrl,
-          sliceOptions,
-          iconCellIndex,
-          aiIconUrl: useAiIcon ? aiAssets.icon : null,
-          width: spec.icon!.width,
-          height: spec.icon!.height,
-          headCrop: iconHeadCrop,
-          focusX: iconFocusX,
-          focusY: iconFocusY,
-          zoom: iconZoom,
-        });
-        let nextUrl: string;
-        try {
-          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
-        } finally {
-          c.width = 0;
-          c.height = 0;
-        }
-        if (cancelled) {
-          revokePreviewUrl(nextUrl);
-          return;
-        }
-        const prevUrl = iconUrlRef.current;
-        iconUrlRef.current = nextUrl;
-        setIconPreviewUrl(nextUrl);
-        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
-      } catch {
-        // Ignore transient preview errors
-      }
-    }, 80);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [
+  const coverPreview = useStorePreview(
+    spec?.cover,
+    previewSource(aiCoverUrl),
+    useCallback(({ width }) => renderStoreCoverCanvas({
+      masterImageUrl, sliceOptions, coverCellIndex, aiCoverUrl, size: width,
+    }), [masterImageUrl, sliceOptions, coverCellIndex, aiCoverUrl]),
+    80
+  );
+
+  const iconPreview = useStorePreview(
     spec?.icon,
-    masterImageUrl,
-    sliceOptions,
-    iconCellIndex,
-    useAiIcon,
-    aiAssets.icon,
-    iconHeadCrop,
-    iconFocusX,
-    iconFocusY,
-    iconZoom,
-  ]);
+    previewSource(aiIconUrl),
+    useCallback(({ width, height }) => renderStoreIconCanvas({
+      masterImageUrl, sliceOptions, iconCellIndex, aiIconUrl, width, height,
+      headCrop: iconHeadCrop, focusX: iconFocusX, focusY: iconFocusY, zoom: iconZoom,
+    }), [masterImageUrl, sliceOptions, iconCellIndex, aiIconUrl, iconHeadCrop, iconFocusX, iconFocusY, iconZoom]),
+    80
+  );
 
-  // Render Banner preview
-  useEffect(() => {
-    if (!spec?.banner) {
-      revokePreviewUrl(bannerUrlRef.current);
-      bannerUrlRef.current = null;
-      setBannerPreviewUrl(null);
-      return;
-    }
-    let cancelled = false;
-    const t = setTimeout(async () => {
-      try {
-        const c =
-          useAiBanner && aiAssets.banner
-            ? await renderAiBannerCanvas({
-                aiBannerUrl: aiAssets.banner,
-                width: spec.banner!.width,
-                height: spec.banner!.height,
-              })
-            : await renderTemplateBannerCanvas({
-                masterImageUrl,
-                sliceOptions,
-                cellIndices: bannerCells,
-                templateId: bannerTemplateId,
-                width: spec.banner!.width,
-                height: spec.banner!.height,
-              });
-        let nextUrl: string;
-        try {
-          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
-        } finally {
-          c.width = 0;
-          c.height = 0;
-        }
-        if (cancelled) {
-          revokePreviewUrl(nextUrl);
-          return;
-        }
-        const prevUrl = bannerUrlRef.current;
-        bannerUrlRef.current = nextUrl;
-        setBannerPreviewUrl(nextUrl);
-        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
-      } catch {
-        // Ignore transient preview errors
-      }
-    }, 90);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [
+  const bannerPreview = useStorePreview(
     spec?.banner,
-    masterImageUrl,
-    sliceOptions,
-    bannerCells,
-    bannerTemplateId,
-    useAiBanner,
-    aiAssets.banner,
-  ]);
+    previewSource(aiBannerUrl),
+    useCallback(({ width, height }) => aiBannerUrl
+      ? renderAiBannerCanvas({ aiBannerUrl, width, height })
+      : renderTemplateBannerCanvas({
+          masterImageUrl, sliceOptions, cellIndices: bannerCells, templateId: bannerTemplateId, width, height,
+        }),
+      [aiBannerUrl, masterImageUrl, sliceOptions, bannerCells, bannerTemplateId]
+    ),
+    90
+  );
 
-  // Render Appreciation Guide preview (750x560)
-  useEffect(() => {
-    if (!spec?.rewardGuide || !includeAppreciation) {
-      revokePreviewUrl(rewardGuideUrlRef.current);
-      rewardGuideUrlRef.current = null;
-      setRewardGuidePreviewUrl(null);
-      return;
-    }
-    let cancelled = false;
-    const t = setTimeout(async () => {
-      try {
-        const c =
-          useAiRewardGuide && aiAssets.reward_guide
-            ? await renderAiRewardGuideCanvas({
-                aiRewardGuideUrl: aiAssets.reward_guide,
-                width: spec.rewardGuide!.width,
-                height: spec.rewardGuide!.height,
-              })
-            : await renderTemplateRewardGuideCanvas({
-                masterImageUrl,
-                sliceOptions,
-                cellIndices: rewardGuideCells,
-                templateId: rewardTemplateId,
-                width: spec.rewardGuide!.width,
-                height: spec.rewardGuide!.height,
-              });
-        let nextUrl: string;
-        try {
-          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
-        } finally {
-          c.width = 0;
-          c.height = 0;
-        }
-        if (cancelled) {
-          revokePreviewUrl(nextUrl);
-          return;
-        }
-        const prevUrl = rewardGuideUrlRef.current;
-        rewardGuideUrlRef.current = nextUrl;
-        setRewardGuidePreviewUrl(nextUrl);
-        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
-      } catch {
-        // Ignore transient preview errors
-      }
-    }, 95);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [
-    spec?.rewardGuide,
-    includeAppreciation,
-    masterImageUrl,
-    sliceOptions,
-    rewardGuideCells,
-    rewardTemplateId,
-    useAiRewardGuide,
-    aiAssets.reward_guide,
-  ]);
+  const guidePreview = useStorePreview(
+    includeAppreciation ? spec?.rewardGuide : undefined,
+    previewSource(aiGuideUrl),
+    useCallback(({ width, height }) => aiGuideUrl
+      ? renderAiRewardGuideCanvas({ aiRewardGuideUrl: aiGuideUrl, width, height })
+      : renderTemplateRewardGuideCanvas({
+          masterImageUrl, sliceOptions, cellIndices: rewardGuideCells, templateId: rewardTemplateId, width, height,
+        }),
+      [aiGuideUrl, masterImageUrl, sliceOptions, rewardGuideCells, rewardTemplateId]
+    ),
+    95
+  );
 
-  // Render Appreciation Thanks preview (750x750)
-  useEffect(() => {
-    if (!spec?.rewardThanks || !includeAppreciation) {
-      revokePreviewUrl(rewardThanksUrlRef.current);
-      rewardThanksUrlRef.current = null;
-      setRewardThanksPreviewUrl(null);
-      return;
-    }
-    let cancelled = false;
-    const t = setTimeout(async () => {
-      try {
-        const c =
-          useAiRewardThanks && aiAssets.reward_thanks
-            ? await renderAiRewardThanksCanvas({
-                aiRewardThanksUrl: aiAssets.reward_thanks,
-                width: spec.rewardThanks!.width,
-                height: spec.rewardThanks!.height,
-              })
-            : await renderTemplateRewardThanksCanvas({
-                masterImageUrl,
-                sliceOptions,
-                cellIndex: rewardThanksCellIndex,
-                templateId: rewardTemplateId,
-                width: spec.rewardThanks!.width,
-                height: spec.rewardThanks!.height,
-              });
-        let nextUrl: string;
-        try {
-          nextUrl = await canvasToPreviewUrl(c, "image/webp", 0.9);
-        } finally {
-          c.width = 0;
-          c.height = 0;
-        }
-        if (cancelled) {
-          revokePreviewUrl(nextUrl);
-          return;
-        }
-        const prevUrl = rewardThanksUrlRef.current;
-        rewardThanksUrlRef.current = nextUrl;
-        setRewardThanksPreviewUrl(nextUrl);
-        if (prevUrl && prevUrl !== nextUrl) revokePreviewUrl(prevUrl);
-      } catch {
-        // Ignore transient preview errors
-      }
-    }, 100);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [
-    spec?.rewardThanks,
-    includeAppreciation,
-    masterImageUrl,
-    sliceOptions,
-    rewardThanksCellIndex,
-    rewardTemplateId,
-    useAiRewardThanks,
-    aiAssets.reward_thanks,
-  ]);
+  const thanksPreview = useStorePreview(
+    includeAppreciation ? spec?.rewardThanks : undefined,
+    previewSource(aiThanksUrl),
+    useCallback(({ width, height }) => aiThanksUrl
+      ? renderAiRewardThanksCanvas({ aiRewardThanksUrl: aiThanksUrl, width, height })
+      : renderTemplateRewardThanksCanvas({
+          masterImageUrl, sliceOptions, cellIndex: rewardThanksCellIndex, templateId: rewardTemplateId, width, height,
+        }),
+      [aiThanksUrl, masterImageUrl, sliceOptions, rewardThanksCellIndex, rewardTemplateId]
+    ),
+    100
+  );
+
+  function previewError(preview: ReturnType<typeof useStorePreview>, aiUrl?: string) {
+    if (!preview.failed) return null;
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FFF0F0] p-2 text-xs font-bold text-[#991B1B]">
+        <span>{copy("Preview unavailable. Retry without using credits.")}</span>
+        <button
+          type="button"
+          className="cursor-pointer rounded-lg border border-current bg-white px-3 py-2"
+          onClick={() => {
+            if (!aiUrl) return preview.retry();
+            const failed: Partial<Record<StoreAssetKind, string>> = {};
+            if (coverPreview.failed && aiCoverUrl) failed.cover = aiCoverUrl;
+            if (iconPreview.failed && aiIconUrl) failed.icon = aiIconUrl;
+            if (bannerPreview.failed && aiBannerUrl) failed.banner = aiBannerUrl;
+            if (guidePreview.failed && aiGuideUrl) failed.reward_guide = aiGuideUrl;
+            if (thanksPreview.failed && aiThanksUrl) failed.reward_thanks = aiThanksUrl;
+            onRefreshAssets(failed);
+          }}
+        >
+          {copy("Retry")}
+        </button>
+      </div>
+    );
+  }
 
   // Warn before accidentally closing tab while an AI store asset generation is in flight
   useEffect(() => {
@@ -791,7 +630,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           {assetsLoadFailed && (
             <div role="alert" className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2.5 text-xs font-bold text-[#1E1B2E]">
               <p>{copy("Could not load AI images or pricing. You can still export without AI.")}</p>
-              <button type="button" onClick={onRefreshAssets} className="mt-2 cursor-pointer rounded-lg border-2 border-[#1E1B2E] bg-white px-3 py-1.5 font-black">
+              <button type="button" onClick={() => onRefreshAssets()} className="mt-2 cursor-pointer rounded-lg border-2 border-[#1E1B2E] bg-white px-3 py-1.5 font-black">
                 {copy("Retry")}
               </button>
             </div>
@@ -828,14 +667,15 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 </div>
               </div>
 
+              {previewError(coverPreview, aiCoverUrl)}
               <div className="flex items-center gap-3">
                 <div
                   className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E]"
                   style={CHECKER_BG}
                 >
-                  {coverPreviewUrl && (
+                  {coverPreview.url && (
                     <img
-                      src={coverPreviewUrl}
+                      src={coverPreview.url}
                       alt={copy("Store cover preview")}
                       className="h-full w-full object-contain p-0.5"
                     />
@@ -929,6 +769,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 </div>
               </div>
 
+              {previewError(iconPreview, aiIconUrl)}
               <div className="flex items-start gap-3">
                 {/* Enlarged + 1:1 Real Tab Bar Preview */}
                 <div className="flex shrink-0 flex-col items-center gap-1.5">
@@ -936,9 +777,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     className="h-14 w-14 overflow-hidden rounded-xl border-2 border-[#1E1B2E]"
                     style={CHECKER_BG}
                   >
-                    {iconPreviewUrl && (
+                    {iconPreview.url && (
                       <img
-                        src={iconPreviewUrl}
+                        src={iconPreview.url}
                         alt={copy("Icon preview")}
                         className="h-full w-full object-contain"
                       />
@@ -953,8 +794,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         height: Math.min(34, Math.round(spec.icon.height * 0.55)),
                       }}
                     >
-                      {iconPreviewUrl && (
-                        <img src={iconPreviewUrl} alt={copy("1:1 icon")} className="h-full w-full object-contain" />
+                      {iconPreview.url && (
+                        <img src={iconPreview.url} alt={copy("1:1 icon")} className="h-full w-full object-contain" />
                       )}
                     </span>
                   </div>
@@ -1116,19 +957,21 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
               </div>
 
               {/* 15:8 Banner Preview */}
-              <div className="relative aspect-[15/8] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
-                {bannerPreviewUrl ? (
-                  <img
-                    src={bannerPreviewUrl}
-                    alt={copy("Store banner preview")}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full items-center justify-center text-xs font-bold text-[#645E78]">
-                    {copy("Rendering preview...")}
-                  </div>
-                )}
-              </div>
+              {previewError(bannerPreview, aiBannerUrl) ?? (
+                <div className="relative aspect-[15/8] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
+                  {bannerPreview.url ? (
+                    <img
+                      src={bannerPreview.url}
+                      alt={copy("Store banner preview")}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs font-bold text-[#645E78]">
+                      {copy("Rendering preview...")}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!useAiBanner ? (
                 <div className="space-y-2">
@@ -1316,19 +1159,21 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         </div>
                       </div>
 
-                      <div className="relative aspect-[750/560] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
-                        {rewardGuidePreviewUrl ? (
-                          <img
-                            src={rewardGuidePreviewUrl}
-                            alt={copy("Appreciation guide preview")}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full items-center justify-center text-xs font-bold text-[#645E78]">
-                            {copy("Rendering preview...")}
-                          </div>
-                        )}
-                      </div>
+                      {previewError(guidePreview, aiGuideUrl) ?? (
+                        <div className="relative aspect-[750/560] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
+                          {guidePreview.url ? (
+                            <img
+                              src={guidePreview.url}
+                              alt={copy("Appreciation guide preview")}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full items-center justify-center text-xs font-bold text-[#645E78]">
+                              {copy("Rendering preview...")}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {!useAiRewardGuide ? (
                         <div className="space-y-2">
@@ -1503,15 +1348,16 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         </div>
                       </div>
 
+                      {previewError(thanksPreview, aiThanksUrl)}
                       <div className="flex items-start gap-3">
                         <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
-                          {rewardThanksPreviewUrl ? (
+                          {thanksPreview.url ? (
                             <img
-                              src={rewardThanksPreviewUrl}
+                              src={thanksPreview.url}
                               alt={copy("Appreciation thanks preview")}
                               className="h-full w-full object-cover"
                             />
-                          ) : (
+                          ) : !thanksPreview.failed && (
                             <div className="flex h-full items-center justify-center text-center text-[10px] font-bold text-[#645E78] px-1">
                               {copy("Rendering preview...")}
                             </div>

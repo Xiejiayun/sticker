@@ -366,6 +366,144 @@ test('late store generation keeps the chosen crop and replaces the previously li
   assert.deepEqual(requests, ['GET', 'POST']);
 });
 
+test('unreadable store media drops all five stale previews and retries with one free listing', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const listing = Promise.withResolvers();
+  const previews = [
+    ['cover', 'Store cover preview'], ['icon', 'Icon preview'], ['banner', 'Store banner preview'],
+    ['reward_guide', 'Appreciation guide preview'], ['reward_thanks', 'Appreciation thanks preview'],
+  ];
+  const methods = [];
+  const failed = new Set();
+  const recovered = new Set();
+  await page.route(`**/api/packs/${id}/assets*`, async route => {
+    methods.push(route.request().method());
+    if (route.request().method() !== 'GET') return route.abort();
+    await listing.promise;
+    const assets = Object.fromEntries(previews.map(([kind]) => {
+      // A transient read can recover at the same URL. Expired links need a fresh one.
+      const version = methods.length === 1 || kind === 'icon' ? 'expired' : 'new';
+      return [kind, new URL(`/media/fixture.png?${version}=${kind}`, origin).href];
+    }));
+    return route.fulfill({ json:{ assets, creditCost:5 } });
+  });
+  await page.route('**/media/fixture.png?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has('expired') && (methods.length === 1 || !query.has('expired', 'icon'))) {
+      failed.add(query.get('expired'));
+      return route.fulfill({ status:403, body:'Expired' });
+    }
+    recovered.add(query.get('new') ?? query.get('expired'));
+    return route.fallback();
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const images = previews.map(([, alt]) => panel.getByAltText(alt, { exact:true }));
+  const originals = await Promise.all(images.map(img => img.getAttribute('src')));
+  listing.resolve();
+  const alerts = panel.getByRole('alert').filter({ hasText:'Preview unavailable. Retry without using credits.' });
+  await alerts.nth(4).waitFor();
+  assert.equal(failed.size, 5);
+  assert.deepEqual(await Promise.all(images.map(img => img.count())), [0, 0, 0, 0, 0]);
+  assert.equal(await panel.getByAltText('1:1 icon').count(), 0);
+  assert.equal(await panel.getByText('Rendering preview...').count(), 0);
+  await alerts.first().getByRole('button', { name:'Retry' }).press('Enter');
+  const restored = await Promise.all(images.map(img => img.getAttribute('src')));
+  assert.deepEqual(recovered, failed);
+  assert.ok(restored.every((url, index) => url && url !== originals[index]));
+  assert.equal(await alerts.count(), 0);
+  const zip = await JSZip.loadAsync(await download(page, panel.getByRole('button', { name:/Export WeChat/ })));
+  assert.equal(zip.file(/\.(png|jpg)$/).length, 37);
+  assert.deepEqual(methods, ['GET', 'GET']);
+});
+
+test('a late preview retry cannot replace a newly paid image or a manual crop', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const methods = [];
+  const generating = Promise.withResolvers();
+  const retrying = Promise.withResolvers();
+  const expired = new URL('/media/fixture.png?expired', origin).href;
+  const stale = new URL('/media/fixture.png?stale', origin).href;
+  const cover = new URL('/media/fixture.png?cover', origin).href;
+  const endpoint = `**/api/packs/${id}/assets`;
+  let requestedStale = false;
+  page.on('request', req => { if (req.url() === stale) requestedStale = true; });
+  await page.route(expired, route => route.fulfill({ status:403 }));
+  await page.route(endpoint, async route => {
+    const req = route.request();
+    methods.push(req.method());
+    if (req.method() === 'POST') {
+      await generating.promise;
+      return route.fulfill({ status:201, json:storeReceipt(req.postDataJSON(), 95) });
+    }
+    if (methods.length > 1) await retrying.promise;
+    return route.fulfill({ json:{ assets:{ cover, icon:methods.length === 1 ? expired : stale }, creditCost:5 } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const icon = panel.getByRole('group', { name:/Chat Panel Icon/ });
+  const retry = icon.getByRole('button', { name:'Retry' });
+  await retry.waitFor();
+  const coverPreview = panel.getByAltText('Store cover preview');
+  const before = await coverPreview.getAttribute('src');
+  const [paid] = await Promise.all([
+    page.waitForRequest(endpoint), icon.getByRole('button', { name:/Regenerate/ }).click(),
+  ]);
+  await Promise.all([page.waitForRequest(endpoint), retry.click()]);
+  assert.equal(await coverPreview.getAttribute('src'), before);
+  await icon.getByRole('button', { name:'Crop' }).click();
+  await icon.getByRole('button', { name:'Full Center' }).click();
+  const refreshed = page.waitForResponse('**/api/credits?summary=1');
+  generating.resolve();
+  await refreshed;
+  retrying.resolve();
+  await panel.getByText('5 credits / AI', { exact:true }).waitFor();
+  assert.equal(await coverPreview.getAttribute('src'), before);
+  assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
+  const { imageUrl } = storeReceipt(paid.postDataJSON());
+  await Promise.all([page.waitForRequest(imageUrl), icon.getByRole('button', { name:'✨ AI' }).click()]);
+  await icon.getByAltText('Icon preview').waitFor();
+  assert.equal(requestedStale, false);
+  assert.deepEqual(methods, ['GET', 'POST', 'GET']);
+});
+
+test('a manual store preview can be redrawn locally without another request', async suite => {
+  const page = await browserFixture(suite);
+  const methods = [];
+  await page.route(`**/api/packs/${id}/assets*`, route => {
+    methods.push(route.request().method());
+    return route.fallback();
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByAltText('Icon preview').waitFor();
+  await page.evaluate(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (...args) {
+      if (this.width === 96 && this.height === 96) throw new Error('Simulated tray preview failure');
+      return getContext.apply(this, args);
+    };
+    window.restoreIconCanvas = () => { HTMLCanvasElement.prototype.getContext = getContext; };
+  });
+  await icon.getByRole('button', { name:'Full Center' }).click();
+  await icon.getByRole('alert').waitFor();
+  assert.equal(await icon.getByAltText('Icon preview').count(), 0);
+  await page.evaluate(() => window.restoreIconCanvas());
+  await icon.getByRole('button', { name:'Retry' }).click();
+  await icon.getByAltText('Icon preview').waitFor();
+  assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
+  assert.deepEqual(methods, ['GET']);
+});
+
 test('store generation waits for valid pricing while manual bundles and retry stay available', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   const endpoint = `**/api/packs/${id}/assets`;
