@@ -453,6 +453,39 @@ for (const editor of ['sticker polish', 'action library']) {
   });
 }
 
+for (const [width, dims, themeId] of [[320, 3, 'daily-essentials'], [1024, 4, 'story-flip']]) {
+  test(`image readiness preserves the first cutout click on ${themeId} at ${width}px`, { timeout:30000 }, async suite => {
+    const page = await browserFixture(suite, undefined, { dims, themeId });
+    await page.setViewportSize({ width, height:720 });
+    const release = Promise.withResolvers();
+    await page.route('**/media/fixture.png', async route => {
+      await release.promise;
+      return route.fallback();
+    });
+    try {
+      await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href, { waitUntil:'domcontentloaded' });
+      const trigger = page.getByRole('button', { name:'Cutout settings' });
+      await trigger.click();
+      const checkbox = page.getByLabel('Transparent Cutout', { exact:true });
+      await checkbox.scrollIntoViewIfNeeded();
+      const before = await checkbox.boundingBox();
+      assert.ok(before);
+      assert.equal(await checkbox.isChecked(), false);
+      await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+      await page.mouse.down();
+      release.resolve();
+      await page.getByTitle('Click to polish').first().waitFor();
+      if (themeId === 'story-flip') await page.getByTestId('story-preview').waitFor();
+      const after = await checkbox.boundingBox();
+      await page.mouse.up();
+      assert.deepEqual(after, before, 'A new sheet or GIF preview must not move the in-progress click');
+      assert.ok(await checkbox.isChecked());
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {
   const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
