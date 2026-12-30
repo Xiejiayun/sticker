@@ -170,6 +170,8 @@ const PACKS_COPY_MESSAGES: readonly string[] = [
  * `StoreAssetWorkshop`, `platform-specs.ts`, `store-assets.ts`, and `asset-builder.ts`.
  */
 const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
+  "Sign in to view your Sticker Packs",
+  "Sign In",
   "Story GIFs",
   "{value0} stickers + {value1} GIFs · No extra credits",
   "Sticker #{value0} is static only.",
