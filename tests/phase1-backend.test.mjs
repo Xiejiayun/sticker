@@ -13,7 +13,7 @@ import { UUID_RE } from "../src/lib/pack-request-id.ts";
 const require = createRequire(import.meta.url);
 const ORIGIN = "https://sticker.example";
 const SECRET = "test-secret-only-not-for-production-123456789";
-const VALID_UUID = "11111111-2222-4333-8444-555555555555";
+const VALID_UUID = "aa11bb22-cc33-4333-8444-555555555555";
 const VALID_WEBP = new Uint8Array([
   0x52, 0x49, 0x46, 0x46, // RIFF
   0x14, 0x00, 0x00, 0x00,
@@ -314,6 +314,19 @@ test("POST /api/packs/[id]/thumb validates auth, origin, ownership, WebP magic b
   assert.equal(ok.checks.length, 1, "Only a newly created thumbnail needs a master check");
 });
 
+test("thumbnail uploads reuse the stored pack key across UUID casing", async () => {
+  const fixture = createThumbRouteFixture();
+  const upload = (id) => fixture.POST(new Request(`${ORIGIN}/api/packs/${id}/thumb`, {
+    method: "POST",
+    headers: { origin: ORIGIN, "content-type": "image/webp" },
+    body: VALID_WEBP,
+  }), { params: Promise.resolve({ id }) });
+  assert.equal((await upload(VALID_UUID.toUpperCase())).status, 201);
+  assert.equal((await upload(VALID_UUID)).status, 200);
+  assert.deepEqual([...fixture.objects.keys()], [media.packThumbKey("user-a", VALID_UUID)]);
+  assert.equal(fixture.checks.length, 1);
+});
+
 test("thumbnail uploads roll back their own write if the master disappeared during upload", async () => {
   const key = media.packThumbKey("user-a", VALID_UUID);
   for (const mode of ["deleted", "unavailable", "recreated"]) {
@@ -420,9 +433,10 @@ test("DELETE /api/packs/[id] also deletes packs/{userId}/{packId}/thumb.webp cle
     },
   });
 
+  const requestedId = packId.toUpperCase();
   const res = await route.DELETE(
-    new Request(`${ORIGIN}/api/packs/${packId}`, { method: "DELETE" }),
-    { params: Promise.resolve({ id: packId }) }
+    new Request(`${ORIGIN}/api/packs/${requestedId}`, { method: "DELETE" }),
+    { params: Promise.resolve({ id: requestedId }) }
   );
   assert.equal(res.status, 200);
   assert.deepEqual(deletedMasters, [masterUrl]);

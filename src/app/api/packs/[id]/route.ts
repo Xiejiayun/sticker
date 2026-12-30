@@ -317,10 +317,11 @@ export async function DELETE(
       const r2Ready = isR2Configured();
       // Store uploads check the master after writing. Remove it before listing their keys.
       if (pack.masterImageUrl) await deleteR2Object(pack.masterImageUrl);
+      // PostgreSQL returns the canonical UUID. R2 keys are case-sensitive.
       await Promise.all([
-        r2Ready ? deletePackStoreAssets(session.user.id, id) : Promise.resolve(),
+        r2Ready ? deletePackStoreAssets(session.user.id, pack.id) : Promise.resolve(),
         r2Ready && typeof deletePackThumb === "function"
-          ? deletePackThumb(session.user.id, id)
+          ? deletePackThumb(session.user.id, pack.id)
           : Promise.resolve(),
         ...unreferencedRefUrls.map((refUrl) => deleteR2Object(refUrl)),
       ]);

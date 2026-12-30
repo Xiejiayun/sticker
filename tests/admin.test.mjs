@@ -451,7 +451,7 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
 
   const packDoneId = "11111111-1111-4111-8111-111111111111";
   const packStuckId = "22222222-2222-4222-8222-222222222222";
-  const packFailedId = "33333333-3333-4333-8333-333333333333";
+  const packFailedId = "3333abcd-3333-4333-8333-333333333333";
   const orderPaidId = "44444444-4444-4444-8444-444444444444";
 
   await pg.exec(`
@@ -745,18 +745,21 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
   assert.deepEqual(fx.deletedStoreAssets, []);
   assert.deepEqual(fx.deletedThumbs, []);
   assert.deepEqual(fx.deletedR2Objects, []);
+  const retryId = packFailedId.toUpperCase();
   const delFailedRes = await routes.packDeleteRoute.DELETE(
-    new Request(`${ORIGIN}/api/admin/packs/${packFailedId}`, {
+    new Request(`${ORIGIN}/api/admin/packs/${retryId}`, {
       method: "DELETE",
       headers: { origin: ORIGIN },
     }),
-    { params: Promise.resolve({ id: packFailedId }) }
+    { params: Promise.resolve({ id: retryId }) }
   );
   assert.equal(delFailedRes.status, 200);
   const delFailedJson = await delFailedRes.json();
   assert.equal(delFailedJson.ok, true);
   assert.equal(delFailedJson.retainedSharedReferences, 1);
   assert.deepEqual(fx.deletedStoreAssets, [`u-alice/${packFailedId}`]);
+  assert.deepEqual(fx.deletedThumbs, [`u-alice/${packFailedId}`]);
+  assert.equal((await pg.query("select id from sticker_packs where id = $1", [packFailedId])).rows.length, 0);
   assert.equal(
     fx.deletedR2Objects.includes("https://r2.test/users/u-alice/references/exclusive.png"),
     true
