@@ -59,7 +59,6 @@ export function SlotActionPickerModal({
 
   useEffect(() => {
     if (!open) return;
-    setSearchQuery("");
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
