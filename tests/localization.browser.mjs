@@ -369,6 +369,64 @@ test("mobile navigation dismisses without moving the page or stealing the next i
   await closed();
 });
 
+test("the mobile menu keeps its first and last actions reachable on a short screen", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 640, height: 240 }, hasTouch: true, serviceWorkers: "block" });
+  const user = { id: "menu-height", name: "Menu Tester", email: "height@example.invalid" };
+  await blockServices(page);
+  await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 12, isAdmin: true } }));
+  await page.goto(new URL("/terms", origin).href);
+  await page.locator('header a[href="/admin"]').waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const panel = page.getByRole("navigation", { name: "Mobile navigation" });
+  const signOut = panel.getByRole("button", { name: "Sign Out" });
+  await signOut.waitFor();
+  assert.ok(await panel.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight && el.scrollHeight > el.clientHeight));
+
+  // Press the exposed top of the button. Scrolling on pointerdown would move the target.
+  const { x, y } = await signOut.boundingBox();
+  await page.mouse.move(x + 20, y + 2);
+  await page.mouse.down();
+  assert.equal((await signOut.boundingBox()).y, y);
+  await page.mouse.move(4, 90);
+  await page.mouse.up();
+
+  await page.setViewportSize({ width: 844, height: 220 });
+  const lastLink = panel.getByRole("link").last();
+  await lastLink.focus();
+  assert.ok(await lastLink.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+
+  const fullyFocused = action => action.evaluate(el => {
+    const menu = el.closest("nav");
+    const top = menu.getBoundingClientRect().top + menu.clientTop;
+    const box = el.getBoundingClientRect();
+    // The two-pixel outline and offset must also fit inside the scrollport.
+    return el.matches(":focus-visible") && box.top - 4 >= top && box.bottom + 4 <= top + menu.clientHeight &&
+      el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  const first = panel.getByRole("link").first();
+  // At 270px most of the last action is visible. Firefox can leave it clipped on Tab.
+  for (const height of [240, 270, 180]) {
+    await page.setViewportSize({ width: 640, height });
+    await panel.evaluate(el => { el.scrollTop = 0; });
+    await lastLink.press("Tab");
+    assert.ok(await fullyFocused(signOut), `sign-out and focus outline at ${height}px`);
+    await first.focus();
+    assert.ok(await fullyFocused(first), `first link and focus outline at ${height}px`);
+  }
+  await page.setViewportSize({ width: 640, height: 740 });
+  assert.ok(await panel.evaluate(el => el.scrollHeight === el.clientHeight && el.scrollTop === 0));
+
+  // Firefox releases :active before focusing a tapped button and delivering its click.
+  await page.setViewportSize({ width: 640, height: 240 });
+  await page.route("**/api/auth/sign-out", route => route.fulfill({ json: { success: true } }));
+  await Promise.all([
+    page.waitForRequest("**/api/auth/sign-out", { timeout: 5000 }),
+    page.touchscreen.tap(x + 20, y + 2),
+  ]);
+});
+
 test("French signed-in navigation fits 640px with a large balance and keeps sign-out in the menu", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "fr-FR", serviceWorkers: "block", viewport: { width: 640, height: 900 } });
