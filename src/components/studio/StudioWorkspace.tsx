@@ -655,6 +655,10 @@ export function StudioWorkspace({
     if (parsed) {
       const resumingEntry = Boolean(parsed.entryId && parsed.entryId === draftEntryId.current);
       if (typeof parsed.userPrompt === "string") setUserPrompt(parsed.userPrompt);
+      if (typeof parsed.customIdea === "string") setCustomIdea(parsed.customIdea);
+      setCustomTone(CUSTOM_TONE_OPTIONS.find((tone) => tone.id === parsed.customTone)?.id ?? "auto");
+      if (typeof parsed.bulkPasteText === "string") setBulkPasteText(parsed.bulkPasteText);
+      setShowBulkPaste(parsed.showBulkPaste === true);
       if ((resumingEntry || !initialStyleId) && parsed.styleId && STYLE_PRESETS.some((style) => style.id === parsed.styleId)) {
         setStyleId(parsed.styleId);
       }
@@ -781,6 +785,10 @@ export function StudioWorkspace({
       userPrompt,
       styleId,
       themeId,
+      customIdea,
+      customTone,
+      bulkPasteText,
+      showBulkPaste,
       gridSize,
       captionMode,
       captionLanguage,
@@ -826,6 +834,10 @@ export function StudioWorkspace({
     userPrompt,
     styleId,
     themeId,
+    customIdea,
+    customTone,
+    bulkPasteText,
+    showBulkPaste,
     gridSize,
     captionMode,
     captionLanguage,
@@ -3491,6 +3503,7 @@ export function StudioWorkspace({
                     <button
                       key={t.id}
                       type="button"
+                      aria-pressed={customTone === t.id}
                       onClick={() => setCustomTone(t.id)}
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold transition-colors cursor-pointer ${
                         customTone === t.id
@@ -3581,6 +3594,7 @@ export function StudioWorkspace({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  aria-expanded={showBulkPaste}
                   onClick={() => setShowBulkPaste((v) => !v)}
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
                 >
@@ -3617,12 +3631,13 @@ export function StudioWorkspace({
 
             {showBulkPaste && (
               <div className="space-y-2 rounded-xl border border-[#1E1B2E]/20 bg-white p-3">
-                <p className="text-[11px] font-bold text-[#645E78]">
+                <label htmlFor="bulk-paste-lines" className="block text-[11px] font-bold text-[#645E78]">
                   {captionMode === "none"
                     ? copy("Enter 1 pose description per line (fills slots 1..9 or 1..16):")
                     : copy("One slot per line. Use \"Pose description | Short caption\" to set both:")}
-                </p>
+                </label>
                 <textarea
+                  id="bulk-paste-lines"
                   dir="auto"
                   rows={5}
                   value={bulkPasteText}

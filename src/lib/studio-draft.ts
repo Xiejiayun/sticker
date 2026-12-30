@@ -1,4 +1,5 @@
 import type { LookExploreMode } from "@/lib/ai/types";
+import type { ThemePlanTone } from "@/lib/prompt/theme-planner";
 import type { CaptionFontId } from "@/config/fonts";
 import type { CaptionMode, GridSize, StickerSlotSnapshot } from "@/db/schema";
 
@@ -42,6 +43,10 @@ export interface StudioDraft {
   userPrompt: string;
   styleId: string;
   themeId: string;
+  customIdea?: string;
+  customTone?: ThemePlanTone;
+  bulkPasteText?: string;
+  showBulkPaste?: boolean;
   gridSize: GridSize;
   captionMode: CaptionMode;
   captionLanguage?: Exclude<CaptionMode, "none">;
@@ -268,6 +273,10 @@ function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source
       userPrompt: draft.userPrompt,
       styleId: draft.styleId,
       themeId: draft.themeId,
+      customIdea: draft.customIdea,
+      customTone: draft.customTone,
+      bulkPasteText: draft.bulkPasteText,
+      showBulkPaste: draft.showBulkPaste,
       gridSize: draft.gridSize,
       captionMode: draft.captionMode,
       captionLanguage: draft.captionMode === "none" ? draft.captionLanguage : undefined,

@@ -107,6 +107,28 @@ test("page-only pack retries respect the author, draft, request and expiry when 
   assert.equal(read("blocked", "cat"), null);
 });
 
+test("studio-draft keeps custom planning inputs with the current project only", () => {
+  const storage = memoryStorage();
+  const draft = {
+    ownerUserId: "user-a", themeId: "custom", userPrompt: "cat", slots: [],
+    customIdea: "出门旅行", customTone: "funny", bulkPasteText: "Wave | Hi\nGo | 走吧", showBulkPaste: true,
+  };
+  assert.equal(writeStudioDraft({ ...draft, planningTheme: true, planNotice: { type: "error" } }, storage), true);
+  const saved = readStudioDraft("user-a", storage);
+  for (const field of ["customIdea", "customTone", "bulkPasteText", "showBulkPaste"]) {
+    assert.equal(saved[field], draft[field]);
+  }
+  assert.equal(saved.planningTheme, undefined);
+  assert.equal(saved.planNotice, undefined);
+  assert.equal(readStudioDraft("user-b", storage), null);
+  assert.equal(writeRemixDraft({ ownerUserId: "user-a", themeId: "custom", userPrompt: "owl", slots: [] }, storage), true);
+  const remix = readStudioDraft("user-a", storage);
+  assert.equal(remix.customIdea, undefined);
+  assert.equal(remix.customTone, undefined);
+  assert.equal(remix.bulkPasteText, undefined);
+  assert.equal(remix.showBulkPaste, undefined);
+});
+
 test("studio-draft stores stable reference URLs without signatures/image bytes and isolates accounts", () => {
   const storage = memoryStorage();
   writeStudioDraft(

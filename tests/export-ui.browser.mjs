@@ -1702,6 +1702,47 @@ test('studio discards stale or incomplete theme plans without overwriting manual
   assert.equal(attempts, 3);
 });
 
+test('studio restores unfinished custom plans without submitting or applying pasted text', async suite => {
+  const page = await browserFixture(suite);
+  const plans = [];
+  await page.route('**/api/themes/plan', route => {
+    plans.push(route.request().postDataJSON());
+    return route.fulfill({ status:503, json:{} });
+  });
+  await page.goto(new URL('/en/studio?theme=custom', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('Ada');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const button = name => page.getByRole('button', { name, exact:true });
+  const idea = page.locator('#custom-theme-idea');
+  const caption = page.getByLabel('Caption for #1', { exact:true });
+  const bulk = page.getByRole('textbox', { name:/One slot per line/ });
+  const text = 'Waving | Hi\n\nBaking | Ready 🥐';
+  await caption.fill('Keep this');
+  await idea.fill('Kittens in a kitchen');
+  await button('Witty').click();
+  await button('Bulk Paste Lines').click();
+  await bulk.fill(text);
+  await page.reload();
+  await idea.waitFor();
+  assert.equal(await idea.inputValue(), 'Kittens in a kitchen');
+  assert.equal(await button('Witty').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button('Bulk Paste Lines').getAttribute('aria-expanded'), 'true');
+  assert.equal(await bulk.inputValue(), text);
+  assert.equal(await caption.inputValue(), 'Keep this');
+  await button('Apply to Slots').click();
+  await page.reload();
+  await idea.waitFor();
+  assert.equal(await button('Bulk Paste Lines').getAttribute('aria-expanded'), 'false');
+  assert.equal(await bulk.count(), 0);
+  assert.equal(await caption.inputValue(), 'Hi');
+  assert.equal(plans.length, 0);
+  await Promise.all([page.waitForResponse('**/api/themes/plan'), button('AI Plan 9 Slots').click()]);
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].idea, 'Kittens in a kitchen');
+  assert.equal(plans[0].tone, 'sarcastic');
+});
+
 test('studio batch tools only replace the visible grid and preserve hidden draft slots', async suite => {
   const page = await browserFixture(suite);
   const grids = [];
