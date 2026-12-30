@@ -1595,6 +1595,92 @@ test('studio: static generation submits one grid pack and opens exporter immedia
   assert.equal(zip.file(/\.png$/).length,9);
 });
 
+for (const phase of ['sign-out during encoding', 'account switch during upload', 'upload timeout']) {
+  test(`studio cancels thumbnail work on ${phase}`, { timeout:30000 }, async suite => {
+    let author = user, packId;
+    const page = await browserFixture(suite, (route, pack) => {
+      packId = pack.id;
+      return route.fulfill({ status:201, json:packReceipt(pack, 90) });
+    });
+    await installDeadlineClock(page);
+    await page.addInitScript(() => {
+      const encode = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (callback, type, ...args) {
+        if (type !== 'image/webp' || this.width !== 480 || this.height !== 480) {
+          return encode.call(this, callback, type, ...args);
+        }
+        return encode.call(this, blob => {
+          window.thumbType = blob?.type;
+          window.releaseThumb = () => callback(blob);
+        }, type, ...args);
+      };
+      const send = window.fetch;
+      window.thumbSignals = [];
+      window.fetch = (input, init) => {
+        if (String(input.url ?? input).endsWith('/thumb')) window.thumbSignals.push(init.signal);
+        return send(input, init);
+      };
+    });
+    await page.route('**/api/auth/get-session*', route => route.fulfill({
+      json:author && { user:author, session:{ userId:author.id } },
+    }));
+    await page.route('**/api/auth/sign-out', route => {
+      author = null;
+      return route.fulfill({ json:{ success:true } });
+    });
+    const release = Promise.withResolvers();
+    await page.route('**/api/packs/*/thumb', async route => {
+      await release.promise;
+      return route.fulfill({ json:{ ok:true } });
+    });
+    const completed = page.getByTestId('generation-complete');
+    const refresh = async next => {
+      await page.clock.fastForward(6100);
+      author = next;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.locator(`header a[aria-label*="${author.name}"]`).waitFor();
+    };
+    try {
+      await page.goto(new URL('/en/studio', origin).href);
+      await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+      await page.locator('#studio-prompt').fill('A round cat');
+      await page.getByTestId('step1-skip-to-pack-btn').click();
+      await page.getByTestId('generate-pack-btn').click();
+      await completed.waitFor();
+      await page.waitForFunction(() => !!window.releaseThumb);
+      assert.equal(await page.evaluate(() => window.thumbType), 'image/webp');
+      if (phase === 'sign-out during encoding') {
+        await page.getByRole('button', { name:'Sign Out', exact:true }).click();
+        await completed.waitFor({ state:'hidden' });
+        await page.evaluate(() => window.releaseThumb());
+        assert.equal(await page.evaluate(() => window.thumbSignals.length), 0);
+        return;
+      }
+      const [request] = await Promise.all([
+        page.waitForRequest(`**/api/packs/${packId}/thumb`),
+        page.evaluate(() => window.releaseThumb()),
+      ]);
+      assert.equal(request.method(), 'POST');
+      assert.equal(request.headers()['content-type'], 'image/webp');
+      await page.getByTitle('Click to polish').nth(8).waitFor();
+      await refresh({ ...user, name:'Same author' });
+      const aborted = () => page.evaluate(() => window.thumbSignals.map(signal => signal?.aborted));
+      assert.deepEqual(await aborted(), [false]);
+      if (phase === 'account switch during upload') {
+        await refresh({ ...user, id:'next-author', name:'Next author' });
+        await completed.waitFor({ state:'hidden' });
+      } else {
+        await page.clock.fastForward(15000);
+        assert.ok(await completed.isVisible());
+        assert.equal(await page.getByTitle('Click to polish').count(), 9);
+      }
+      assert.deepEqual(await aborted(), [true]);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
 test('studio uses runtime prices and asks again before charging a changed look or pack price', async suite => {
   const looks = [], packs = [];
   const page = await browserFixture(suite, (route, pack) => {

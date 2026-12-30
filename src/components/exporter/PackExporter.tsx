@@ -137,11 +137,8 @@ function masterSheetFileExtension(masterImageUrl: string): "png" | "webp" | "jpg
 
 const THUMB_MAX_BYTES = 256 * 1024;
 const THUMB_SIZE = 480;
-const uploadedThumbPackIds = new Set<string>();
 
-async function uploadPackThumbFromImage(packId: string, img: HTMLImageElement): Promise<void> {
-  if (!packId || uploadedThumbPackIds.has(packId)) return;
-  uploadedThumbPackIds.add(packId);
+async function uploadPackThumbFromImage(packId: string, img: HTMLImageElement, signal: AbortSignal): Promise<void> {
   try {
     if (!img.naturalWidth || !img.naturalHeight) return;
     const canvas = document.createElement("canvas");
@@ -156,29 +153,27 @@ async function uploadPackThumbFromImage(packId: string, img: HTMLImageElement): 
     ctx.fillStyle = "#FFFFFF";
     ctx.fillRect(0, 0, THUMB_SIZE, THUMB_SIZE);
     ctx.drawImage(img, Math.round((THUMB_SIZE - dw) / 2), Math.round((THUMB_SIZE - dh) / 2), dw, dh);
-    let blob: Blob | null = null;
+    let blob: Blob | null;
     try {
       blob = await new Promise<Blob | null>((resolve) => {
-        try {
-          canvas.toBlob((b) => resolve(b), "image/webp", 0.78);
-        } catch {
-          resolve(null);
-        }
+        canvas.toBlob(resolve, "image/webp", 0.78);
       });
     } finally {
       canvas.width = 0;
       canvas.height = 0;
     }
-    if (!blob || blob.type !== "image/webp" || blob.size === 0 || blob.size > THUMB_MAX_BYTES) {
+    // Canvas encoding can finish after the author has left this pack.
+    if (signal.aborted || !blob || blob.type !== "image/webp" || blob.size === 0 || blob.size > THUMB_MAX_BYTES) {
       return;
     }
     await fetch(`/api/packs/${encodeURIComponent(packId)}/thumb`, {
       method: "POST",
       headers: { "Content-Type": "image/webp" },
       body: blob,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
     });
   } catch {
-    // Non-blocking best-effort thumbnail warm-up; silently ignore any errors
+    // The gallery can still display the sheet and repair a missing thumbnail.
   }
 }
 
@@ -577,31 +572,26 @@ function PackWorkspace({
   const packStatus = pack?.status ?? null;
   const masterImageUrl = pack?.masterImageUrl === failedSheetUrl ? null : pack?.masterImageUrl ?? null;
 
-  // Derive master sheet dimensions from the shared cached image loader (no duplicate Image probe).
-  // For freshly generated packs (came from Studio initialPack), also fire-and-forget a 480x480 WebP thumb upload.
-  const hasInitialPack = Boolean(initialPackKey);
-  useEffect(() => {
+  // Share the slicer's image. Only the Studio that opened this sheet warms its thumbnail.
+  const thumbnailPackId = initialPackKey && pack?.id === packId ? packId : null;
+  useLayoutEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) {
       setMasterDims(null);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     loadStickerImage(masterImageUrl)
       .then((img) => {
-        if (!cancelled) {
-          setMasterDims({ w: img.naturalWidth, h: img.naturalHeight });
-          if (hasInitialPack) {
-            void uploadPackThumbFromImage(packId, img);
-          }
-        }
+        if (signal.aborted) return;
+        setMasterDims({ w: img.naturalWidth, h: img.naturalHeight });
+        if (thumbnailPackId) void uploadPackThumbFromImage(thumbnailPackId, img, signal);
       })
       .catch(() => {
-        if (!cancelled) setFailedSheetUrl(masterImageUrl);
+        if (!signal.aborted) setFailedSheetUrl(masterImageUrl);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [packStatus, masterImageUrl, packId, hasInitialPack]);
+    return () => controller.abort();
+  }, [packStatus, masterImageUrl, thumbnailPackId]);
 
   const gridSize = pack?.gridSize ?? '3x3';
   const pixelEdges = softMatte && pack?.styleId === 'pixel-retro';
