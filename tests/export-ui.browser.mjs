@@ -3973,6 +3973,67 @@ async function selectStudioPhoto(page) {
   });
 }
 
+test('Studio protects local reference photos until an explicit retry succeeds or the photo is removed', async suite => {
+  const page = await browserFixture(suite);
+  const key = studioDraftKey(user.id);
+  const objectUrl = new URL(`/media/refs/${user.id}/saved.webp`, origin).href;
+  const release = Promise.withResolvers();
+  let attempts = 0;
+  await page.route('**/api/uploads/presign', async route => {
+    attempts++;
+    if (attempts !== 2) return route.fulfill({status:503, json:{}});
+    await release.promise;
+    return route.fulfill({json:{objectUrl, alreadyExists:true}});
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-stage-1').waitFor();
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
+  const stored = () => page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).references ?? [], key);
+  const warning = page.getByRole('status').filter({hasText:'Photos that haven’t finished uploading'});
+  const retry = page.getByRole('button', {name:'Retry', exact:true});
+  const failure = page.getByRole('alert').filter({hasText:'Failed to upload reference image'});
+  assert.equal(await guarded(), false);
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(done, type, quality) {
+      if (type !== 'image/webp') return encode.call(this, done, type, quality);
+      HTMLCanvasElement.prototype.toBlob = encode;
+      encode.call(this, blob => { window.finishPhoto = () => done(blob); }, type, quality);
+    };
+  });
+  await selectStudioPhoto(page);
+  await page.waitForFunction(() => !!window.finishPhoto);
+  assert.equal(await guarded(), true);
+  assert.equal(await warning.isVisible(), true);
+  assert.deepEqual(await stored(), []);
+  await page.evaluate(() => window.finishPhoto());
+  await failure.waitFor();
+  assert.equal(await guarded(), true);
+  assert.deepEqual(await stored(), []);
+  try {
+    await Promise.all([page.waitForRequest('**/api/uploads/presign'), retry.click()]);
+    assert.equal(await guarded(), true);
+    assert.equal(await page.getByTestId('step1-skip-to-pack-btn').isDisabled(), true);
+  } finally {
+    release.resolve();
+  }
+  await warning.waitFor({state:'hidden'});
+  assert.equal(await failure.count(), 0);
+  assert.equal(await guarded(), false);
+  assert.equal((await stored())[0].url, objectUrl);
+  await selectStudioPhoto(page);
+  await failure.waitFor();
+  assert.equal(await guarded(), true);
+  const photos = page.getByRole('img', {name:'Reference photo', exact:true});
+  await photos.last().locator('..').getByRole('button').click();
+  await warning.waitFor({state:'hidden'});
+  assert.equal(await failure.count(), 0);
+  assert.equal(await guarded(), false);
+  assert.equal(await photos.count(), 1);
+  assert.equal((await stored())[0].url, objectUrl);
+  assert.equal(attempts, 3);
+});
+
 test('Studio retries an unconfirmed photo upload before submitting the pack', async suite => {
   const requests = [], presigns = [], puts = [];
   const page = await browserFixture(suite, (route, pack) => {

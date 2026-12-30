@@ -454,6 +454,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Use a temporary draft",
   "Could not read this tab’s draft. Your saved draft is unchanged.",
   "Could not save your changes in this tab. Keep this page open and try again.",
+  "Photos that haven’t finished uploading will be lost if you leave or reload this page.",
   "Creation progress",
   "Credits: ",
   "Custom",
