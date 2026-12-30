@@ -119,6 +119,6 @@ export function buildRemixDraft(
     editedIndices,
     references,
     lockedAnchor: anchor && { url: anchor.url, mimeType: anchor.mimeType, styleId: pack.styleId },
-    workflowStep: 2,
+    workflowStep: 3,
   };
 }
