@@ -1491,6 +1491,7 @@
     "mbec90c6c": "No hay suficientes créditos (necesita {value0}). Por favor recarga en Precios.",
     "m934d6fc5": "No se pudo iniciar la generación",
     "m356f60f": "Conexión perdida ({value0}). Al volver a intentarlo o recargarlo, se verificará primero su solicitud original sin cobrar dos veces.",
+    "m6e73b3e0": "La solicitud sigue sin confirmarse. Vuelve a intentarlo en esta página sin cambiar el paquete. El navegador no pudo guardar la solicitud para recuperarla al recargar la página.",
     "ma2e5b7c5": "Estudio de stickers",
     "mcb1506c7": "Créditos: ",
     "mbe24acdc": "Inicia sesión para crear",

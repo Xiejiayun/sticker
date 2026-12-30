@@ -1491,6 +1491,7 @@
     "mbec90c6c": "Not enough credits (needs {value0}). Please top up on Pricing.",
     "m934d6fc5": "Failed to start generation",
     "m356f60f": "Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.",
+    "m6e73b3e0": "The request is unconfirmed. Retry on this page without changing the pack. Your browser couldn’t save the request for recovery after a reload.",
     "ma2e5b7c5": "Sticker Pack Studio",
     "mcb1506c7": "Credits: ",
     "mbe24acdc": "Sign In to Create",

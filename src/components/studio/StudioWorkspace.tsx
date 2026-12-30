@@ -2240,9 +2240,10 @@ export function StudioWorkspace({
     setActiveJob(null);
     setRecoveredNotice(false);
 
-    let clientRequestId = "";
     let expectedPackId = "";
     let packPostStarted = false;
+    let requestSaved = false;
+    const unsavedRequest = copy("The request is unconfirmed. Retry on this page without changing the pack. Your browser couldn’t save the request for recovery after a reload.");
     try {
       let userRefPayload: Array<{
         url: string;
@@ -2300,21 +2301,16 @@ export function StudioWorkspace({
       });
 
       const existingPending = readPendingGeneration(session.user.id, payloadFingerprint);
-      if (existingPending) {
-        clientRequestId = existingPending.clientRequestId;
-        expectedPackId = existingPending.packId;
-      } else {
-        clientRequestId = crypto.randomUUID();
-        expectedPackId = await derivePackIdFromRequest(session.user.id, clientRequestId);
-        savePendingGeneration({
-          userId: session.user.id,
-          clientRequestId,
-          packId: expectedPackId,
-          gridSize,
-          createdAt: Date.now(),
-          payloadFingerprint,
-        });
-      }
+      const clientRequestId = existingPending?.clientRequestId ?? crypto.randomUUID();
+      expectedPackId = existingPending?.packId ?? await derivePackIdFromRequest(session.user.id, clientRequestId);
+      requestSaved = savePendingGeneration(existingPending ?? {
+        userId: session.user.id,
+        clientRequestId,
+        packId: expectedPackId,
+        gridSize,
+        createdAt: Date.now(),
+        payloadFingerprint,
+      });
 
       packPostStarted = true;
       const res = await fetch("/api/packs", {
@@ -2383,6 +2379,10 @@ export function StudioWorkspace({
       if (!res.ok) {
         if (!data.pack && (res.status === 408 || res.status >= 500)) {
           if (await probeExpectedPack(expectedPackId, session.user.id)) return;
+          if (!requestSaved) {
+            setError(unsavedRequest);
+            return;
+          }
         } else if (!data.pack && !existingPending && res.status >= 400 && res.status < 500) {
           // A rejected retry doesn't tell us whether the earlier POST succeeded.
           clearPendingGeneration(session.user.id, expectedPackId);
@@ -2407,9 +2407,15 @@ export function StudioWorkspace({
     } catch (err) {
       // Connection dropped before receiving the response: immediately probe the server
       // for the derived packId so a completed or in-flight pack is recovered instead of re-charged.
-      if (packPostStarted && await probeExpectedPack(expectedPackId, session.user.id)) return;
+      if (!packPostStarted) {
+        setError(errorCopy(copy, err, "Failed to start generation"));
+        return;
+      }
+      if (await probeExpectedPack(expectedPackId, session.user.id)) return;
       setError(
-        copy("Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.", { value0: errorCopy(copy, err, "Network error") })
+        requestSaved
+          ? copy("Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.", { value0: errorCopy(copy, err, "Network error") })
+          : unsavedRequest
       );
     } finally {
       workflowActionRef.current = false;
