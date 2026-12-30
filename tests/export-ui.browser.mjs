@@ -3077,7 +3077,7 @@ test('studio preserves draft photos and the locked look until previews can be re
   assert.deepEqual(requests, Array.from({length:3}, () => [photo, anchor]));
 });
 
-async function openLookbook(suite, { refineCost = 2 } = {}) {
+async function openLookbook(suite, { refineCost = 2, lookMetadata } = {}) {
   const exploreRequests = [];
   const packRequests = [];
   const lookIds = [];
@@ -3137,6 +3137,7 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
           rebateEligible: true,
           rebateAmount: cost,
           remainingBalance: (isRefine ? 98 : 100) - cost,
+          ...lookMetadata?.(body),
         },
       });
     }
@@ -3169,6 +3170,47 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
   await page.getByTestId('step1-next-btn').click();
   await page.getByTestId('character-lookbook-panel').waitFor();
   return { page, exploreRequests, packRequests, lookIds, anchorUrl };
+}
+
+for (const variants of [false, true]) {
+  test('studio keeps the submitted ' + (variants ? 'variants' : 'styles') + ' when a receipt echoes a different layout', async suite => {
+    const { page, exploreRequests, packRequests, lookIds } = await openLookbook(suite, {
+      lookMetadata:body => ({
+        mode:body.mode === 'single_refine' ? 'style_grid_2x2' : 'single_refine',
+        candidateStyleIds:[], styleId:'wrong-style',
+      }),
+    });
+    await page.route('**/api/uploads/preview', route => route.fulfill({
+      json:{ items:route.request().postDataJSON().urls.map(url => ({ url, previewUrl:url + '?signature=fresh' })) },
+    }));
+    const candidates = page.locator('[data-testid^="look-candidate-"]');
+    if (variants) await page.getByTestId('look-mode-variant-takes').click();
+    await page.getByTestId('generate-look-btn').click();
+    await page.getByTestId('look-review-stage').waitFor();
+    assert.equal(await candidates.count(), 4);
+    assert.equal(exploreRequests[0].mode, variants ? 'variant_grid_2x2' : 'style_grid_2x2');
+    const expectedStyle = variants ? exploreRequests[0].styleId : exploreRequests[0].candidateStyleIds[2];
+    await page.getByTestId('look-candidate-2').click();
+    await page.reload();
+    await page.getByTestId('look-candidate-2').waitFor({ timeout:5000 });
+    assert.equal(await page.getByTestId('look-candidate-2').getAttribute('aria-pressed'), 'true');
+    await page.getByTestId('toggle-refine-look-btn').click();
+    await page.getByRole('button', { name:'Bigger eyes', exact:true }).click();
+    await page.getByTestId('submit-refine-look-btn').click();
+    await page.getByText('Review Your Refined Look').waitFor({ timeout:5000 });
+    assert.equal(await candidates.count(), 1);
+    assert.equal(exploreRequests[1].styleId, expectedStyle);
+    await page.reload();
+    await page.getByText('Review Your Refined Look').waitFor({ timeout:5000 });
+    assert.equal(await candidates.count(), 1);
+    await page.getByTestId('lock-look-btn').click();
+    await page.getByRole('button', { name:/Generate HD Pack \(8 Credits\)/ }).click();
+    await page.getByTestId('generation-complete').waitFor();
+    assert.equal(exploreRequests.length, 2);
+    assert.equal(packRequests.length, 1);
+    assert.equal(packRequests[0].styleId, expectedStyle);
+    assert.equal(packRequests[0].rebateLookId, lookIds[0]);
+  });
 }
 
 test('studio checks a disconnected look across a reload, rejects a mismatched receipt and recovers without a second charge', async suite => {
