@@ -234,8 +234,15 @@ async function readCreditReceipt(userId: string, ref: string, rebate?: string) {
   return { refId: hold.ref, remainingBalance: hold.balance, refunded, rebateAmount: refunded || redeemed ? 0 : -hold.delta };
 }
 
+// Both derived and server-generated look IDs are stored as lowercase UUIDs.
+function lookLedgerRefs(lookId: string) {
+  const id = lookId.toLowerCase();
+  return { lookRefId: `look:${id}`, rebateRefId: `look-rebate:${id}` };
+}
+
 export async function getLookCreditReceipt(userId: string, lookId: string) {
-  const receipt = await readCreditReceipt(userId, `look:${lookId}`, `look-rebate:${lookId}`);
+  const { lookRefId, rebateRefId } = lookLedgerRefs(lookId);
+  const receipt = await readCreditReceipt(userId, lookRefId, rebateRefId);
   if (!receipt) return null;
   const { remainingBalance, refunded, rebateAmount } = receipt;
   return { remainingBalance, refunded, rebateAmount };
@@ -709,8 +716,7 @@ export async function holdCreditsAndCreatePackWithRebate(
 
   const db = getDb();
   const initialStatus = input.initialStatus === "PROCESSING" ? "PROCESSING" : "PENDING";
-  const lookRefId = `look:${input.rebateLookId}`;
-  const rebateRefId = `look-rebate:${input.rebateLookId}`;
+  const { lookRefId, rebateRefId } = lookLedgerRefs(input.rebateLookId);
   const eligibleRebate = sql`
     select abs(cl.delta) as amount
     from ${creditLedger} cl

@@ -181,8 +181,8 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     "@/lib/access-control": accessControl,
   });
 
-  const look1 = "11111111-2222-4333-8444-555555555551";
-  const lookFailed = "11111111-2222-4333-8444-555555555552";
+  const look1 = "abcddcba-2222-4333-8444-555555555551";
+  const lookFailed = "abcddcba-2222-4333-8444-555555555552";
   const pack1 = "22222222-3333-4444-8555-666666666661";
   const pack2 = "22222222-3333-4444-8555-666666666662";
   const pack3 = "22222222-3333-4444-8555-666666666663";
@@ -231,6 +231,9 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     const refund = await read(lookFailed);
     assert.equal(refund.status, 200);
     assert.deepEqual(await refund.json(), { lookId: lookFailed, status: "REFUNDED", remainingBalance: 28 });
+    assert.deepEqual(await (await read(lookFailed.toUpperCase())).json(), {
+      lookId: lookFailed, status: "REFUNDED", remainingBalance: 28,
+    });
     assert.deepEqual(reads, []);
 
     const pending = await read(look1);
@@ -242,6 +245,9 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
     const found = await read(look1);
     assert.equal(found.status, 200);
     assert.match(found.headers.get("cache-control"), /no-store/);
+    const mixed = await read(look1.replace("abcd", "AbCd"));
+    assert.equal(mixed.status, 200);
+    assert.deepEqual(await mixed.json(), await found.clone().json());
     const canonicalSheetUrl = media.imageUrl(key, origin);
     assert.deepEqual(await found.json(), {
       lookId: look1, status: "COMPLETED", remainingBalance: 28, rebateAmount: 2,
@@ -267,6 +273,8 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   const beforeQuotes = await credits.getCreditLedger("alice", 50);
   for (const [rebateLookId, expectedCreditCost, creditsCost, rebateAmount] of [
     [lookFailed, 8, 10, 0],
+    [lookFailed.toUpperCase(), 8, 10, 0],
+    [look1.toUpperCase(), 10, 8, 2],
     [look1, 10, 8, 2],
     [look1, 1, 8, 2],
     [look1, Number.MAX_SAFE_INTEGER, 8, 2],
@@ -296,11 +304,12 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   const resRebated = await credits.holdCreditsAndCreatePackWithRebate({
     ...basePack,
     packId: pack2,
-    rebateLookId: look1,
+    rebateLookId: look1.toUpperCase(),
   });
   assert.deepEqual(resRebated, { balance: 10, creditsCost: 8, rebateApplied: 2 });
 
   assert.equal((await credits.getLookCreditReceipt("alice", look1)).rebateAmount, 0);
+  assert.equal((await credits.getLookCreditReceipt("alice", look1.toUpperCase())).rebateAmount, 0);
 
   // 3. If pack2 fails, 8 credits are refunded (10 -> 18) AND look1 rebate becomes eligible again!
   const failed = await credits.failPackAndRefundCredits({
@@ -313,6 +322,7 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   assert.deepEqual(failed, { refunded: true, balance: 18 });
 
   assert.equal((await credits.getLookCreditReceipt("alice", look1)).rebateAmount, 2);
+  assert.equal((await credits.getLookCreditReceipt("alice", look1.toUpperCase())).rebateAmount, 2);
 
   // 4. Retry pack3 with look1 gets the 2-credit rebate again (18 -> 10)
   const resRetry = await credits.holdCreditsAndCreatePackWithRebate({

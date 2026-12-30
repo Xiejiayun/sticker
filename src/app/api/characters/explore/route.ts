@@ -77,8 +77,9 @@ export async function GET(request: Request) {
   });
   const session = await getServerSession(request.headers);
   if (!session?.user) return reply({ error: "Unauthorized" }, 401);
-  const lookId = new URL(request.url).searchParams.get("lookId");
-  if (!lookId || !UUID_RE.test(lookId)) return reply({ error: "Invalid look ID" }, 400);
+  const requestedId = new URL(request.url).searchParams.get("lookId");
+  if (!requestedId || !UUID_RE.test(requestedId)) return reply({ error: "Invalid look ID" }, 400);
+  const lookId = requestedId.toLowerCase();
   const userId = session.user.id;
   const receipt = await getLookCreditReceipt(userId, lookId);
   if (!receipt) return reply({ error: "Look not found" }, 404);

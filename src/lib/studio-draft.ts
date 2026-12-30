@@ -162,6 +162,12 @@ export function canonicalLookSheet(value: unknown, userId: string, lookId: strin
   }
 }
 
+function savedLookId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
 // Apply on both read and write. The server still verifies ownership before signing.
 function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookHistory" | "activeLookId"> {
   if (!draft.ownerUserId || !Array.isArray(draft.lookHistory)) return {};
@@ -170,8 +176,9 @@ function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookH
   const isStyleId = (id: unknown) => typeof id === "string" && /^[a-z0-9_-]+$/i.test(id);
   for (const item of draft.lookHistory) {
     if (!item || typeof item !== "object") continue;
-    const { lookId, mode, styleId, candidateStyleIds, selectedCellIndex, rebateAmount } = item;
-    if (typeof lookId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(lookId) || seen.has(lookId)) continue;
+    const lookId = savedLookId(item.lookId);
+    if (!lookId || seen.has(lookId)) continue;
+    const { mode, styleId, candidateStyleIds, selectedCellIndex, rebateAmount } = item;
     if (mode !== "style_grid_2x2" && mode !== "variant_grid_2x2" && mode !== "single_refine") continue;
     if (!isStyleId(styleId) || !Array.isArray(candidateStyleIds) ||
       candidateStyleIds.length < 1 || candidateStyleIds.length > 4 || !candidateStyleIds.every(isStyleId)) continue;
@@ -192,7 +199,8 @@ function savedLookHistory(draft: Partial<StudioDraft>): Pick<StudioDraft, "lookH
     });
   }
   if (!history.length) return {};
-  const activeLookId = draft.activeLookId && seen.has(draft.activeLookId) ? draft.activeLookId : history.at(-1)?.lookId;
+  const selected = savedLookId(draft.activeLookId);
+  const activeLookId = selected && seen.has(selected) ? selected : history.at(-1)?.lookId;
   return { lookHistory: history, activeLookId };
 }
 
@@ -203,7 +211,10 @@ function savedLookRefinements(edits?: SavedLookRefinement[], history?: SavedLook
   const seen = new Set<string>();
   for (const edit of edits) {
     if (!edit || typeof edit !== "object") continue;
-    const { lookId, cellIndex, quickTweaks, tweakInstruction, submittedLookId } = edit;
+    const lookId = savedLookId(edit.lookId);
+    if (!lookId) continue;
+    const submittedLookId = savedLookId(edit.submittedLookId);
+    const { cellIndex, quickTweaks, tweakInstruction } = edit;
     const index = indices.get(lookId);
     if (index === undefined || !history[index].canonicalSheetUrl) continue;
     const cellCount = history[index].mode === "single_refine" ? 1 : 4;
@@ -231,6 +242,7 @@ function parseDraft(raw: string | null): Partial<StudioDraft> | null {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const { lookHistory, activeLookId, lookRefinements, ...draft } = parsed as Partial<StudioDraft>;
+    if (draft.rebateLookId !== undefined) draft.rebateLookId = savedLookId(draft.rebateLookId);
     const looks = savedLookHistory({ ownerUserId: draft.ownerUserId, lookHistory, activeLookId });
     const edits = savedLookRefinements(lookRefinements, looks.lookHistory);
     return { ...draft, ...looks, ...(edits ? { lookRefinements: edits } : {}) };
@@ -284,9 +296,7 @@ export function sanitizeDraftLockedAnchor(
         ? candidate.mimeType
         : "image/webp",
     styleId: candidate.styleId,
-    ...(typeof candidate.sourceLookId === "string" && candidate.sourceLookId
-      ? { sourceLookId: candidate.sourceLookId }
-      : {}),
+    sourceLookId: savedLookId(candidate.sourceLookId),
   };
 }
 
@@ -340,7 +350,7 @@ function saveDraft(draft: StudioDraft, storage: DraftStorage | undefined, source
       ...paidLooks,
       lookComparison: source === "studio" ? draft.lookComparison : undefined,
       lookRefinements: source === "studio" ? savedLookRefinements(draft.lookRefinements, paidLooks.lookHistory) : undefined,
-      rebateLookId: typeof looks.rebateLookId === "string" && looks.rebateLookId ? looks.rebateLookId : undefined,
+      rebateLookId: savedLookId(looks.rebateLookId),
       rebateAmount: typeof looks.rebateAmount === "number" && looks.rebateAmount > 0 ? looks.rebateAmount : undefined,
       workflowStep:
         draft.workflowStep === 3

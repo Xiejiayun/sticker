@@ -1769,7 +1769,7 @@ test('studio re-quotes a restored draft, keeping an eligible rebate and dropping
   });
   await page.setViewportSize({ width:320, height:640 });
   await page.addInitScript(draft => sessionStorage.setItem('stickerjam_studio_draft_v1', JSON.stringify(draft)), {
-    ownerUserId:user.id, userPrompt:'Restored cat', workflowStep:3, rebateLookId, rebateAmount:2,
+    ownerUserId:user.id, userPrompt:'Restored cat', workflowStep:3, rebateLookId:rebateLookId.toUpperCase(), rebateAmount:2,
   });
   await page.goto(new URL('/en/studio',origin).href);
   const generate = page.getByTestId('generate-pack-btn');
