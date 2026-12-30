@@ -26,8 +26,48 @@ interface PackSummary extends RemixSource {
   status: StickerPackStatus;
   masterImageUrl: string | null;
   thumbImageUrl?: string | null;
-  creditsCost: number;
-  createdAt: string;
+}
+
+interface PacksPage {
+  packs: PackSummary[];
+  nextCursor?: string | null;
+  totalCount?: number;
+  filteredCount?: number;
+}
+
+function isPacksPage(value: unknown): value is PacksPage {
+  const page = value as Partial<PacksPage> | null;
+  if (!Array.isArray(page?.packs)) return false;
+  if (page.nextCursor != null) {
+    if (typeof page.nextCursor !== "string" || !page.nextCursor.trim() || !page.packs.length) return false;
+  }
+  // A next cursor means the server found at least one more row. Later pages may omit both counts.
+  const minimumCount = page.packs.length + (page.nextCursor ? 1 : 0);
+  for (const count of [page.totalCount, page.filteredCount]) {
+    if (count !== undefined && (!Number.isSafeInteger(count) || count < minimumCount)) return false;
+  }
+  if (page.totalCount !== undefined && page.filteredCount !== undefined && page.filteredCount > page.totalCount) {
+    return false;
+  }
+
+  const ids = new Set<string>();
+  for (const pack of page.packs) {
+    // Older packs can refer to retired styles and themes. Their IDs still work as labels.
+    if (
+      !pack ||
+      [pack.id, pack.styleId, pack.themeId].some((id) => typeof id !== "string" || !id.trim()) ||
+      ids.has(pack.id) ||
+      !["PENDING", "PROCESSING", "COMPLETED", "FAILED"].includes(pack.status) ||
+      (pack.gridSize !== "3x3" && pack.gridSize !== "4x4") ||
+      typeof pack.userPrompt !== "string" ||
+      (pack.masterImageUrl !== null && typeof pack.masterImageUrl !== "string") ||
+      (pack.thumbImageUrl != null && typeof pack.thumbImageUrl !== "string")
+    ) {
+      return false;
+    }
+    ids.add(pack.id);
+  }
+  return true;
 }
 
 async function fetchPacksPage(url: string, signal: AbortSignal) {
@@ -38,14 +78,9 @@ async function fetchPacksPage(url: string, signal: AbortSignal) {
   const request = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
   const response = await fetch(url, { signal: request });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const data = (await response.json()) as {
-    packs: PackSummary[];
-    nextCursor?: string | null;
-    totalCount?: number;
-    filteredCount?: number;
-  };
+  const data: unknown = await response.json();
   request.throwIfAborted();
-  if (!Array.isArray(data.packs)) throw new Error("Invalid response");
+  if (!isPacksPage(data)) throw new Error("Invalid pack list");
   return data;
 }
 
@@ -291,11 +326,9 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
         if (controller.signal.aborted) return;
         setPacks(data.packs);
         setFailedImages({});
-        setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
-        setTotalCount(typeof data.totalCount === "number" ? data.totalCount : data.packs.length);
-        setFilteredCount(
-          typeof data.filteredCount === "number" ? data.filteredCount : data.packs.length
-        );
+        setNextCursor(data.nextCursor ?? null);
+        setTotalCount(data.totalCount ?? data.packs.length);
+        setFilteredCount(data.filteredCount ?? data.packs.length);
       })
       .catch(() => {
         if (!controller.signal.aborted) setLoadError("initial");
@@ -315,14 +348,15 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
     try {
       const data = await fetchPacksPage(buildPacksUrl(nextCursor), signal);
       if (signal.aborted) return;
+      if (data.nextCursor === nextCursor) throw new Error("Pack cursor did not advance");
       setPacks((prev) => {
         const seen = new Set(prev.map((pack) => pack.id));
         const appended = data.packs.filter((pack) => !seen.has(pack.id));
         return [...prev, ...appended];
       });
-      setNextCursor(typeof data.nextCursor === "string" ? data.nextCursor : null);
-      if (typeof data.totalCount === "number") setTotalCount(data.totalCount);
-      if (typeof data.filteredCount === "number") setFilteredCount(data.filteredCount);
+      setNextCursor(data.nextCursor ?? null);
+      if (data.totalCount !== undefined) setTotalCount(data.totalCount);
+      if (data.filteredCount !== undefined) setFilteredCount(data.filteredCount);
     } catch {
       if (!signal.aborted) setLoadError("more");
     } finally {

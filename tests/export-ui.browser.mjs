@@ -2731,6 +2731,55 @@ const packToDelete = {
 };
 const otherPack = { ...packToDelete, id:'22222222-2222-4333-8444-555555555555', userPrompt:'Puppy' };
 
+test('gallery rejects malformed cards and repeated cursors without losing the last good page', async suite => {
+  const page = await browserFixture(suite);
+  const invalidPages = [
+    { packs:[null] },
+    { packs:[{ ...packToDelete, userPrompt:{ value:'unexpected' } }] },
+    { packs:[{ ...packToDelete, id:undefined }] },
+    { packs:[packToDelete, packToDelete] },
+    { packs:[packToDelete], totalCount:-1 },
+    { packs:[packToDelete], totalCount:0 },
+    { packs:[packToDelete], totalCount:2, filteredCount:1, nextCursor:'page2' },
+    { packs:[packToDelete], totalCount:1, filteredCount:2 },
+  ];
+  const cursors = [];
+  await page.route('**/api/packs?*', route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    if (!cursor) return route.fulfill({ json:invalidPages.shift() ?? {
+      packs:[packToDelete], totalCount:2, filteredCount:2, nextCursor:'page2',
+    } });
+    cursors.push(cursor);
+    if (cursors.length === 1) return route.fulfill({ json:{ packs:[otherPack], nextCursor:cursor } });
+    if (cursors.length === 2) return route.fulfill({ json:{ packs:[{ ...otherPack, gridSize:'unknown' }] } });
+    return route.fulfill({ json:{ packs:[packToDelete, otherPack], nextCursor:null } });
+  });
+  const failures = invalidPages.length;
+  await page.goto(new URL('/en/packs', origin).href);
+  for (let i = 0; i < failures; i++) {
+    await page.getByRole('alert').filter({ hasText:'Could not load your packs' }).waitFor({ timeout:5000 });
+    assert.equal(await page.locator('main a[href*="/packs/view"]').count(), 0);
+    await Promise.all([
+      page.waitForResponse('**/api/packs?*'),
+      page.getByRole('button', { name:'Retry', exact:true }).click(),
+    ]);
+  }
+  const first = page.getByText(packToDelete.userPrompt, { exact:true });
+  const second = page.getByText(otherPack.userPrompt, { exact:true });
+  const more = page.getByRole('button', { name:'Load more (1 of 2)' });
+  for (let i = 0; i < 2; i++) {
+    await more.click();
+    await page.getByText('Failed to load more packs. Please retry.').waitFor({ timeout:5000 });
+    assert.equal(await first.isVisible(), true);
+    assert.equal(await second.count(), 0);
+  }
+  await more.click();
+  await second.waitFor();
+  assert.equal(await first.count(), 1);
+  assert.equal(await more.count(), 0);
+  assert.deepEqual(cursors, ['page2', 'page2', 'page2']);
+});
+
 test('gallery retries a stalled first page and cursor without dropping loaded results', { timeout:45000 }, async suite => {
   const page = await browserFixture(suite);
   await installDeadlineClock(page);
