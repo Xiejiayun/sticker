@@ -1032,6 +1032,58 @@ test('store price changes require a new click at the refreshed price', async sui
   await confirm.press('Enter');
   await panel.getByText('Insufficient credits (needs 9).', { exact:true }).waitFor();
   assert.deepEqual(quotes, [7, 9]);
+  const updated = panel.getByRole('alert').filter({ hasText:'Insufficient credits' });
+  const header = await page.locator('header').first().boundingBox();
+  const second = await updated.boundingBox();
+  assert.ok(second.y >= header.y + header.height && second.y + second.height <= 800, JSON.stringify(second));
+});
+
+test('store reveals refund and recovery controls without moving focus away from ongoing edits', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:320, height:800 });
+  // WebKit can focus a newly inserted alert without moving the viewport.
+  await page.addInitScript(() => {
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (options) {
+      return focus.call(this, this.matches('[role=alert]') ? { ...options, preventScroll:true } : options);
+    };
+  });
+  let posts = 0;
+  const delayed = Promise.withResolvers();
+  await page.route(`**/api/packs/${id}/assets`, async route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    if (++posts === 2) await delayed.promise;
+    return route.fulfill({ status:504, json:{ code:'UPSTREAM_TIMEOUT', creditsCost:5, refundPending:true } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+  const thanks = panel.getByRole('group', { name:/Appreciation Thanks/ });
+  await thanks.getByRole('button', { name:'✨ AI' }).click();
+  const submit = thanks.getByRole('button', { name:/Generate AI Thanks/ });
+  await submit.click();
+  const alert = panel.getByRole('alert').filter({ hasText:"couldn't confirm your credit refund" });
+  await alert.getByRole('button', { name:'Retry' }).waitFor();
+  const bounds = await alert.boundingBox();
+  const header = await page.locator('header').first().boundingBox();
+  assert.ok(bounds.y >= header.y + header.height && bounds.y + bounds.height <= 800, JSON.stringify(bounds));
+  assert.equal(await alert.evaluate(node => node === document.activeElement), true);
+  await alert.getByRole('button', { name:'Dismiss' }).click();
+  const editing = thanks.getByRole('textbox');
+  try {
+    await submit.click();
+    await editing.fill('Still editing this scene');
+  } finally {
+    delayed.resolve();
+  }
+  await alert.waitFor();
+  assert.equal(await editing.evaluate(node => node === document.activeElement), true);
+  assert.equal(await editing.inputValue(), 'Still editing this scene');
+  const field = await editing.boundingBox();
+  assert.ok(field.y >= header.y + header.height && field.y + field.height <= 800, JSON.stringify(field));
+  assert.equal(posts, 2);
 });
 
 for (const preview of ['look', 'store']) {
