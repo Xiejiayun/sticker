@@ -135,7 +135,7 @@ export function Navbar() {
               </Link>
               <button
                 type="button"
-                onClick={() => signOut()}
+                onClick={() => signOut(session)}
                 className="hidden rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-100 cursor-pointer md:block"
               >
                 {t("nav.signOut")}
@@ -201,7 +201,7 @@ export function Navbar() {
               );
             })}
             {session?.user && (
-              <button type="button" onClick={() => signOut()} className="rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold md:hidden">
+              <button type="button" onClick={() => signOut(session)} className="rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold md:hidden">
                 {t("nav.signOut")}
               </button>
             )}
