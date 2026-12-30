@@ -207,11 +207,27 @@ export async function POST(request: Request) {
     );
   }
 
+  const lookId = data.clientRequestId
+    ? await derivePackIdFromRequest(userId, data.clientRequestId)
+    : crypto.randomUUID();
+  const lookRefId = `look:${lookId}`;
+
+  // Only failed attempts need a separate ledger read. A prior hold survives
+  // changes to prices, source images and the user's remaining balance.
+  const reject = async (body: object, status: number) => {
+    if (data.clientRequestId && await hasCreditHold(userId, lookRefId)) {
+      return NextResponse.json(
+        { error: "Duplicate look request is already processed", code: "DUPLICATE_REQUEST" },
+        { status: 409 }
+      );
+    }
+    return NextResponse.json(body, { status });
+  };
   const creditsCost = getLookExploreCreditCost();
   if (data.expectedCreditCost !== undefined && data.expectedCreditCost !== creditsCost) {
-    return NextResponse.json(
+    return reject(
       { error: "Look preview price changed", code: "CREDIT_COST_CHANGED", creditCost: creditsCost },
-      { status: 409 }
+      409
     );
   }
 
@@ -239,16 +255,10 @@ export async function POST(request: Request) {
   ]);
 
   if (!baseBlobResult.ok) {
-    return NextResponse.json(
-      { error: "Invalid or unavailable base look image", code: "REFERENCE_MISSING" },
-      { status: 400 }
-    );
+    return reject({ error: "Invalid or unavailable base look image", code: "REFERENCE_MISSING" }, 400);
   }
   if (userRefResults.some((item) => !item.ok)) {
-    return NextResponse.json(
-      { error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" },
-      { status: 400 }
-    );
+    return reject({ error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" }, 400);
   }
 
   const baseBlob = baseBlobResult.blob;
@@ -256,11 +266,6 @@ export async function POST(request: Request) {
     image: item.image!,
     role: item.role,
   }));
-
-  const lookId = data.clientRequestId
-    ? await derivePackIdFromRequest(userId, data.clientRequestId)
-    : crypto.randomUUID();
-  const lookRefId = `look:${lookId}`;
 
   const holdLabel =
     data.mode === "style_grid_2x2"
@@ -277,16 +282,7 @@ export async function POST(request: Request) {
   );
 
   if (remainingBalance === null) {
-    if (data.clientRequestId && await hasCreditHold(userId, lookRefId)) {
-      return NextResponse.json(
-        { error: "Duplicate look request is already processed", code: "DUPLICATE_REQUEST" },
-        { status: 409 }
-      );
-    }
-    return NextResponse.json(
-      { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
-      { status: 402 }
-    );
+    return reject({ error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" }, 402);
   }
 
   const signal = AbortSignal.any([

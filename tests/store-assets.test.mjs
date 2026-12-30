@@ -313,7 +313,7 @@ function assetRouteFixture(generateAsset, options = {}) {
     "@/lib/pack-request-id": { UUID_RE },
     "@/lib/storage/media": media,
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "user_id" } },
-    "@/config/pricing": { getStoreAssetCreditCost: () => 5 },
+    "@/config/pricing": { getStoreAssetCreditCost: () => options.price ?? 5 },
     "@/lib/credits": {
       getAssetCreditReceipt: options.readReceipt ?? (async (userId, refId) => {
         assert.equal(userId, "user-a");
@@ -727,6 +727,35 @@ test("store asset listings distinguish storage outages from an empty pack and re
   assert.deepEqual(await empty.json(), { assets: {}, creditCost: 5 });
   assert.deepEqual(lookups, Array(3).fill(["user-a", VALID_UUID]));
   assert.equal(fixture.state.holds, 0);
+});
+
+test("repricing an asset preserves the original receipt and rejects only new stale requests", async () => {
+  const options = { price: 5 };
+  const api = assetRouteFixture(async () => ({
+    imageBytes: new Uint8Array([1]), mimeType: "image/png",
+  }), options);
+  const id = crypto.randomUUID();
+  const post = (clientRequestId, kind = "icon") => api.POST(
+    new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientRequestId, kind, expectedCreditCost: 5 }),
+    }),
+    { params: Promise.resolve({ id: VALID_UUID }) }
+  );
+  assert.equal((await post(id)).status, 201);
+  for (const price of [4, 7]) {
+    options.price = price;
+    const retry = await post(id.toUpperCase());
+    assert.equal(retry.status, 409);
+    assert.equal((await retry.json()).code, "DUPLICATE_REQUEST");
+    for (const fresh of [await post(crypto.randomUUID()), await post(id, "banner")]) {
+      assert.equal(fresh.status, 409);
+      const data = await fresh.json();
+      assert.equal(data.code, "CREDIT_COST_CHANGED");
+      assert.equal(data.creditCost, price);
+    }
+  }
+  assert.deepEqual([api.state.holds, api.state.uploaded.length, api.state.balance], [1, 1, 45]);
 });
 
 test("store asset generation rejects invalid or stale quotes before charging or generating", async () => {

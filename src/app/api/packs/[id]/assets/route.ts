@@ -155,28 +155,32 @@ export async function POST(
 
   const data = parsed.data;
   const userId = session.user.id;
-  const creditsCost = getStoreAssetCreditCost();
-  if (data.expectedCreditCost !== undefined && data.expectedCreditCost !== creditsCost) {
-    return NextResponse.json(
-      { error: "Store asset price changed", code: "CREDIT_COST_CHANGED", creditCost: creditsCost },
-      { status: 409 }
-    );
-  }
   // Concurrent retries must contend on the same unique ledger entry.
   const clientRequestId = data.clientRequestId?.toLowerCase() ?? crypto.randomUUID();
   const refId = assetRef(pack.id, data.kind, clientRequestId);
 
-  const remainingBalance = await holdCredits(
-    userId,
-    creditsCost,
-    refId,
-    `Generate store ${data.kind} (${data.platform}) for pack ${pack.id}`
-  );
+  // A stale quote can only recover an earlier request, never create a new hold.
+  const creditsCost = getStoreAssetCreditCost();
+  const priceChanged = data.expectedCreditCost !== undefined && data.expectedCreditCost !== creditsCost;
+  const remainingBalance = priceChanged
+    ? null
+    : await holdCredits(
+        userId,
+        creditsCost,
+        refId,
+        `Generate store ${data.kind} (${data.platform}) for pack ${pack.id}`
+      );
 
   if (remainingBalance === null) {
     if (data.clientRequestId && await hasCreditHold(userId, refId)) {
       return NextResponse.json(
         { error: "Duplicate asset request is already processed", code: "DUPLICATE_REQUEST" },
+        { status: 409 }
+      );
+    }
+    if (priceChanged) {
+      return NextResponse.json(
+        { error: "Store asset price changed", code: "CREDIT_COST_CHANGED", creditCost: creditsCost },
         { status: 409 }
       );
     }
