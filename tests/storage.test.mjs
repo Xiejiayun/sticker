@@ -313,6 +313,40 @@ function loadR2Module(env) {
   return mod.exports;
 }
 
+test("regenerated store assets replace cached previews and exports even in the same signing hour", async (t) => {
+  t.mock.method(Date, "now", () => Date.UTC(2026, 11, 30, 10, 5));
+  const packId = "11111111-2222-4333-8444-555555555555";
+  let stored;
+  const r2 = loadR2Module({
+    R2_SIGNING_SECRET: secret,
+    NEXT_PUBLIC_APP_URL: origin,
+    STICKER_IMAGES: {
+      async put(key, body) {
+        stored = { key, version: `version-${body[0]}` };
+        return stored;
+      },
+      async list({ prefix }) {
+        assert.ok(stored.key.startsWith(prefix));
+        return { objects: [stored], truncated: false };
+      },
+    },
+  });
+
+  for (const kind of ["cover", "icon", "banner", "reward_guide", "reward_thanks"]) {
+    const upload = (byte) => r2.uploadPackStoreAsset({
+      userId: "user-a", packId, kind, body: new Uint8Array([byte]), contentType: "image/png",
+    });
+    const list = async () => (await r2.listPackStoreAssets("user-a", packId))[kind];
+    const first = await upload(1);
+    assert.equal(await list(), first.readUrl);
+    const second = await upload(2);
+    assert.equal(second.url, first.url, "canonical storage key stays stable");
+    assert.notEqual(second.readUrl, first.readUrl, `${kind} must invalidate the image cache`);
+    assert.equal(await list(), second.readUrl);
+    assert.equal(await verifyImageUrl(new URL(second.readUrl), "GET", secret), true);
+  }
+});
+
 test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handles JPEG, and safely uses optional env.IMAGES", async () => {
   const puts = [];
   const listed = [];

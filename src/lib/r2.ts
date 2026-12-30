@@ -187,6 +187,14 @@ export async function getPackMasterImage(url: string, userId: string): Promise<B
   return readPackMasterImage(bucket, url, userId, origin);
 }
 
+// Store assets overwrite the same key. An hourly URL alone would keep the old
+// pixels in both the browser cache and the exporter's decoded image cache.
+function storeAssetReadUrl(url: string, version: string, secret: string, expiresIn?: number) {
+  const read = new URL(url);
+  read.searchParams.set("v", version);
+  return signedImageUrl({ url: read.href, secret, method: "GET", expiresIn });
+}
+
 export async function listPackStoreAssets(
   userId: string,
   packId: string,
@@ -201,7 +209,7 @@ export async function listPackStoreAssets(
     if (!match) continue;
     const kind = match[1] as StoreAssetKind;
     const url = imageUrl(obj.key, origin);
-    assets[kind] = await signedImageUrl({ url, secret, method: "GET", expiresIn });
+    assets[kind] = await storeAssetReadUrl(url, obj.version, secret, expiresIn);
   }
   return assets;
 }
@@ -222,7 +230,7 @@ export async function uploadPackStoreAsset(params: {
   });
   const ext = extensionForMime(prepared.contentType);
   const key = `packs/${params.userId}/${params.packId}/assets/${params.kind}.${ext}`;
-  await bucket.put(key, prepared.body, {
+  const stored = await bucket.put(key, prepared.body, {
     httpMetadata: {
       contentType: prepared.contentType,
       cacheControl: mediaCacheControlForKey(key),
@@ -241,7 +249,7 @@ export async function uploadPackStoreAsset(params: {
     console.warn(`[r2] Best-effort stale store asset cleanup failed for ${key}:`, cleanupErr);
   }
   const url = imageUrl(key, origin);
-  const readUrl = await signedImageUrl({ url, secret, method: "GET", expiresIn: 3600 });
+  const readUrl = await storeAssetReadUrl(url, stored.version, secret);
   return { url, readUrl };
 }
 
