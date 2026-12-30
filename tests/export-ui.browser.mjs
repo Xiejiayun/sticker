@@ -1420,6 +1420,91 @@ test('studio ignores mismatched grids and unknown statuses during both recovery 
   assert.equal(await pendingPack(page), null);
 });
 
+test('studio releases stalled pack submissions and lookups without losing the original request', async suite => {
+  const release = Promise.withResolvers();
+  const requests = [], lookups = [];
+  const page = await browserFixture(suite, async (route, pack) => {
+    requests.push(pack.id);
+    await release.promise;
+    return route.fulfill({ status:503, json:{} });
+  });
+  await page.route('**/api/packs/*', async route => {
+    lookups.push(new URL(route.request().url()).pathname);
+    if (lookups.length < 4) {
+      await release.promise;
+      return route.fulfill({ status:503, json:{} });
+    }
+    return route.fulfill({ json:{ pack:{ id:requests[0], status:'FAILED', gridSize:'3x3' } } });
+  });
+  // Playwright advances window timers but cannot advance Chromium's native signal deadline.
+  await page.clock.install();
+  await page.addInitScript(() => {
+    AbortSignal.timeout = ms => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    };
+  });
+  const nextLookup = () => page.waitForRequest('**/api/packs/*', { timeout:5000 });
+  try {
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+    await page.locator('#studio-prompt').fill('Fox with glasses');
+    await page.getByTestId('step1-skip-to-pack-btn').click();
+    const generate = page.getByTestId('generate-pack-btn');
+    await Promise.all([page.waitForRequest('**/api/packs'), generate.click()]);
+    await page.clock.fastForward(300_000);
+    assert.equal(lookups.length, 0, 'let the server finish its five-minute generation window');
+    await Promise.all([nextLookup(), page.clock.fastForward(61_000)]);
+    await Promise.all([nextLookup(), page.clock.fastForward(21_000)]);
+    await page.clock.fastForward(21_000);
+    await page.getByRole('alert').filter({ hasText:'Connection lost' }).waitFor({ timeout:5000 });
+    assert.equal(await generate.isEnabled(), true);
+    assert.equal((await pendingPack(page))?.packId, requests[0]);
+    const refunded = page.getByText('Generation Failed (Credits Auto-Refunded)');
+    assert.equal(await refunded.count(), 0);
+    await Promise.all([nextLookup(), page.reload()]);
+    await page.getByText('Checking your request. No need to submit again.').waitFor();
+    await page.clock.fastForward(21_000);
+    await refunded.waitFor({ timeout:5000 });
+    assert.equal(await pendingPack(page), null);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(lookups, Array(4).fill(`/api/packs/${requests[0]}`));
+  } finally {
+    release.resolve();
+  }
+});
+
+test('studio keeps one polling deadline as a queued pack starts processing', async suite => {
+  let original, posts = 0, settled = false;
+  const page = await browserFixture(suite, (route, pack) => {
+    posts++;
+    original = pack.id;
+    return route.fulfill({ status:202, json:packReceipt({ ...pack, masterImageUrl:null, status:'PENDING' }, 90) });
+  });
+  await page.route('**/api/packs/*', route => {
+    assert.equal(new URL(route.request().url()).pathname, `/api/packs/${original}`);
+    return route.fulfill({ json:{ pack:{ id:original, gridSize:'3x3', status:settled ? 'FAILED' : 'PROCESSING' } } });
+  });
+  await page.clock.install();
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('Singing cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByText('Queued, preparing prompt...', { exact:true }).waitFor();
+  await page.clock.fastForward(320_000);
+  await page.getByText('Generating your HD 1:1 sticker sheet...', { exact:true }).waitFor();
+  await page.clock.fastForward(75_000);
+  await page.getByText('Generation and credit status are unconfirmed. Check again without resubmitting.').waitFor({ timeout:5000 });
+  assert.equal((await pendingPack(page))?.packId, original);
+  settled = true;
+  await page.getByRole('button', { name:'Retry', exact:true }).click();
+  await page.getByText('Generation Failed (Credits Auto-Refunded)').waitFor();
+  assert.equal(posts, 1);
+  assert.equal(await pendingPack(page), null);
+});
+
 test('studio checks an unconfirmed refund across reload and poll timeout without resubmitting', async suite => {
   let posts=0, packId, settled=false;
   const page=await browserFixture(suite,async route=>{
