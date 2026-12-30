@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
@@ -51,24 +51,6 @@ const THUMB_WEBP_QUALITY = 0.78;
 const THUMB_MAX_BYTES = 256 * 1024;
 const MAX_CONCURRENT_THUMB_HEALS = 2;
 
-const healedOrQueuedThumbPackIds = new Set<string>();
-const pendingThumbHealQueue: Array<() => Promise<void>> = [];
-let activeThumbHeals = 0;
-
-function drainThumbHealQueue() {
-  while (activeThumbHeals < MAX_CONCURRENT_THUMB_HEALS && pendingThumbHealQueue.length > 0) {
-    const task = pendingThumbHealQueue.shift();
-    if (!task) break;
-    activeThumbHeals++;
-    task()
-      .catch(() => {})
-      .finally(() => {
-        activeThumbHeals--;
-        drainThumbHealQueue();
-      });
-  }
-}
-
 async function encodeThumbWebpFromImage(img: HTMLImageElement): Promise<Blob | null> {
   const naturalWidth = img.naturalWidth;
   const naturalHeight = img.naturalHeight;
@@ -101,23 +83,46 @@ async function encodeThumbWebpFromImage(img: HTMLImageElement): Promise<Blob | n
   }
 }
 
-function scheduleThumbSelfHeal(packId: string, img: HTMLImageElement) {
-  if (healedOrQueuedThumbPackIds.has(packId)) return;
-  healedOrQueuedThumbPackIds.add(packId);
-  pendingThumbHealQueue.push(async () => {
+function createThumbRepairQueue(signal: AbortSignal) {
+  const attempted = new Set<string>();
+  const pending: Array<{ packId: string; img: HTMLImageElement }> = [];
+  let active = 0;
+  signal.addEventListener("abort", () => { pending.length = 0; }, { once: true });
+
+  async function repair(packId: string, img: HTMLImageElement) {
     try {
       const blob = await encodeThumbWebpFromImage(img);
-      if (!blob) return;
+      // Canvas encoding cannot be aborted. Its owner may have left in the meantime.
+      if (!blob || signal.aborted) return;
       await fetch(`/api/packs/${encodeURIComponent(packId)}/thumb`, {
         method: "POST",
         headers: { "Content-Type": "image/webp" },
         body: blob,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
     } catch {
-      // Non-blocking background optimization; ignore network/browser failures.
+      // Keep showing the original sheet. A later visit can attempt the repair again.
+    } finally {
+      active--;
+      drain();
     }
-  });
-  drainThumbHealQueue();
+  }
+
+  function drain() {
+    while (!signal.aborted && active < MAX_CONCURRENT_THUMB_HEALS) {
+      const task = pending.shift();
+      if (!task) break;
+      active++;
+      void repair(task.packId, task.img);
+    }
+  }
+
+  return (packId: string, img: HTMLImageElement) => {
+    if (signal.aborted || attempted.has(packId)) return;
+    attempted.add(packId);
+    pending.push({ packId, img });
+    drain();
+  };
 }
 
 interface PacksGalleryProps {
@@ -188,6 +193,7 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, true>>({});
   const [failedImages, setFailedImages] = useState<Record<string, string>>({});
   const failedThumbIdsRef = useRef<Record<string, true>>({});
+  const scheduleThumbRepair = useRef<ReturnType<typeof createThumbRepairQueue> | null>(null);
 
   function markThumbFailed(packId: string) {
     if (failedThumbIdsRef.current[packId]) return;
@@ -195,8 +201,12 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
     setFailedThumbIds(failedThumbIdsRef.current);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const repairs = new AbortController();
+    scheduleThumbRepair.current = createThumbRepairQueue(repairs.signal);
     return () => {
+      repairs.abort();
+      scheduleThumbRepair.current = null;
       remixRequest.current?.abort();
       deleteRequest.current?.abort();
     };
@@ -511,7 +521,7 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
                               pack.status === "COMPLETED" &&
                               pack.thumbImageUrl
                             ) {
-                              scheduleThumbSelfHeal(pack.id, event.currentTarget);
+                              scheduleThumbRepair.current?.(pack.id, event.currentTarget);
                             }
                           }}
                           className="h-full w-full object-cover hover:scale-[1.02] transition-transform"
