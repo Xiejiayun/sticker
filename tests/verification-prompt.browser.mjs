@@ -81,6 +81,83 @@ test("verification prompt stays centered, fits the viewport and can be retried",
   }
 });
 
+test("Google sign-in retries incomplete or stalled requests and ignores replies after leaving", async ctx => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  ctx.after(() => browser.close());
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block" });
+  const target = "https://accounts.google.com/o/oauth2/v2/auth?test=local";
+  const success = { url: target, redirect: true };
+  let reply = {};
+  let redirects = 0;
+  await page.clock.install();
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.href === target) {
+      redirects++;
+      return route.fulfill({ contentType: "text/html", body: "<p>Local redirect fixture</p>" });
+    }
+    if (url.origin !== origin.origin) return route.abort();
+    if (url.pathname === "/api/auth/get-session") return route.fulfill({ json: null });
+    if (url.pathname === "/api/auth/sign-in/social") return route.fulfill({ json: reply });
+    return url.pathname.startsWith("/api/") ? route.abort() : route.continue();
+  });
+  await page.addInitScript(() => {
+    window.turnstile = {
+      render(_host, options) {
+        queueMicrotask(() => options.callback("local-fixture"));
+        return "local-widget";
+      },
+      remove() {},
+    };
+    // Hold an already received response so abort alone cannot prevent a late redirect.
+    const fetch = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await fetch(url, options);
+      if (window.delaySignIn && response.url.endsWith("/api/auth/sign-in/social")) {
+        const data = await response.json();
+        window.delaySignIn = false;
+        window.signInSignal = options.signal;
+        await new Promise(resolve => { window.releaseSignIn = resolve; });
+        return Response.json(data);
+      }
+      return response;
+    };
+  });
+  const signIn = page.getByRole("button", { name: "Continue with Google" });
+  const retry = async () => {
+    await page.getByRole("alert").filter({ hasText: "Google sign in failed" }).waitFor({ timeout: 5000 });
+    assert.ok(await signIn.isEnabled());
+  };
+  const delay = async () => {
+    await page.evaluate(() => { window.delaySignIn = true; window.releaseSignIn = null; });
+    await signIn.click();
+    await page.waitForFunction(() => !!window.releaseSignIn);
+    assert.ok(await page.getByRole("button", { name: "Redirecting to Google..." }).isDisabled());
+  };
+
+  await page.goto(new URL("/auth", origin).href);
+  await signIn.click();
+  await retry();
+  reply = success;
+  await delay();
+  await page.clock.fastForward(21_000);
+  await retry();
+  assert.equal(await page.evaluate(() => window.signInSignal.aborted), true);
+  await page.evaluate(() => window.releaseSignIn());
+
+  await delay();
+  await page.locator('main a[href="/privacy"]').click();
+  await page.waitForURL(new URL("/privacy", origin).href);
+  await page.waitForFunction(() => window.signInSignal?.aborted);
+  await page.evaluate(() => window.releaseSignIn());
+  await page.goBack();
+  await signIn.waitFor();
+  assert.equal(redirects, 0);
+  await signIn.click();
+  await page.waitForURL(target);
+  assert.equal(redirects, 1);
+});
+
 test("signed-in studio uploads two photos and submits generation without requesting Turnstile", async ctx => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   ctx.after(() => browser.close());

@@ -1,10 +1,9 @@
 "use client";
-import { useCopy } from "@/i18n/useCopy";
 
-
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
+import { useCopy } from "@/i18n/useCopy";
 import { signIn } from "@/lib/auth-client";
 import { preventButtonRestore, useHydrated } from "../useHydrated";
 import { useTurnstile, VerificationError } from "./useTurnstile";
@@ -16,6 +15,7 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
   const hydrated = useHydrated();
 
   const [loading, setLoading] = useState(false);
+  const signInRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const allowlistBlockedMessage = copy("Access is currently restricted to allowlisted accounts.");
   const accountNotLinkedMessage = copy("This email already exists without a linked Google account. Please contact support.");
@@ -52,26 +52,52 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
     }
   }, [accountNotLinkedMessage, allowlistBlockedMessage, copy]);
 
+  useEffect(() => () => {
+    signInRequest.current?.abort();
+    signInRequest.current = null;
+  }, []);
+
   async function handleGoogleSignIn() {
+    if (signInRequest.current) return;
+    const request = new AbortController();
+    const { signal } = request;
+    signInRequest.current = request;
     setError(null);
     setLoading(true);
+
+    const failure = copy("Google sign in failed. Please try again.");
+    function finish(message: string | null) {
+      if (signal.aborted) return;
+      request.abort();
+      signInRequest.current = null;
+      setError(message);
+      setLoading(false);
+    }
+
     try {
       const headers = await headersFor("google");
-      const res = await signIn.social(
+      if (signal.aborted) return;
+      // Allow the full interactive verification window before timing out the request.
+      const timeout = window.setTimeout(() => finish(failure), 20_000);
+      signal.addEventListener("abort", () => window.clearTimeout(timeout), { once: true });
+      window.addEventListener("pagehide", () => finish(null), { signal });
+      const { data, error } = await signIn.social(
         {
           provider: "google",
           callbackURL: "/studio",
           errorCallbackURL: "/auth",
         },
-        { headers }
+        { headers, signal }
       );
-      if (res?.error) {
-        setError(formatAuthError(res.error, copy("Google sign in failed")));
-        setLoading(false);
+      if (signal.aborted) return;
+      if (error) return finish(formatAuthError(error, copy("Google sign in failed")));
+      const target = typeof data?.url === "string" ? new URL(data.url) : null;
+      if (data?.redirect !== true || target?.protocol !== "https:" || target.host !== "accounts.google.com") {
+        return finish(failure);
       }
+      window.location.assign(target.href);
     } catch (err) {
-      setError(err instanceof VerificationError ? err.message : copy("Google sign in failed. Please try again."));
-      setLoading(false);
+      finish(err instanceof VerificationError ? err.message : failure);
     }
   }
 
