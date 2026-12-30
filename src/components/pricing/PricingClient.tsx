@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { errorCopy } from "@/i18n/errors";
 
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
@@ -13,6 +13,8 @@ import { getStylePresetById } from "@/config/styles";
 import { useSession } from "@/lib/auth-client";
 import {
   getCachedCreditsBalance,
+  isCreditBalance,
+  isCreditCost,
   setCachedBalance,
   subscribeCreditsBalance,
 } from "@/lib/credits-client";
@@ -117,7 +119,7 @@ export function PricingClient({
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
 
-  const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
+  const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [activeCost3x3, setActiveCost3x3] = useState(cost3x3);
   const [activeCost4x4, setActiveCost4x4] = useState(cost4x4);
@@ -136,7 +138,6 @@ export function PricingClient({
 
   useEffect(() => {
     if (!userId) {
-      setBalance(null);
       if (checkoutStatus === "success") {
         setConfirmState("unverified");
       }
@@ -144,9 +145,6 @@ export function PricingClient({
     }
 
     let cancelled = false;
-    const unsubscribe = subscribeCreditsBalance((nextBalance) => {
-      if (!cancelled) setBalance(nextBalance);
-    });
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     const verifyingOrder = checkoutStatus === "success" && Boolean(checkoutOrderId);
     if (verifyingOrder) {
@@ -171,15 +169,14 @@ export function PricingClient({
         const data = (await res.json()) as CreditsResponse;
         if (cancelled) return;
 
-        if (typeof data.balance === "number") {
-          setBalance(data.balance);
+        if (isCreditBalance(data.balance)) {
           setCachedBalance(data.balance, userId);
         }
         if (Array.isArray(data.ledger)) setLedger(data.ledger);
-        if (typeof data.gridCosts?.["3x3"] === "number" && data.gridCosts["3x3"] > 0) {
+        if (isCreditCost(data.gridCosts?.["3x3"])) {
           setActiveCost3x3(data.gridCosts["3x3"]);
         }
-        if (typeof data.gridCosts?.["4x4"] === "number" && data.gridCosts["4x4"] > 0) {
+        if (isCreditCost(data.gridCosts?.["4x4"])) {
           setActiveCost4x4(data.gridCosts["4x4"]);
         }
 
@@ -210,7 +207,6 @@ export function PricingClient({
     loadCredits();
     return () => {
       cancelled = true;
-      unsubscribe();
       if (pollTimer) clearTimeout(pollTimer);
     };
   }, [userId, checkoutStatus, checkoutOrderId, confirmAttempt]);

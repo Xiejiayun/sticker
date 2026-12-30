@@ -1,4 +1,5 @@
 import type { StoreAssetKind } from "@/lib/ai/types";
+import { isCreditBalance } from "@/lib/credits-client";
 import { UUID_RE } from "@/lib/pack-request-id";
 import { MEDIA_PREFIX, storeAssetKindForKey } from "@/lib/storage/media";
 
@@ -25,17 +26,13 @@ export function savePendingAsset(key: string, request: AssetRequest | null) {
   }
 }
 
-export function isBalance(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 // A successful POST and a later receipt lookup must identify the same paid image.
 export function assetReceipt(
   data: { kind?: string; clientRequestId?: string; status?: string; remainingBalance?: number; imageUrl?: string },
   request: AssetRequest, userId: string, packId: string
 ) {
   const { kind, clientRequestId } = request;
-  if (data.kind !== kind || data.clientRequestId !== clientRequestId || !isBalance(data.remainingBalance)) {
+  if (data.kind !== kind || data.clientRequestId !== clientRequestId || !isCreditBalance(data.remainingBalance)) {
     throw new Error("Invalid asset receipt");
   }
   const { remainingBalance } = data;

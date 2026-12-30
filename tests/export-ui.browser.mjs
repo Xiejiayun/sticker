@@ -2433,6 +2433,24 @@ for (const delayed of ['summary', 'submission', 'recovery']) {
   });
 }
 
+test('studio and navigation ignore an invalid wallet summary including its prices', { timeout:30000 }, async suite => {
+  const page = await browserFixture(suite);
+  await page.route('**/api/credits?summary=1', route => route.fulfill({
+    json:{ balance:-1, gridCosts:{ '3x3':99, '4x4':101 }, lookExploreCost:25, isAdmin:true },
+  }));
+  const response = page.waitForResponse('**/api/credits?summary=1');
+  await page.goto(new URL('/en/studio', origin).href);
+  await (await response).finished();
+  await page.locator('#studio-prompt').fill('Dancing fox');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  assert.equal(await page.getByTestId('studio-credit-balance').innerText(), 'Credits: ...');
+  assert.equal(await page.locator('header a[aria-label*="Credits: ..."]').count(), 1);
+  assert.equal(await page.locator('header a[href$="/admin"]').count(), 0);
+  assert.match(await generate.innerText(), /10 Credits/);
+  assert.ok(await generate.isEnabled());
+});
+
 test('studio rechecks a late receipt after returning to the original wallet', { timeout:45000 }, async suite => {
   let author = user, submitted, currentBalance = 42;
   const other = { ...user, id:'another-author' };

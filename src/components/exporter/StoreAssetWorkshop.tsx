@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { StoreAssetKind } from "@/lib/ai/types";
-import { refreshUnconfirmedBalance, setCachedBalance } from "@/lib/credits-client";
+import { isCreditBalance, refreshUnconfirmedBalance, setCachedBalance } from "@/lib/credits-client";
 import { STORE_ASSET_MOODS, type StoreAssetMood } from "@/lib/prompt/asset-builder";
 import {
   STORE_PLATFORM_SPECS,
@@ -44,7 +44,7 @@ import {
   type BannerTemplateId,
 } from "@/lib/slicer/store-assets";
 import { displayPositionOfCell } from "@/lib/slicer/order";
-import { assetReceipt, isBalance, pendingAsset, savePendingAsset, type AssetRequest } from "./store-asset-receipt";
+import { assetReceipt, pendingAsset, savePendingAsset, type AssetRequest } from "./store-asset-receipt";
 
 const CHECKER_BG: React.CSSProperties = {
   backgroundImage:
@@ -476,14 +476,14 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         return;
       }
       if (data.code === "DUPLICATE_REQUEST" || res.status === 408 ||
-        (res.status >= 500 && !isBalance(data.remainingBalance) && data.error !== "Image storage is not configured")) {
+        (res.status >= 500 && !isCreditBalance(data.remainingBalance) && data.error !== "Image storage is not configured")) {
         if (data.code === "DUPLICATE_REQUEST") setAssetError(errorCopy(copy, data, "Failed to generate"));
         setRecovery({ request, checking: true });
         return;
       }
       if (!res.ok) {
         savePendingAsset(receiptKey, null);
-        if (isBalance(data.remainingBalance)) setCachedBalance(data.remainingBalance, userId);
+        if (isCreditBalance(data.remainingBalance)) setCachedBalance(data.remainingBalance, userId);
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED") {
           setAssetError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
           onRefreshAssets();

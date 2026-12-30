@@ -14,6 +14,7 @@
     "test:product": "node --test tests/grid.test.mjs tests/prompt.test.mjs",
     "test:slicer": "node scripts/test-slicer.mjs",
     "test:admin-ui": "node --test tests/admin-ui.browser.mjs",
+    "test:pricing-ui": "node --test tests/pricing-ui.browser.mjs",
     "test:home-ui": "node --test tests/home-entry.browser.mjs",
     "test:localization-ui": "node --test tests/localization.browser.mjs",
     "test:export-ui": "node --test tests/export-ui.browser.mjs",

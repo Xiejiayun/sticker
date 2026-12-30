@@ -120,6 +120,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 
 ### 1.4 积分与定价规则（`src/config/pricing.ts`）
 
+- 导航栏、Studio 和定价页按当前账号共用余额。余额须为非负安全整数，零表示已用完，未知时不据此禁用生成。余额无效的摘要不会更新缓存、报价或管理入口。定价页只接受正整数报价。
 - **一次性永不过期积分包**（当前结算币种为 USD）：
   - `pack-starter`（Starter Pack）：50 积分 / `$4.99`（约 `$1.00` / 套 3×3）
   - `pack-creator`（Creator Pack，主推）：150 积分 / `$12.99`（约 `$0.87` / 套 3×3）
@@ -537,6 +538,7 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
 | `npm run test:localization-ui` | 本地 Worker 验证 12 语切换、持久性、移动端宽度与阿拉伯语 RTL |
 | `npm run test:verification-ui` | 本地 Worker 验证 Turnstile 登录弹窗、取消重试及 Studio 不触发验证 |
 | `npm run test:admin-ui` | 单独挂载后台组件，用 Playwright 和本地接口夹具测试交互，无需管理员账号或线上数据 |
+| `npm run test:pricing-ui` | 用本地会话和积分接口夹具测试定价组件，无需开启付费页或连接 Stripe |
 | `npm run test:export-ui` | 本地 Worker 从真实工作台与导出按钮下载并解码 PNG/GIF/ZIP，校验剧情、转场、透明度、顺序和打包内容 |
 
 ---
