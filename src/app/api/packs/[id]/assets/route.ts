@@ -23,8 +23,7 @@ import {
 import { getImageProvider } from "@/lib/ai/factory";
 import { buildStoreAssetPrompt } from "@/lib/prompt/asset-builder";
 import { PackMasterUnavailableError } from "@/lib/storage/media";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID_RE } from "@/lib/pack-request-id";
 
 const GenerateAssetSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
@@ -79,20 +78,22 @@ export async function GET(
       kind: query.get("kind"), clientRequestId: query.get("clientRequestId"),
     });
     if (!parsed.success) return reply({ error: "Invalid asset request" }, 400);
-    const { kind, clientRequestId } = parsed.data;
-    const receipt = await getAssetCreditReceipt(userId, assetRef(id, kind, clientRequestId));
+    const { kind } = parsed.data;
+    const receipt = await getAssetCreditReceipt(userId, assetRef(id, kind, parsed.data.clientRequestId));
     if (!receipt) return reply({ error: "Asset request not found" }, 404);
+    // Older holds could differ only by UUID casing. Preserve both parts of their storage key.
+    const [storedPackId, , , clientRequestId] = receipt.refId.split(":");
     const { remainingBalance } = receipt;
     if (receipt.refunded) return reply({ kind, clientRequestId, status: "REFUNDED", remainingBalance });
     if (!isR2Configured()) return reply({ error: "Image storage is not configured" }, 503);
-    const imageUrl = await getStoreAssetReadUrl(userId, id, kind, clientRequestId).catch(() => undefined);
+    const imageUrl = await getStoreAssetReadUrl(userId, storedPackId, kind, clientRequestId).catch(() => undefined);
     if (imageUrl === undefined) return reply({ error: "Store assets temporarily unavailable" }, 503);
     if (!imageUrl) return reply({ kind, clientRequestId, status: "PENDING" }, 202);
     return reply({ kind, clientRequestId, status: "COMPLETED", remainingBalance, imageUrl });
   }
 
   if (!isR2Configured()) return reply({ error: "Image storage is not configured" }, 503);
-  const assets = await listPackStoreAssets(userId, id).catch(() => null);
+  const assets = await listPackStoreAssets(userId, rows[0].id).catch(() => null);
   if (!assets) return reply({ error: "Store assets temporarily unavailable" }, 503);
   return reply({ assets, creditCost: getStoreAssetCreditCost() });
 }
@@ -161,14 +162,15 @@ export async function POST(
       { status: 409 }
     );
   }
-  const clientRequestId = data.clientRequestId ?? crypto.randomUUID();
-  const refId = assetRef(id, data.kind, clientRequestId);
+  // Concurrent retries must contend on the same unique ledger entry.
+  const clientRequestId = data.clientRequestId?.toLowerCase() ?? crypto.randomUUID();
+  const refId = assetRef(pack.id, data.kind, clientRequestId);
 
   const remainingBalance = await holdCredits(
     userId,
     creditsCost,
     refId,
-    `Generate store ${data.kind} (${data.platform}) for pack ${id}`
+    `Generate store ${data.kind} (${data.platform}) for pack ${pack.id}`
   );
 
   if (remainingBalance === null) {
@@ -191,7 +193,7 @@ export async function POST(
     const startedAt = Date.now();
     const [master, previousKeys] = await Promise.all([
       getPackMasterImage(pack.masterImageUrl, userId),
-      listPriorStoreAssetKeys(userId, id, data.kind),
+      listPriorStoreAssetKeys(userId, pack.id, data.kind),
     ]);
     const prepMs = Date.now() - startedAt;
     const provider = getImageProvider();
@@ -237,7 +239,7 @@ export async function POST(
     const storageStartedAt = Date.now();
     const uploaded = await uploadPackStoreAsset({
       userId,
-      packId: id,
+      packId: pack.id,
       master: master.source,
       kind: data.kind,
       clientRequestId,

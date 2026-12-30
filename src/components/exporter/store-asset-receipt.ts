@@ -31,8 +31,10 @@ export function assetReceipt(
   data: { kind?: string; clientRequestId?: string; status?: string; remainingBalance?: number; imageUrl?: string },
   request: AssetRequest, userId: string, packId: string
 ) {
-  const { kind, clientRequestId } = request;
-  if (data.kind !== kind || data.clientRequestId !== clientRequestId || !isCreditBalance(data.remainingBalance)) {
+  const { kind } = request;
+  const { clientRequestId } = data;
+  if (data.kind !== kind || typeof clientRequestId !== "string" || !UUID_RE.test(clientRequestId) ||
+    clientRequestId.toLowerCase() !== request.clientRequestId.toLowerCase() || !isCreditBalance(data.remainingBalance)) {
     throw new Error("Invalid asset receipt");
   }
   const { remainingBalance } = data;

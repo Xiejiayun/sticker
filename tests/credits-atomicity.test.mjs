@@ -72,10 +72,38 @@ test("store receipts require an exact owner and charge and reflect the current w
   assert.equal(await credits.holdCredits("artist", 5, ref, "first"), 15);
   assert.equal(await credits.getAssetCreditReceipt("other", ref), null);
   assert.equal(await credits.holdCredits("artist", 5, "another", "second"), 10);
-  assert.deepEqual(await credits.getAssetCreditReceipt("artist", ref), { remainingBalance: 10, refunded: false });
+  assert.deepEqual(await credits.getAssetCreditReceipt("artist", ref), { refId: ref, remainingBalance: 10, refunded: false });
   assert.equal(await credits.addCredits("artist", 5, "REFUND", ref, "refund"), 15);
-  assert.deepEqual(await credits.getAssetCreditReceipt("artist", ref), { remainingBalance: 15, refunded: true });
-  assert.deepEqual(await credits.getAssetCreditReceipt("artist", "another"), { remainingBalance: 15, refunded: false });
+  assert.deepEqual(await credits.getAssetCreditReceipt("artist", ref), { refId: ref, remainingBalance: 15, refunded: true });
+  assert.deepEqual(await credits.getAssetCreditReceipt("artist", "another"), { refId: "another", remainingBalance: 15, refunded: false });
+});
+
+test("old asset holds block case-only replays and match refunds only by the original ledger ID", async t => {
+  const { pg, credits } = await createDbFixture(t);
+  const pack = "cc66bb55-2222-4333-8444-555555555555";
+  const request = "aaaabbbb-cccc-4333-8444-555555555555";
+  const ref = `${pack}:asset:icon:${request}`;
+  const old = `${pack}:asset:icon:${request.toUpperCase()}`;
+  const mixed = `${pack.toUpperCase()}:asset:icon:${request}`;
+  await pg.exec(`insert into "user" (id, name, email) values ('artist','Artist','artist@example.invalid');
+    insert into credit_wallets (user_id, balance) values ('artist',15);`);
+  const record = (type, delta, id) => pg.query(
+    "insert into credit_ledger (user_id, type, delta, ref_id) values ('artist',$1,$2,$3)", [type, delta, id]
+  );
+  await record("HOLD", -5, old);
+  assert.equal(await credits.hasCreditHold("artist", ref), true);
+  assert.equal(await credits.holdCredits("artist", 5, ref), null);
+  assert.equal(await credits.getCreditBalance("artist"), 15);
+  assert.equal(await credits.hasCreditHold("artist", ref.replace("icon", "cover")), false);
+  assert.equal(await credits.getAssetCreditReceipt("other", ref), null);
+  assert.equal((await credits.getAssetCreditReceipt("artist", ref)).refId, old);
+  await record("HOLD", -5, mixed);
+  await record("REFUND", 5, mixed);
+  assert.equal((await credits.getAssetCreditReceipt("artist", mixed)).refunded, true);
+  assert.equal((await credits.getAssetCreditReceipt("artist", old)).refunded, false);
+  assert.equal(await credits.getAssetCreditReceipt("artist", ref), null, "Ambiguous spelling cannot confirm either charge");
+  assert.equal(await credits.holdCredits("artist", 5, ref), null);
+  assert.equal(await credits.getCreditBalance("artist"), 15);
 });
 
 test("Stripe webhook settlement commits order, wallet, and PURCHASE ledger atomically and tolerates retries", async (t) => {
