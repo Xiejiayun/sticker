@@ -117,15 +117,16 @@ test("signed-in studio uploads two photos and submits generation without request
   const generate = page.getByRole("button", {
     name: /Generate HD Pack|一键生成高清表情包/,
   });
-  const png = await page.evaluate(() => {
+  const images = await page.evaluate(() => [2, 4].map(size => {
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 2;
+    canvas.width = canvas.height = size;
     return canvas.toDataURL("image/png").split(",")[1];
-  });
+  }));
   await Promise.all([
-    page.waitForResponse(response => response.request().method() === "PUT" && response.url().endsWith("/2.jpg")),
-    page.locator('input[type="file"]').setInputFiles(["first.png", "second.png"].map(name => ({
-      name, mimeType: "image/png", buffer: Buffer.from(png, "base64"),
+    ...[1, 2].map(number => page.waitForResponse(response =>
+      response.request().method() === "PUT" && response.url().endsWith(`/${number}.jpg`))),
+    page.locator('input[type="file"]').setInputFiles(images.map((png, index) => ({
+      name: `photo-${index}.png`, mimeType: "image/png", buffer: Buffer.from(png, "base64"),
     }))),
   ]);
   await page.getByTestId("step1-skip-to-pack-btn").click();
@@ -140,7 +141,22 @@ test("signed-in studio uploads two photos and submits generation without request
   assert.equal(presigns.length, 2);
   assert.equal(uploads.length, 2);
   assert.equal(generations.length, 1);
-  assert.deepEqual(generations[0].postDataJSON().references.map(ref => ref.url), uploads.map(upload => upload.url()));
+  // The uploads run in parallel. Identify each photo by its pixels, regardless of PUT order.
+  const byWidth = new Map();
+  for (const upload of uploads) {
+    const width = await page.evaluate(async bytes => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      const width = image.width;
+      image.close();
+      return width;
+    }, [...upload.postDataBuffer()]);
+    byWidth.set(width, upload.url());
+  }
+  assert.deepEqual(new Set(byWidth.keys()), new Set([2, 4]));
+  assert.deepEqual(generations[0].postDataJSON().references.map(({ url, role }) => ({ url, role })), [
+    { url: byWidth.get(2), role: "character" },
+    { url: byWidth.get(4), role: "outfit" },
+  ]);
   for (const request of [...presigns, ...generations]) assert.equal(await request.headerValue("x-turnstile-token"), null);
   assert.deepEqual(challenges, []);
   assert.equal(await page.getByRole("dialog").count(), 0);

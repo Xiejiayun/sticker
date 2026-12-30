@@ -534,8 +534,8 @@ export function StudioWorkspace({
   const removedRefIdsRef = useRef<Set<string>>(new Set());
   const referencesRef = useRef<UploadedReference[]>(references);
   referencesRef.current = references;
-  const submittingRef = useRef(false);
-  const exploringRef = useRef(false);
+  // Guard all three actions synchronously, before React disables their controls.
+  const workflowActionRef = useRef(false);
   const planningRef = useRef<AbortController | null>(null);
   const lookHistoryLengthRef = useRef(0);
   lookHistoryLengthRef.current = lookHistory.length;
@@ -808,19 +808,21 @@ export function StudioWorkspace({
   const activeRebate = (gridSize === "4x4" ? cost4x4 : cost3x3) - currentCost;
   const isGenerating =
     submitting || activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
+  const lookBusy = exploringLook || lockingLook;
+  const workflowBusy = isGenerating || lookBusy;
   const hasInsufficientCredits =
     Boolean(session?.user) && balance !== null && balance < currentCost;
 
-  // Warn before accidentally closing/refreshing tab while AI generation is active
+  // A pending character upload also needs to finish before leaving the page.
   useEffect(() => {
-    if ((!isGenerating || statusCheck) && !exploringLook) return;
+    if ((!isGenerating || statusCheck) && !lookBusy) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isGenerating, statusCheck, exploringLook]);
+  }, [isGenerating, statusCheck, lookBusy]);
 
   // Fetch credit balance (via shared dedup store) and recover any unfinished/lost-response generation request
   useEffect(() => {
@@ -948,6 +950,7 @@ export function StudioWorkspace({
   }, [activeJobId, activeJobStatus, statusCheck, userId, clearUsedRebate]);
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
+    if (workflowActionRef.current || workflowBusy) return;
     setStepHint(null);
     if (nextStep > 1 && !options?.skipValidation) {
       const hasInput = Boolean(userPrompt.trim() || referencesRef.current.length > 0 || lockedAnchor);
@@ -1689,8 +1692,10 @@ export function StudioWorkspace({
     options?: { needPreviewUrl?: boolean }
   ): Promise<{ url: string; previewUrl: string; mimeType: string }> {
     const sha256 = await computeBlobSha256Hex(blob);
+    const signal = AbortSignal.timeout(60_000);
     const presignRes = await fetch("/api/uploads/presign", {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contentType: mimeType,
@@ -1730,6 +1735,7 @@ export function StudioWorkspace({
     if (!skipPut) {
       const putRes = await fetch(presign.uploadUrl!, {
         method: presign.method ?? "PUT",
+        signal,
         headers: {
           "Content-Type": mimeType,
           ...(presign.headers ?? {}),
@@ -1855,7 +1861,7 @@ export function StudioWorkspace({
     quickTweaks?: string[];
     tweakInstruction?: string;
   }) {
-    if (exploringRef.current) return;
+    if (workflowActionRef.current || workflowBusy) return;
     setLookError(null);
     setError(null);
 
@@ -1876,7 +1882,7 @@ export function StudioWorkspace({
       return;
     }
 
-    exploringRef.current = true;
+    workflowActionRef.current = true;
     setExploringLook(true);
     setExploringMode(params.mode);
     try {
@@ -1989,7 +1995,7 @@ export function StudioWorkspace({
     } catch (err) {
       setLookError(errorCopy(copy, err, "Look preview generation failed"));
     } finally {
-      exploringRef.current = false;
+      workflowActionRef.current = false;
       setExploringLook(false);
     }
   }
@@ -1998,6 +2004,8 @@ export function StudioWorkspace({
     candidate: LookCandidateItem,
     sourceLook: LookHistoryEntry
   ) {
+    if (workflowActionRef.current || workflowBusy) return;
+    workflowActionRef.current = true;
     setLookError(null);
     setLockingLook(true);
     try {
@@ -2025,6 +2033,7 @@ export function StudioWorkspace({
     } catch (err) {
       setLookError(errorCopy(copy, err, "Failed to upload reference image"));
     } finally {
+      workflowActionRef.current = false;
       setLockingLook(false);
     }
   }
@@ -2067,7 +2076,7 @@ export function StudioWorkspace({
   }
 
   async function handleGenerate() {
-    if (submittingRef.current) return;
+    if (workflowActionRef.current || workflowBusy) return;
     setError(null);
 
     if (!session?.user) {
@@ -2094,7 +2103,7 @@ export function StudioWorkspace({
       return;
     }
 
-    submittingRef.current = true;
+    workflowActionRef.current = true;
     setSubmitting(true);
     setActiveJob(null);
     setRecoveredNotice(false);
@@ -2289,7 +2298,7 @@ export function StudioWorkspace({
         );
       }
     } finally {
-      submittingRef.current = false;
+      workflowActionRef.current = false;
       setSubmitting(false);
     }
   }
@@ -2399,7 +2408,7 @@ export function StudioWorkspace({
           type="button"
           data-testid="stepper-step-1"
           aria-current={!isGenerating && workflowStep === 1 ? "step" : undefined}
-          disabled={isGenerating}
+          disabled={workflowBusy}
           onClick={() => navigateToStep(1, { skipValidation: true })}
           className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
             !isGenerating && workflowStep === 1
@@ -2439,7 +2448,7 @@ export function StudioWorkspace({
           type="button"
           data-testid="stepper-step-2"
           aria-current={!isGenerating && workflowStep === 2 ? "step" : undefined}
-          disabled={isGenerating}
+          disabled={workflowBusy}
           onClick={() => navigateToStep(2)}
           className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
             !isGenerating && workflowStep === 2
@@ -2479,7 +2488,7 @@ export function StudioWorkspace({
           type="button"
           data-testid="stepper-step-3"
           aria-current={isGenerating || workflowStep === 3 ? "step" : undefined}
-          disabled={isGenerating}
+          disabled={workflowBusy}
           onClick={() => navigateToStep(3)}
           className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
             isGenerating
@@ -2597,8 +2606,9 @@ export function StudioWorkspace({
           <div className="flex max-w-full flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={lookBusy}
               onClick={() => navigateToStep(1, { skipValidation: true })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Pencil className="h-3 w-3" />
               <span>{copy("Edit Character")}</span>
@@ -2938,7 +2948,11 @@ export function StudioWorkspace({
 
       {/* STEP 2: Character Lookbook & Anchor Lock (Focused Stage) */}
       {!isGenerating && workflowStep === 2 && (
-      <div data-testid="studio-stage-2">
+      <fieldset
+        data-testid="studio-stage-2"
+        disabled={lookBusy}
+        className="min-w-0 disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-60"
+      >
         <CharacterLookbookPanel
           isAuthenticated={Boolean(session?.user)}
           balance={balance}
@@ -2966,7 +2980,7 @@ export function StudioWorkspace({
           locking={lockingLook}
           lookError={lookError}
         />
-      </div>
+      </fieldset>
       )}
 
       {/* STEP 3: Pack Setup, Expressions & Generate (Focused Stage) */}
@@ -3896,7 +3910,7 @@ export function StudioWorkspace({
                 type="button"
                 data-testid="step2-back-btn"
                 onClick={() => navigateToStep(1, { skipValidation: true })}
-                disabled={exploringLook || lockingLook}
+                disabled={lookBusy}
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer disabled:opacity-50"
               >
                 <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
@@ -3915,7 +3929,7 @@ export function StudioWorkspace({
                 type="button"
                 data-testid="step2-next-btn"
                 onClick={() => navigateToStep(3)}
-                disabled={exploringLook || lockingLook}
+                disabled={lookBusy}
                 className={`sticker-btn inline-flex items-center gap-2 px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-black cursor-pointer disabled:opacity-55 ${
                   lockedAnchor
                     ? "bg-[#0F766E] text-white"
@@ -3983,7 +3997,7 @@ export function StudioWorkspace({
                     type="button"
                     data-testid="generate-pack-btn"
                     onClick={handleGenerate}
-                    disabled={isGenerating || exploringLook || anyUploading}
+                    disabled={workflowBusy || anyUploading}
                     className="sticker-btn flex items-center gap-2 bg-[#E04848] px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
                   >
                     <Sparkles className="h-4 w-4" />
