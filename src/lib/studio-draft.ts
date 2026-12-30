@@ -343,6 +343,10 @@ export interface PendingGenerationRecord {
   payloadFingerprint?: string;
 }
 
+// Only the browser writes here. Keep the same retry identity even if this
+// tab cannot access sessionStorage or runs out of quota mid-request.
+const pageRequests = new Map<string, PendingGenerationRecord>();
+
 export interface GenerationFingerprintInput {
   userPrompt: string;
   styleId: string;
@@ -409,45 +413,44 @@ export function readPendingGeneration(
   storage?: Pick<Storage, "getItem" | "removeItem">,
   now = Date.now()
 ): PendingGenerationRecord | null {
+  let pending = storage ? undefined : pageRequests.get(userId);
   try {
-    const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
-    if (!target) return null;
-    const key = pendingGenerationKey(userId);
-    const own = target.getItem(key);
-    const parsed = parsePendingGeneration(own ?? target.getItem(PENDING_GENERATION_STORAGE_KEY), userId);
-    if (!parsed) return null;
-    if (now - parsed.createdAt > PENDING_GENERATION_TTL_MS) {
-      target.removeItem(own === null ? PENDING_GENERATION_STORAGE_KEY : key);
-      return null;
+    if (!pending) {
+      const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+      if (!target) return null;
+      const raw = target.getItem(pendingGenerationKey(userId)) ?? target.getItem(PENDING_GENERATION_STORAGE_KEY);
+      pending = parsePendingGeneration(raw, userId) ?? undefined;
     }
-    if (
-      expectedFingerprint &&
-      typeof parsed.payloadFingerprint === "string" &&
-      parsed.payloadFingerprint.length > 0 &&
-      parsed.payloadFingerprint !== expectedFingerprint
-    ) {
-      return null;
-    }
-    return parsed;
   } catch {
     return null;
   }
+  if (!pending) return null;
+  if (now - pending.createdAt > PENDING_GENERATION_TTL_MS) {
+    clearPendingGeneration(userId, pending.packId, storage);
+    return null;
+  }
+  if (expectedFingerprint && pending.payloadFingerprint && pending.payloadFingerprint !== expectedFingerprint) {
+    return null;
+  }
+  return pending;
 }
 
 export function savePendingGeneration(
   record: PendingGenerationRecord,
   storage?: DraftStorage
-): void {
+): boolean {
+  if (!storage && typeof window !== "undefined") pageRequests.set(record.userId, record);
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
-    if (!target) return;
+    if (!target) return false;
     target.setItem(pendingGenerationKey(record.userId), JSON.stringify(record));
     // Retire only this author's pre-upgrade receipt, and only after saving its replacement.
     if (parsePendingGeneration(target.getItem(PENDING_GENERATION_STORAGE_KEY), record.userId)) {
       target.removeItem(PENDING_GENERATION_STORAGE_KEY);
     }
+    return true;
   } catch {
-    // Ignore storage errors
+    return false;
   }
 }
 
@@ -456,6 +459,7 @@ export function clearPendingGeneration(
   packId: string,
   storage?: Pick<Storage, "getItem" | "removeItem">
 ): void {
+  if (!storage && pageRequests.get(userId)?.packId === packId) pageRequests.delete(userId);
   try {
     const target = storage ?? (typeof sessionStorage !== "undefined" ? sessionStorage : null);
     if (!target) return;
@@ -464,6 +468,6 @@ export function clearPendingGeneration(
       if (parsePendingGeneration(target.getItem(key), userId)?.packId === packId) target.removeItem(key);
     }
   } catch {
-    // Ignore storage errors
+    console.warn("Could not clear the stored pack request");
   }
 }

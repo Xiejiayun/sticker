@@ -1982,6 +1982,46 @@ test('studio restores each author’s interrupted pack after submissions in anot
   assert.equal(requests.length, 4);
 });
 
+test('studio retries a disconnected pack in memory when browser storage is unavailable', async suite => {
+  const posts = [], probes = [];
+  const page = await browserFixture(suite, async route => {
+    const body = route.request().postDataJSON();
+    posts.push(body.clientRequestId);
+    if (posts.length === 1) return route.abort('connectionreset');
+    if (posts.length === 2) return route.fulfill({ status:524, contentType:'text/html', body:'Timeout' });
+    const packId = await derivePackIdFromRequest(user.id, body.clientRequestId);
+    return route.fulfill({ json:{ pack:{ id:packId, status:'FAILED', gridSize:body.gridSize }, remainingBalance:100 } });
+  });
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await page.route('**/api/packs/*', route => {
+    probes.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status:503, json:{} });
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  const failed = page.getByText('Generation Failed (Credits Auto-Refunded)');
+  for (let i = 1; i <= 2; i++) {
+    await generate.click();
+    await page.getByRole('alert').filter({ hasText:'Retry on this page' }).waitFor({ timeout:5000 });
+    assert.equal(posts.length, i);
+    assert.equal(await pendingPack(page), null);
+    assert.equal(await failed.count(), 0);
+  }
+  await generate.click();
+  await failed.waitFor({ timeout:5000 });
+  assert.deepEqual(posts, Array(3).fill(posts[0]));
+  assert.deepEqual([...new Set(probes)], [`/api/packs/${await derivePackIdFromRequest(user.id, posts[0])}`]);
+  await generate.click();
+  await failed.waitFor({ timeout:5000 });
+  assert.equal(posts.length, 4);
+  assert.notEqual(posts[3], posts[0], 'a settled request can be followed by a new generation');
+});
+
 test('studio can submit a changed pack after an early 404 without replaying the old draft', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {

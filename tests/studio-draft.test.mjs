@@ -77,6 +77,34 @@ test("pack recovery preserves other owners and ignores late results for a supers
   assert.equal(read("a"), null);
 });
 
+test("page-only pack retries respect the author, draft, request and expiry when storage is denied", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+    else delete globalThis.sessionStorage;
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else delete globalThis.window;
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    get() { throw new DOMException("Blocked", "SecurityError"); },
+  });
+  const pending = {
+    userId: "blocked", clientRequestId: "retry", packId: "unconfirmed",
+    gridSize: "3x3", payloadFingerprint: "cat", createdAt: 100,
+  };
+  assert.equal(savePendingGeneration(pending), false);
+  const read = (userId, fingerprint, now = 200) => readPendingGeneration(userId, fingerprint, undefined, now);
+  assert.equal(read("other", "cat"), null);
+  assert.equal(read("blocked", "dog"), null);
+  clearPendingGeneration("blocked", "old");
+  assert.deepEqual(read("blocked", "cat"), pending);
+  assert.equal(read("blocked", "cat", PENDING_GENERATION_TTL_MS + 101), null);
+  assert.equal(read("blocked", "cat"), null);
+});
+
 test("studio-draft stores stable reference URLs without signatures/image bytes and isolates accounts", () => {
   const storage = memoryStorage();
   writeStudioDraft(

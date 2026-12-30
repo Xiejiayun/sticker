@@ -443,6 +443,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Closest to your photo/details",
   "Comparing 4 styles ({value0}/4):",
   "Connection lost ({value0}). Retrying or reloading will check your original request first without charging twice.",
+  "The request is unconfirmed. Retry on this page without changing the pack. Your browser couldn’t save the request for recovery after a reload.",
   "Continue without photos",
   "Could not restore the draft photos. Your draft is still saved.",
   "Creation progress",

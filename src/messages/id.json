@@ -1491,6 +1491,7 @@
     "mbec90c6c": "Kredit tidak cukup (membutuhkan {value0}). Silakan isi ulang Harga.",
     "m934d6fc5": "Gagal memulai pembuatan",
     "m356f60f": "Koneksi terputus ({value0}). Mencoba lagi atau memuat ulang akan memeriksa permintaan awal Anda terlebih dahulu tanpa membebankan biaya dua kali.",
+    "m6e73b3e0": "Permintaan belum terkonfirmasi. Coba lagi di halaman ini tanpa mengubah paket. Browser tidak dapat menyimpan permintaan untuk dipulihkan setelah halaman dimuat ulang.",
     "ma2e5b7c5": "Studio Stiker",
     "mcb1506c7": "Kredit: ",
     "mbe24acdc": "Masuk untuk Membuat",
