@@ -366,6 +366,86 @@ test('late store generation keeps the chosen crop and replaces the previously li
   assert.deepEqual(requests, ['GET', 'POST']);
 });
 
+test('store bundles wait only for selected AI assets and use the new image when ready', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const endpoint = `**/api/packs/${id}/assets`;
+  const posts = [];
+  let generation;
+  await page.route(endpoint, async route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    const request = route.request().postDataJSON();
+    posts.push(request.kind);
+    await generation.promise;
+    if (posts.length === 1) return route.fulfill({ status:201, json:storeReceipt(request) });
+    return route.fulfill({ status:402, json:{ code:'INSUFFICIENT_CREDITS' } });
+  });
+  const redCover = await page.evaluate(() => {
+    const surface = document.createElement('canvas');
+    surface.width = surface.height = 240;
+    const ctx = surface.getContext('2d');
+    ctx.fillStyle = '#ff0000';
+    ctx.fillRect(40, 40, 160, 160);
+    return surface.toDataURL().split(',')[1];
+  });
+  await page.route('**/media/**/assets/cover-*.png*', route =>
+    route.fulfill({ contentType:'image/png', body:Buffer.from(redCover, 'base64') }));
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const wechat = panel.getByRole('button', { name:/^WeChat Sticker Store/ });
+  await wechat.click();
+  const bundle = panel.getByRole('button', { name:/^Export WeChat/ });
+  const ready = bundle.and(page.locator('button:enabled'));
+  await ready.waitFor();
+  const include = panel.getByRole('checkbox', { name:'Include in bundle' });
+  for (const [kind, label] of [
+    ['cover', /^Store Cover/], ['cover', /^Store Cover/], ['icon', /^Chat Panel Icon/],
+    ['banner', /^Detail Banner/], ['reward_guide', /^Appreciation Guide/], ['reward_thanks', /^Appreciation Thanks/],
+  ]) {
+    const card = panel.getByRole('group', { name:label });
+    const ai = card.getByRole('button', { name:'✨ AI' });
+    await ai.click();
+    generation = Promise.withResolvers();
+    const generate = card.getByRole('button', { name:/Generate AI|Regenerate/ });
+    const [request] = await Promise.all([page.waitForRequest(endpoint), generate.click()]);
+    assert.equal(request.postDataJSON().kind, kind);
+    await card.getByRole('button', { name:/Generating/ }).waitFor();
+    assert.equal(await bundle.isDisabled(), true, kind);
+    await panel.getByRole('status').filter({ hasText:"The selected AI image isn't ready" }).waitFor();
+    if (posts.length === 1) {
+      await panel.getByRole('button', { name:/^LINE Creators Market/ }).click();
+      assert.equal(await panel.getByRole('button', { name:/^Export LINE/ }).isDisabled(), true);
+      await panel.getByRole('button', { name:/^Discord/ }).click();
+      await download(page, panel.getByRole('button', { name:/^Export Discord/ }), /_discord_emoji_store_/);
+      await wechat.click();
+      assert.equal(await bundle.isDisabled(), true);
+      await card.getByRole('button', { name:'Sticker', exact:true }).click();
+      const manual = await JSZip.loadAsync(await download(page, bundle));
+      const cover = await manual.file('03_表情封面_240x240.png').async('nodebuffer');
+      assert.equal((await inspectFile(page, cover, 'image/png')).frames[0].red, 0);
+      await ai.click();
+      assert.equal(await bundle.isDisabled(), true);
+    }
+    if (kind.startsWith('reward_')) {
+      await include.uncheck();
+      assert.equal(await bundle.isEnabled(), true);
+      await include.check();
+      assert.equal(await bundle.isDisabled(), true);
+    }
+    generation.resolve();
+    await ready.waitFor();
+    if (posts.length === 1) {
+      const result = await JSZip.loadAsync(await download(page, bundle));
+      const cover = await result.file('03_表情封面_240x240.png').async('nodebuffer');
+      assert.equal((await inspectFile(page, cover, 'image/png')).frames[0].red, 255);
+    } else {
+      await panel.getByText('Insufficient credits (needs 5).', { exact:true }).waitFor();
+    }
+  }
+  assert.deepEqual(posts, ['cover', 'cover', 'icon', 'banner', 'reward_guide', 'reward_thanks']);
+});
+
 test('unreadable store media drops all five stale previews and retries with one free listing', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   const listing = Promise.withResolvers();
@@ -614,6 +694,8 @@ test('store recovers one paid request across disconnect, reload and mismatched r
   await generate.click();
   await retry.waitFor();
   assert.equal(await generate.isDisabled(), true);
+  const bundle = panel.getByRole('button', { name:/^Export WhatsApp/ });
+  assert.equal(await bundle.isDisabled(), true);
   assert.match(original.clientRequestId, UUID_RE);
   const request = { kind:'icon', clientRequestId:original.clientRequestId };
   assert.deepEqual((await saved()).map(item => JSON.parse(item)), [request]);
@@ -631,6 +713,7 @@ test('store recovers one paid request across disconnect, reload and mismatched r
   assert.equal(await generate.isDisabled(), true);
   await icon.getByRole('button', { name:'Crop' }).click();
   await icon.getByRole('button', { name:'Full Center' }).click();
+  await bundle.and(page.locator('button:enabled')).waitFor();
   await Promise.all([page.waitForResponse('**/api/credits?summary=1'), retry.click()]);
   await retry.waitFor({ state:'hidden' });
   assert.equal(await icon.getByRole('button', { name:'Full Center', pressed:true }).count(), 1);
