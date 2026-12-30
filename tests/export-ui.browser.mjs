@@ -1570,6 +1570,43 @@ for (const remix of [false, true]) {
   });
 }
 
+for (const remix of [false, true]) {
+  test(`a used ${remix ? 'Remix' : 'preset'} link cannot overwrite another author's draft on sign-out`, async suite => {
+    const page = await browserFixture(suite);
+    let signedIn = true;
+    await page.route('**/api/auth/get-session*', route => route.fulfill({
+      json:signedIn ? { user, session:{ userId:user.id } } : null,
+    }));
+    await page.route('**/api/auth/sign-out', route => {
+      signedIn = false;
+      return route.fulfill({ json:{ success:true } });
+    });
+    const link = new URL('/studio?style=pixel-retro&theme=daily-essentials', origin);
+    if (remix) link.searchParams.set('remix', '1');
+    await page.goto(link.href);
+    await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+    await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key))?.entryId, studioDraftKey(user.id));
+    await page.evaluate(key => sessionStorage.setItem(key, JSON.stringify({
+      userPrompt:'Guest owl', styleId:'flat-vector', themeId:'family-check-in', gridSize:'3x3',
+      workflowStep:3, captionMode:'en', editedIndices:[0], slots:[{ index:0, pose:'wave', caption:'Stay up late' }],
+    })), studioDraftKey(null));
+    await page.getByRole('button', { name:'Sign Out', exact:true }).click();
+    await page.locator('header a[href$="/auth"]').waitFor();
+
+    for (const step of ['sign-out', 'reload']) {
+      if (step === 'reload') await page.reload();
+      await page.getByTestId('studio-stage-3').waitFor();
+      const family = page.getByRole('button', { name:'Family Check-ins', exact:true });
+      assert.equal(await family.getAttribute('aria-pressed'), 'true', step);
+      assert.equal(await page.getByLabel('Caption for #1', { exact:true }).inputValue(), 'Stay up late');
+      assert.equal(await page.getByText(/Kept your character/).count(), 0);
+    }
+    await page.getByTestId('stepper-step-1').click();
+    assert.equal(await page.locator('#studio-prompt').inputValue(), 'Guest owl');
+    await page.getByRole('button', { name:/Flat Vector Sticker/ }).getByText('Selected', { exact:true }).waitFor();
+  });
+}
+
 test('studio restores authored captions and language after No Text without submitting hidden text', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {

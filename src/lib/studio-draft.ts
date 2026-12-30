@@ -60,6 +60,11 @@ export interface StudioDraft {
 
 const VALID_ROLES = new Set<DraftReferenceRole>(["character", "pet", "outfit", "prop"]);
 
+export function canApplyStudioEntry(userId: string | null): boolean {
+  const entryId = typeof window !== "undefined" && window.history.state?.stickerjamStudioEntry;
+  return typeof entryId !== "string" || readStudioDraft(userId)?.entryId === entryId;
+}
+
 export function getStudioEntryId(): string {
   const { state } = window.history;
   if (typeof state?.stickerjamStudioEntry === "string") return state.stickerjamStudioEntry;
