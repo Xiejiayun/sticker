@@ -348,6 +348,53 @@ test("store listings prefer the latest upload across formats, names and pages af
   assert.equal(new URL((await list()).banner).pathname, new URL(assets.banner).pathname);
 });
 
+test("overlapping store generations keep their own images and only replace earlier files of that kind", async () => {
+  const userId = "user-a";
+  const packId = "11111111-2222-4333-8444-555555555555";
+  const prefix = `packs/${userId}/${packId}/assets/`;
+  const old = prefix + "cover.png";
+  const icon = prefix + "icon.png";
+  const objects = new Map();
+  const r2 = loadR2Module({
+    R2_SIGNING_SECRET: secret, NEXT_PUBLIC_APP_URL: origin,
+    STICKER_IMAGES: {
+      async put(key, bytes) {
+        objects.set(key, bytes[0]);
+        return { key, version: String(bytes[0]) };
+      },
+      async list({ prefix }) {
+        const keys = Array.from(objects.keys()).filter((key) => key.startsWith(prefix));
+        return { objects: keys.map((key) => ({ key })), truncated: false };
+      },
+      async delete(keys) {
+        for (const key of keys) objects.delete(key);
+      },
+    },
+  });
+  for (const format of ["image/png", "image/webp"]) {
+    objects.clear();
+    objects.set(old, 0);
+    objects.set(icon, 9);
+    const previousKeys = await r2.listPriorStoreAssetKeys(userId, packId, "cover");
+    assert.deepEqual(previousKeys, [old]);
+    const upload = (byte, contentType) => r2.uploadPackStoreAsset({
+      userId, packId, kind: "cover", clientRequestId: crypto.randomUUID(), previousKeys,
+      body: new Uint8Array([byte]), contentType,
+    });
+    // The slower provider returns after the first generation has already completed.
+    const a = await upload(1, "image/png");
+    const b = await upload(2, format);
+    assert.notEqual(a.url, b.url);
+    assert.equal(objects.get(objectKey(a.url, origin)), 1);
+    assert.equal(objects.get(objectKey(b.url, origin)), 2);
+    assert.equal(objects.has(old), false);
+    assert.equal(objects.get(icon), 9);
+    assert.equal(objects.size, 3);
+    const newer = await r2.listPriorStoreAssetKeys(userId, packId, "cover");
+    assert.deepEqual(newer, [objectKey(a.url, origin), objectKey(b.url, origin)]);
+  }
+});
+
 test("regenerated store assets replace cached previews and exports even in the same signing hour", async (t) => {
   t.mock.method(Date, "now", () => Date.UTC(2026, 11, 30, 10, 5));
   const packId = "11111111-2222-4333-8444-555555555555";
@@ -368,14 +415,16 @@ test("regenerated store assets replace cached previews and exports even in the s
   });
 
   for (const kind of ["cover", "icon", "banner", "reward_guide", "reward_thanks"]) {
+    const clientRequestId = crypto.randomUUID();
     const upload = (byte) => r2.uploadPackStoreAsset({
-      userId: "user-a", packId, kind, body: new Uint8Array([byte]), contentType: "image/png",
+      userId: "user-a", packId, kind, clientRequestId, previousKeys: [],
+      body: new Uint8Array([byte]), contentType: "image/png",
     });
     const list = async () => (await r2.listPackStoreAssets("user-a", packId))[kind];
     const first = await upload(1);
     assert.equal(await list(), first.readUrl);
     const second = await upload(2);
-    assert.equal(second.url, first.url, "canonical storage key stays stable");
+    assert.equal(second.url, first.url, "the same request has a stable canonical storage key");
     assert.notEqual(second.readUrl, first.readUrl, `${kind} must invalidate the image cache`);
     assert.equal(await list(), second.readUrl);
     assert.equal(await verifyImageUrl(new URL(second.readUrl), "GET", secret), true);
@@ -417,10 +466,12 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
     userId: "user-a",
     packId: "11111111-2222-4333-8444-555555555555",
     kind: "banner",
+    clientRequestId: "22222222-2222-4333-8444-555555555555",
+    previousKeys: [],
     body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
     contentType: "image/jpeg",
   });
-  assert.equal(jpegAsset.url, `${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/assets/banner.jpg`);
+  assert.equal(jpegAsset.url, `${origin}/media/packs/user-a/11111111-2222-4333-8444-555555555555/assets/banner-22222222-2222-4333-8444-555555555555.jpg`);
   assert.equal(puts[1].options.httpMetadata.cacheControl, "private, max-age=60");
   assert.equal(puts[1].options.httpMetadata.contentType, "image/jpeg");
 

@@ -331,6 +331,7 @@ function assetRouteFixture(generateAsset, options = {}) {
     },
     "@/lib/r2": {
       isR2Configured: () => options.storageConfigured ?? true,
+      listPriorStoreAssetKeys: options.priorKeys ?? (async () => []),
       listPackStoreAssets: options.listAssets ?? (async () => ({
         banner: `${ORIGIN}/media/packs/user-a/${VALID_UUID}/assets/banner.png?signature=read`,
       })),
@@ -341,7 +342,7 @@ function assetRouteFixture(generateAsset, options = {}) {
       },
       uploadPackStoreAsset: async (params) => {
         state.uploaded.push(params);
-        const readUrl = `${ORIGIN}/media/packs/${params.userId}/${params.packId}/assets/${params.kind}.png?signature=ok`;
+        const readUrl = `${ORIGIN}/media/packs/${params.userId}/${params.packId}/assets/${params.kind}-${params.clientRequestId}.png?signature=ok`;
         return { url: readUrl.split("?")[0], readUrl };
       },
     },
@@ -374,6 +375,31 @@ function assetRouteFixture(generateAsset, options = {}) {
 
   return { state, GET: mod.exports.GET, POST: mod.exports.POST };
 }
+
+test("the asset route captures previous keys before starting the provider and uses the billed request ID", async () => {
+  const previousKeys = [`packs/user-a/${VALID_UUID}/assets/banner.webp`];
+  const clientRequestId = crypto.randomUUID();
+  const events = [];
+  const { POST, state } = assetRouteFixture(async () => {
+    events.push("generate");
+    return { imageBytes: new Uint8Array([1]), mimeType: "image/png" };
+  }, {
+    priorKeys: async (...args) => {
+      assert.deepEqual(args, ["user-a", VALID_UUID, "banner"]);
+      events.push("list");
+      return previousKeys;
+    },
+  });
+  const res = await POST(new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "banner", clientRequestId }),
+  }), { params: Promise.resolve({ id: VALID_UUID }) });
+  assert.equal(res.status, 201);
+  assert.deepEqual(events, ["list", "generate"]);
+  assert.equal(state.uploaded[0].clientRequestId, clientRequestId);
+  assert.deepEqual(state.uploaded[0].previousKeys, previousKeys);
+  assert.equal((await res.json()).clientRequestId, clientRequestId);
+});
 
 test("an asset request using the final credits is a duplicate on replay", async () => {
   const { POST, state } = assetRouteFixture(async () => ({
@@ -451,6 +477,7 @@ test("GET and POST /api/packs/[id]/assets handle auth, credits, AI generation, a
   assert.equal(seenReq.resolution, "1K");
   assert.match(seenReq.prompt, /drinking iced coffee in a sunny park/);
   assert.equal(ok.state.uploaded.length, 1);
+  assert.match(ok.state.uploaded[0].clientRequestId, /^[a-f0-9-]{36}$/);
 
   // Provider error refunds credits
   const fail = assetRouteFixture(async () => {

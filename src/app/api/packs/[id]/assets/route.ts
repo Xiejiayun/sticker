@@ -16,6 +16,7 @@ import {
   getPackMasterImage,
   isR2Configured,
   listPackStoreAssets,
+  listPriorStoreAssetKeys,
   uploadPackStoreAsset,
 } from "@/lib/r2";
 import { getImageProvider } from "@/lib/ai/factory";
@@ -139,9 +140,8 @@ export async function POST(
       { status: 409 }
     );
   }
-  const refId = data.clientRequestId
-    ? `${id}:asset:${data.kind}:${data.clientRequestId}`
-    : `${id}:asset:${data.kind}:${crypto.randomUUID().slice(0, 8)}`;
+  const clientRequestId = data.clientRequestId ?? crypto.randomUUID();
+  const refId = `${id}:asset:${data.kind}:${clientRequestId}`;
 
   const remainingBalance = await holdCredits(
     userId,
@@ -168,7 +168,10 @@ export async function POST(
 
   try {
     const startedAt = Date.now();
-    const masterBlob = await getPackMasterImage(pack.masterImageUrl, userId);
+    const [masterBlob, previousKeys] = await Promise.all([
+      getPackMasterImage(pack.masterImageUrl, userId),
+      listPriorStoreAssetKeys(userId, id, data.kind),
+    ]);
     const prepMs = Date.now() - startedAt;
     const provider = getImageProvider();
     const supportsNativeTransparent =
@@ -215,6 +218,8 @@ export async function POST(
       userId,
       packId: id,
       kind: data.kind,
+      clientRequestId,
+      previousKeys,
       body: result.imageBytes,
       contentType: result.mimeType,
     });
@@ -227,6 +232,7 @@ export async function POST(
 
     return NextResponse.json(
       {
+        clientRequestId,
         kind: data.kind,
         imageUrl: uploaded.readUrl,
         creditsCost,
