@@ -523,6 +523,7 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
    - `version` 模式执行 `wrangler versions upload`（`--keep-vars`），从**当次命令结构化 JSONL 回执**提取唯一候选 UUID；校验注解提交、`R2_SIGNING_SECRET`、`STICKER_IMAGES`、`ASSETS`、已有全部绑定以及 Turnstile 双钥一致性（防止单钥上线）；二次确认线上仍是原版本后，才执行 `wrangler versions deploy <UUID>@100% --yes`。
    - `full` 模式经审批后执行完整部署，失败时附带只读诊断（仅输出 API 操作名与 HTTP 状态码，不打印响应体或凭据）。
 4. **上线后全量冒烟验收（`npm run verify:deployment`）**：
+   - 验收开始时记录 CI 的 `.next/BUILD_ID`。切流后部分节点可能短暂返回旧 HTML，所有语言的公开页面共用 90 秒传播等待期，每 5 秒复查。只有构建 ID 尚未匹配时才额外等待，其他失败沿用最多 3 次尝试。仍未匹配则报告语言、路径和预期构建，不能用线上返回的 ID 替换验收基准。
    - 核对线上 100% 流量确为本次 UUID，校验线上精确构建 ID、全部 12 种语言公共页与静态资源、`/api/health` 返回 200、匿名 `/api/packs` 返回 401、禁用邮箱登录返回 `400 EMAIL_PASSWORD_DISABLED`，以及开启 Turnstile 时无令牌发起 Google 登录返回 `403 TURNSTILE_REJECTED`（`503` 或旧构建均判失败）。
 
 ### 9.4 失败处置与紧急回滚

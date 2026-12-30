@@ -3,10 +3,35 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const worker = 'sticker';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+// A confirmed Worker promotion can precede the new HTML reaching an edge.
+// Share one grace period across all locales, never one per route.
+export function createDeploymentCheck(buildId, { now = Date.now, wait = sleep } = {}) {
+  if (!buildId.trim()) throw new Error('Missing expected build ID');
+  const deadline = now() + 90_000;
+  return async function verify(probe, page) {
+    for (let attempt = 1; ; attempt++) {
+      let body;
+      try {
+        body = await probe();
+      } catch (error) {
+        if (attempt >= 3) throw error;
+        await wait(5000);
+        continue;
+      }
+      if (page === undefined || body.includes(buildId)) return;
+      if (attempt >= 3 && now() >= deadline) {
+        throw new Error(`${page}: old build is still being served; expected ${buildId}`);
+      }
+      await wait(5000);
+    }
+  };
+}
 
 export function activeVersion(deployment) {
   const versions = deployment?.versions;

@@ -2,28 +2,26 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { getLocaleDirection, supportedLocales } from '../src/i18n/locales.ts';
 import publicRoutes from '../cloudflare/public-routes.json' with { type: 'json' };
+import { createDeploymentCheck } from './worker-release.mjs';
 
 const base = process.env.NEXT_PUBLIC_APP_URL || 'https://sticker.jeremyxie.com';
 const buildId = (await readFile('.next/BUILD_ID', 'utf8')).trim();
+const verify = createDeploymentCheck(buildId);
+console.log(`Checking production against build ${buildId}.`);
 let count = 0;
 
-async function check(route, expected = 200, validate = () => {}, options = {}) {
-  // Read-only retries allow the new version and its assets to propagate.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await fetch(new URL(route, base), {
-        redirect: 'manual', signal: AbortSignal.timeout(20000), ...options,
-      });
-      const bytes = Buffer.from(await response.arrayBuffer());
-      assert.equal(response.status, expected, `${route}: HTTP ${response.status}`);
-      validate(response, bytes.toString('utf8'), bytes);
-      count++;
-      return;
-    } catch (error) {
-      if (attempt === 2) throw error;
-      await new Promise(resolve => setTimeout(resolve, 5000));
-    }
-  }
+async function check(route, expected = 200, validate = () => {}, { pageLocale, ...options } = {}) {
+  await verify(async () => {
+    const response = await fetch(new URL(route, base), {
+      redirect: 'manual', signal: AbortSignal.timeout(20000), ...options,
+    });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const body = bytes.toString('utf8');
+    assert.equal(response.status, expected, `${route}: HTTP ${response.status}`);
+    validate(response, body, bytes);
+    return body;
+  }, pageLocale ? `${pageLocale} ${route}` : undefined);
+  count++;
 }
 
 for (const locale of supportedLocales) {
@@ -34,7 +32,6 @@ for (const locale of supportedLocales) {
       assert.equal(response.headers.get('content-language'), locale);
       assert.ok(body.includes(`lang="${locale}"`), `${route}: wrong document language`);
       assert.ok(body.includes(`dir="${getLocaleDirection(locale)}"`), `${route}: wrong document direction`);
-      assert.ok(body.includes(buildId), `${route}: old build is still being served`);
       assert.ok(body.includes('brand-icon.svg'), `${route}: missing brand icon`);
       if (route === '/auth') {
         assert.ok(
@@ -43,7 +40,7 @@ for (const locale of supportedLocales) {
         );
         assert.equal(body.includes('type="password"'), false, 'Email/password form must not be rendered');
       }
-    }, { headers: { Cookie: `NEXT_LOCALE=${locale}` } });
+    }, { pageLocale: locale, headers: { Cookie: `NEXT_LOCALE=${locale}` } });
   }
 }
 for (const locale of supportedLocales) {
