@@ -1782,7 +1782,7 @@ test('studio preserves draft photos and the locked look until previews can be re
   assert.deepEqual(requests, Array.from({length:3}, () => [photo, anchor]));
 });
 
-test('studio: character lookbook previews 4 styles, refines, locks anchors, and spends each preview rebate once', async suite => {
+async function openLookbook(suite, { refineCost = 2 } = {}) {
   const exploreRequests = [];
   const packRequests = [];
   const lookId1 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1';
@@ -1828,6 +1828,7 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
       exploreRequests.push(body);
       const isRefine = body.mode === 'single_refine';
       const id = isRefine ? lookId2 : lookId1;
+      const cost = isRefine ? refineCost : 2;
       return route.fulfill({
         status: 201,
         json: {
@@ -1838,10 +1839,10 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
           sheetImageUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href,
           canonicalSheetUrl: new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href,
           mimeType: 'image/png',
-          creditsCost: 2,
+          creditsCost: cost,
           rebateEligible: true,
-          rebateAmount: 2,
-          remainingBalance: isRefine ? 96 : 98,
+          rebateAmount: cost,
+          remainingBalance: (isRefine ? 98 : 100) - cost,
         },
       });
     }
@@ -1873,6 +1874,57 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
   await page.locator('#studio-prompt').fill('Orange tabby cat with knit scarf');
   await page.getByTestId('step1-next-btn').click();
   await page.getByTestId('character-lookbook-panel').waitFor();
+  return { page, exploreRequests, packRequests, lookId1, anchorUrl };
+}
+
+for (const locked of [false, true]) {
+  test(`studio keeps a ${locked ? 'locked' : 'new'} look refinement until the user accepts a new price`, async suite => {
+    const { page, exploreRequests } = await openLookbook(suite, { refineCost:4 });
+    await page.getByTestId('generate-look-btn').click();
+    await page.getByTestId('look-candidate-0').waitFor();
+    if (locked) {
+      await page.getByTestId('lock-look-btn').click();
+      await page.getByTestId('studio-stage-3').waitFor();
+      await page.getByTestId('stepper-step-2').click();
+      await page.getByRole('button', { name:'Try Another Look' }).click();
+    }
+    const toggle = page.getByTestId('toggle-refine-look-btn');
+    const submit = page.getByTestId('submit-refine-look-btn');
+    const instruction = page.getByTestId('look-refine-panel').locator('input');
+    const eyes = page.getByRole('button', { name:'Bigger eyes', exact:true });
+    await page.getByTestId('look-candidate-1').click();
+    await toggle.click();
+    await eyes.click();
+    await instruction.fill('Keep the scarf');
+    let rejected;
+    await page.route('**/api/characters/explore', route => {
+      rejected = route.request().postDataJSON();
+      return route.fulfill({ status:409, json:{ code:'CREDIT_COST_CHANGED', creditCost:4 } });
+    }, { times:1 });
+    await submit.click();
+    await page.getByText(/The AI price changed/).first().waitFor();
+    assert.equal(rejected.expectedCreditCost, 2);
+    assert.equal(exploreRequests.length, 1);
+    assert.equal(await instruction.isVisible(), true);
+    assert.equal(await instruction.inputValue(), 'Keep the scarf');
+    assert.equal(await eyes.getAttribute('aria-pressed'), 'true');
+    assert.match(await submit.innerText(), /4 cr/);
+    await submit.click();
+    await page.getByText('Review Your Refined Look').waitFor();
+    assert.equal(exploreRequests.length, 2);
+    assert.equal(exploreRequests[1].expectedCreditCost, 4);
+    assert.equal(exploreRequests[1].styleId, rejected.styleId);
+    assert.equal(exploreRequests[1].tweakInstruction, 'Keep the scarf');
+    assert.deepEqual(exploreRequests[1].quickTweaks, ['bigger-eyes']);
+    await instruction.waitFor({state:'hidden'});
+    await toggle.click();
+    assert.equal(await instruction.inputValue(), '');
+    assert.equal(await eyes.getAttribute('aria-pressed'), 'false');
+  });
+}
+
+test('studio: character lookbook previews 4 styles, refines, locks anchors, and spends each preview rebate once', async suite => {
+  const { page, exploreRequests, packRequests, lookId1, anchorUrl } = await openLookbook(suite);
 
   // 1. Run 4-style look preview (2 credits)
   await page.getByTestId('generate-look-btn').click();
