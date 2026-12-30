@@ -335,29 +335,27 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
     if (!originalQuery || originalQuery.aborted || deleteRequest.current) return;
     const controller = new AbortController();
     deleteRequest.current = controller;
-    const { signal } = controller;
     setDeleteError(null);
     setDeletingId(pack.id);
     try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
       const res = await fetch(`/api/packs/${encodeURIComponent(pack.id)}`, { method: "DELETE", signal });
-      if (signal.aborted) return;
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { retryable?: boolean } | null;
-        if (signal.aborted) return;
-        if (res.status === 409) {
-          setDeleteError(
-            copy("This pack is still generating. Wait for it to finish before deleting.")
-          );
-          return;
-        }
-        if (body?.retryable) {
-          setDeleteError(
-            copy("Cloud storage cleanup failed. The pack was kept so you can retry deletion.")
-          );
-          return;
-        }
-        throw new Error(`HTTP ${res.status}`);
+      signal.throwIfAborted();
+      if (res.status === 409) {
+        setDeleteError(copy("This pack is still generating. Wait for it to finish before deleting."));
+        return;
       }
+      if (res.status === 401 || res.status === 403) {
+        setDeleteError(copy("Failed to delete pack. Please try again."));
+        return;
+      }
+      const body = (await res.json()) as { ok?: boolean; retryable?: boolean } | null;
+      signal.throwIfAborted();
+      if (res.status === 502 && body?.retryable === true) {
+        setDeleteError(copy("Cloud storage cleanup failed. The pack was kept so you can retry deletion."));
+        return;
+      }
+      if (!res.ok || body?.ok !== true) throw new Error("Unconfirmed deletion");
       setConfirmDeleteId(null);
       if (originalQuery.aborted || (packs.length === 1 && nextCursor)) {
         setLoadAttempt((attempt) => attempt + 1);
@@ -367,9 +365,13 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
       setTotalCount((prev) => Math.max(0, prev - 1));
       setFilteredCount((prev) => Math.max(0, prev - 1));
     } catch {
-      if (!signal.aborted) setDeleteError(copy("Failed to delete pack. Please try again."));
+      if (controller.signal.aborted) return;
+      // The server may already have removed the pack. Recheck the current list without replaying DELETE.
+      setConfirmDeleteId(null);
+      setDeleteError(copy("Deletion wasn’t confirmed. Check your packs before trying again."));
+      setLoadAttempt((attempt) => attempt + 1);
     } finally {
-      if (!signal.aborted) {
+      if (!controller.signal.aborted) {
         deleteRequest.current = null;
         setDeletingId(null);
       }
@@ -401,7 +403,7 @@ function UserPacksGallery({ styleNames, themeNames, userId }: PacksGalleryProps 
       {deleteError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#EE5253]"
+          className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#B42318]"
         >
           <span className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />

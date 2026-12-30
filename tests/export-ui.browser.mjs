@@ -2919,6 +2919,59 @@ test('gallery keeps keyboard focus on the safe action when opening and canceling
   assert.equal(deletes, 0);
 });
 
+for (const outcome of ['invalid', 'timeout', 'lost', 'missing']) {
+  test(`gallery checks the list once when deletion is unconfirmed (${outcome})`, { timeout:45000 }, async suite => {
+    const page = await browserFixture(suite);
+    await installDeadlineClock(page);
+    const release = Promise.withResolvers();
+    const requests = [];
+    const checked = Promise.withResolvers();
+    let exists = true;
+    await page.route('**/api/packs?*', route => {
+      requests.push('GET');
+      if (requests.length > 1) checked.resolve();
+      return route.fulfill({ json:exists ? { packs:[packToDelete], totalCount:1 } : { packs:[], totalCount:0 } });
+    });
+    await page.route(new URL(`/api/packs/${id}`, origin).href, async route => {
+      requests.push(route.request().method());
+      if (outcome === 'invalid') return route.fulfill({ json:{ ok:false } });
+      if (outcome === 'timeout') {
+        await release.promise;
+        return route.fulfill({ json:{ ok:true } });
+      }
+      exists = false;
+      if (outcome === 'missing') return route.fulfill({ status:404, json:{ error:'Pack not found' } });
+      return route.abort('connectionreset');
+    });
+    try {
+      await page.goto(new URL('/en/packs', origin).href);
+      const button = name => page.getByRole('button', { name, exact:true });
+      await button('Delete pack').click();
+      await Promise.all([
+        page.waitForRequest(request => request.method() === 'DELETE'),
+        button('Confirm').click(),
+      ]);
+      if (outcome === 'timeout') await page.clock.fastForward(21_000);
+      const alert = page.getByRole('alert').filter({ hasText:'Deletion wasn’t confirmed' });
+      await alert.waitFor({ timeout:5000 });
+      await checked.promise;
+      if (exists) {
+        await button('Delete pack').waitFor();
+        assert.equal(await button('Delete pack').isEnabled(), true);
+        assert.equal(await page.getByText(packToDelete.userPrompt, { exact:true }).isVisible(), true);
+      } else {
+        await page.getByText(/No sticker packs yet/).waitFor();
+      }
+      assert.equal(await button('Confirm').count(), 0);
+      await button('Dismiss').click();
+      await page.clock.fastForward(60_000);
+      assert.deepEqual(requests, ['GET', 'DELETE', 'GET']);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
 test('gallery retains loaded pages on deletion errors and updates the same list only after success', async suite => {
   const page = await browserFixture(suite);
   const cursors = [];
