@@ -1877,6 +1877,69 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
   return { page, exploreRequests, packRequests, lookId1, anchorUrl };
 }
 
+test('studio waits for a preview or lock before allowing other actions and can retry a failed lock', async suite => {
+  const { page, exploreRequests, packRequests, anchorUrl } = await openLookbook(suite);
+  const panel = page.getByTestId('character-lookbook-panel');
+  const lock = page.getByTestId('lock-look-btn');
+  const continueStep = page.getByTestId('stepper-step-3');
+
+  async function checkBusy() {
+    for (const id of ['stepper-step-1', 'stepper-step-2', 'stepper-step-3',
+      'skip-lookbook-btn', 'step2-back-btn', 'step2-next-btn']) {
+      assert.equal(await page.getByTestId(id).isDisabled(), true, id);
+    }
+    assert.equal(await page.getByRole('button', { name:'Edit Character' }).isDisabled(), true);
+    await continueStep.evaluate(button => button.click());
+    assert.equal(await panel.isVisible(), true);
+    assert.equal(await page.getByTestId('generate-pack-btn').count(), 0);
+    assert.equal(packRequests.length, 0);
+  }
+
+  const preview = Promise.withResolvers();
+  await page.route('**/api/characters/explore', async route => {
+    await preview.promise;
+    return route.fallback();
+  }, { times:1 });
+  try {
+    await Promise.all([page.waitForRequest('**/api/characters/explore'), page.getByTestId('generate-look-btn').click()]);
+    await checkBusy();
+  } finally {
+    preview.resolve();
+  }
+
+  await page.getByTestId('look-candidate-1').click();
+  await page.getByTestId('toggle-refine-look-btn').click();
+  const instruction = page.getByTestId('look-refine-panel').locator('input');
+  await instruction.fill('Keep this candidate');
+  const upload = Promise.withResolvers();
+  await page.route('**/media/fixture-anchor-put', async route => {
+    await upload.promise;
+    return route.fulfill({ status:503 });
+  }, { times:1 });
+  try {
+    await Promise.all([page.waitForRequest('**/media/fixture-anchor-put'), lock.click()]);
+    await checkBusy();
+    for (const id of ['look-candidate-3', 'lock-look-btn', 'toggle-refine-look-btn', 'submit-refine-look-btn']) {
+      assert.equal(await page.getByTestId(id).isDisabled(), true, id);
+    }
+    assert.equal(await instruction.isDisabled(), true);
+  } finally {
+    upload.resolve();
+  }
+  await panel.getByRole('alert').waitFor();
+  assert.equal(await lock.isEnabled(), true);
+  assert.equal(await instruction.inputValue(), 'Keep this candidate');
+  await lock.click();
+  await page.getByTestId('studio-stage-3').waitFor();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(packRequests.length, 1);
+  assert.equal(packRequests[0].references[0].url, anchorUrl);
+  assert.equal(packRequests[0].references[0].role, 'character_anchor');
+  assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[1]);
+});
+
 for (const locked of [false, true]) {
   test(`studio keeps a ${locked ? 'locked' : 'new'} look refinement until the user accepts a new price`, async suite => {
     const { page, exploreRequests } = await openLookbook(suite, { refineCost:4 });
