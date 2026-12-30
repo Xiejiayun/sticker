@@ -87,7 +87,7 @@ export function subscribeIsAdmin(
 }
 
 export function setCachedBalance(balance: number | null, userId: string | null): void {
-  if (!userId || userId !== cachedUserId) return;
+  if (!userId || userId !== cachedUserId || (balance !== null && !isCreditBalance(balance))) return;
   invalidateCreditsCache();
   cachedBalance = balance;
   if (balance !== null) cachedAt = Date.now();
@@ -99,7 +99,7 @@ export function setCachedBalance(balance: number | null, userId: string | null):
 export function createReceiptBalanceUpdater(userId: string) {
   const epoch = cacheEpoch;
   return (balance: number) => {
-    if (cachedUserId !== userId) return;
+    if (cachedUserId !== userId || !isCreditBalance(balance)) return;
     if (epoch === cacheEpoch) {
       setCachedBalance(balance, userId);
     } else {
@@ -166,12 +166,13 @@ export async function fetchCreditsBalanceSummary(options: {
         gridCosts?: { "3x3"?: unknown; "4x4"?: unknown };
         lookExploreCost?: unknown;
       };
-      const cost3x3 = data?.gridCosts?.["3x3"];
-      const cost4x4 = data?.gridCosts?.["4x4"];
-      const lookExploreCost = data?.lookExploreCost;
+      if (!isCreditBalance(data?.balance)) return null;
+      const cost3x3 = data.gridCosts?.["3x3"];
+      const cost4x4 = data.gridCosts?.["4x4"];
+      const lookExploreCost = data.lookExploreCost;
       return {
-        balance: typeof data?.balance === "number" ? data.balance : null,
-        isAdmin: data?.isAdmin === true,
+        balance: data.balance,
+        isAdmin: data.isAdmin === true,
         costs: isCreditCost(cost3x3) && isCreditCost(cost4x4) && isCreditCost(lookExploreCost)
           ? { cost3x3, cost4x4, lookExploreCost }
           : null,
@@ -179,7 +180,7 @@ export async function fetchCreditsBalanceSummary(options: {
     })
     .then((summary) => {
       if (cacheEpoch !== requestEpoch) return null;
-      if (summary && typeof summary.balance === "number") {
+      if (summary) {
         cachedBalance = summary.balance;
         cachedStudioCosts = summary.costs;
         cachedIsAdmin = summary.isAdmin;

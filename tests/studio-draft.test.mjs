@@ -515,6 +515,75 @@ test("studio-draft ignores unsaved local blob/empty references while preserving 
   assert.deepEqual(restored, [{ url: shaRef, mimeType: "image/webp", role: "character" }]);
 });
 
+test("invalid credit summaries cannot publish a balance, prices or admin visibility", async t => {
+  const originalFetch = globalThis.fetch;
+  const userId = "owner";
+  resetCreditsStore(userId);
+  const seen = [];
+  const unsubscribe = subscribeCreditsBalance(value => seen.push(value));
+  t.after(() => {
+    unsubscribe();
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+  const read = (balance, cost, isAdmin) => {
+    globalThis.fetch = async () => Response.json({
+      balance, isAdmin, gridCosts: { "3x3": cost, "4x4": 21 }, lookExploreCost: 3,
+    });
+    return fetchCreditsBalanceSummary({ userId, force: true });
+  };
+  assert.equal(await read(-1, 55, true), null);
+  assert.equal(getCachedCreditsBalance(userId), null);
+  assert.equal(getCachedStudioCosts(userId), null);
+  assert.equal(getCachedIsAdmin(userId), false);
+  assert.equal(await read(45, 13, false), 45);
+  const costs = getCachedStudioCosts(userId);
+  for (const invalid of [-1, 2.5, Number.MAX_SAFE_INTEGER + 1, "8", null, undefined]) {
+    assert.equal(await read(invalid, 99, true), null);
+    assert.equal(getCachedCreditsBalance(userId), 45);
+    assert.equal(getCachedStudioCosts(userId), costs);
+    assert.equal(getCachedIsAdmin(userId), false);
+  }
+  assert.equal(await read(0, 14, true), 0);
+  assert.equal(getCachedStudioCosts(userId).cost3x3, 14);
+  assert.equal(getCachedIsAdmin(userId), true);
+  assert.deepEqual(seen, [45, 0]);
+});
+
+test("invalid receipts and direct writes cannot invalidate a pending wallet read", async t => {
+  const originalFetch = globalThis.fetch;
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  globalThis.fetch = () => {
+    reads++;
+    return pending.promise;
+  };
+  const userId = "owner";
+  resetCreditsStore(userId);
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+  setCachedBalance(45, userId);
+  const earlier = createReceiptBalanceUpdater(userId);
+  const active = fetchCreditsBalanceSummary({ userId, force: true });
+  const current = createReceiptBalanceUpdater(userId);
+  for (const invalid of [2.5, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    earlier(invalid);
+    current(invalid);
+    setCachedBalance(invalid, userId);
+    assert.equal(getCachedCreditsBalance(userId), 45);
+  }
+  assert.equal(reads, 1);
+  pending.resolve(Response.json({ balance: 60 }));
+  assert.equal(await active, 60);
+  assert.equal(getCachedCreditsBalance(userId), 60);
+  createReceiptBalanceUpdater(userId)(0);
+  assert.equal(getCachedCreditsBalance(userId), 0);
+  setCachedBalance(null, userId);
+  assert.equal(getCachedCreditsBalance(userId), null);
+});
+
 test("a late transaction balance cannot replace a newer wallet snapshot, even after returning", async (t) => {
   const originalFetch = globalThis.fetch;
   const queries = [];
