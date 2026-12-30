@@ -430,8 +430,6 @@ async function computeBlobSha256Hex(blob: Blob): Promise<string | undefined> {
   }
 }
 
-type GeneratedLook = Omit<LookHistoryEntry, "candidates">;
-
 async function getStudioPreviews(urls: string[], signal?: AbortSignal) {
   // A remount can cancel draft restoration in the same turn.
   if (signal) {
@@ -540,7 +538,6 @@ export function StudioWorkspace({
   const [rebateLookId, setRebateLookId] = useState<string | null>(null);
   const [rebateAmount, setRebateAmount] = useState<number>(0);
   const [lookHistory, setLookHistory] = useState<LookHistoryEntry[]>([]);
-  const [pendingPreview, setPendingPreview] = useState<GeneratedLook | null>(null);
   const [activeLookIndex, setActiveLookIndex] = useState(0);
   const [exploringLook, setExploringLook] = useState(false);
   const [exploringMode, setExploringMode] = useState<LookExploreMode>("style_grid_2x2");
@@ -563,8 +560,6 @@ export function StudioWorkspace({
   // Guard all three actions synchronously, before React disables their controls.
   const workflowActionRef = useRef(false);
   const planningRef = useRef<AbortController | null>(null);
-  const lookHistoryLengthRef = useRef(0);
-  lookHistoryLengthRef.current = lookHistory.length;
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
@@ -654,6 +649,10 @@ export function StudioWorkspace({
 
       const ownedRefs = filterDraftReferencesForUser(parsed, currentUserId);
       const ownedAnchor = filterDraftLockedAnchorForUser(parsed, currentUserId);
+      if (parsed.lookHistory?.length && parsed.ownerUserId === currentUserId) {
+        setLookHistory(parsed.lookHistory);
+        setActiveLookIndex(Math.max(0, parsed.lookHistory.findIndex((entry) => entry.lookId === parsed.activeLookId)));
+      }
       if (typeof parsed.rebateLookId === "string" && parsed.rebateLookId) {
         setRebateLookId(parsed.rebateLookId);
         setRebateAmount(isCreditCost(parsed.rebateAmount) ? parsed.rebateAmount : initialLookExploreCost);
@@ -743,6 +742,8 @@ export function StudioWorkspace({
             sourceLookId: lockedAnchor.sourceLookId,
           }
         : undefined,
+      lookHistory,
+      activeLookId: lookHistory[activeLookIndex]?.lookId,
       rebateLookId: rebateLookId ?? undefined,
       rebateAmount: rebateLookId && rebateAmount > 0 ? rebateAmount : undefined,
       workflowStep,
@@ -779,6 +780,8 @@ export function StudioWorkspace({
     editedIndices,
     references,
     lockedAnchor,
+    lookHistory,
+    activeLookIndex,
     rebateLookId,
     rebateAmount,
     workflowStep,
@@ -821,7 +824,11 @@ export function StudioWorkspace({
   const activeRebate = (gridSize === "4x4" ? cost4x4 : cost3x3) - currentCost;
   const isGenerating =
     submitting || activeJob?.status === "PENDING" || activeJob?.status === "PROCESSING";
-  const lookBusy = exploringLook || lockingLook;
+  const activeLook = lookHistory[activeLookIndex];
+  const pendingPreview = activeLook && !activeLook.candidates ? activeLook : null;
+  const lookToLoad = draftStatus === "ready" && workflowStep === 2 && !isGenerating &&
+    pendingPreview?.candidates === undefined ? pendingPreview : null;
+  const lookBusy = exploringLook || lockingLook || Boolean(lookToLoad);
   const workflowBusy = isGenerating || lookBusy;
   const hasInsufficientCredits =
     Boolean(session?.user) && balance !== null && balance < currentCost;
@@ -882,7 +889,6 @@ export function StudioWorkspace({
     setLookHistory((history) => history.map((entry) =>
       entry.lookId === rebateLookId ? { ...entry, rebateAmount: 0 } : entry
     ));
-    setPendingPreview((entry) => entry?.lookId === rebateLookId ? { ...entry, rebateAmount: 0 } : entry);
     setRebateLookId(null);
     setRebateAmount(0);
   }, [rebateLookId]);
@@ -1867,32 +1873,46 @@ export function StudioWorkspace({
       : copy("Insufficient credits (needs {value0}).", { value0: cost });
   }
 
-  async function loadGeneratedLook(entry: GeneratedLook, initialUrl?: string) {
-    try {
-      const sheetImageUrl = initialUrl ??
-        (await getStudioPreviews([entry.canonicalSheetUrl])).get(entry.canonicalSheetUrl);
-      if (!sheetImageUrl) throw new Error("Look preview unavailable");
-      const candidates = await sliceLookSheetToCells({ ...entry, sheetImageUrl, copy });
-      for (const item of candidates) objectUrlsRef.current.add(item.previewUrl);
-      setActiveLookIndex(lookHistoryLengthRef.current);
-      setLookHistory((prev) => [...prev, { ...entry, candidates }]);
-      setPendingPreview(null);
-    } catch {
-      // Generation succeeded. Keep the paid sheet for a read-only retry.
-      setPendingPreview(entry);
+  // Restore only the visible sheet. History entries keep their paid result and
+  // selection without retaining private read links or image data in storage.
+  useEffect(() => {
+    if (!lookToLoad) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const entry = lookToLoad;
+    async function loadPreview() {
+      let candidates: LookCandidateItem[] | null;
+      try {
+        const sheetImageUrl = entry.initialUrl ||
+          (await getStudioPreviews([entry.canonicalSheetUrl], signal)).get(entry.canonicalSheetUrl);
+        if (!sheetImageUrl) throw new Error("Look preview unavailable");
+        signal.throwIfAborted();
+        candidates = await sliceLookSheetToCells({ ...entry, sheetImageUrl, copy: copyRef.current });
+      } catch {
+        candidates = null;
+      }
+      if (signal.aborted) {
+        candidates?.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+        return;
+      }
+      candidates?.forEach((item) => objectUrlsRef.current.add(item.previewUrl));
+      setLookHistory((history) => history.map((item) =>
+        item === entry ? { ...item, initialUrl: undefined, candidates } : item
+      ));
     }
+    void loadPreview();
+    return () => controller.abort();
+  }, [lookToLoad]);
+
+  function updateActiveLook(changes: Partial<LookHistoryEntry>) {
+    setLookHistory((history) => history.map((entry, index) =>
+      index === activeLookIndex ? { ...entry, ...changes } : entry
+    ));
   }
 
-  async function retryLookPreview() {
-    if (!pendingPreview || workflowActionRef.current || workflowBusy) return;
-    workflowActionRef.current = true;
-    setExploringLook(true);
-    try {
-      await loadGeneratedLook(pendingPreview);
-    } finally {
-      workflowActionRef.current = false;
-      setExploringLook(false);
-    }
+  function dismissLookPreview() {
+    setLookHistory((history) => history.filter((entry) => entry !== pendingPreview));
+    setActiveLookIndex(Math.max(0, activeLookIndex - 1));
   }
 
   async function handleGenerateLook(params: {
@@ -2003,22 +2023,23 @@ export function StudioWorkspace({
       const candidateStyleIds =
         data.candidateStyleIds ?? params.candidateStyleIds ?? [effectiveStyleId];
 
-      const entry: GeneratedLook = {
+      const entry: LookHistoryEntry = {
         lookId: data.lookId,
         rebateAmount: data.rebateEligible ? (data.rebateAmount ?? lookExploreCost) : 0,
         mode,
         styleId: effectiveStyleId,
         candidateStyleIds,
         canonicalSheetUrl,
-        tweakSummary: params.tweakInstruction || undefined,
-        createdAt: Date.now(),
+        initialUrl: data.sheetImageUrl,
+        selectedCellIndex: 0,
       };
 
       if (!rebateLookId && entry.rebateAmount > 0) {
         setRebateLookId(entry.lookId);
         setRebateAmount(entry.rebateAmount);
       }
-      await loadGeneratedLook(entry, data.sheetImageUrl);
+      setActiveLookIndex(lookHistory.length);
+      setLookHistory((prev) => [...prev, entry]);
     } catch (err) {
       setLookError(errorCopy(copy, err, "Look preview generation failed"));
     } finally {
@@ -2996,19 +3017,20 @@ export function StudioWorkspace({
           history={lookHistory}
           activeLookIndex={activeLookIndex}
           onSelectHistoryIndex={setActiveLookIndex}
+          onSelectCandidate={(selectedCellIndex) => updateActiveLook({ selectedCellIndex })}
           onStyleChange={(nextStyle) => setStyleId(nextStyle)}
           onGenerateLook={handleGenerateLook}
           onLockCandidate={handleLockLookCandidate}
           onUnlockAnchor={() => setLockedAnchor(null)}
           onProceedToStep2={() => navigateToStep(3)}
           onSkipToStep2={() => navigateToStep(3)}
-          exploring={exploringLook}
+          exploring={exploringLook || Boolean(lookToLoad)}
           exploringMode={exploringMode}
           locking={lockingLook}
           lookError={lookError}
           previewRecovery={pendingPreview ? {
-            retry: retryLookPreview,
-            dismiss: () => setPendingPreview(null),
+            retry: () => updateActiveLook({ candidates: undefined }),
+            dismiss: dismissLookPreview,
           } : null}
         />
       </fieldset>

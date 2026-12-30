@@ -1874,8 +1874,62 @@ async function openLookbook(suite, { refineCost = 2 } = {}) {
   await page.locator('#studio-prompt').fill('Orange tabby cat with knit scarf');
   await page.getByTestId('step1-next-btn').click();
   await page.getByTestId('character-lookbook-panel').waitFor();
-  return { page, exploreRequests, packRequests, lookId1, anchorUrl };
+  return { page, exploreRequests, packRequests, lookId1, lookId2, anchorUrl };
 }
+
+test('studio restores the selected paid look on reload, loads other sheets on demand and remembers spent rebates', async suite => {
+  const { page, exploreRequests, packRequests, lookId1, lookId2, anchorUrl } = await openLookbook(suite);
+  const sheet = id => new URL(`/media/looks/${user.id}/${id}/sheet.png`, origin).href;
+  const previews = [];
+  await page.route('**/api/uploads/preview', route => {
+    const { urls } = route.request().postDataJSON();
+    previews.push(urls);
+    if (previews.length === 1) return route.fulfill({ status:503 });
+    return route.fulfill({ json:{ items:urls.map(url => ({ url, previewUrl:`${url}?signature=fresh` })) } });
+  });
+  const review = page.getByTestId('look-review-stage');
+  const history = number => review.getByRole('button', { name:`#${number}`, exact:true });
+  const candidate = page.getByTestId('look-candidate-2');
+  await page.getByTestId('generate-look-btn').click();
+  await candidate.click();
+  await page.getByTestId('toggle-refine-look-btn').click();
+  await page.getByRole('button', { name:'Bigger eyes', exact:true }).click();
+  await page.getByTestId('submit-refine-look-btn').click();
+  await page.getByText('Review Your Refined Look').waitFor();
+  await history(1).click();
+  await candidate.click();
+  await page.reload();
+
+  const alert = page.getByTestId('character-lookbook-panel').getByRole('alert');
+  await alert.waitFor({ timeout:5000 });
+  await alert.getByRole('button', { name:'Retry' }).click();
+  await candidate.waitFor();
+  assert.equal(await candidate.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(previews, [[sheet(lookId1)], [sheet(lookId1)]]);
+  await history(2).click();
+  await page.getByText('Review Your Refined Look').waitFor();
+  await history(1).click();
+  assert.equal(await candidate.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(previews.slice(2), [[sheet(lookId2)]]);
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByRole('button', { name:/Generate HD Pack \(8 Credits\)/ }).click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[2]);
+  assert.equal(packRequests[0].rebateLookId, lookId1);
+
+  await page.getByRole('button', { name:'Create Another' }).click();
+  await page.getByTestId('studio-stage-3').waitFor();
+  await page.reload();
+  await page.getByTestId('studio-stage-3').waitFor();
+  assert.deepEqual(previews.slice(3), [[anchorUrl]]);
+  await page.getByTestId('stepper-step-2').click();
+  await page.getByRole('button', { name:'Try Another Look' }).click();
+  await candidate.waitFor();
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByRole('button', { name:/Generate HD Pack \(10 Credits\)/ }).waitFor();
+  assert.equal(exploreRequests.length, 2);
+  assert.equal(packRequests.length, 1);
+});
 
 test('studio retries the paid look image without generating again and keeps its rebate', async suite => {
   const { page, exploreRequests, packRequests, lookId1, anchorUrl } = await openLookbook(suite);
