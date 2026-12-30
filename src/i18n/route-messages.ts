@@ -141,6 +141,7 @@ const PACKS_COPY_MESSAGES: readonly string[] = [
   "Dismiss",
   "Failed",
   "Failed to delete pack. Please try again.",
+  "Deletion wasn’t confirmed. Check your packs before trying again.",
   "Failed to load more packs. Please retry.",
   "Generating",
   "In Progress / Failed",

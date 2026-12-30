@@ -1415,6 +1415,7 @@
     "m505e6fd2": "This pack is still generating. Wait for it to finish before deleting.",
     "ma47cbb52": "Cloud storage cleanup failed. The pack was kept so you can retry deletion.",
     "m8c7f558e": "Failed to delete pack. Please try again.",
+    "m6a9403d9": "Deletion wasn’t confirmed. Check your packs before trying again.",
     "m6cce35a1": "Sign in to view your Sticker Packs",
     "m749b9803": "Sign In",
     "mca31672e": "My Sticker Packs",
