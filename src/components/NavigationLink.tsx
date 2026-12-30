@@ -1,32 +1,35 @@
 "use client";
 
-import { useState, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 export function NavigationLink(props: ComponentProps<typeof Link>) {
-  const [requestedHref, setRequestedHref] = useState<string>();
+  const router = useRouter();
   const { href } = props;
   if (
-    props.prefetch !== undefined || typeof href !== "string" || requestedHref === href ||
-    (href !== "/studio" && !href.startsWith("/packs/view?"))
+    props.prefetch !== undefined || typeof href !== "string" ||
+    (href !== "/studio" && href !== "/auth" && !href.startsWith("/packs/view?"))
   ) {
     return <Link {...props} />;
   }
 
+  // Populate the router cache during the event. Re-enabling viewport prefetch
+  // after a render can issue a second request after navigation has started.
   return (
     <Link
       {...props}
       prefetch={false}
       onMouseEnter={(event) => {
-        setRequestedHref(href);
+        router.prefetch(href);
         props.onMouseEnter?.(event);
       }}
       onFocus={(event) => {
-        setRequestedHref(href);
+        router.prefetch(href);
         props.onFocus?.(event);
       }}
       onTouchStart={(event) => {
-        setRequestedHref(href);
+        router.prefetch(href);
         props.onTouchStart?.(event);
       }}
     />

@@ -16,7 +16,7 @@ import { useCopy } from "@/i18n/useCopy";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
+import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useLocale } from "next-intl";
 import {
   Upload,

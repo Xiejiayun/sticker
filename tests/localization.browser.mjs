@@ -98,6 +98,44 @@ test("static controls wait for hydration before accepting the first interaction"
   assert.equal(page.url(), target.href);
 });
 
+test("guest sign-in links wait for intent and share the request with navigation", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true });
+  await blockServices(page);
+  const isAuthRequest = request => new URL(request.url()).pathname === "/auth";
+  let reads = 0;
+  page.on("request", request => {
+    if (isAuthRequest(request)) reads++;
+  });
+
+  for (const [path, selector, action] of [
+    ["/terms", "header", "hover"],
+    ["/packs/view?id=11111111-2222-4333-8444-555555555555", "main", "focus"],
+    ["/packs", "main", "tap"],
+  ]) {
+    reads = 0;
+    await page.goto(new URL(path, origin).href);
+    const link = page.locator(`${selector} a[href="/auth"]`);
+    await link.waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.equal(reads, 0, `Unexpected login prefetch on ${path}`);
+    if (action === "tap") {
+      await link.tap();
+    } else {
+      const [prefetch] = await Promise.all([
+        page.waitForRequest(isAuthRequest, { timeout: 5000 }),
+        action === "hover" ? link.hover() : link.focus(),
+      ]);
+      assert.equal(prefetch.isNavigationRequest(), false);
+      await link.press("Enter");
+    }
+    await page.waitForURL(new URL("/auth", origin).href);
+    await page.getByRole("button", { name: "Continue with Google" }).waitFor();
+    assert.equal(reads, 1, `Unexpected request count after ${action}`);
+    await page.mouse.move(0, 0);
+  }
+});
+
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
   const browser = await launchBrowser(suite);
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });

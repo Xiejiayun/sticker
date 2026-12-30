@@ -4,7 +4,7 @@ import { errorCopy } from "@/i18n/errors";
 
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import Link from "next/link";
+import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useLocale } from "next-intl";
 import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
 import { BRAND } from "@/config/brand";

@@ -5,16 +5,22 @@ import { mountClient } from "./client-fixture.mjs";
 async function mountPricing(t, onCredits, { account = () => "owner", onCheckout, props = {} } = {}) {
   return mountClient(t, `
     import { NextIntlClientProvider } from "next-intl";
+    import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
     import { PricingClient } from "./src/components/pricing/PricingClient";
     import { resetCreditsStore, setCachedBalance } from "./src/lib/credits-client";
 
     // A wallet summary may already be cached when the pricing session resolves.
     resetCreditsStore("owner");
     setCachedBalance(42, "owner");
+    // This isolated fixture runs outside Next.js. Record the route passed to prefetch.
+    window.prefetches = [];
+    const router = { prefetch: href => window.prefetches.push(href) };
     function Fixture() {
-      return <NextIntlClientProvider locale="en" messages={{}}>
-        <PricingClient {...${JSON.stringify(props)}} />
-      </NextIntlClientProvider>;
+      return <AppRouterContext.Provider value={router}>
+        <NextIntlClientProvider locale="en" messages={{}}>
+          <PricingClient {...${JSON.stringify(props)}} />
+        </NextIntlClientProvider>
+      </AppRouterContext.Provider>;
     }
   `, (route, url, method) => {
     if (method === "GET" && url.pathname === "/api/auth/get-session") {
@@ -142,9 +148,13 @@ test("sign-out cancels an in-flight order lookup and hides the payment status", 
     const aborted = page.waitForEvent("requestfailed", { predicate: r => r === request });
     owner = null;
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await page.getByText("Sign In to Buy").first().waitFor();
+    const signIn = page.getByText("Sign In to Buy").first();
+    await signIn.waitFor();
     await aborted;
     assert.doesNotMatch(await page.locator("body").innerText(), /Confirming your payment|Payment confirmed|Current Balance/);
+    assert.deepEqual(await page.evaluate(() => window.prefetches), []);
+    await signIn.focus();
+    assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth"]);
   } finally {
     release.resolve();
   }
