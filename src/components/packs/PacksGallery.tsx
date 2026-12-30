@@ -20,7 +20,7 @@ import type { StickerPackStatus } from "@/db/schema";
 import { useCopy } from "@/i18n/useCopy";
 import { useSession } from "@/lib/auth-client";
 import type { PackRemixDetail, RemixSource } from "@/lib/pack-remix";
-import { writeStudioDraft } from "@/lib/studio-draft";
+import { writeRemixDraft } from "@/lib/studio-draft";
 
 interface PackSummary extends RemixSource {
   status: StickerPackStatus;
@@ -189,7 +189,7 @@ export function PacksGallery({ styleNames, themeNames }: PacksGalleryProps) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { pack: detail } = (await res.json()) as { pack?: PackRemixDetail };
       signal.throwIfAborted();
-      const saved = writeStudioDraft(buildRemixDraft(pack, detail, userId));
+      const saved = writeRemixDraft(buildRemixDraft(pack, detail, userId));
       if (!saved) throw new Error("Draft storage unavailable");
     } catch {
       if (!controller.signal.aborted) setRemixFailedId(pack.id);
