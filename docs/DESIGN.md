@@ -146,6 +146,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
   `en`、`zh`、`zh-TW`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ar`（`direction: "rtl"`）、`hi`、`id`。
   Next.js 中间件、Cloudflare 静态 Worker、静态页构建脚本、导航栏选择器与部署验收脚本全部共用同一注册源。
   静态页面中的语言选择器、移动菜单按钮和 Google 登录按钮在客户端接管后才启用，避免脚本加载期间的首次选择或点击丢失。普通链接可直接访问。
+- **移动导航**：菜单在固定导航栏下方展开，不推移正文。按 Esc 收起并将焦点还给菜单按钮。点击菜单外、焦点移出菜单及其按钮、切换页面或进入桌面布局时收起，保留用户对外部控件的操作。
 - **语言协商优先级**：`NEXT_LOCALE` Cookie（有效期 1 年） > 浏览器带权重的 `Accept-Language` > 兜底 `en`。繁体中文地区或显式 `Hant` 映射至 `zh-TW`，`Hans` 映射至 `zh`。
 - **无前缀公共 URL 与隐私缓存**：
   - 公共路径保持无语言前缀（`/`、`/studio`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`；付费页 `/pricing` 默认隐藏）。访问带前缀链接（如 `/ja/studio`）会写入 `NEXT_LOCALE` Cookie 并 `307` 重定向至 `/studio`（保留查询参数）。

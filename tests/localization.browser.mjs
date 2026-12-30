@@ -292,6 +292,75 @@ test("signed-in gallery localizes filters and keeps card actions readable at 320
   }
 });
 
+test("mobile navigation dismisses without moving the page or stealing the next interaction", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const viewport = { width: 390, height: 844 };
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport, hasTouch: true });
+  const user = { id: "nav-fixture", name: "Menu Tester", email: "menu@example.invalid" };
+  await blockServices(page);
+  await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 123456 } }));
+  await page.goto(new URL("/terms", origin).href);
+  const balance = page.locator('header a[aria-label*="123456"]');
+  await balance.waitFor();
+  const toggle = page.locator("header button[aria-expanded]");
+  const panel = page.getByRole("navigation", { name: "Mobile navigation" });
+  const closed = async () => {
+    await page.locator('header button[aria-expanded="false"]').waitFor({ state: "attached" });
+    assert.equal(await panel.count(), 0);
+  };
+
+  const mainY = (await page.locator("main").boundingBox()).y;
+  await toggle.press("Enter");
+  await panel.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.ok(await panel.getAttribute("id"));
+  assert.equal(await toggle.getAttribute("aria-controls"), await panel.getAttribute("id"));
+  assert.equal((await page.locator("main").boundingBox()).y, mainY);
+  await panel.getByRole("link").first().press("Escape");
+  await closed();
+  assert.ok(await toggle.evaluate(button => button === document.activeElement));
+
+  await toggle.click();
+  await panel.waitFor();
+  await page.locator("main a").first().focus();
+  await closed();
+  assert.ok(await page.locator("main a").first().evaluate(link => link === document.activeElement));
+
+  await toggle.click();
+  await panel.waitFor();
+  await page.touchscreen.tap(160, 600);
+  await closed();
+
+  await toggle.click();
+  await panel.waitFor();
+  await page.mouse.move(160, 600);
+  await page.mouse.down();
+  await closed();
+  await page.mouse.up();
+
+  await toggle.click();
+  await panel.waitFor();
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await closed();
+  await page.setViewportSize(viewport);
+  await toggle.waitFor();
+  await closed();
+
+  await toggle.click();
+  await panel.waitFor();
+  await balance.click();
+  await page.waitForURL(new URL("/studio", origin).href);
+  await page.locator("#studio-prompt").waitFor();
+  await closed();
+  await toggle.click();
+  await panel.waitFor();
+  await page.goBack();
+  await page.waitForURL(new URL("/terms", origin).href);
+  await closed();
+});
+
 test("French signed-in navigation fits 640px with a large balance and keeps sign-out in the menu", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());
