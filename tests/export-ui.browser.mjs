@@ -6,12 +6,16 @@ import JSZip from 'jszip';
 import { createCopy } from '../src/i18n/copy.ts';
 import { supportedLocales } from '../src/i18n/locales.ts';
 import { derivePackIdFromRequest, UUID_RE } from '../src/lib/pack-request-id.ts';
-import { studioDraftKey } from '../src/lib/studio-draft.ts';
+import { pendingGenerationKey, studioDraftKey } from '../src/lib/studio-draft.ts';
 
 const origin = new URL(process.env.EXPORT_UI_ORIGIN ?? 'http://127.0.0.1:4387');
 assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname));
 const id = '11111111-2222-4333-8444-555555555555';
 const user = { id:'quality-fixture', name:'Quality Tester', email:'quality@example.invalid' };
+
+function pendingPack(page, owner = user.id) {
+  return page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), pendingGenerationKey(owner));
+}
 
 async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector', themeId = 'daily-essentials', distinctCells = false } = {}) {
   const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
@@ -1290,7 +1294,7 @@ test('studio uses runtime prices and asks again before charging a changed look o
   await alert.waitFor({ timeout:5000 });
   assert.match(await generate.innerText(), /11 Credits/);
   assert.deepEqual(packs.map(request => request.expectedCreditCost), [13]);
-  assert.equal(await page.evaluate(() => sessionStorage.getItem('stickerjam_pending_generation_v1')), null);
+  assert.equal(await pendingPack(page), null);
   await generate.click();
   await page.getByTestId('generation-complete').waitFor();
   assert.deepEqual(packs.map(request => request.expectedCreditCost), [13, 11]);
@@ -1323,7 +1327,7 @@ test('studio re-quotes a restored draft, keeping an eligible rebate and dropping
     await alert.waitFor({ timeout:5000 });
     assert.equal(await alert.evaluate(element => element === document.activeElement), true);
     assert.equal(requests.length, postCount);
-    assert.equal(await page.evaluate(() => sessionStorage.getItem('stickerjam_pending_generation_v1')), null);
+    assert.equal(await pendingPack(page), null);
   }
   await generate.click();
   await page.getByTestId('generation-complete').waitFor();
@@ -1344,7 +1348,7 @@ test('studio checks an unconfirmed refund across reload and poll timeout without
     if (!settled) return route.fulfill({status:503,json:{error:'fixture outage'}});
     return route.fulfill({json:{pack:{id:packId,status:'FAILED',gridSize:'3x3',masterImageUrl:null,errorMessage:null}}});
   });
-  const pending=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('stickerjam_pending_generation_v1')));
+  const pending = () => pendingPack(page);
   await page.clock.install();
   await page.goto(new URL('/en/studio',origin).href);
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100',{exact:true}).waitFor();
@@ -1904,7 +1908,7 @@ test('studio keeps the pack request through early 404s, a reload and gateway tim
     if (requests.length === 2) return route.fulfill({ json:{ pack:{ id, status:'FAILED', gridSize:'3x3' } } });
     return route.fulfill({ status:404, json:{ error:'Pack not found' } });
   });
-  const pending = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('stickerjam_pending_generation_v1')));
+  const pending = () => pendingPack(page);
   await page.goto(new URL('/en/studio', origin).href);
   await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
   await page.locator('#studio-prompt').fill('A slow reference upload');
@@ -1932,6 +1936,50 @@ test('studio keeps the pack request through early 404s, a reload and gateway tim
   assert.deepEqual(requests.map(body => body.clientRequestId), Array(5).fill(original));
   assert.deepEqual([...new Set(lookups)], [`/api/packs/${packId}`]);
   assert.equal(await pending(), null);
+});
+
+test('studio restores each author’s interrupted pack after submissions in another account', async suite => {
+  let author = user;
+  const requests = [], probes = [];
+  const page = await browserFixture(suite, route => {
+    requests.push(route.request().postDataJSON());
+    return route.abort('connectionreset');
+  });
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:{ user:author, session:{ userId:author.id } },
+  }));
+  await page.route('**/api/packs/*', route => {
+    probes.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status:404, json:{} });
+  });
+  const other = { ...user, id:'second-author' };
+  const generate = page.getByTestId('generate-pack-btn');
+  const disconnect = async () => {
+    await generate.click();
+    await page.getByRole('alert').filter({ hasText:'Connection lost' }).waitFor({ timeout:5000 });
+  };
+  for (const account of [user, other]) {
+    author = account;
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+    await page.locator('#studio-prompt').fill('A cat');
+    await page.getByTestId('step1-skip-to-pack-btn').click();
+    await disconnect();
+  }
+  assert.notEqual(requests[0].clientRequestId, requests[1].clientRequestId);
+  for (const [index, account] of [user, other].entries()) {
+    author = account;
+    probes.length = 0;
+    await page.reload();
+    await page.getByRole('alert').filter({ hasText:'Sticker pack not found' }).waitFor({ timeout:5000 });
+    await generate.waitFor();
+    const original = requests[index].clientRequestId;
+    assert.equal((await pendingPack(page, author.id))?.clientRequestId, original);
+    assert.deepEqual(probes, [`/api/packs/${await derivePackIdFromRequest(author.id, original)}`]);
+    await disconnect();
+    assert.equal(requests.at(-1).clientRequestId, original);
+  }
+  assert.equal(requests.length, 4);
 });
 
 test('studio can submit a changed pack after an early 404 without replaying the old draft', async suite => {

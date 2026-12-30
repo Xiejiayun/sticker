@@ -6,8 +6,13 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import {
   DRAFT_STORAGE_KEY,
+  PENDING_GENERATION_STORAGE_KEY,
+  PENDING_GENERATION_TTL_MS,
+  clearPendingGeneration,
   filterDraftReferencesForUser,
+  readPendingGeneration,
   readStudioDraft,
+  savePendingGeneration,
   sanitizeDraftReferences,
   studioDraftKey,
   writeRemixDraft,
@@ -42,6 +47,35 @@ function memoryStorage() {
     },
   };
 }
+
+test("pack recovery preserves other owners and ignores late results for a superseded request", () => {
+  const storage = memoryStorage();
+  const first = { userId: "a", clientRequestId: "request-a", packId: "pack-a", gridSize: "3x3", createdAt: 100 };
+  const second = { ...first, userId: "b", clientRequestId: "request-b", packId: "pack-b", createdAt: 200 };
+  const read = (userId, now = 300) => readPendingGeneration(userId, undefined, storage, now);
+  storage.setItem(PENDING_GENERATION_STORAGE_KEY, JSON.stringify(first));
+  assert.equal(read("b"), null);
+  savePendingGeneration(second, storage);
+  assert.deepEqual(read("a"), first);
+  assert.deepEqual(read("b"), second);
+  clearPendingGeneration("b", first.packId, storage);
+  assert.deepEqual(read("a"), first);
+  assert.deepEqual(read("b"), second);
+
+  const next = { ...first, clientRequestId: "new-a", packId: "next-pack-a", createdAt: 300 };
+  savePendingGeneration(next, storage);
+  assert.equal(storage.getItem(PENDING_GENERATION_STORAGE_KEY), null);
+  clearPendingGeneration("a", first.packId, storage);
+  assert.deepEqual(read("a"), next);
+  assert.equal(read("b", PENDING_GENERATION_TTL_MS + 250), null);
+  assert.deepEqual(read("a", PENDING_GENERATION_TTL_MS + 250), next);
+  clearPendingGeneration("a", next.packId, storage);
+  assert.equal(read("a"), null);
+
+  storage.setItem(PENDING_GENERATION_STORAGE_KEY, JSON.stringify(first));
+  clearPendingGeneration("a", first.packId, storage);
+  assert.equal(read("a"), null);
+});
 
 test("studio-draft stores stable reference URLs without signatures/image bytes and isolates accounts", () => {
   const storage = memoryStorage();

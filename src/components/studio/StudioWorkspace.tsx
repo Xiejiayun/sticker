@@ -982,7 +982,7 @@ export function StudioWorkspace({
             setActiveJob(data.pack);
             if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
               setStatusCheck(null);
-              clearPendingGeneration();
+              clearPendingGeneration(userId, activeJobId);
               if (data.pack.status === "COMPLETED") clearUsedRebate();
               fetchCreditsBalanceSummary({ userId, force: true }).then((nextBalance) => {
                 if (!cancelled && typeof nextBalance === "number") setBalance(nextBalance);
@@ -2189,7 +2189,7 @@ export function StudioWorkspace({
             setActiveJob(probed.pack);
             setRecoveredNotice(true);
             if (probed.pack.status === "COMPLETED" || probed.pack.status === "FAILED") {
-              clearPendingGeneration();
+              clearPendingGeneration(ownerUserId, packIdToProbe);
               if (probed.pack.status === "COMPLETED") clearUsedRebate();
             }
             fetchCreditsBalanceSummary({ userId: ownerUserId, force: true }).then(
@@ -2304,7 +2304,6 @@ export function StudioWorkspace({
         clientRequestId = existingPending.clientRequestId;
         expectedPackId = existingPending.packId;
       } else {
-        clearPendingGeneration();
         clientRequestId = crypto.randomUUID();
         expectedPackId = await derivePackIdFromRequest(session.user.id, clientRequestId);
         savePendingGeneration({
@@ -2375,11 +2374,9 @@ export function StudioWorkspace({
           ...data.pack,
           ...(resolvedErrorCode ? { errorCode: resolvedErrorCode } : {}),
         });
-        if (data.pack.status === "COMPLETED") {
-          clearPendingGeneration();
-          clearUsedRebate();
-        } else if (data.pack.status === "FAILED") {
-          clearPendingGeneration();
+        if (data.pack.status === "COMPLETED" || data.pack.status === "FAILED") {
+          clearPendingGeneration(session.user.id, expectedPackId);
+          if (data.pack.status === "COMPLETED") clearUsedRebate();
         }
       }
 
@@ -2388,7 +2385,7 @@ export function StudioWorkspace({
           if (await probeExpectedPack(expectedPackId, session.user.id)) return;
         } else if (!data.pack && !existingPending && res.status >= 400 && res.status < 500) {
           // A rejected retry doesn't tell us whether the earlier POST succeeded.
-          clearPendingGeneration();
+          clearPendingGeneration(session.user.id, expectedPackId);
         }
         const nextBase = data.baseCreditCost ?? data.creditCost;
         if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
@@ -2439,7 +2436,6 @@ export function StudioWorkspace({
         initialPack={completedInitialPack}
         justCompleted
         onStartNew={() => {
-          clearPendingGeneration();
           setActiveJob(null);
           setRecoveredNotice(false);
           handleShufflePoses();
