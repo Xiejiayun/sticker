@@ -2727,6 +2727,60 @@ const packToDelete = {
 };
 const otherPack = { ...packToDelete, id:'22222222-2222-4333-8444-555555555555', userPrompt:'Puppy' };
 
+test('gallery drops thumbnail repairs on account change and can retry on return', { timeout:45000 }, async suite => {
+  const page = await browserFixture(suite);
+  let author = user;
+  const uploads = [];
+  const packs = [packToDelete, otherPack, { ...otherPack, id:'33333333-3333-4333-8444-555555555555' }]
+    .map(pack => ({ ...pack, thumbImageUrl:'/media/expired.png' }));
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    window.pendingThumbs = [];
+    HTMLCanvasElement.prototype.toBlob = function (callback, type, ...args) {
+      if (type !== 'image/webp') return encode.call(this, callback, type, ...args);
+      return encode.call(this, blob => window.pendingThumbs.push(() => callback(blob)), type, ...args);
+    };
+    window.resumeThumbs = () => {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      window.pendingThumbs.splice(0).forEach(finish => finish());
+    };
+  });
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:{ user:author, session:{ userId:author.id } },
+  }));
+  await page.route('**/api/packs?*', route => route.fulfill({
+    json:author === user ? { packs, totalCount:packs.length } : { packs:[], totalCount:0 },
+  }));
+  await page.route('**/media/expired.png', route => route.fulfill({ status:404 }));
+  await page.route('**/api/packs/*/thumb', route => {
+    const request = route.request();
+    uploads.push([author.id, new URL(request.url()).pathname, request.headers()['content-type']]);
+    return route.fulfill({ json:{ ok:true } });
+  });
+  const switchTo = async account => {
+    await page.clock.fastForward(6100);
+    author = account;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  await page.goto(new URL('/en/packs', origin).href);
+  await page.locator('main img[src="/media/fixture.png"]').nth(2).waitFor();
+  await page.waitForFunction(() => window.pendingThumbs.length === 2);
+  await switchTo({ ...user, id:'next-author' });
+  await page.getByText(/No sticker packs yet/).waitFor();
+  await page.evaluate(async () => {
+    window.resumeThumbs();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.deepEqual(uploads, []);
+  await Promise.all([
+    ...packs.map(pack => page.waitForResponse(`**/api/packs/${pack.id}/thumb`)),
+    switchTo(user),
+  ]);
+  await page.locator('main img[src="/media/fixture.png"]').nth(2).waitFor();
+  assert.deepEqual(uploads.sort(), packs.map(pack => [user.id, `/api/packs/${pack.id}/thumb`, 'image/webp']).sort());
+});
+
 test('gallery resets search and filters only when the account changes', { timeout:45000 }, async suite => {
   const page = await browserFixture(suite);
   const queries = [];
