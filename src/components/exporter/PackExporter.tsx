@@ -278,11 +278,20 @@ export function PackExporter({
   const [aiAssets, setAiAssets] = useState<Partial<Record<StoreAssetKind, string>>>({});
   const [failedAssetUrls, setFailedAssetUrls] = useState<Partial<Record<StoreAssetKind, string>> | null>(null);
   const [aiChoices, setAiChoices] = useState<Partial<Record<StoreAssetKind, boolean>>>({});
+  const [pendingAssetKind, setPendingAssetKind] = useState<StoreAssetKind | null>(null);
   const useAiCover = aiChoices.cover ?? Boolean(aiAssets.cover);
   const useAiIcon = aiChoices.icon ?? Boolean(aiAssets.icon);
   const useAiBanner = aiChoices.banner ?? Boolean(aiAssets.banner);
   const useAiRewardGuide = aiChoices.reward_guide ?? Boolean(aiAssets.reward_guide);
   const useAiRewardThanks = aiChoices.reward_thanks ?? Boolean(aiAssets.reward_thanks);
+  const activeStoreSpec = STORE_PLATFORM_SPECS[storePlatform];
+  const waitingForStoreAsset = Boolean(
+    (pendingAssetKind === "cover" && useAiCover && activeStoreSpec.cover) ||
+    (pendingAssetKind === "icon" && useAiIcon && activeStoreSpec.icon) ||
+    (pendingAssetKind === "banner" && useAiBanner && activeStoreSpec.banner) ||
+    (pendingAssetKind === "reward_guide" && useAiRewardGuide && includeAppreciation && activeStoreSpec.rewardGuide) ||
+    (pendingAssetKind === "reward_thanks" && useAiRewardThanks && includeAppreciation && activeStoreSpec.rewardThanks)
+  );
   const [assetQuote, setAssetQuote] = useState<{ packId: string; creditCost: number | null } | null>(null);
   const currentAssetQuote = assetQuote?.packId === packId ? assetQuote : null;
 
@@ -608,6 +617,7 @@ export function PackExporter({
     rewardGuideCells,
     rewardThanksCellIndex,
     rewardTemplateId,
+    waitingForStoreAsset,
     useAiCover && aiAssets.cover,
     useAiIcon && aiAssets.icon,
     useAiBanner && aiAssets.banner,
@@ -745,7 +755,7 @@ export function PackExporter({
   }
 
   async function handleExportZip() {
-    if (!pack?.masterImageUrl || exportingZip) return;
+    if (!pack?.masterImageUrl || exportingZip || (exportMode === "store" && waitingForStoreAsset)) return;
     const revision = storeRevision.current;
     setExportingZip(true);
     setError(null);
@@ -1000,7 +1010,6 @@ export function PackExporter({
       {downloadedKey === key ? (copy("Saved native PNG")) : (copy("Save native PNG instead"))}
     </button>;
   }
-  const activeStoreSpec = STORE_PLATFORM_SPECS[storePlatform];
 
   const previewBgStyle: React.CSSProperties =
     previewBg === "checker"
@@ -1863,13 +1872,19 @@ export function PackExporter({
                     chooseAssetSource("reward_thanks", false);
                   }}
                   onChangeUseAi={chooseAssetSource}
+                  onPendingAssetChange={setPendingAssetKind}
                   onAiAssetGenerated={handleAssetGenerated}
                 />
 
+                {waitingForStoreAsset && (
+                  <p role="status" className="text-center text-xs font-bold text-[#645E78]">
+                    {copy("The selected AI image isn't ready. Switch to a manual option to export now.")}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={handleExportZip}
-                  disabled={exportingZip || slicing}
+                  disabled={exportingZip || slicing || waitingForStoreAsset}
                   className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#FF6B6B] py-3.5 text-sm font-black text-white cursor-pointer disabled:opacity-60"
                 >
                   {exportingZip ? (

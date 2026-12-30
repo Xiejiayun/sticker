@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { errorCopy } from "@/i18n/errors";
 
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -125,6 +125,7 @@ interface StoreAssetWorkshopProps {
     rewardTemplateId?: BannerTemplateId;
   }) => void;
   onChangeUseAi: (kind: StoreAssetKind, useAi: boolean) => void;
+  onPendingAssetChange: (kind: StoreAssetKind | null) => void;
   onAiAssetGenerated: (kind: StoreAssetKind, imageUrl: string) => void;
 }
 
@@ -221,6 +222,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
     onChangeRewardGuideConfig,
     onChangeRewardThanksConfig,
     onChangeUseAi,
+    onPendingAssetChange,
     onAiAssetGenerated,
   } = props;
 
@@ -351,6 +353,14 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       </div>
     );
   }
+
+  // Keep the export guard in place across a lost response and clear it on a pack or account change.
+  const pendingKind = generatingKind ?? recovery?.request.kind;
+  useLayoutEffect(() => {
+    if (!pendingKind) return;
+    onPendingAssetChange(pendingKind);
+    return () => onPendingAssetChange(null);
+  }, [pendingKind, onPendingAssetChange]);
 
   // Warn before accidentally closing tab while an AI store asset generation is in flight
   useEffect(() => {

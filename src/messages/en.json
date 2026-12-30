@@ -1372,6 +1372,7 @@
     "m26bacf59": "Insufficient credits (needs {value0}).",
     "m73fbf249": "Could not load AI images or pricing. You can still export without AI.",
     "mb4090315": "Preview unavailable. Retry without using credits.",
+    "mbd6d61e": "The selected AI image isn't ready. Switch to a manual option to export now.",
     "m1a0fbfeb": "The AI price changed. No credits were charged. Check the new price before trying again.",
     "me0976743": "Generation failed. We couldn't confirm your credit refund. Check your balance and contact support before trying again.",
     "mc8cb6bc4": "Generation failed",
