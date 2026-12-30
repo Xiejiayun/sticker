@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 
 // Render the real client component without creating a public admin route.
 // All page and API responses are local fixtures.
-async function openDrawer(t, onAdjustment, getBalance = () => 5) {
+async function openDrawer(t, onAdjustment, getBalance = () => 5, onRead) {
   const { outputFiles } = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -17,9 +17,11 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5) {
 
         function Fixture() {
           const [open, setOpen] = useState(false);
+          const [userId, setUserId] = useState("target");
+          window.selectUser = setUserId;
           return <>
             <button onClick={() => setOpen(true)}>View account</button>
-            {open && <UserDetailDrawer lang="en" userId="target" adminEmail="admin@example.invalid"
+            {open && <UserDetailDrawer lang="en" userId={userId} adminEmail="admin@example.invalid"
               onClose={() => setOpen(false)} onDataChanged={() => window.refreshes++}
               onNotify={(message, tone) => {
                 window.lastMessage = message;
@@ -52,11 +54,13 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5) {
     if (url.pathname === "/") {
       return route.fulfill({ contentType: "text/html", body: '<!DOCTYPE html><div id="root"></div>' });
     }
-    if (url.pathname === "/api/admin/users/target" && method === "GET") {
-      return route.fulfill({ json: {
-        user: { id: "target", name: "Local", email: "target@example.invalid", createdAt: "2026-01-01" },
+    const userId = url.pathname.match(/^\/api\/admin\/users\/(\w+)$/)?.[1];
+    if (userId && method === "GET") {
+      const detail = {
+        user: { id: userId, name: userId, email: `${userId}@example.invalid`, createdAt: "2026-01-01" },
         wallet: { balance: getBalance() }, sessions: [], accounts: [], ledger: [], orders: [], packs: [],
-      } });
+      };
+      return onRead ? onRead(route, detail) : route.fulfill({ json: detail });
     }
     if (url.pathname === "/api/admin/users/target/credits" && method === "POST") return onAdjustment(route);
     return route.abort();
@@ -67,6 +71,78 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5) {
   await page.getByRole("spinbutton").waitFor();
   return page;
 }
+
+test("switching admin accounts clears unrelated edits and cancels the previous detail read", { timeout: 30_000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const page = await openDrawer(t, route => route.abort(), undefined, async (route, detail) => {
+    if (detail.user.id !== "slow") return route.fulfill({ json: detail });
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: detail });
+    finished.resolve();
+  });
+  const select = id => page.evaluate(userId => window.selectUser(userId), id);
+  const amount = page.getByRole("spinbutton");
+  const reason = page.getByRole("textbox");
+  await amount.fill("11");
+  await reason.fill("First account");
+  const cancelled = page.waitForEvent("requestfailed", {
+    predicate: request => request.url().endsWith("/users/slow"), timeout: 5000,
+  }).then(() => true, () => false);
+  try {
+    await select("slow");
+    await started.promise;
+    await select("second");
+    await page.getByText("second@example.invalid").waitFor();
+    assert.equal(await amount.inputValue(), "");
+    assert.equal(await reason.inputValue(), "");
+    assert.equal(await cancelled, true);
+  } finally {
+    release.resolve();
+  }
+  await finished.promise;
+  assert.equal(await page.getByText("second@example.invalid").count(), 1);
+  assert.equal(await page.getByText("slow@example.invalid").count(), 0);
+});
+
+test("a committed adjustment can refresh the list without notifying or resetting a different account", { timeout: 30_000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const page = await openDrawer(t, async route => {
+    started.resolve();
+    await release.promise;
+    return route.fulfill({ json: { ok: true, changed: true, oldBalance: 5, newBalance: 8, delta: 3 } });
+  });
+  const amount = page.getByRole("spinbutton");
+  await amount.fill("3");
+  await page.getByRole("textbox").fill("Correction");
+  await page.getByRole("button", { name: "Apply Adjustment" }).click();
+  try {
+    await started.promise;
+    await page.evaluate(() => window.selectUser("second"));
+    await page.getByText("second@example.invalid").waitFor();
+    await amount.fill("9");
+  } finally {
+    release.resolve();
+  }
+  await page.waitForFunction(() => window.refreshes === 1);
+  assert.deepEqual(await page.evaluate(() => window.notifications), []);
+  assert.equal(await amount.inputValue(), "9");
+  assert.equal(await page.getByText("second@example.invalid").count(), 1);
+});
+
+test("admin detail with another account ID never exposes the adjustment form", async t => {
+  const page = await openDrawer(t, route => route.abort(), undefined, (route, detail) => {
+    if (detail.user.id === "second") detail.user.id = "target";
+    return route.fulfill({ json: detail });
+  });
+  await page.evaluate(() => window.selectUser("second"));
+  await page.getByText("Action failed, please try again").waitFor({ timeout: 3000 });
+  assert.equal(await page.getByRole("spinbutton").count(), 0);
+  assert.equal(await page.getByText(/@example.invalid/).count(), 0);
+});
 
 test("the same adjustment survives a lost response and a confirmed new grant gets its own ID", async t => {
   const calls = [];
