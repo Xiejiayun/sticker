@@ -3187,6 +3187,55 @@ async function openLookbook(suite, { refineCost = 2, lookMetadata } = {}) {
   return { page, exploreRequests, packRequests, lookIds, anchorUrl };
 }
 
+test('studio only bills a custom comparison after all four styles are selected', async suite => {
+  const { page, exploreRequests } = await openLookbook(suite);
+  const panel = page.getByTestId('character-lookbook-panel');
+  const preview = page.getByTestId('generate-look-btn');
+  const compare = page.getByTestId('look-mode-style-compare');
+  const variants = page.getByTestId('look-mode-variant-takes');
+  const customize = panel.getByRole('button', { name:'Customize 4 Styles' });
+  const removed = panel.getByRole('button', { name:/Chibi Hand-Drawn/ });
+  const help = panel.getByText('Select 4 styles to start the preview.');
+  assert.equal(await preview.isEnabled(), true);
+  await customize.click();
+  await removed.click();
+  assert.equal(await preview.isDisabled(), true);
+  assert.equal(await removed.getAttribute('aria-pressed'), 'false');
+  const done = panel.getByRole('button', { name:'Done', exact:true });
+  assert.equal(await done.getAttribute('aria-expanded'), 'true');
+  await done.click();
+  assert.equal(await customize.getAttribute('aria-expanded'), 'false');
+  assert.equal(await help.isVisible(), true);
+  assert.equal(await preview.getAttribute('aria-describedby'), await help.getAttribute('id'));
+
+  await variants.click();
+  assert.equal(await variants.getAttribute('aria-pressed'), 'true');
+  assert.equal(await compare.getAttribute('aria-pressed'), 'false');
+  assert.equal(await preview.isEnabled(), true);
+  assert.equal(await help.count(), 0);
+  await compare.click();
+  assert.equal(await preview.isDisabled(), true);
+  await customize.click();
+  const replacement = panel.getByRole('button', { name:/Low-Poly 3D/ });
+  await replacement.press('Enter');
+  assert.equal(await replacement.getAttribute('aria-pressed'), 'true');
+  assert.equal(await help.count(), 0);
+  assert.equal(exploreRequests.length, 0);
+  const shown = await panel.getByRole('listitem').allTextContents();
+  assert.equal(shown.length, 4);
+  await preview.click();
+  await page.getByTestId('look-candidate-3').waitFor();
+  assert.equal(exploreRequests.length, 1);
+  const { candidateStyleIds } = exploreRequests[0];
+  assert.equal(new Set(candidateStyleIds).size, 4);
+  assert.ok(!candidateStyleIds.includes('chibi-handdrawn'));
+  assert.equal(candidateStyleIds[3], 'low-poly-3d');
+  for (const [i, selection] of shown.entries()) {
+    const label = await page.getByTestId('look-candidate-' + i).locator('img').getAttribute('alt');
+    assert.ok(selection.endsWith(label), 'keep the displayed order in the paid preview');
+  }
+});
+
 for (const variants of [false, true]) {
   test('studio keeps the submitted ' + (variants ? 'variants' : 'styles') + ' when a receipt echoes a different layout', async suite => {
     const { page, exploreRequests, packRequests, lookIds } = await openLookbook(suite, {

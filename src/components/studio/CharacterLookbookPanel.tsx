@@ -344,7 +344,8 @@ export function CharacterLookbookPanel({
     [styleId]
   );
 
-  const canRunLook = Boolean(userPrompt.trim() || hasReferences);
+  const incompleteComparison = exploreTab === "style_grid_2x2" && compareStyleIds.length !== 4;
+  const canRunLook = Boolean(userPrompt.trim() || hasReferences) && !incompleteComparison;
   const insufficientLookCredits =
     isAuthenticated && balance !== null && balance < lookExploreCost;
   const hasCandidates = Boolean(activeEntry && activeCandidates.length > 0);
@@ -377,18 +378,12 @@ export function CharacterLookbookPanel({
   }
 
   async function handleRunExplore() {
-    const resolvedCompare =
-      compareStyleIds.length === 4
-        ? compareStyleIds
-        : pickDefaultCompareStyleIds(
-            compareStyleIds[0] ?? styleId,
-            [...compareStyleIds.slice(1), ...recommendedStyleIds]
-          );
+    if (!canRunLook) return;
     await onGenerateLook({
       mode: exploreTab,
       styleId,
       ...(exploreTab === "style_grid_2x2"
-        ? { candidateStyleIds: resolvedCompare }
+        ? { candidateStyleIds: compareStyleIds }
         : {}),
     });
   }
@@ -545,6 +540,7 @@ export function CharacterLookbookPanel({
           <button
             type="button"
             onClick={() => setExploreTab("style_grid_2x2")}
+            aria-pressed={exploreTab === "style_grid_2x2"}
             data-testid="look-mode-style-compare"
             className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
               exploreTab === "style_grid_2x2"
@@ -568,6 +564,7 @@ export function CharacterLookbookPanel({
           <button
             type="button"
             onClick={() => setExploreTab("variant_grid_2x2")}
+            aria-pressed={exploreTab === "variant_grid_2x2"}
             data-testid="look-mode-variant-takes"
             className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
               exploreTab === "variant_grid_2x2"
@@ -599,6 +596,7 @@ export function CharacterLookbookPanel({
               <button
                 type="button"
                 onClick={() => setShowComparePicker((v) => !v)}
+                aria-expanded={showComparePicker}
                 className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
                 <SlidersHorizontal className="h-3 w-3" />
@@ -606,22 +604,28 @@ export function CharacterLookbookPanel({
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <ol className="flex flex-wrap gap-1.5">
               {compareStyleIds.map((sid, i) => {
                 const preset = getStylePresetById(sid);
                 if (!preset) return null;
                 return (
-                  <span
+                  <li
                     key={sid}
                     className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#1E1B2E]"
                   >
                     <span className="text-[10px] text-[#645E78]">#{i + 1}</span>
                     <span>{preset.badgeEmoji}</span>
                     <span>{copy(preset.nameEn)}</span>
-                  </span>
+                  </li>
                 );
               })}
-            </div>
+            </ol>
+
+            {incompleteComparison && (
+              <p id="look-compare-help" role="status" className="text-xs font-bold text-[#92400E]">
+                {copy("Select 4 styles to start the preview.")}
+              </p>
+            )}
 
             {showComparePicker && (
               <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[#1E1B2E]/10">
@@ -631,6 +635,7 @@ export function CharacterLookbookPanel({
                     <button
                       key={preset.id}
                       type="button"
+                      aria-pressed={chosen}
                       onClick={() => toggleCompareStyle(preset.id)}
                       className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
                         chosen
@@ -686,6 +691,7 @@ export function CharacterLookbookPanel({
               type="button"
               onClick={handleRunExplore}
               disabled={exploring || locking || anyUploading || !canRunLook}
+              aria-describedby={incompleteComparison ? "look-compare-help" : undefined}
               data-testid="generate-look-btn"
               className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-55"
             >
