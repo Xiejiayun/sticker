@@ -47,6 +47,43 @@ async function arrowDirection(container) {
   });
 }
 
+test("static controls wait for hydration before accepting the first interaction", async suite => {
+  const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+  suite.after(() => browser.close());
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+  await blockServices(page);
+  const release = Promise.withResolvers();
+  await page.route("**/_next/static/chunks/**", async route => {
+    if (route.request().resourceType() === "script") await release.promise;
+    return route.fallback();
+  });
+  const target = new URL("/auth?from=studio#sign-in", origin);
+  const select = page.locator("header select");
+  const menu = page.getByRole("button", { name: "Open menu" });
+  const signIn = page.getByRole("button", { name: "Continue with Google" });
+  try {
+    await page.goto(target.href, { waitUntil: "commit" });
+    await signIn.waitFor();
+    assert.equal(await menu.isDisabled(), true);
+    assert.equal(await signIn.isDisabled(), true);
+    assert.equal(await page.locator('main a[href="/terms"]').count(), 1);
+    assert.equal(await select.inputValue(), "en");
+    assert.equal(await select.isDisabled(), true);
+  } finally {
+    release.resolve();
+  }
+  await signIn.and(page.locator(":enabled")).waitFor();
+  await menu.click();
+  await page.getByRole("navigation", { name: "Mobile navigation" }).waitFor();
+  await page.getByRole("button", { name: "Close menu" }).click();
+  await Promise.all([page.waitForNavigation({ waitUntil: "domcontentloaded" }), select.selectOption("zh")]);
+  await page.locator('html[lang="zh"] header select:enabled').waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "zh");
+  assert.equal(await select.inputValue(), "zh");
+  assert.equal((await page.context().cookies()).find(cookie => cookie.name === "NEXT_LOCALE")?.value, "zh");
+  assert.equal(page.url(), target.href);
+});
+
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
   suite.after(() => browser.close());

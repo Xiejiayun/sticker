@@ -6,12 +6,14 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { signIn } from "@/lib/auth-client";
+import { useHydrated } from "../useHydrated";
 import { useTurnstile, VerificationError } from "./useTurnstile";
 
 export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
   const copy = useCopy();
   const brand = useTranslations("brand");
   const { headersFor, widget } = useTurnstile();
+  const hydrated = useHydrated();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,8 +103,8 @@ export function AuthForm({ signupBonus }: { signupBonus: number | null }) {
         <button
           type="button"
           onClick={handleGoogleSignIn}
-          disabled={loading}
-          className="sticker-btn flex w-full items-center justify-center gap-2.5 bg-white py-3 text-sm font-extrabold text-[#1E1B2E] cursor-pointer disabled:opacity-60"
+          disabled={!hydrated || loading}
+          className="sticker-btn flex w-full items-center justify-center gap-2.5 bg-white py-3 text-sm font-extrabold text-[#1E1B2E] cursor-pointer disabled:cursor-wait disabled:opacity-60"
         >
           <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
