@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { createReceiptBalanceUpdater } from "@/lib/credits-client";
+import { createReceiptBalanceUpdater, isCreditBalance } from "@/lib/credits-client";
 import {
   ADMIN_TEXT,
   formatDateTime,
@@ -113,26 +113,32 @@ export function UserDetailDrawer({
         changed?: boolean;
         oldBalance?: number;
         newBalance?: number;
+        delta?: number;
         error?: string;
       };
-      if (!res.ok || !json.ok) {
-        onNotify(res.status >= 500 ? t.messages.adjustUnconfirmed : json.error || t.messages.requestFailed, "error");
+      if (!res.ok) {
+        const message = typeof json?.error === "string" && json.error ? json.error : t.messages.requestFailed;
+        onNotify(res.status >= 500 ? t.messages.adjustUnconfirmed : message, "error");
+        return;
+      }
+      // Replays can report a later wallet balance, but must not apply a second delta.
+      if (
+        json?.ok !== true ||
+        !isCreditBalance(json.oldBalance) || !isCreditBalance(json.newBalance) ||
+        json.delta !== json.newBalance - json.oldBalance ||
+        json.changed !== (json.delta !== 0) ||
+        (json.changed && (mode === "set" ? json.newBalance : json.delta) !== parsedAmount)
+      ) {
+        onNotify(t.messages.adjustUnconfirmed, "error");
         return;
       }
       pendingAdjustment.current = null;
       if (json.changed) {
-        onNotify(
-          t.messages.adjustSuccess(json.oldBalance ?? 0, json.newBalance ?? 0),
-          "success"
-        );
+        onNotify(t.messages.adjustSuccess(json.oldBalance, json.newBalance), "success");
       } else {
-        onNotify(t.messages.adjustNoChange, "success");
+        onNotify(t.messages.adjustNoChange(json.newBalance), "success");
       }
-      if (
-        detail &&
-        detail.user.email.toLowerCase() === adminEmail.toLowerCase() &&
-        typeof json.newBalance === "number"
-      ) {
+      if (detail && detail.user.email.toLowerCase() === adminEmail.toLowerCase()) {
         applyBalance(json.newBalance);
       }
       setAmountInput("");

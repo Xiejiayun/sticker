@@ -277,6 +277,7 @@ flowchart LR
   - `credit_ledger`：`id`（UUID）、`user_id`、`delta`、`type`（`SIGNUP_BONUS` | `PURCHASE` | `HOLD` | `REFUND` | `ADJUSTMENT`）、`ref_id`、`note`、`created_at`（建有 `(user_id, created_at)` 索引）。
   - 后台调账按用户和 `admin:<requestId>` 去重。设为当前余额时记录一笔 `delta = 0` 的 `ADJUSTMENT`，不更新钱包。重放已成功的请求返回当前余额和 `changed: false`，不会覆盖后续充值或再次扣减。新请求若会导致负余额则拒绝，且不记账。
   - 调账面板在等待响应时锁定表单。若结果未确认，保持面板打开并按原内容重试会沿用请求 ID。确认成功后再次提交、改动内容后提交或重新打开面板都视为新操作。关闭面板或刷新后，请先核对积分流水。
+  - 调账成功回执须包含变动标记、变动前后的非负整数余额和相符的差额。实际变动必须与提交的增减额或目标余额一致。重放时差额为零，余额可能包含之后的其他交易。回执缺失或矛盾时，保留表单和原请求 ID，提示在当前面板原样重试。
 - **套餐与支付订单**：
   - `credit_packages`：`id`、`name_zh`、`name_en`、`credits`、`price_cents`、`currency`、`active`、`sort_order`。
   - `payment_orders`：`id`（UUID）、`user_id`、`package_id`、`provider`（`stripe` | `wechat` | `alipay`）、`external_id`（Unique）、`amount_cents`、`currency`、`credits_granted`、`status`（`PENDING` | `PAID` | `FAILED`）、`created_at`、`paid_at`。

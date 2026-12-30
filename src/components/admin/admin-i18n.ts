@@ -460,7 +460,7 @@ export const ADMIN_TEXT = {
     },
     messages: {
       adjustSuccess: (oldB: number, newB: number) => `调账成功：余额 ${oldB} → ${newB}`,
-      adjustNoChange: "余额未发生变化",
+      adjustNoChange: (balance: number) => `本次未追加调账，当前余额为 ${balance}。再次调账前请核对积分流水。`,
       adjustUnconfirmed: "未能确认调账结果。请在当前表单中保持内容不变重试，以免重复调账。",
       revokeSuccess: (count: number) => `已吊销 ${count} 条会话`,
       failRefundSuccess: (refunded: boolean, balance: number) =>
@@ -628,7 +628,7 @@ export const ADMIN_TEXT = {
     },
     messages: {
       adjustSuccess: (oldB: number, newB: number) => `Adjusted credits: ${oldB} → ${newB}`,
-      adjustNoChange: "Balance unchanged",
+      adjustNoChange: (balance: number) => `No additional adjustment applied. Current balance is ${balance}. Check the ledger before adjusting again.`,
       adjustUnconfirmed: "Adjustment unconfirmed. Retry in this form without changing the details to avoid applying it twice.",
       revokeSuccess: (count: number) => `Revoked ${count} session(s)`,
       failRefundSuccess: (refunded: boolean, balance: number) =>
