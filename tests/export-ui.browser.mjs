@@ -2727,6 +2727,48 @@ const packToDelete = {
 };
 const otherPack = { ...packToDelete, id:'22222222-2222-4333-8444-555555555555', userPrompt:'Puppy' };
 
+test('gallery resets search and filters only when the account changes', { timeout:45000 }, async suite => {
+  const page = await browserFixture(suite);
+  const queries = [];
+  let author = user;
+  await page.clock.install();
+  await page.route('**/api/auth/get-session*', route => route.fulfill({
+    json:{ user:author, session:{ userId:author.id } },
+  }));
+  await page.route('**/api/packs?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    queries.push([author.id, params.get('q'), params.get('status'), params.get('cursor')]);
+    const pack = author.id === user.id ? packToDelete : otherPack;
+    const packs = !params.has('q') || params.get('q') === pack.userPrompt ? [pack] : [];
+    return route.fulfill({ json:{ packs, totalCount:1, filteredCount:packs.length } });
+  });
+  const refresh = async account => {
+    // Allow another focus refresh after Better Auth's throttle window.
+    await page.clock.fastForward(6100);
+    author = account;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator(`header a[aria-label*="${author.name}"]`).waitFor();
+  };
+  await page.goto(new URL('/en/packs', origin).href);
+  const search = page.getByRole('searchbox');
+  const completed = page.getByRole('button', { name:'Completed', exact:true });
+  await Promise.all([page.waitForResponse('**/api/packs?*status=COMPLETED*'), completed.click()]);
+  await Promise.all([page.waitForResponse('**/api/packs?*q=Kitten*'), search.fill(packToDelete.userPrompt)]);
+  await page.getByText(packToDelete.userPrompt, { exact:true }).waitFor();
+  const count = queries.length;
+  await refresh({ ...user, name:'Same author' });
+  assert.equal(await search.inputValue(), packToDelete.userPrompt);
+  assert.equal(await completed.getAttribute('aria-pressed'), 'true');
+  assert.equal(queries.length, count);
+  await refresh({ ...user, id:'second-author', name:'Second author' });
+  await search.waitFor();
+  assert.deepEqual(queries.slice(count), [['second-author', null, null, null]]);
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await page.getByRole('button', { name:'All (1)' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByText(otherPack.userPrompt, { exact:true }).isVisible(), true);
+  assert.equal(await page.getByText(packToDelete.userPrompt, { exact:true }).count(), 0);
+});
+
 test('gallery keeps keyboard focus on the safe action when opening and canceling deletion', async suite => {
   const page = await browserFixture(suite);
   let deletes = 0;
