@@ -368,9 +368,57 @@ test("a store receipt signs only the exact request object across pages and forma
   assert.equal(await verifyImageUrl(url, "GET", secret), true);
 });
 
+test("a late store upload checks the original master after PUT and rolls back only its own object", async () => {
+  const packId = "11111111-2222-4333-8444-555555555555";
+  const prefix = `packs/user-a/${packId}/`;
+  const masterKey = prefix + "master.png";
+  const old = prefix + "assets/cover.png";
+  for (const failure of ["deleted", "replaced", "unavailable"]) {
+    const objects = new Set([old]);
+    const events = [];
+    let removals = 0;
+    const r2 = loadR2Module({
+      R2_SIGNING_SECRET: secret, NEXT_PUBLIC_APP_URL: origin,
+      STICKER_IMAGES: {
+        async get(key) {
+          assert.equal(key, masterKey);
+          return { key, version: "original", httpMetadata: { contentType: "image/png" }, size: 1,
+            blob: async () => new Blob([new Uint8Array([1])]) };
+        },
+        async put(key) {
+          events.push("put");
+          objects.add(key);
+          return { key, version: "new" };
+        },
+        async head(key) {
+          events.push("head");
+          assert.equal(key, masterKey);
+          if (failure === "unavailable") throw new Error("Fixture HEAD failure");
+          return failure === "deleted" ? null : { key, version: "other" };
+        },
+        async delete(keys) {
+          removals++;
+          if (failure === "deleted" && removals === 1) throw new Error("Transient cleanup failure");
+          for (const key of [keys].flat()) objects.delete(key);
+        },
+      },
+    });
+    const master = await r2.getPackMasterImage(imageUrl(masterKey, origin), "user-a");
+    await assert.rejects(r2.uploadPackStoreAsset({
+      userId: "user-a", packId, kind: "cover", master: master.source,
+      clientRequestId: crypto.randomUUID(), previousKeys: [old],
+      body: new Uint8Array([2]), contentType: "image/png",
+    }), failure === "unavailable" ? /Fixture HEAD failure/ : /Missing master image/);
+    assert.deepEqual(events, ["put", "head"]);
+    assert.equal(removals, failure === "deleted" ? 2 : 1);
+    assert.deepEqual([...objects], [old]);
+  }
+});
+
 test("overlapping store generations keep their own images and only replace earlier files of that kind", async () => {
   const userId = "user-a";
   const packId = "11111111-2222-4333-8444-555555555555";
+  const master = { key: `packs/${userId}/${packId}/master.png`, version: "original" };
   const prefix = `packs/${userId}/${packId}/assets/`;
   const old = prefix + "cover.png";
   const icon = prefix + "icon.png";
@@ -378,6 +426,7 @@ test("overlapping store generations keep their own images and only replace earli
   const r2 = loadR2Module({
     R2_SIGNING_SECRET: secret, NEXT_PUBLIC_APP_URL: origin,
     STICKER_IMAGES: {
+      async head(key) { return key === master.key ? master : null; },
       async put(key, bytes) {
         objects.set(key, bytes[0]);
         return { key, version: String(bytes[0]) };
@@ -398,7 +447,7 @@ test("overlapping store generations keep their own images and only replace earli
     const previousKeys = await r2.listPriorStoreAssetKeys(userId, packId, "cover");
     assert.deepEqual(previousKeys, [old]);
     const upload = (byte, contentType) => r2.uploadPackStoreAsset({
-      userId, packId, kind: "cover", clientRequestId: crypto.randomUUID(), previousKeys,
+      userId, packId, master, kind: "cover", clientRequestId: crypto.randomUUID(), previousKeys,
       body: new Uint8Array([byte]), contentType,
     });
     // The slower provider returns after the first generation has already completed.
@@ -418,11 +467,13 @@ test("overlapping store generations keep their own images and only replace earli
 test("regenerated store assets replace cached previews and exports even in the same signing hour", async (t) => {
   t.mock.method(Date, "now", () => Date.UTC(2026, 11, 30, 10, 5));
   const packId = "11111111-2222-4333-8444-555555555555";
+  const master = { key: `packs/user-a/${packId}/master.png`, version: "original" };
   let stored;
   const r2 = loadR2Module({
     R2_SIGNING_SECRET: secret,
     NEXT_PUBLIC_APP_URL: origin,
     STICKER_IMAGES: {
+      async head(key) { return key === master.key ? master : null; },
       async put(key, body) {
         stored = { key, version: `version-${body[0]}` };
         return stored;
@@ -437,7 +488,7 @@ test("regenerated store assets replace cached previews and exports even in the s
   for (const kind of ["cover", "icon", "banner", "reward_guide", "reward_thanks"]) {
     const clientRequestId = crypto.randomUUID();
     const upload = (byte) => r2.uploadPackStoreAsset({
-      userId: "user-a", packId, kind, clientRequestId, previousKeys: [],
+      userId: "user-a", packId, master, kind, clientRequestId, previousKeys: [],
       body: new Uint8Array([byte]), contentType: "image/png",
     });
     const list = async () => (await r2.listPackStoreAssets("user-a", packId))[kind];
@@ -464,7 +515,7 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
     },
     async delete() {},
     async head(k) {
-      return puts.some((p) => p.key === k) ? { key: k } : null;
+      return puts.some((p) => p.key === k) ? { key: k, version: "original" } : null;
     },
   };
 
@@ -484,6 +535,7 @@ test("r2.ts sets immutable cacheControl on masters, max-age=60 on assets, handle
 
   const jpegAsset = await r2NoImages.uploadPackStoreAsset({
     userId: "user-a",
+    master: { key: masterKey, version: "original" },
     packId: "11111111-2222-4333-8444-555555555555",
     kind: "banner",
     clientRequestId: "22222222-2222-4333-8444-555555555555",

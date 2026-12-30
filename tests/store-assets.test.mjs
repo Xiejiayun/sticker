@@ -309,6 +309,7 @@ function assetRouteFixture(generateAsset, options = {}) {
       getServerSession: async () => (options.anonymous ? null : { user: { id: "user-a" } }),
     },
     "@/lib/studio-request": studioRequest,
+    "@/lib/storage/media": media,
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "user_id" } },
     "@/config/pricing": { getStoreAssetCreditCost: () => 5 },
     "@/lib/credits": {
@@ -349,9 +350,13 @@ function assetRouteFixture(generateAsset, options = {}) {
       getPackMasterImage: async (url, userId) => {
         assert.equal(url, MASTER_URL);
         assert.equal(userId, "user-a");
-        return new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+        return {
+          image: new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
+          source: { key: media.objectKey(url, ORIGIN), version: "original" },
+        };
       },
       uploadPackStoreAsset: async (params) => {
+        if (options.masterDeleted) throw new media.PackMasterUnavailableError();
         state.uploaded.push(params);
         const readUrl = `${ORIGIN}/media/packs/${params.userId}/${params.packId}/assets/${params.kind}-${params.clientRequestId}.png?signature=ok`;
         return { url: readUrl.split("?")[0], readUrl };
@@ -408,8 +413,32 @@ test("the asset route captures previous keys before starting the provider and us
   assert.equal(res.status, 201);
   assert.deepEqual(events, ["list", "generate"]);
   assert.equal(state.uploaded[0].clientRequestId, clientRequestId);
+  assert.deepEqual(state.uploaded[0].master, { key: media.objectKey(MASTER_URL, ORIGIN), version: "original" });
   assert.deepEqual(state.uploaded[0].previousKeys, previousKeys);
   assert.equal((await res.json()).clientRequestId, clientRequestId);
+});
+
+test("deletion during asset generation refunds the original hold without returning an image", async () => {
+  const clientRequestId = crypto.randomUUID();
+  const { POST, state } = assetRouteFixture(async ({ referenceImages }) => {
+    assert.equal(referenceImages[0].image.type, "image/png");
+    return { imageBytes: new Uint8Array([1]), mimeType: "image/png" };
+  }, { masterDeleted: true });
+  const submit = () => POST(new Request(`${ORIGIN}/api/packs/${VALID_UUID}/assets`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "cover", clientRequestId }),
+  }), { params: Promise.resolve({ id: VALID_UUID }) });
+  const result = await submit();
+  assert.equal(result.status, 409);
+  assert.deepEqual(await result.json(), {
+    code: "GENERATION_FAILED", error: "Missing master image", remainingBalance: 50, creditsCost: 5,
+  });
+  assert.equal((await (await submit()).json()).code, "DUPLICATE_REQUEST");
+  assert.deepEqual(state.refundAttempts, [`${VALID_UUID}:asset:cover:${clientRequestId}`]);
+  assert.equal(state.balance, 50);
+  assert.equal(state.holds, 1);
+  assert.equal(state.refunds, 1);
+  assert.equal(state.uploaded.length, 0);
 });
 
 test("asset receipts only look up the owner's original request, without billing or generating again", async () => {

@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import {
   MAX_THUMB_BYTES,
+  PackMasterUnavailableError,
   detectImageMimeType,
   extensionForMime,
   imageUrl,
@@ -183,7 +184,7 @@ export async function getLookSheetImage(url: string, userId: string): Promise<Bl
   return readLookSheetImage(bucket, url, userId, origin);
 }
 
-export async function getPackMasterImage(url: string, userId: string): Promise<Blob> {
+export async function getPackMasterImage(url: string, userId: string) {
   const { bucket, origin } = storage();
   return readPackMasterImage(bucket, url, userId, origin);
 }
@@ -265,6 +266,7 @@ export async function listPriorStoreAssetKeys(userId: string, packId: string, ki
 export async function uploadPackStoreAsset(params: {
   userId: string;
   packId: string;
+  master: Pick<R2Object, "key" | "version">;
   kind: StoreAssetKind;
   clientRequestId: string;
   previousKeys: readonly string[];
@@ -288,7 +290,26 @@ export async function uploadPackStoreAsset(params: {
       cacheControl: mediaCacheControlForKey(key),
     },
   });
-  const readUrl = await storeAssetReadUrl(url, stored.version, secret);
+  let readUrl: string;
+  try {
+    readUrl = await storeAssetReadUrl(url, stored.version, secret);
+    // Deletion removes the master before listing assets. Checking after PUT
+    // catches late renders even when the deletion already finished its list.
+    const current = await bucket.head(params.master.key);
+    if (!current || current.version !== params.master.version) throw new PackMasterUnavailableError();
+  } catch (err) {
+    // The pack's deletion may already be complete, leaving no later sweep.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await bucket.delete(key);
+        break;
+      } catch (cleanupErr) {
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 150));
+        else console.error("[r2] Could not remove unconfirmed store asset:", cleanupErr);
+      }
+    }
+    throw err;
+  }
   // Never delete a previous result until its replacement is stored and readable.
   try {
     const staleKeys = params.previousKeys.filter((k) =>

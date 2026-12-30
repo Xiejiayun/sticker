@@ -315,8 +315,9 @@ export async function DELETE(
   if (pack.masterImageUrl || unreferencedRefUrls.length > 0 || isR2Configured()) {
     try {
       const r2Ready = isR2Configured();
+      // Store uploads check the master after writing. Remove it before listing their keys.
+      if (pack.masterImageUrl) await deleteR2Object(pack.masterImageUrl);
       await Promise.all([
-        pack.masterImageUrl ? deleteR2Object(pack.masterImageUrl) : Promise.resolve(),
         r2Ready ? deletePackStoreAssets(session.user.id, id) : Promise.resolve(),
         r2Ready && typeof deletePackThumb === "function"
           ? deletePackThumb(session.user.id, id)

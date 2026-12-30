@@ -217,6 +217,7 @@ async function createAdminFixture(t) {
     deletedR2Objects,
     deletedStoreAssets,
     deletedThumbs,
+    r2Mock,
     setSession: (sess) => {
       activeSession = sess;
     },
@@ -699,6 +700,13 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
   assert.equal(failAgainRes.status, 409);
 
   // 9. Delete failed pack cleans master + exclusive ref while keeping shared ref
+  t.mock.method(fx.r2Mock, "deleteR2Object", async () => {
+    throw new Error("Fixture master deletion failure");
+  }, { times: 1 });
+  assert.deepEqual(await fx.adminService.adminDeletePack(packFailedId), { ok: false, error: "STORAGE_FAILED" });
+  assert.deepEqual(fx.deletedStoreAssets, []);
+  assert.deepEqual(fx.deletedThumbs, []);
+  assert.deepEqual(fx.deletedR2Objects, []);
   const delFailedRes = await routes.packDeleteRoute.DELETE(
     new Request(`${ORIGIN}/api/admin/packs/${packFailedId}`, {
       method: "DELETE",
@@ -710,6 +718,7 @@ test("admin API routes enforce auth, CSRF, live DB checks, and full operational 
   const delFailedJson = await delFailedRes.json();
   assert.equal(delFailedJson.ok, true);
   assert.equal(delFailedJson.retainedSharedReferences, 1);
+  assert.deepEqual(fx.deletedStoreAssets, [`u-alice/${packFailedId}`]);
   assert.equal(
     fx.deletedR2Objects.includes("https://r2.test/users/u-alice/references/exclusive.png"),
     true

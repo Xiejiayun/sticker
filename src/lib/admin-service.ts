@@ -1296,8 +1296,9 @@ export async function adminDeletePack(packId: string): Promise<
 
   if (pack.masterImageUrl || unreferencedRefUrls.length > 0 || r2Ready) {
     try {
+      // Match owner deletion so late store uploads see the missing master and refund.
+      if (pack.masterImageUrl) await deleteR2Object(pack.masterImageUrl);
       await Promise.all([
-        pack.masterImageUrl ? deleteR2Object(pack.masterImageUrl) : Promise.resolve(),
         r2Ready ? deletePackStoreAssets(pack.userId, packId) : Promise.resolve(),
         r2Ready && typeof deletePackThumb === "function"
           ? deletePackThumb(pack.userId, packId)

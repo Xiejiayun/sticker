@@ -180,19 +180,28 @@ export async function readReferenceImage(
   return (await object.blob()).slice(0, object.size, contentType);
 }
 
+export class PackMasterUnavailableError extends Error {
+  constructor() {
+    super("Missing master image");
+  }
+}
+
 export async function readPackMasterImage(
   bucket: Pick<R2Bucket, "get">, url: string, userId: string, origin: string
-): Promise<Blob> {
+) {
   const key = objectKey(url, origin);
   if (!key || !ownedPackMaster(url, userId, origin)) throw new Error("Pack master image does not belong to this user");
   const object = await bucket.get(key);
-  if (!object) throw new Error("Pack master image is no longer available");
+  if (!object) throw new PackMasterUnavailableError();
   const contentType = object.httpMetadata?.contentType ?? "";
   if (object.size <= 0 || object.size > MAX_MASTER_BYTES || !MASTER_TYPES.includes(contentType)) {
     await object.body.cancel();
     throw new Error("Pack master image has an unsupported type or size");
   }
-  return (await object.blob()).slice(0, object.size, contentType);
+  return {
+    image: (await object.blob()).slice(0, object.size, contentType),
+    source: { key, version: object.version },
+  };
 }
 
 export async function readLookSheetImage(
