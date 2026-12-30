@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { StoreAssetKind } from "@/lib/ai/types";
-import { isCreditBalance, refreshUnconfirmedBalance, setCachedBalance } from "@/lib/credits-client";
+import { isCreditBalance, isCreditCost, refreshUnconfirmedBalance, setCachedBalance } from "@/lib/credits-client";
 import { STORE_ASSET_MOODS, type StoreAssetMood } from "@/lib/prompt/asset-builder";
 import {
   STORE_PLATFORM_SPECS,
@@ -461,6 +461,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         kind?: string;
         clientRequestId?: string;
         imageUrl?: string;
+        creditsCost?: number;
         remainingBalance?: number;
         refundPending?: boolean;
         error?: string;
@@ -475,7 +476,12 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         refreshUnconfirmedBalance(userId);
         return;
       }
-      if (data.code === "DUPLICATE_REQUEST" || res.status === 408 ||
+      // Only a billed POST carries the submitted price, including a confirmed refund.
+      // Resolve contradictory replies through the original request's read-only receipt.
+      const billed = res.ok || data.creditsCost !== undefined || data.remainingBalance !== undefined;
+      const invalidCharge = billed && (!isCreditCost(data.creditsCost) ||
+        data.creditsCost !== assetCreditCost || !isCreditBalance(data.remainingBalance));
+      if (invalidCharge || data.code === "DUPLICATE_REQUEST" || res.status === 408 ||
         (res.status >= 500 && !isCreditBalance(data.remainingBalance) && data.error !== "Image storage is not configured")) {
         if (data.code === "DUPLICATE_REQUEST") setAssetError(errorCopy(copy, data, "Failed to generate"));
         setRecovery({ request, checking: true });

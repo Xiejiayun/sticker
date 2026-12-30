@@ -499,6 +499,10 @@ function storeReceipt({ kind, clientRequestId }, remainingBalance = 93) {
   return { kind, clientRequestId, remainingBalance, imageUrl };
 }
 
+function storePostReceipt(request, remainingBalance) {
+  return { ...storeReceipt(request, remainingBalance), creditsCost:request.expectedCreditCost };
+}
+
 test('late store generation keeps the chosen crop and replaces the previously listed AI image', async suite => {
   const page = await browserFixture(suite);
   const endpoint = `**/api/packs/${id}/assets`;
@@ -511,7 +515,7 @@ test('late store generation keeps the chosen crop and replaces the previously li
     requests.push(method);
     if (method === 'POST') {
       await generation.promise;
-      const result = storeReceipt(route.request().postDataJSON(), 95);
+      const result = storePostReceipt(route.request().postDataJSON(), 95);
       newIcon = result.imageUrl;
       return route.fulfill({ status:201, json:result });
     }
@@ -549,7 +553,7 @@ test('store bundles wait only for selected AI assets and use the new image when 
     const request = route.request().postDataJSON();
     posts.push(request.kind);
     await generation.promise;
-    if (posts.length === 1) return route.fulfill({ status:201, json:storeReceipt(request) });
+    if (posts.length === 1) return route.fulfill({ status:201, json:storePostReceipt(request) });
     return route.fulfill({ status:402, json:{ code:'INSUFFICIENT_CREDITS' } });
   });
   const redCover = await page.evaluate(() => {
@@ -690,7 +694,7 @@ test('a late preview retry cannot replace a newly paid image or a manual crop', 
     methods.push(req.method());
     if (req.method() === 'POST') {
       await generating.promise;
-      return route.fulfill({ status:201, json:storeReceipt(req.postDataJSON(), 95) });
+      return route.fulfill({ status:201, json:storePostReceipt(req.postDataJSON(), 95) });
     }
     if (methods.length > 1) await retrying.promise;
     return route.fulfill({ json:{ assets:{ cover, icon:methods.length === 1 ? expired : stale }, creditCost:5 } });
@@ -914,7 +918,7 @@ test('store checks a gateway error in memory when storage is blocked, and only c
       posts.push(req.postDataJSON().clientRequestId);
       return posts.length === 1
         ? route.fulfill({ status:502, contentType:'text/html', body:'Bad Gateway' })
-        : route.fulfill({ status:201, json:{ ...storeReceipt(req.postDataJSON()), kind:'cover' } });
+        : route.fulfill({ status:201, json:{ ...storePostReceipt(req.postDataJSON()), kind:'cover' } });
     }
     const query = new URL(req.url()).searchParams;
     if (!query.size) return route.fallback();
@@ -944,6 +948,57 @@ test('store checks a gateway error in memory when storage is blocked, and only c
   assert.equal(posts.length, 2);
   assert.notEqual(posts[0], posts[1]);
   assert.deepEqual(reads, [posts[0], posts[0], posts[1]]);
+});
+
+test('store verifies the submitted price before accepting an image or a refunded balance', async suite => {
+  const page = await browserFixture(suite);
+  const replies = [63, 4, 0, 5.5, '5', undefined, null].map(creditsCost => ({ status:201, creditsCost }));
+  replies.push({ status:502, creditsCost:63 });
+  const posts = [], checks = [], images = [];
+  page.on('request', req => {
+    if (req.url().includes('/assets/icon-')) images.push(req.url());
+  });
+  await page.route(`**/api/packs/${id}/assets*`, route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      const request = req.postDataJSON();
+      posts.push(request);
+      const { status, creditsCost } = replies[posts.length - 1];
+      const body = status === 201 ? storeReceipt(request, 37)
+        : { code:'GENERATION_FAILED', error:'Credits refunded.', remainingBalance:37 };
+      return route.fulfill({ status, json:{ ...body, creditsCost } });
+    }
+    const query = new URL(req.url()).searchParams;
+    if (!query.size) return route.fallback();
+    const lookup = Object.fromEntries(query);
+    checks.push(lookup);
+    if (checks.length % 2) return route.fulfill({ status:202, json:{ ...lookup, status:'PENDING' } });
+    return route.fulfill({ json:{ ...lookup, status:'REFUNDED', remainingBalance:100 } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const icon = panel.getByRole('group', { name:/Tray Icon/ });
+  await icon.getByRole('button', { name:'✨ AI' }).click();
+  const generate = icon.getByRole('button', { name:/Generate AI Icon/ });
+  const alert = panel.getByRole('alert');
+  const retry = alert.getByRole('button', { name:'Retry' });
+  for (const i of replies.keys()) {
+    await generate.click();
+    await retry.waitFor({ timeout:5000 });
+    assert.equal(posts[i].expectedCreditCost, 5);
+    const expected = { kind:'icon', clientRequestId:posts[i].clientRequestId };
+    assert.equal(await generate.isDisabled(), true);
+    assert.equal(await page.getByRole('link', { name:`Credits: 100 · ${user.name}` }).count(), 1);
+    assert.doesNotMatch(await alert.innerText(), /refunded/i);
+    assert.deepEqual(images, []);
+    assert.deepEqual(checks.at(-1), expected);
+    await retry.click();
+    await alert.getByText('Generation Failed (Credits Auto-Refunded)').waitFor();
+    assert.deepEqual(checks.slice(i * 2), [expected, expected]);
+    assert.equal(posts.length, i + 1);
+  }
 });
 
 test('store price changes require a new click at the refreshed price', async suite => {
@@ -1098,7 +1153,7 @@ test('store completion during Quick Chat defers the AI preview until the worksho
     methods.push(route.request().method());
     if (route.request().method() === 'GET') return route.fulfill({ json:{ assets:{}, creditCost:7 } });
     await generation.promise;
-    const result = storeReceipt(route.request().postDataJSON());
+    const result = storePostReceipt(route.request().postDataJSON());
     iconUrl = result.imageUrl;
     return route.fulfill({ status:201, json:result });
   });
