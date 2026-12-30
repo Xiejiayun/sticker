@@ -577,7 +577,7 @@ export function StudioWorkspace({
   const [showRemixBanner, setShowRemixBanner] = useState(isRemix);
 
   const [references, setReferences] = useState<UploadedReference[]>([]);
-  const [balance, setBalance] = useState<number | null>(() => getCachedCreditsBalance(userId));
+  const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const [submitting, setSubmitting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [guestUploadNotice, setGuestUploadNotice] = useState(false);
@@ -905,36 +905,15 @@ export function StudioWorkspace({
     setActiveJob(null);
     setStatusCheck(null);
     setUpdatedCosts(null);
-    if (!userId) {
-      setBalance(null);
-      return;
-    }
-    let cancelled = false;
+    if (!userId) return;
     setGuestUploadNotice(false);
-
-    const unsubscribe = subscribeCreditsBalance((nextBalance) => {
-      if (!cancelled) setBalance(nextBalance);
-    });
-
-    const cached = getCachedCreditsBalance(userId);
-    if (cached !== null) {
-      setBalance(cached);
-    }
-
-    fetchCreditsBalanceSummary({ userId }).then((nextBalance) => {
-      if (!cancelled && typeof nextBalance === "number") setBalance(nextBalance);
-    });
+    void fetchCreditsBalanceSummary({ userId });
 
     const pending = readPendingGeneration(userId);
     if (pending) {
       setActiveJob(pendingJob(pending.packId, pending.gridSize));
       setStatusCheck("checking");
     }
-
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
   }, [userId]);
 
   // Moving from queued to processing must not restart the polling deadline.
@@ -998,9 +977,7 @@ export function StudioWorkspace({
               setStatusCheck(null);
               clearPendingGeneration(userId, activeJobId);
               if (data.pack.status === "COMPLETED") clearUsedRebate();
-              fetchCreditsBalanceSummary({ userId, force: true }).then((nextBalance) => {
-                if (!cancelled && typeof nextBalance === "number") setBalance(nextBalance);
-              });
+              void fetchCreditsBalanceSummary({ userId, force: true });
               return;
             }
           }
@@ -1943,7 +1920,6 @@ export function StudioWorkspace({
           if (!userId) throw new Error("Missing look owner");
           const receipt = await readLookReceipt(entry.lookId, userId, signal);
           if (signal.aborted) return;
-          setBalance(receipt.remainingBalance);
           setCachedBalance(receipt.remainingBalance, userId);
           if (receipt.refunded) {
             setLookHistory((history) => history.filter((item) => item !== entry));
@@ -2114,7 +2090,6 @@ export function StudioWorkspace({
         return;
       }
       if (typeof data.remainingBalance === "number") {
-        setBalance(data.remainingBalance);
         setCachedBalance(data.remainingBalance, session.user.id);
       }
       if (!res.ok || !canonicalSheetUrl) {
@@ -2206,11 +2181,7 @@ export function StudioWorkspace({
               clearPendingGeneration(ownerUserId, packIdToProbe);
               if (probed.pack.status === "COMPLETED") clearUsedRebate();
             }
-            fetchCreditsBalanceSummary({ userId: ownerUserId, force: true }).then(
-              (nextBalance) => {
-                if (typeof nextBalance === "number") setBalance(nextBalance);
-              }
-            );
+            void fetchCreditsBalanceSummary({ userId: ownerUserId, force: true });
             return true;
           }
         }
@@ -2380,7 +2351,6 @@ export function StudioWorkspace({
         data.status === pack.status &&
         typeof remainingBalance === "number" && Number.isSafeInteger(remainingBalance) && remainingBalance >= 0
       ) {
-        setBalance(remainingBalance);
         setCachedBalance(remainingBalance, session.user.id);
         if (data.deduplicated === true) setRecoveredNotice(true);
         setActiveJob({

@@ -2107,6 +2107,71 @@ test('studio keeps the pack request through early 404s, a reload and gateway tim
   assert.equal(await pending(), null);
 });
 
+for (const delayed of ['summary', 'submission', 'recovery']) {
+  test(`studio keeps the new account's credits and prices when the old ${delayed} finishes`, { timeout:45000 }, async suite => {
+    const other = { ...user, id:'next-author', name:'New author' };
+    let author = user, packId;
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const hold = async route => {
+      started.resolve(route.request());
+      await release.promise;
+    };
+    const readers = [];
+    const page = await browserFixture(suite, async (route, pack) => {
+      packId = pack.id;
+      if (delayed === 'recovery') return route.abort('connectionreset');
+      await hold(route);
+      return route.fulfill({ status:201, json:packReceipt(pack, 32) });
+    });
+    await page.route('**/api/auth/get-session*', route => route.fulfill({
+      json:{ user:author, session:{ userId:author.id } },
+    }));
+    await page.route('**/api/credits?summary=1', async route => {
+      readers.push(author.id);
+      const old = author === user;
+      if (old && delayed === 'summary') await hold(route);
+      return route.fulfill({ json:{
+        balance:old ? 42 : 82, isAdmin:old, gridCosts:{ '3x3':old ? 10 : 14, '4x4':20 }, lookExploreCost:2,
+      } });
+    });
+    await page.route('**/api/packs/*', async route => {
+      await hold(route);
+      return route.fulfill({ json:{ pack:{ id:packId, status:'FAILED', gridSize:'3x3' } } });
+    });
+    const balance = page.getByTestId('studio-credit-balance');
+    const generate = page.getByTestId('generate-pack-btn');
+    const enter = async name => {
+      await page.locator('#studio-prompt').fill(name);
+      await page.getByTestId('step1-skip-to-pack-btn').click();
+    };
+    try {
+      await page.goto(new URL('/en/studio', origin).href);
+      if (delayed !== 'summary') {
+        await balance.getByText('Credits: 42', { exact:true }).waitFor();
+        await enter('First draft');
+        await generate.click();
+      }
+      const pending = await started.promise;
+      author = other;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await balance.getByText('Credits: 82', { exact:true }).waitFor();
+      await enter('Second draft');
+      await generate.getByText(/14 Credits/).waitFor();
+      const response = pending.response();
+      release.resolve();
+      await (await response).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await balance.innerText(), 'Credits: 82');
+      assert.match(await generate.innerText(), /14 Credits/);
+      assert.equal(await page.locator('header a[href$="/admin"]').count(), 0);
+      assert.equal(await page.locator('header a[aria-label*="82"][aria-label*="New author"]').count(), 1);
+      assert.deepEqual(readers, [user.id, other.id]);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
 test('studio restores each author’s interrupted pack after submissions in another account', async suite => {
   let author = user;
   const requests = [], probes = [];

@@ -288,6 +288,8 @@ flowchart LR
 5. **通用 `holdCredits` / `addCredits`**：同样采用单条 CTE 并按 `(user_id, type, ref_id)` 幂等防重（用于 AI 投稿物料生成等场景）。
    - 角色预览与投稿物料生成失败时，以原流水引用退回积分。首次退款和一次重试均未确认时，接口保留生成错误的 HTTP 状态、`code` 和 `creditsCost`，返回 `refundPending: true`，不返回 `remainingBalance`。前端提示核对余额并联系支持，刷新钱包但不自动重试生成。余额查询不证明某笔退款已到账，需按原流水对账。
 
+浏览器端的积分缓存（`src/lib/credits-client.ts`）由导航栏按当前登录会话选定账号。换号或退出后清空余额、生成报价和管理入口标记，忽略前一账号迟到的回执和查单请求。同账号的并发查询共享请求，强制刷新时只采纳最后发起的查询。管理权限仍由服务端判断。
+
 ### 4.3 作品库游标分页、搜索与缩略图（`src/lib/packs-list.ts`）
 
 - `GET /api/packs` 支持 `limit`（默认 24）、`status` 过滤、`q` 关键词检索（匹配提示词、槽位文案及画风/主题名称）以及基于 `(createdAt, id)` 稳定排序的 Base64 游标 `cursor`，彻底解决固定只取前 50 条的问题。

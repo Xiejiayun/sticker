@@ -21,6 +21,7 @@ import {
 import {
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
+  getCachedIsAdmin,
   getCachedStudioCosts,
   invalidateCreditsCache,
   refreshUnconfirmedBalance,
@@ -386,6 +387,59 @@ test("studio-draft ignores unsaved local blob/empty references while preserving 
   assert.deepEqual(restored, [{ url: shaRef, mimeType: "image/webp", role: "character" }]);
 });
 
+test("only the latest credit summary may publish balances, prices and admin visibility", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = () => {
+    const response = Promise.withResolvers();
+    requests.push(response);
+    return response.promise;
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+  const summary = (balance, cost, isAdmin) => Response.json({
+    balance, isAdmin, lookExploreCost: 2, gridCosts: { "3x3": cost, "4x4": 20 },
+  });
+  resetCreditsStore("user-a");
+  const first = fetchCreditsBalanceSummary({ userId: "user-a" });
+  const second = fetchCreditsBalanceSummary({ userId: "user-a", force: true });
+  assert.equal(requests.length, 2);
+  requests[1].resolve(summary(88, 11, false));
+  assert.equal(await second, 88);
+  requests[0].resolve(summary(123, 10, true));
+  assert.equal(await first, null);
+  assert.equal(getCachedCreditsBalance("user-a"), 88);
+  assert.equal(getCachedStudioCosts("user-a")?.cost3x3, 11);
+  assert.equal(getCachedIsAdmin("user-a"), false);
+
+  const previous = fetchCreditsBalanceSummary({ userId: "user-a", force: true });
+  resetCreditsStore("user-b");
+  const current = fetchCreditsBalanceSummary({ userId: "user-b" });
+  setCachedBalance(32, "user-a");
+  refreshUnconfirmedBalance("user-a");
+  assert.equal(getCachedCreditsBalance("user-b"), null);
+  assert.equal(requests.length, 4);
+  requests[2].resolve(summary(44, 9, true));
+  assert.equal(await previous, null);
+  requests[3].resolve(summary(82, 14, false));
+  assert.equal(await current, 82);
+  assert.equal(await fetchCreditsBalanceSummary({ userId: "user-a", force: true }), null);
+  setCachedBalance(31, "user-a");
+  assert.equal(getCachedCreditsBalance("user-b"), 82);
+  assert.equal(getCachedCreditsBalance(null), null);
+  assert.equal(getCachedStudioCosts("user-b")?.cost3x3, 14);
+  assert.equal(getCachedIsAdmin("user-b"), false);
+
+  resetCreditsStore();
+  setCachedBalance(19, "user-b");
+  refreshUnconfirmedBalance("user-b");
+  assert.equal(await fetchCreditsBalanceSummary({ userId: "user-b", force: true }), null);
+  assert.equal(getCachedCreditsBalance("user-b"), null);
+  assert.equal(requests.length, 4);
+});
+
 test("unconfirmed refunds invalidate stale balances without disturbing a different account", async (suite) => {
   const originalFetch = globalThis.fetch;
   suite.after(() => {
@@ -398,6 +452,7 @@ test("unconfirmed refunds invalidate stale balances without disturbing a differe
     calls++;
     return calls === 1 ? oldSummary.promise : Response.json({}, { status: 503 });
   };
+  resetCreditsStore("user-a");
   setCachedBalance(50, "user-a");
   const stale = fetchCreditsBalanceSummary({ userId: "user-a", force: true });
   refreshUnconfirmedBalance("user-a");
@@ -407,6 +462,7 @@ test("unconfirmed refunds invalidate stale balances without disturbing a differe
   assert.equal(await stale, null);
   assert.equal(getCachedCreditsBalance("user-a"), null);
   assert.equal(getCachedStudioCosts("user-a"), null);
+  resetCreditsStore("user-b");
   setCachedBalance(90, "user-b");
   refreshUnconfirmedBalance("user-a");
   assert.equal(getCachedCreditsBalance("user-b"), 90);
@@ -420,7 +476,7 @@ test("credits-client coalesces in-flight summary fetches, caches within TTL, and
     resetCreditsStore();
   });
 
-  resetCreditsStore();
+  resetCreditsStore("user-a");
   let calls = 0;
   let requestedUrls = [];
   let resolveFetch = null;
