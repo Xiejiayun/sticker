@@ -2242,6 +2242,75 @@ test('studio keeps the pack request through early 404s, a reload and gateway tim
   assert.equal(await pending(), null);
 });
 
+for (const action of ['photo', 'refinement', 'pack']) {
+  test('studio drops unfinished ' + action + ' preparation when the author changes', { timeout:45000 }, async suite => {
+    const page = action === 'refinement' ? (await openLookbook(suite)).page : await browserFixture(suite);
+    let author = user;
+    await page.route('**/api/auth/get-session*', route => route.fulfill({
+      json:{ user:author, session:{ userId:author.id } },
+    }));
+    if (action === 'refinement') {
+      await page.getByTestId('generate-look-btn').click();
+      await page.getByTestId('look-candidate-2').click();
+      await page.getByTestId('toggle-refine-look-btn').click();
+      await page.getByTestId('look-refine-panel').locator('input').fill('Add glasses');
+    } else {
+      await page.goto(new URL('/en/studio', origin).href);
+      await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+      await page.locator('#studio-prompt').fill('My cat');
+      if (action === 'pack') await page.getByTestId('step1-skip-to-pack-btn').click();
+    }
+
+    await page.clock.install();
+    const photo = await page.evaluate(action => {
+      // Delay the delivery of a real result until the new author's workspace has mounted.
+      const pause = () => new Promise(resolve => { window.resumePreparation = resolve; });
+      window.lateSubmissions = [];
+      const request = window.fetch;
+      window.fetch = async (input, init) => {
+        const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+        if (init?.method === 'POST' && window.resumePreparation) window.lateSubmissions.push(path);
+        const response = await request(input, init);
+        if (action === 'refinement' && path === '/media/fixture-anchor-put') await pause();
+        return response;
+      };
+      if (action !== 'refinement') {
+        const digest = crypto.subtle.digest.bind(crypto.subtle);
+        crypto.subtle.digest = async (...args) => {
+          crypto.subtle.digest = digest;
+          const result = await digest(...args);
+          await pause();
+          return result;
+        };
+      }
+      if (action === 'photo') return document.createElement('canvas').toDataURL().split(',')[1];
+    }, action);
+    if (action === 'photo') {
+      await page.locator('input[type="file"]').first().setInputFiles({
+        name:'example.png', mimeType:'image/png', buffer:Buffer.from(photo, 'base64'),
+      });
+    } else {
+      await page.getByTestId(action === 'pack' ? 'generate-pack-btn' : 'submit-refine-look-btn').click();
+    }
+    await page.waitForFunction(() => Boolean(window.resumePreparation));
+    await page.clock.fastForward(6100);
+    author = { ...user, id:'next-author' };
+    await Promise.all([
+      page.waitForResponse('**/api/credits?summary=1'),
+      page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+    ]);
+    await page.getByTestId('studio-stage-1').waitFor();
+    assert.equal(await page.locator('#studio-prompt').inputValue(), '');
+    const posts = await page.evaluate(async () => {
+      window.resumePreparation();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return window.lateSubmissions;
+    });
+    assert.deepEqual(posts, []);
+    assert.equal(await pendingPack(page), null);
+  });
+}
+
 for (const delayed of ['summary', 'submission', 'recovery']) {
   test(`studio keeps the new account's credits and prices when the old ${delayed} finishes`, { timeout:45000 }, async suite => {
     const other = { ...user, id:'next-author', name:'New author' };

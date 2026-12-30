@@ -14,7 +14,7 @@ import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useLocale } from "next-intl";
@@ -614,9 +614,18 @@ export function StudioWorkspace({
   referencesRef.current = references;
   // Guard all three actions synchronously, before React disables their controls.
   const workflowActionRef = useRef(false);
+  const preparationRef = useRef<AbortSignal | null>(null);
   const planningRef = useRef<AbortController | null>(null);
   const copyRef = useRef(copy);
   copyRef.current = copy;
+
+  // Uploads and local preparation belong to this editor. Once a paid POST
+  // starts, its own timeout and receipt recovery must survive navigation.
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    preparationRef.current = controller.signal;
+    return () => controller.abort();
+  }, [userId]);
 
   useEffect(() => {
     if (error && document.activeElement === document.body) errorRef.current?.focus();
@@ -1388,7 +1397,8 @@ export function StudioWorkspace({
   }
 
   async function handleFileSelect(files: FileList | null) {
-    if (!files || files.length === 0) return;
+    const signal = preparationRef.current;
+    if (!files || files.length === 0 || !signal || signal.aborted) return;
     setError(null);
 
     if (!session?.user) {
@@ -1456,7 +1466,9 @@ export function StudioWorkspace({
       placeholders.map(async (entry) => {
         try {
           const { blob, mimeType } = await compressReferenceImage(entry.file, 768);
+          if (signal.aborted) return null;
           const sha256 = await computeBlobSha256Hex(blob);
+          if (signal.aborted) return null;
 
           if (removedRefIdsRef.current.has(entry.tempId)) {
             removedRefIdsRef.current.delete(entry.tempId);
@@ -1511,7 +1523,7 @@ export function StudioWorkspace({
     // in `uploadPendingReference` safely handle identical files without client-side coalescing.
     await Promise.all(
       prepared.map(async (item) => {
-        if (!item) return;
+        if (!item || signal.aborted) return;
         if (removedRefIdsRef.current.has(item.tempId)) {
           removedRefIdsRef.current.delete(item.tempId);
           revokePreviewUrl(item.previewUrl);
@@ -1529,7 +1541,7 @@ export function StudioWorkspace({
             blob: item.blob,
             sha256: item.sha256,
             isLocalPreview: true,
-          });
+          }, signal);
 
           if (removedRefIdsRef.current.has(item.tempId)) {
             removedRefIdsRef.current.delete(item.tempId);
@@ -1585,7 +1597,7 @@ export function StudioWorkspace({
     setReferences((prev) => prev.map((r) => (r.id === id ? { ...r, role } : r)));
   }
 
-  async function uploadPendingReference(ref: UploadedReference): Promise<{
+  async function uploadPendingReference(ref: UploadedReference, signal: AbortSignal): Promise<{
     id: string;
     url: string;
     previewUrl: string;
@@ -1610,6 +1622,7 @@ export function StudioWorkspace({
 
     const presignRes = await fetch("/api/uploads/presign", {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contentType: ref.mimeType,
@@ -1650,6 +1663,7 @@ export function StudioWorkspace({
     if (!skipPut) {
       const putRes = await fetch(presign.uploadUrl!, {
         method: presign.method ?? "PUT",
+        signal,
         headers: {
           "Content-Type": ref.mimeType,
           ...(presign.headers ?? {}),
@@ -1754,10 +1768,12 @@ export function StudioWorkspace({
   async function uploadLookBlobAsReference(
     blob: Blob,
     mimeType: "image/webp" | "image/png" | "image/jpeg",
+    preparation: AbortSignal,
     options?: { needPreviewUrl?: boolean }
   ): Promise<{ url: string; previewUrl: string; mimeType: string }> {
     const sha256 = await computeBlobSha256Hex(blob);
-    const signal = AbortSignal.timeout(60_000);
+    preparation.throwIfAborted();
+    const signal = AbortSignal.any([preparation, AbortSignal.timeout(60_000)]);
     const presignRes = await fetch("/api/uploads/presign", {
       method: "POST",
       signal,
@@ -1812,6 +1828,7 @@ export function StudioWorkspace({
       }
     }
 
+    signal.throwIfAborted();
     let previewUrl = presign.previewUrl || "";
     if (!previewUrl && options?.needPreviewUrl) {
       previewUrl = URL.createObjectURL(blob);
@@ -1824,7 +1841,7 @@ export function StudioWorkspace({
     };
   }
 
-  async function ensureUploadedReferences(): Promise<
+  async function ensureUploadedReferences(signal: AbortSignal): Promise<
     Array<{
       url: string;
       role: UploadedReference["role"];
@@ -1850,7 +1867,7 @@ export function StudioWorkspace({
 
     try {
       const settled = await Promise.allSettled(
-        activeSnapshot.map((ref) => uploadPendingReference(ref))
+        activeSnapshot.map((ref) => uploadPendingReference(ref, signal))
       );
       const succeededById = new Map<
         string,
@@ -2001,7 +2018,8 @@ export function StudioWorkspace({
     quickTweaks?: string[];
     tweakInstruction?: string;
   }) {
-    if (pendingPreview || workflowActionRef.current || workflowBusy) return;
+    const preparation = preparationRef.current;
+    if (!preparation || preparation.aborted || pendingPreview || workflowActionRef.current || workflowBusy) return;
     setLookError(null);
     setError(null);
 
@@ -2027,12 +2045,14 @@ export function StudioWorkspace({
     setExploringMode(params.mode);
     let submitted: LookHistoryEntry | null = null;
     try {
-      const refPayload = await ensureUploadedReferences();
+      const refPayload = await ensureUploadedReferences(preparation);
+      if (preparation.aborted) return;
       let baseLookUrl: string | undefined;
       if (params.mode === "single_refine" && params.baseCandidate) {
         const uploadedBase = await uploadLookBlobAsReference(
           params.baseCandidate.blob,
           params.baseCandidate.mimeType,
+          preparation,
           { needPreviewUrl: false }
         );
         baseLookUrl = uploadedBase.url;
@@ -2040,8 +2060,10 @@ export function StudioWorkspace({
 
       // Record the same user-scoped ID as the server before starting a paid request.
       const clientRequestId = crypto.randomUUID();
+      const lookId = await derivePackIdFromRequest(session.user.id, clientRequestId);
+      if (preparation.aborted) return;
       submitted = {
-        lookId: await derivePackIdFromRequest(session.user.id, clientRequestId),
+        lookId,
         mode: params.mode,
         styleId: params.styleId,
         candidateStyleIds: params.candidateStyleIds ?? [params.styleId],
@@ -2142,7 +2164,8 @@ export function StudioWorkspace({
     candidate: LookCandidateItem,
     sourceLook: LookHistoryEntry
   ) {
-    if (workflowActionRef.current || workflowBusy) return;
+    const preparation = preparationRef.current;
+    if (!preparation || preparation.aborted || workflowActionRef.current || workflowBusy) return;
     workflowActionRef.current = true;
     setLookError(null);
     setLockingLook(true);
@@ -2150,6 +2173,7 @@ export function StudioWorkspace({
       const uploaded = await uploadLookBlobAsReference(
         candidate.blob,
         candidate.mimeType,
+        preparation,
         { needPreviewUrl: false }
       );
       setLockedAnchor({
@@ -2207,7 +2231,8 @@ export function StudioWorkspace({
   }
 
   async function handleGenerate() {
-    if (workflowActionRef.current || workflowBusy) return;
+    const preparation = preparationRef.current;
+    if (!preparation || preparation.aborted || workflowActionRef.current || workflowBusy) return;
     setError(null);
 
     if (!session?.user) {
@@ -2250,7 +2275,7 @@ export function StudioWorkspace({
         mimeType: string;
       }>;
       try {
-        userRefPayload = await ensureUploadedReferences();
+        userRefPayload = await ensureUploadedReferences(preparation);
       } catch (uploadErr) {
         setError(errorCopy(copy, uploadErr, "Failed to upload reference image"));
         return;
@@ -2302,6 +2327,7 @@ export function StudioWorkspace({
       const existingPending = readPendingGeneration(session.user.id, payloadFingerprint);
       const clientRequestId = existingPending?.clientRequestId ?? crypto.randomUUID();
       expectedPackId = existingPending?.packId ?? await derivePackIdFromRequest(session.user.id, clientRequestId);
+      if (preparation.aborted) return;
       requestSaved = savePendingGeneration(existingPending ?? {
         userId: session.user.id,
         clientRequestId,
