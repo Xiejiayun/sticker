@@ -301,20 +301,19 @@ export function CharacterLookbookPanel({
     () => !lockedAnchor && history.length === 0
   );
 
-  // Collapse the generator form once a look is locked or candidates arrive so the user focuses on the active decision
+  // Keep "Try Another Look" open while a previous anchor is still locked.
   useEffect(() => {
-    if (lockedAnchor) {
-      setShowExplorerControls(false);
-    } else if (history.length === 0) {
-      setShowExplorerControls(true);
-    }
+    if (!lockedAnchor) setShowExplorerControls(history.length === 0);
   }, [lockedAnchor, history.length]);
 
+  // Only a new refinement in history confirms that the user received a result.
+  const latest = history.at(-1);
+  const refinementId = latest?.mode === "single_refine" ? latest.lookId : null;
   useEffect(() => {
-    if (history.length > 0 && !exploring) {
-      setShowExplorerControls(false);
-    }
-  }, [history.length, exploring]);
+    if (!refinementId) return;
+    setSelectedTweaks([]);
+    setTweakInstruction("");
+  }, [refinementId]);
 
   // Keep compareSlot 0 synced when user selects a primary style and hasn't manually pinned it out
   useEffect(() => {
@@ -405,9 +404,6 @@ export function CharacterLookbookPanel({
       quickTweaks: selectedTweaks,
       tweakInstruction: tweakInstruction.trim(),
     });
-    setSelectedTweaks([]);
-    setTweakInstruction("");
-    setShowRefinePanel(false);
   }
 
   return (
@@ -881,6 +877,7 @@ export function CharacterLookbookPanel({
                     <button
                       key={tweak.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => toggleQuickTweak(tweak.id)}
                       className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition-colors cursor-pointer ${
                         active
