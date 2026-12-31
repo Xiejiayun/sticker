@@ -658,7 +658,7 @@ export async function POST(request: Request) {
   return await (async () => {
     const startedAt = Date.now();
     let uploadedMasterUrl: string | null = null;
-    let completedPersisted = false;
+    let completionAttempted = false;
     try {
       const referenceRoles = data.references.map((r) => r.role);
       const enhancedDesc = await enhanceSubjectDescription(data.userPrompt, signal, {
@@ -741,6 +741,7 @@ export async function POST(request: Request) {
           )
         );
 
+      completionAttempted = true;
       const updatedRows =
         typeof (updateWhere as { returning?: unknown }).returning === "function"
           ? await (
@@ -751,16 +752,14 @@ export async function POST(request: Request) {
           : (await updateWhere, [{ id: packId }]);
 
       if (Array.isArray(updatedRows) && updatedRows.length === 0) {
-        // Pack was already transitioned out of PENDING/PROCESSING (e.g. refunded/FAILED).
-        const staleMasterUrl = uploadedMasterUrl;
+        // A replay of a committed UPDATE also matches zero rows. Check before deleting its sheet.
+        const current = await findExistingOwnedPack();
+        if (current && current.status !== "FAILED") return await buildDeduplicatedResponse(current);
         uploadedMasterUrl = null;
-        if (staleMasterUrl) {
-          await fallbackRunWithWaitUntil(
-            () => discardUploadedMaster(staleMasterUrl),
-            `pack:${packId}:conflict-master-cleanup`
-          );
-        }
-        const current = await findExistingOwnedPack().catch(() => null);
+        await fallbackRunWithWaitUntil(
+          () => discardUploadedMaster(masterImageUrl),
+          `pack:${packId}:conflict-master-cleanup`
+        );
         if (current) {
           const currentBalance = await getCreditBalance(userId).catch(() => remainingBalance);
           const currentReadUrl = current.masterImageUrl
@@ -814,7 +813,7 @@ export async function POST(request: Request) {
         );
       }
 
-      completedPersisted = true;
+      uploadedMasterUrl = null; // The completed pack now owns the object.
       const storageMs = Date.now() - storageStartedAt;
       const totalMs = Date.now() - startedAt;
       console.info(
@@ -859,16 +858,7 @@ export async function POST(request: Request) {
       });
       console.error(`[pack:${packId}] Generation failed (${classified.code}):`, err);
 
-      // Never delete R2 master once COMPLETED has been persisted in DB.
-      if (uploadedMasterUrl && !completedPersisted) {
-        const orphanUrl = uploadedMasterUrl;
-        await fallbackRunWithWaitUntil(
-          () => discardUploadedMaster(orphanUrl),
-          `pack:${packId}:master-cleanup`,
-          0
-        );
-      }
-
+      // The guarded refund waits for an in-flight completion on the same row.
       const refundResult = await fallbackRunWithWaitUntil(
         () =>
           failPackAndRefundCredits({
@@ -880,6 +870,31 @@ export async function POST(request: Request) {
           }),
         `pack:${packId}:fail-and-refund`
       );
+
+      if (uploadedMasterUrl) {
+        // A rejected promise cannot tell us if PostgreSQL committed the UPDATE.
+        // Preserve both objects while the outcome is unknown. A retry checks this same ID.
+        const uncertain = completionAttempted && !refundResult?.refunded;
+        const current = uncertain
+          ? await fallbackRunWithWaitUntil(findExistingOwnedPack, `pack:${packId}:check-completion`, 0)
+          : null;
+        if (current?.status === "COMPLETED") {
+          const recovered = await fallbackRunWithWaitUntil(
+            () => buildDeduplicatedResponse(current),
+            `pack:${packId}:recover-completion`,
+            0
+          );
+          if (recovered) return recovered;
+        }
+        if (!uncertain || current?.status === "FAILED") {
+          const orphanUrl = uploadedMasterUrl;
+          await fallbackRunWithWaitUntil(
+            () => discardUploadedMaster(orphanUrl),
+            `pack:${packId}:master-cleanup`,
+            0
+          );
+        }
+      }
 
       if (!refundResult?.refunded) {
         return NextResponse.json(
