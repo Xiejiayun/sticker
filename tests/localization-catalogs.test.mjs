@@ -117,6 +117,19 @@ test("care and reaction packs match library captions and fit the localized pose 
   }
 });
 
+test("Hindi price labels spell out credits instead of interpreting cr as crore", () => {
+  const copy = createCopy(readCatalog("hi"));
+  assert.match(copy("Generate AI Cover ({value0} cr)", { value0: 5 }), /5 क्रेडिट/);
+  for (const message of Object.values(english.copy)) {
+    const prices = [...message.matchAll(/\{(value\d+)\} cr\b/g)];
+    if (!prices.length) continue;
+    const amounts = Object.fromEntries(prices.map(([, key], index) => [key, 7 + index]));
+    const label = copy(message, amounts);
+    assert.doesNotMatch(label, /करोड़/, message);
+    for (const cost of Object.values(amounts)) assert.ok(label.includes(`${cost} क्रेडिट`), message);
+  }
+});
+
 test("copy interpolation preserves user text and substitutes values without treating them as templates", () => {
   const message = "Download {count} stickers for {name}";
   const copy = createCopy({ copy: { [copyKey(message)]: "{name}: {count} ステッカーを保存" } });
