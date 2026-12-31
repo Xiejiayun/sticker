@@ -895,6 +895,88 @@ test('sticker polish keeps localized export labels and edit controls inside the 
   }
 });
 
+test('export errors follow the selected card and quick ZIP, then clear on retry', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:320, height:520 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value:undefined });
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download && !window.allowDownload) throw new DOMException('Blocked by fixture', 'NotAllowedError');
+      return click.call(this);
+    };
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.locator('[data-sticker-cell="15"]');
+  const button = name => card.getByRole('button', { name, exact:true });
+  await button('Copy').waitFor();
+  await page.evaluate(async () => { await document.fonts.ready; document.documentElement.style.fontSize = '150%'; });
+
+  async function checkError(scope, control, message) {
+    await control.evaluate(node => node.scrollIntoView({ block:'end' }));
+    await control.press('Enter');
+    const alert = scope.getByRole('alert').filter({ hasText:message });
+    await alert.waitFor();
+    assert.ok(await alert.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.top >= -1 && box.bottom <= innerHeight + 1 && node.scrollWidth <= node.clientWidth + 1 &&
+        node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }), message);
+    assert.equal(await page.getByRole('alert').filter({ hasText:message }).count(), 1);
+  }
+  await button('Move sticker earlier').press('Enter');
+  assert.equal(await card.getAttribute('data-sticker-position'), '14');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await checkError(card, button('Copy'), 'Clipboard image copy is not supported');
+    assert.ok(await button('Copy').evaluate(node => document.activeElement === node));
+  }
+  await checkError(card, button('Native PNG'), 'Could not save this sticker');
+  const panel = page.getByRole('complementary');
+  const zip = panel.getByRole('button', { name:/^Download native PNG ZIP/ });
+  await checkError(panel, zip, 'ZIP export failed');
+  assert.equal(await card.getByRole('alert').count(), 0);
+  await page.evaluate(() => { window.allowDownload = true; });
+  const bundle = await JSZip.loadAsync(await download(page, zip), { checkCRC32:true });
+  assert.equal(bundle.file(/\.png$/).length, 16);
+  assert.equal(await panel.getByRole('alert').count(), 0);
+
+  // The sticky header can obscure the focused button when a long warning pushes it up.
+  const de = createCopy(JSON.parse(await readFile(new URL('../src/messages/de.json', import.meta.url), 'utf8')));
+  await page.setViewportSize({ width:640, height:350 });
+  await page.goto(new URL(`/de/packs/view?id=${id}`, origin).href);
+  const trigger = button(de('Copy'));
+  await trigger.waitFor();
+  await page.evaluate(async () => { await document.fonts.ready; document.documentElement.style.fontSize = '150%'; });
+  await checkError(card, trigger, de('Clipboard image copy is not supported in this browser; please download instead.'));
+  assert.ok(await trigger.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return document.activeElement === node && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  }));
+});
+
+test('the grid discards delayed copy failures after a trip through store mode', async suite => {
+  const page = await browserFixture(suite);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value:{ write:async () => {
+      await new Promise(done => { window.finishCopy = done; });
+      throw new DOMException('Denied by fixture', 'NotAllowedError');
+    } } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-8');
+  await card.getByRole('button', { name:'Copy', exact:true }).click();
+  await page.waitForFunction(() => !!window.finishCopy);
+  await page.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await card.getByRole('button', { name:'Save native PNG instead' }).waitFor();
+  await page.getByRole('button', { name:'Quick Chat', exact:true }).click();
+  await card.getByRole('button', { name:'Native PNG', exact:true }).waitFor();
+  await page.evaluate(async () => {
+    window.finishCopy();
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
+  assert.equal(await page.locator('[role="alert"]').filter({ hasText:'Failed to copy image' }).count(), 0);
+});
+
 test('sticker polish shows copy and share fallback failures beside the actions and keeps edits on retry', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:320, height:520 });

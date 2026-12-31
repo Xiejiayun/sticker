@@ -31,6 +31,7 @@ import {
   type CellAdjustment,
   type SliceOptions,
 } from "@/lib/slicer/sticker-processor";
+import { ExportActionError } from "./ExportActionError";
 import { PreviewError } from "./PreviewError";
 import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
 
@@ -77,10 +78,6 @@ interface StickerPolishModalProps {
   onShareSticker: (idx: number) => void;
   onSetAsCover: (idx: number) => void;
   onSetAsIcon: (idx: number) => void;
-}
-
-function revealActionError(alert: HTMLParagraphElement | null) {
-  alert?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 const CHECKER_STYLE: React.CSSProperties = {
@@ -452,16 +449,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               )}
             </div>
             {nativeAlternative}
-            {actionError && (
-              <p
-                key={actionError.id}
-                ref={revealActionError}
-                role="alert"
-                className="scroll-my-2 rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2 text-xs font-bold text-[#991B1B]"
-              >
-                {actionError.message}
-              </p>
-            )}
+            {actionError && <ExportActionError key={actionError.id} message={actionError.message} />}
           </div>
 
           {/* Right Controls Column */}
