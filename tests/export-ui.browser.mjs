@@ -774,6 +774,41 @@ test('sticker polish reaches the full crop range and returns to neutral in one p
   assert.equal(await modal.getByRole('button', { name:'Reset', exact:true }).count(), 0);
 });
 
+test('sticker polish clears the grid badge only when the last adjustment is gone', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-0');
+  await card.getByTitle('Click to polish').click();
+  const modal = page.getByRole('dialog');
+  const zoom = modal.getByRole('slider').first();
+  const override = modal.getByRole('checkbox', { name:'Override', exact:true });
+  const badge = card.getByTitle('Polished', { exact:true });
+  const reset = modal.getByRole('button', { name:'Reset', exact:true });
+  async function checkAdjustments(count) {
+    assert.equal(await badge.count(), count);
+    assert.equal(await reset.count(), count);
+  }
+
+  await checkAdjustments(0);
+  await zoom.press('ArrowUp');
+  await checkAdjustments(1);
+  await zoom.press('ArrowDown');
+  await checkAdjustments(0);
+  await override.check();
+  await checkAdjustments(1);
+  await zoom.press('Home');
+  await override.uncheck();
+  await checkAdjustments(1);
+  await override.check();
+  await zoom.fill('1');
+  await checkAdjustments(1);
+  await override.uncheck();
+  await checkAdjustments(0);
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state:'detached' });
+  assert.equal(await badge.count(), 0);
+});
+
 test('sticker polish keeps arrow keys with controls, shortcuts and input methods', async suite => {
   const page = await browserFixture(suite, undefined, { cellSize:512 });
   await page.setViewportSize({ width:320, height:780 });

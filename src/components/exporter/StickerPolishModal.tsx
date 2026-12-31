@@ -24,6 +24,7 @@ import {
   CELL_OFFSET_RANGE,
   CELL_ZOOM_RANGE,
   discardCachedPreviewUrl,
+  hasCellAdjustment,
   revokePreviewUrl,
   sliceStickerPreviewCells,
   type StickerPreviewTarget,
@@ -226,8 +227,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   const cellRemoveBg = adj.removeBackground ?? sliceOptions.removeBackground;
   const cellTolerance = adj.tolerance ?? sliceOptions.tolerance;
   const cellWhiteBorder = adj.whiteBorderPx ?? sliceOptions.whiteBorderPx;
-  const hasAnyAdjustment =
-    zoom !== 1 || offsetX !== 0 || offsetY !== 0 || hasCellOverride;
+  const hasAnyAdjustment = hasCellAdjustment(adj);
 
   const surfaceStyle: React.CSSProperties =
     previewBg === "checker"

@@ -56,6 +56,7 @@ import {
   exportSingleStickerFile,
   exportSingleStickerPng,
   exportStickerPackZip,
+  hasCellAdjustment,
   loadStickerImage,
   revokePreviewUrl,
   revokeStickerPreviews,
@@ -2163,7 +2164,7 @@ function PackWorkspace({
           onUpdateAdjustment={(idx, patch) => {
             setCellAdjustments((prev) => {
               const next = { ...prev };
-              if (patch === null) {
+              if (patch === null || !hasCellAdjustment(patch)) {
                 delete next[idx];
               } else {
                 next[idx] = patch;
