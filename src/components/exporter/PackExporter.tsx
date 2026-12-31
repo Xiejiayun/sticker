@@ -362,6 +362,7 @@ function PackWorkspace({
   const [draggingPos, setDraggingPos] = useState<number | null>(null);
   const [dragOverPos, setDragOverPos] = useState<number | null>(null);
   const draggingPosRef = useRef<number | null>(null);
+  const mousePress = useRef<{ card: HTMLDivElement; cell: number; x: number; y: number } | null>(null);
   const pointerDragRef = useRef<{
     pointerId: number;
     fromPos: number;
@@ -390,6 +391,15 @@ function PackWorkspace({
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [canShare, setCanShare] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const clearPress = () => { mousePress.current = null; };
+    // A press can end outside the grid without ever starting a drag.
+    window.addEventListener("mouseup", clearPress, { capture: true, signal: controller.signal });
+    window.addEventListener("blur", clearPress, { signal: controller.signal });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
@@ -561,6 +571,7 @@ function PackWorkspace({
       setDraggingPos(null);
       setDragOverPos(null);
       draggingPosRef.current = null;
+      mousePress.current = null;
       pointerDragRef.current = null;
       suppressDragClickRef.current = false;
     }
@@ -1580,7 +1591,17 @@ function PackWorkspace({
                         data-sticker-cell={sticker.index}
                         data-sticker-position={displayPos}
                         draggable={!slicing && !exportingZip}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0 || !e.currentTarget.draggable) return;
+                          const card = e.currentTarget;
+                          const rect = card.getBoundingClientRect();
+                          mousePress.current = {
+                            card, cell: sticker.index, x: e.clientX - rect.left, y: e.clientY - rect.top,
+                          };
+                        }}
                         onDragStart={(e) => {
+                          const press = mousePress.current;
+                          mousePress.current = null;
                           if (
                             e.target !== e.currentTarget || e.defaultPrevented ||
                             slicing || exportingZip || pointerDragRef.current
@@ -1588,11 +1609,20 @@ function PackWorkspace({
                             e.preventDefault();
                             return;
                           }
-                          draggingPosRef.current = displayPos;
-                          setDraggingPos(displayPos);
-                          setDragOverPos(displayPos);
+                          // Scrolling between mousedown and dragstart can change the native source.
+                          const fromPos = press ? effectiveStickerOrder.indexOf(press.cell) : displayPos;
+                          if (fromPos < 0 || (press && press.card.parentElement !== e.currentTarget.parentElement)) {
+                            e.preventDefault();
+                            return;
+                          }
+                          if (press && press.card !== e.currentTarget) {
+                            e.dataTransfer.setDragImage(press.card, press.x, press.y);
+                          }
+                          draggingPosRef.current = fromPos;
+                          setDraggingPos(fromPos);
+                          setDragOverPos(fromPos);
                           e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("application/x-sticker-position", String(displayPos));
+                          e.dataTransfer.setData("application/x-sticker-position", String(fromPos));
                         }}
                         onDragOver={(e) => {
                           e.preventDefault();
