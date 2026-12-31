@@ -2530,6 +2530,72 @@ test('the 1:1 store icon uses the current platform dimensions and keeps a live c
   }
 });
 
+test('store ZIP download failures keep the draft and never claim a successful export', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:320, height:540 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  const bundle = panel.getByRole('button', { name:/^Export .* Bundle/ });
+  const draft = panel.getByRole('button', { name:'Download Draft ZIP Anyway' });
+  const error = panel.getByRole('alert').filter({ hasText:'Could not start the download. Please try again.' });
+  await page.evaluate(() => {
+    // Record only ZIPs. Reject one file URL at a time, leaving previews alone.
+    const create = URL.createObjectURL;
+    window.zipAttempts = [];
+    URL.createObjectURL = function (blob) {
+      if (blob.type === 'application/zip') {
+        window.zipAttempts.push(blob);
+        if (window.rejectZip) {
+          window.rejectZip = false;
+          throw new DOMException('File URL unavailable in fixture', 'InvalidStateError');
+        }
+      }
+      return create.call(URL, blob);
+    };
+  });
+  async function rejectDownload(button) {
+    await page.evaluate(() => { window.rejectZip = true; });
+    await button.evaluate(node => node.scrollIntoView({ block:'end' }));
+    await button.click();
+    await error.waitFor();
+    assert.ok(await error.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }));
+    assert.equal(await panel.getByText(/Exported \d+ files|Verified compliant/).count(), 0);
+  }
+
+  await panel.getByRole('button', { name:/^Discord/ }).click();
+  await rejectDownload(bundle);
+  const zip = await JSZip.loadAsync(await download(page, bundle, /_discord_emoji_store_/), { checkCRC32:true });
+  assert.equal(zip.file(/\.png$/).length, 16);
+  await error.waitFor({ state:'detached' });
+  await panel.getByText(/Exported 16 files/).waitFor();
+
+  await panel.getByRole('button', { name:/^WeChat Sticker Store/ }).click();
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (this.width === 750 && type === 'image/jpeg') {
+        return encode.call(this, blob => done(new Blob([blob, new Uint8Array(512 * 1024)], { type })), type, quality);
+      }
+      return encode.call(this, done, type, quality);
+    };
+  });
+  await bundle.click();
+  await draft.waitFor();
+  assert.equal(await page.evaluate(() => window.zipAttempts.length), 2);
+  await rejectDownload(draft);
+  await panel.getByText(/Byte-limit check failed/).waitFor();
+  const retry = await JSZip.loadAsync(await download(page, draft, /_wechat_store_/), { checkCRC32:true });
+  assert.ok(retry.file('07_赞赏致谢图_750x750.jpg'));
+  assert.ok(await page.evaluate(() => window.zipAttempts.length === 4 && window.zipAttempts[2] === window.zipAttempts[3]));
+  await error.waitFor({ state:'detached' });
+  await draft.waitFor();
+});
+
 test('late ZIP results stay with the platform and options that were actually encoded', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
