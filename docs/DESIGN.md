@@ -599,6 +599,7 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
 2. **线上基线与配置漂移拦截**：读取线上真实流量，确认唯一版本承载 100%，将原版本 UUID 写入 Actions Summary 作为回滚锚点。`version` 模式从线上版本注解 `github-main-<40位SHA>` 反查基线提交，确认是当前提交的祖先，并比对 `wrangler.jsonc/json/toml` 全文（含注释）；若存在任何配置漂移则中止并要求走审批制 `full` 发布。
 3. **确切版本上传、绑定核对与切流**：
    - `version` 模式执行 `wrangler versions upload`（`--keep-vars`），从**当次命令结构化 JSONL 回执**提取唯一候选 UUID；校验注解提交、`R2_SIGNING_SECRET`、`STICKER_IMAGES`、`ASSETS`、已有全部绑定以及 Turnstile 双钥一致性（防止单钥上线）；二次确认线上仍是原版本后，才执行 `wrangler versions deploy <UUID>@100% --yes`。
+   - 仅当日常发布刚上传的候选版本在 `wrangler versions view` 返回 `100146`（找不到版本）时，每 5 秒按同一回执 UUID 重查一次，含首次最多查询 4 次。仍不可读、返回其他错误或身份不符即停止，不重复上传或切流。查询成功后仍需通过全部校验和线上版本复查。
    - `full` 模式经审批后执行完整部署，失败时附带只读诊断（仅输出 API 操作名与 HTTP 状态码，不打印响应体或凭据）。
 4. **上线后全量冒烟验收（`npm run verify:deployment`）**：
    - 验收开始时记录 CI 的 `.next/BUILD_ID`。切流后部分节点可能短暂返回旧 HTML，所有语言的公开页面共用 90 秒传播等待期，每 5 秒复查。只有构建 ID 尚未匹配时才额外等待，其他失败沿用最多 3 次尝试。仍未匹配则报告语言、路径和预期构建，不能用线上返回的 ID 替换验收基准。

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, checkCandidate, checkConfig, deployedCommit, receiptVersion, createDeploymentCheck } from '../scripts/worker-release.mjs';
+import { activeVersion, checkCandidate, checkConfig, deployedCommit, receiptVersion, readVersion, createDeploymentCheck } from '../scripts/worker-release.mjs';
 
 const previousId = 'aaaaaaaa-1111-2222-3333-444444444444';
 const nextId = 'bbbbbbbb-1111-2222-3333-444444444444';
@@ -70,6 +70,58 @@ test('selects only this run’s unique machine-readable receipt for the expected
   }
   assert.throws(() => receiptVersion('not-json', 'version-upload'));
   assert.equal(receiptVersion(JSON.stringify({ ...event, type: 'deploy' }), 'deploy'), nextId);
+});
+
+test('only a newly uploaded version gets time to become readable, always by its receipt ID', async t => {
+  const messages = [];
+  t.mock.method(console, 'log', message => messages.push(message));
+  const waits = [];
+  const calls = [];
+  const version = await readVersion(nextId, {
+    uploaded: true,
+    wait: async ms => waits.push(ms),
+    spawn: (_command, args, options) => {
+      assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+      calls.push(args.slice(1, 5));
+      return calls.length < 3
+        ? { status: 1, stderr: 'The requested Worker version could not be found. [code: 100146]' }
+        : { status: 0, stdout: JSON.stringify(candidate) };
+    },
+  });
+  assert.deepEqual(version, candidate);
+  assert.equal(messages.length, 2);
+  assert.deepEqual(waits, [5000, 5000]);
+  assert.deepEqual(calls, Array(3).fill(['versions', 'view', nextId, '--json']));
+});
+
+test('missing versions stay bounded and unrelated failures never print metadata or retry', async t => {
+  const messages = [];
+  t.mock.method(console, 'log', (...args) => messages.push(args.join(' ')));
+  const missing = { status: 1, stderr: 'private fixture [code: 100146]' };
+  for (const [uploaded, response, expected, message] of [
+    [true, missing, 4, /100146/],
+    [false, missing, 1, /100146/],
+    [true, { status: 1, stderr: 'private fixture [code: 10000]' }, 1, /10000/],
+    [true, { status: 1, stderr: 'private fixture 100146' }, 1, /command failed/],
+    [true, { status: 0, stdout: 'private fixture [code: 100146]' }, 1, /invalid metadata/],
+    [true, { status: 0, stdout: JSON.stringify(previous) }, 1, /identity mismatch/],
+  ]) {
+    let calls = 0;
+    const waits = [];
+    await assert.rejects(readVersion(nextId, {
+      uploaded,
+      spawn: () => { calls++; return response; },
+      wait: async ms => waits.push(ms),
+    }), error => {
+      assert.match(error.message, message);
+      assert.doesNotMatch(error.message, /private fixture/);
+      return true;
+    });
+    assert.equal(calls, expected);
+    assert.deepEqual(waits, Array(expected - 1).fill(5000));
+  }
+  assert.equal(messages.length, 3);
+  assert.doesNotMatch(messages.join('\n'), /private fixture/);
 });
 
 test('requires matching build, all previous bindings, assets, and paired Turnstile keys before promotion', () => {
