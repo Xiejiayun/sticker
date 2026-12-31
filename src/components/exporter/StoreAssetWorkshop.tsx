@@ -55,6 +55,13 @@ const CHECKER_BG: React.CSSProperties = {
   backgroundColor: "#ffffff",
 };
 
+// Keep each control group together when the preview and controls need separate rows.
+const ASSET_ROW = "flex flex-wrap items-center justify-between gap-2 wrap-anywhere";
+const ASSET_MODES = "flex max-w-full flex-wrap rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold";
+const MODE_BUTTON = "min-h-6 cursor-pointer rounded-md px-[8px] py-0.5";
+const SWATCH_ROW = "flex flex-wrap items-center gap-[6px]";
+const SWATCH = "size-[24px] shrink-0 cursor-pointer rounded-full border-2";
+
 const PLATFORM_ORDER: StorePlatformId[] = [
   "wechat",
   "line",
@@ -635,7 +642,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
       {/* Companion Assets Studio */}
       {(spec.cover || spec.icon || spec.banner || spec.rewardGuide || spec.rewardThanks) && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className={ASSET_ROW}>
             <span className="text-xs font-black text-[#1E1B2E]">
               {copy("2. Companion Store Assets")}
             </span>
@@ -657,17 +664,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* A. Store Cover */}
           {spec.cover && (
-            <div role="group" aria-label={copy(spec.cover.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+            <div role="group" aria-label={copy(spec.cover.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5 max-sm:px-[10px]">
+              <div className={ASSET_ROW}>
                 <span className="text-xs font-black">
                   {copy(spec.cover.labelEn)}
                 </span>
-                <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                <div className={ASSET_MODES}>
                   <button
                     type="button"
                     aria-pressed={!useAiCover}
                     onClick={() => onChangeUseAi("cover", false)}
-                    className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                    className={`${MODE_BUTTON} ${
                       !useAiCover ? "bg-[#FFF3C4]" : "text-[#645E78]"
                     }`}
                   >
@@ -677,7 +684,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     type="button"
                     aria-pressed={useAiCover}
                     onClick={() => onChangeUseAi("cover", true)}
-                    className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                    className={`${MODE_BUTTON} ${
                       useAiCover ? "bg-[#B8F2E6]" : "text-[#645E78]"
                     }`}
                   >
@@ -687,7 +694,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
               </div>
 
               {previewError(coverPreview, aiCoverUrl)}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center justify-center gap-3">
                 <div
                   className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E]"
                   style={CHECKER_BG}
@@ -704,7 +711,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 </div>
 
                 {!useAiCover ? (
-                  <div className="flex flex-1 gap-1.5 overflow-x-auto py-1">
+                  <div className="flex min-w-0 grow basis-32 gap-1.5 overflow-x-auto py-1">
                     {orderedStickers.map((s, pos) => (
                       <button
                         key={s.index}
@@ -723,7 +730,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     ))}
                   </div>
                 ) : (
-                  <div className="flex-1 space-y-1.5">
+                  <div className="min-w-0 grow basis-32 space-y-1.5">
                     <input
                       type="text" dir="auto"
                       maxLength={200}
@@ -762,17 +769,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* B. Chat Panel / Tray Icon */}
           {spec.icon && (
-            <div role="group" aria-label={copy(spec.icon.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label={copy(spec.icon.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5 max-sm:px-[10px]">
+              <div className={ASSET_ROW}>
                 <span className="text-xs font-black">
                   {copy(spec.icon.labelEn)}
                 </span>
-                <div className="flex shrink-0 rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                <div className={ASSET_MODES}>
                   <button
                     type="button"
                     aria-pressed={!useAiIcon}
                     onClick={() => onChangeUseAi("icon", false)}
-                    className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                    className={`${MODE_BUTTON} ${
                       !useAiIcon ? "bg-[#FFF3C4]" : "text-[#645E78]"
                     }`}
                   >
@@ -782,7 +789,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     type="button"
                     aria-pressed={useAiIcon}
                     onClick={() => onChangeUseAi("icon", true)}
-                    className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                    className={`${MODE_BUTTON} ${
                       useAiIcon ? "bg-[#B8F2E6]" : "text-[#645E78]"
                     }`}
                   >
@@ -947,17 +954,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* C. WeChat Detail Page Banner (750x400 No Text) */}
           {spec.banner && (
-            <div role="group" aria-label={copy(spec.banner.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+            <div role="group" aria-label={copy(spec.banner.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5 max-sm:px-[10px]">
+              <div className={ASSET_ROW}>
                 <span className="text-xs font-black">
                   {copy(spec.banner.labelEn)}
                 </span>
-                <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                <div className={ASSET_MODES}>
                   <button
                     type="button"
                     aria-pressed={!useAiBanner}
                     onClick={() => onChangeUseAi("banner", false)}
-                    className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                    className={`${MODE_BUTTON} ${
                       !useAiBanner ? "bg-[#FFF3C4]" : "text-[#645E78]"
                     }`}
                   >
@@ -967,7 +974,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     type="button"
                     aria-pressed={useAiBanner}
                     onClick={() => onChangeUseAi("banner", true)}
-                    className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                    className={`${MODE_BUTTON} ${
                       useAiBanner ? "bg-[#B8F2E6]" : "text-[#645E78]"
                     }`}
                   >
@@ -997,8 +1004,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
               {!useAiBanner ? (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                  <div className={ASSET_ROW}>
+                    <div className={SWATCH_ROW}>
                       {BANNER_TEMPLATES.map((tpl) => (
                         <button
                           key={tpl.id}
@@ -1006,7 +1013,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           aria-pressed={bannerTemplateId === tpl.id}
                           onClick={() => onChangeBannerConfig({ bannerTemplateId: tpl.id })}
                           title={copy(tpl.en)}
-                          className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
+                          className={`${SWATCH} ${
                             bannerTemplateId === tpl.id
                               ? "border-[#1E1B2E] scale-110 shadow-[1px_1px_0px_#1E1B2E]"
                               : "border-[#1E1B2E]/30"
@@ -1016,7 +1023,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       ))}
                     </div>
 
-                    <div dir="ltr" className="flex items-center gap-1 text-[10px] font-extrabold">
+                    <div dir="ltr" className="flex flex-wrap items-center gap-1 text-[10px] font-extrabold">
                       {([0, 1, 2] as const).map((slotPos) => (
                         <button
                           key={slotPos}
@@ -1026,7 +1033,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           onClick={() =>
                             setEditingBannerSlot((cur) => (cur === slotPos ? null : slotPos))
                           }
-                          className={`rounded-md border px-1.5 py-0.5 cursor-pointer ${
+                          className={`min-h-6 cursor-pointer rounded-md border px-[6px] py-0.5 whitespace-nowrap ${
                             editingBannerSlot === slotPos
                               ? "border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
                               : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
@@ -1128,19 +1135,19 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
           {/* WeChat Appreciation Images (Optional Guide 750x560 + Thanks 750x750) */}
           {(spec.rewardGuide || spec.rewardThanks) && (
-            <div className="space-y-2.5 rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3">
-              <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2.5 rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 max-sm:px-[10px]">
+              <div className={ASSET_ROW}>
                 <span className="inline-flex items-center gap-1.5 text-xs font-black text-[#1E1B2E]">
                   <Heart className="h-3.5 w-3.5 text-[#E04848]" />
                   <span>{copy("WeChat Appreciation Images")}</span>
                 </span>
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#1E1B2E] cursor-pointer">
+                <label className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-[11px] font-extrabold text-[#1E1B2E]">
                   <input
                     type="checkbox"
                     checked={includeAppreciation}
                     onChange={(e) => onChangeIncludeAppreciation(e.target.checked)}
                     aria-label={copy("Include in bundle")}
-                    className="h-3.5 w-3.5 accent-[#E04848] cursor-pointer"
+                    className="h-3.5 w-3.5 shrink-0 accent-[#E04848] cursor-pointer"
                   />
                   <span>{copy("Include in bundle")}</span>
                 </label>
@@ -1153,17 +1160,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 <div className="space-y-3 pt-1">
                   {/* D. Appreciation Guide (750x560) */}
                   {spec.rewardGuide && (
-                    <div role="group" aria-label={copy(spec.rewardGuide.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                    <div role="group" aria-label={copy(spec.rewardGuide.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2 max-sm:px-[8px]">
+                      <div className={ASSET_ROW}>
                         <span className="text-xs font-black">
                           {copy(spec.rewardGuide.labelEn)}
                         </span>
-                        <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                        <div className={ASSET_MODES}>
                           <button
                             type="button"
                             aria-pressed={!useAiRewardGuide}
                             onClick={() => onChangeUseAi("reward_guide", false)}
-                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                            className={`${MODE_BUTTON} ${
                               !useAiRewardGuide ? "bg-[#FFF3C4]" : "text-[#645E78]"
                             }`}
                           >
@@ -1173,7 +1180,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             type="button"
                             aria-pressed={useAiRewardGuide}
                             onClick={() => onChangeUseAi("reward_guide", true)}
-                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                            className={`${MODE_BUTTON} ${
                               useAiRewardGuide ? "bg-[#B8F2E6]" : "text-[#645E78]"
                             }`}
                           >
@@ -1202,8 +1209,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                       {!useAiRewardGuide ? (
                         <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
+                          <div className={ASSET_ROW}>
+                            <div className={SWATCH_ROW}>
                               {BANNER_TEMPLATES.map((tpl) => (
                                 <button
                                   key={tpl.id}
@@ -1213,7 +1220,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                     onChangeRewardGuideConfig({ rewardTemplateId: tpl.id })
                                   }
                                   title={copy(tpl.en)}
-                                  className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
+                                  className={`${SWATCH} ${
                                     rewardTemplateId === tpl.id
                                       ? "border-[#1E1B2E] scale-110 shadow-[1px_1px_0px_#1E1B2E]"
                                       : "border-[#1E1B2E]/30"
@@ -1223,7 +1230,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               ))}
                             </div>
 
-                            <div dir="ltr" className="flex items-center gap-1 text-[10px] font-extrabold">
+                            <div dir="ltr" className="flex flex-wrap items-center gap-1 text-[10px] font-extrabold">
                               {([0, 1] as const).map((slotPos) => (
                                 <button
                                   key={slotPos}
@@ -1235,7 +1242,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                       cur === slotPos ? null : slotPos
                                     )
                                   }
-                                  className={`rounded-md border px-1.5 py-0.5 cursor-pointer ${
+                                  className={`min-h-6 cursor-pointer rounded-md border px-[6px] py-0.5 whitespace-nowrap ${
                                     editingRewardGuideSlot === slotPos
                                       ? "border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
                                       : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
@@ -1345,17 +1352,17 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
 
                   {/* E. Appreciation Thanks (750x750) */}
                   {spec.rewardThanks && (
-                    <div role="group" aria-label={copy(spec.rewardThanks.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                    <div role="group" aria-label={copy(spec.rewardThanks.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2 max-sm:px-[8px]">
+                      <div className={ASSET_ROW}>
                         <span className="text-xs font-black">
                           {copy(spec.rewardThanks.labelEn)}
                         </span>
-                        <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                        <div className={ASSET_MODES}>
                           <button
                             type="button"
                             aria-pressed={!useAiRewardThanks}
                             onClick={() => onChangeUseAi("reward_thanks", false)}
-                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                            className={`${MODE_BUTTON} ${
                               !useAiRewardThanks ? "bg-[#FFF3C4]" : "text-[#645E78]"
                             }`}
                           >
@@ -1365,7 +1372,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             type="button"
                             aria-pressed={useAiRewardThanks}
                             onClick={() => onChangeUseAi("reward_thanks", true)}
-                            className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                            className={`${MODE_BUTTON} ${
                               useAiRewardThanks ? "bg-[#B8F2E6]" : "text-[#645E78]"
                             }`}
                           >
@@ -1375,8 +1382,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       </div>
 
                       {previewError(thanksPreview, aiThanksUrl)}
-                      <div className="flex items-start gap-3">
-                        <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
+                      <div className="flex flex-wrap items-start justify-center gap-3">
+                        <div className="relative aspect-square w-24 max-w-full shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
                           {thanksPreview.url ? (
                             <img
                               key={thanksPreview.url}
@@ -1393,8 +1400,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         </div>
 
                         {!useAiRewardThanks ? (
-                          <div className="flex-1 min-w-0 space-y-2">
-                            <div className="flex items-center gap-1.5">
+                          <div className="min-w-0 grow basis-32 space-y-2">
+                            <div className={SWATCH_ROW}>
                               {BANNER_TEMPLATES.map((tpl) => (
                                 <button
                                   key={tpl.id}
@@ -1404,7 +1411,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                                     onChangeRewardThanksConfig({ rewardTemplateId: tpl.id })
                                   }
                                   title={copy(tpl.en)}
-                                  className={`h-5 w-5 rounded-full border-2 cursor-pointer ${
+                                  className={`${SWATCH} ${
                                     rewardTemplateId === tpl.id
                                       ? "border-[#1E1B2E] scale-110 shadow-[1px_1px_0px_#1E1B2E]"
                                       : "border-[#1E1B2E]/30"
@@ -1439,7 +1446,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             </div>
                           </div>
                         ) : (
-                          <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="min-w-0 grow basis-32 space-y-1.5">
                             <div className="flex flex-wrap gap-1">
                               {STORE_ASSET_MOODS.map((m) => (
                                 <button
