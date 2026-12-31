@@ -103,7 +103,8 @@ const StoreAssetWorkshop = dynamic(
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
 type StickerSuccess = { kind: "copied"; index: number } | { kind: "saved"; key: string };
-type StickerActionTarget = { row: "zip" } | { row: "tools" | "file" | "native"; index: number };
+type StickerActionTarget = { row: "zip" } | { row: "tools"; index: number };
+type DownloadError = { id: number; message: string; reveal: boolean };
 type StickerFeedback = StickerSuccess | (StickerActionTarget & { kind: "error"; id: number; message: string });
 
 function ToggleIndicator({ active }: { active: boolean }) {
@@ -404,6 +405,8 @@ function PackWorkspace({
   // the entry point and give React a snapshot for the grid and dialog.
   const pendingDownloads = useRef(new Set<string>());
   const [downloadingKeys, setDownloadingKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const downloadRevision = useRef(0);
+  const [downloadErrors, setDownloadErrors] = useState<ReadonlyMap<string, DownloadError> | null>(null);
   const [stickerFeedback, setStickerFeedback] = useState<StickerFeedback | null>(null);
   const actionError = stickerFeedback?.kind === "error" ? stickerFeedback : null;
   const stickerError = actionError?.row === "zip" ? null : actionError;
@@ -760,6 +763,8 @@ function PackWorkspace({
   useLayoutEffect(() => {
     stickerAction.current++;
     setStickerFeedback(null);
+    downloadRevision.current++;
+    setDownloadErrors(null);
   }, [packId, masterImageUrl, polishIndex, sliceOptions, previewTarget, gridAttempt]);
 
   function retryGrid() {
@@ -1008,9 +1013,24 @@ function PackWorkspace({
     return `${packId}:${index}:${native ? 'original' : getSingleExportPreset()}`;
   }
 
-  function beginStickerAction(target: StickerActionTarget) {
+  function beginStickerAction(target: StickerActionTarget | { fileKey: string }) {
     const id = ++stickerAction.current;
     setStickerFeedback(null);
+    if ("fileKey" in target) {
+      // Overlapping saves can fail independently. A retry clears just that
+      // file, while a new, unrelated batch replaces the previous feedback.
+      const concurrent = pendingDownloads.current.size > 0;
+      setDownloadErrors(previous => {
+        if (!previous?.has(target.fileKey)) return concurrent ? previous : null;
+        const next = new Map(previous);
+        next.delete(target.fileKey);
+        return next.size ? next : null;
+      });
+    } else {
+      downloadRevision.current++;
+      setDownloadErrors(null);
+    }
+    const revision = downloadRevision.current;
     const current = () => viewerActive.current && stickerAction.current === id;
     return {
       current,
@@ -1020,8 +1040,14 @@ function PackWorkspace({
         setTimeout(() => setStickerFeedback(prev => prev === result ? null : prev), 1500);
       },
       fail(message: string) {
-        if (!current()) return;
-        setStickerFeedback({ kind: "error", id, ...target, message });
+        if ("fileKey" in target) {
+          if (!viewerActive.current || revision !== downloadRevision.current) return;
+          // An older file must not scroll the user away from the latest action.
+          const error = { id, message, reveal: current() };
+          setDownloadErrors(previous => new Map(previous).set(target.fileKey, error));
+        } else if (current()) {
+          setStickerFeedback({ kind: "error", id, ...target, message });
+        }
       },
     };
   }
@@ -1035,7 +1061,7 @@ function PackWorkspace({
     const key = singleKey(index, native);
     const pending = pendingDownloads.current;
     if (pending.has(key)) return;
-    const action = shareAction ?? beginStickerAction({ row: native ? "native" : "file", index });
+    const action = shareAction ?? beginStickerAction({ fileKey: key });
     pending.add(key);
     setDownloadingKeys(new Set(pending));
     try {
@@ -1179,13 +1205,24 @@ function PackWorkspace({
   const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
     : copy("Native PNG");
 
-  function nativeAlternative(index: number) {
+  function downloadWarning(key: string, surface: "grid" | "dialog") {
+    if (surface === "grid" && polishIndex !== null) return null;
+    const error = downloadErrors?.get(key);
+    return error && <ExportActionError key={error.id} message={error.message} reveal={error.reveal} compact={surface === "grid"} />;
+  }
+
+  function nativeAlternative(index: number, surface: "grid" | "dialog") {
     if (exportMode !== 'store') return null;
     const key = singleKey(index, true);
-    return <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKeys.has(key)}
-      className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-[11px] leading-tight font-bold text-[#0F605C] hover:bg-[#D4FAF4] hover:underline cursor-pointer disabled:opacity-60">
-      {downloadedKey === key ? (copy("Saved native PNG")) : (copy("Save native PNG instead"))}
-    </button>;
+    return (
+      <>
+        <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKeys.has(key)}
+          className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-[11px] leading-tight font-bold text-[#0F605C] hover:bg-[#D4FAF4] hover:underline cursor-pointer disabled:opacity-60">
+          {downloadedKey === key ? copy("Saved native PNG") : copy("Save native PNG instead")}
+        </button>
+        {downloadWarning(key, surface)}
+      </>
+    );
   }
 
   const previewBgStyle: React.CSSProperties =
@@ -1656,13 +1693,11 @@ function PackWorkspace({
                     />
                   ))
                 : orderedStickers.map((sticker, displayPos) => {
-                    const isDownloading = downloadingKeys.has(singleKey(sticker.index, false));
-                    const isDownloaded = downloadedKey === singleKey(sticker.index, false);
+                    const fileKey = singleKey(sticker.index, false);
+                    const isDownloading = downloadingKeys.has(fileKey);
+                    const isDownloaded = downloadedKey === fileKey;
                     const isCopied = copiedIndex === sticker.index;
                     const cardError = polishIndex === null && stickerError?.index === sticker.index ? stickerError : null;
-                    const warning = cardError && (
-                      <ExportActionError key={cardError.id} message={cardError.message} compact />
-                    );
                     const isAdjusted = Boolean(cellAdjustments[sticker.index]);
                     const isChatSelected =
                       previewBg === "chat" && selectedChatIndex === sticker.index;
@@ -1891,7 +1926,7 @@ function PackWorkspace({
                               <span className="text-balance [overflow-wrap:anywhere]">{isCopied ? copy("Copied") : copy("Copy")}</span>
                             </button>
                           </div>
-                          {cardError?.row === "tools" && warning}
+                          {cardError && <ExportActionError key={cardError.id} message={cardError.message} compact />}
 
                           <button
                             type="button"
@@ -1914,9 +1949,8 @@ function PackWorkspace({
                             <span className="text-balance [overflow-wrap:anywhere]">{isDownloaded ? copy("Saved") : downloadLabel}</span>
                           </button>
 
-                          {cardError?.row === "file" && warning}
-                          {nativeAlternative(sticker.index)}
-                          {cardError?.row === "native" && warning}
+                          {downloadWarning(fileKey, "grid")}
+                          {nativeAlternative(sticker.index, "grid")}
                         </div>
                       </div>
                     );
@@ -2189,8 +2223,10 @@ function PackWorkspace({
           onRetryGrid={retryGrid}
           renderDownload={renderDownload}
           downloadLabel={downloadLabel}
-          actionError={stickerError?.index === polishIndex ? stickerError : null}
-          nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}
+          actionError={polishIndex !== null && (stickerError?.index === polishIndex
+            ? <ExportActionError key={stickerError.id} message={stickerError.message} />
+            : downloadWarning(singleKey(polishIndex, false), "dialog"))}
+          nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex, "dialog") : null}
           caption={polishIndex !== null ? (overlayCaptions[polishIndex] ?? "") : ""}
           overlayEnabled={overlayEnabled}
           previewBg={previewBg}
