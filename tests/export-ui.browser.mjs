@@ -1154,6 +1154,38 @@ test('sticker polish and grid use the selected sticker file frame across platfor
   await checkFrame([64, 64]);
 });
 
+test('a rejected download releases its temporary link and file URL and can be retried', async suite => {
+  const page = await browserFixture(suite);
+  await page.clock.install();
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const save = page.getByTestId('sticker-card-0').getByRole('button', { name:'Native PNG', exact:true });
+  await save.waitFor();
+  await page.evaluate(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    const revoke = URL.revokeObjectURL;
+    HTMLAnchorElement.prototype.click = function () {
+      if (!this.download || window.blockedDownload) return click.call(this);
+      window.blockedDownload = this;
+      throw new DOMException('Download blocked by fixture', 'NotAllowedError');
+    };
+    URL.revokeObjectURL = function (url) {
+      if (url === window.blockedDownload?.href) window.downloadReleased = true;
+      return revoke.call(URL, url);
+    };
+  });
+
+  await save.click();
+  const alert = page.getByRole('alert').filter({ hasText:'Could not save this sticker. Please try again.' });
+  await alert.waitFor();
+  assert.equal(await page.evaluate(() => window.blockedDownload.isConnected), false);
+  await page.clock.fastForward(1500);
+  assert.equal(await page.evaluate(() => window.downloadReleased), true);
+
+  const png = await download(page, save, /_01_original\.png$/);
+  assert.equal((await sharp(png).metadata()).format, 'png');
+  await alert.waitFor({ state:'detached' });
+});
+
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {
   const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
