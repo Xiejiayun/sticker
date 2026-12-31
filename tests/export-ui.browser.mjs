@@ -538,6 +538,41 @@ test('export cards fit localized copy feedback and download labels at 320px', as
   assert.deepEqual(clipped, []);
 });
 
+test('export settings and font names fit narrow screens in both writing directions', async suite => {
+  const page = await browserFixture(suite);
+  for (const locale of ['en', 'de', 'ar']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    await page.getByTestId('sticker-card-8').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const name of ['Cutout settings', 'Caption style']) {
+      const trigger = page.getByRole('button', { name:copy(name), exact:true });
+      await trigger.click();
+      const panel = trigger.locator('../..').locator('.sticker-card');
+      await panel.waitFor();
+      for (const [width, size] of [[320, 100], [360, 100], [640, 100], [320, 125]]) {
+        await page.setViewportSize({ width, height:600 });
+        const layout = await panel.evaluate((node, size) => {
+          document.documentElement.style.fontSize = size + '%';
+          const box = node.getBoundingClientRect();
+          const controls = [...node.querySelectorAll('button, input')];
+          return {
+            visible:box.left >= 0 && box.right <= document.documentElement.clientWidth,
+            clipped:controls.filter(control => {
+              const bounds = control.getBoundingClientRect();
+              return bounds.left < box.left || bounds.right > box.right ||
+                (control.tagName === 'BUTTON' && control.scrollWidth > control.clientWidth + 1);
+            }).map(control => control.textContent || control.type),
+          };
+        }, size);
+        assert.deepEqual(layout, { visible:true, clipped:[] }, `${locale} ${name} at ${width}px, ${size}%`);
+      }
+      await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+      await trigger.click();
+    }
+  }
+});
+
 for (const editor of ['sticker polish', 'action library']) {
   test(`${editor} keeps focus inside the dialog and returns it to the opener`, async suite => {
     const page = await browserFixture(suite);
