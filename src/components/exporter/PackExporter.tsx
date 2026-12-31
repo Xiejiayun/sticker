@@ -397,6 +397,7 @@ function PackWorkspace({
   const [loadedSheet, setLoadedSheet] = useState<{ url: string; w: number; h: number } | null>(null);
   const [sliceWork, setSliceWork] = useState<"artwork" | "frame" | null>(null);
   const slicing = sliceWork !== null;
+  const pendingZip = useRef(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
   const [storeExportError, setStoreExportError] = useState<{ id: number; message: string } | null>(null);
@@ -929,7 +930,10 @@ function PackWorkspace({
   }
 
   async function handleExportZip() {
-    if (!pack?.masterImageUrl || exportingZip || (exportMode === "store" && waitingForStoreAsset)) return;
+    // The active button stays focusable. Guard repeat activations even before
+    // React commits the busy state to both ZIP buttons.
+    if (!pack?.masterImageUrl || pendingZip.current || slicing || (exportMode === "store" && waitingForStoreAsset)) return;
+    pendingZip.current = true;
     const revision = storeRevision.current;
     const action = beginStickerAction({ row: "zip" });
     setExportingZip(true);
@@ -995,6 +999,7 @@ function PackWorkspace({
       if (exportMode === "chat") action.fail(message);
       else if (storeRevision.current === revision) reportStoreExportError(message);
     } finally {
+      pendingZip.current = false;
       setExportingZip(false);
     }
   }
@@ -1214,10 +1219,12 @@ function PackWorkspace({
   function nativeAlternative(index: number, surface: "grid" | "dialog") {
     if (exportMode !== 'store') return null;
     const key = singleKey(index, true);
+    const busy = downloadingKeys.has(key);
     return (
       <>
-        <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKeys.has(key)}
-          className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-[11px] leading-tight font-bold text-[#0F605C] hover:bg-[#D4FAF4] hover:underline cursor-pointer disabled:opacity-60">
+        <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip}
+          aria-disabled={busy || undefined} aria-busy={busy || undefined}
+          className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-[11px] leading-tight font-bold text-[#0F605C] hover:bg-[#D4FAF4] hover:underline cursor-pointer disabled:opacity-60 aria-disabled:opacity-60 aria-disabled:cursor-wait">
           {downloadedKey === key ? copy("Saved native PNG") : copy("Save native PNG instead")}
         </button>
         {downloadWarning(key, surface)}
@@ -1931,8 +1938,10 @@ function PackWorkspace({
                           <button
                             type="button"
                             onClick={() => handleDownloadSingle(sticker.index)}
-                            disabled={slicing || exportingZip || isDownloading}
-                            className={`flex min-h-7 w-full items-center justify-center gap-1 rounded-lg border px-1 py-1 text-[11px] leading-tight font-extrabold tabular-nums transition-colors cursor-pointer disabled:opacity-60 ${
+                            disabled={slicing || exportingZip}
+                            aria-disabled={isDownloading || undefined}
+                            aria-busy={isDownloading || undefined}
+                            className={`flex min-h-7 w-full items-center justify-center gap-1 rounded-lg border px-1 py-1 text-[11px] leading-tight font-extrabold tabular-nums transition-colors cursor-pointer disabled:opacity-60 aria-disabled:opacity-60 aria-disabled:cursor-wait ${
                               isDownloaded
                                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                                 : "border-[#1E1B2E]/15 bg-white text-[#1E1B2E] hover:border-[#0F766E]/40 hover:bg-[#B8F2E6]"
@@ -2013,8 +2022,10 @@ function PackWorkspace({
                 <button
                   type="button"
                   onClick={handleExportZip}
-                  disabled={exportingZip || slicing}
-                  className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#FF6B6B] py-3.5 text-sm font-black text-white cursor-pointer disabled:opacity-60"
+                  disabled={slicing}
+                  aria-disabled={exportingZip || undefined}
+                  aria-busy={exportingZip || undefined}
+                  className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#FF6B6B] py-3.5 text-sm font-black text-white cursor-pointer disabled:opacity-60 aria-disabled:opacity-60"
                 >
                   {exportingZip ? (
                     <>
@@ -2138,8 +2149,10 @@ function PackWorkspace({
                 <button
                   type="button"
                   onClick={handleExportZip}
-                  disabled={exportingZip || slicing || waitingForStoreAsset}
-                  className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#FF6B6B] py-3.5 text-sm font-black text-white cursor-pointer disabled:opacity-60"
+                  disabled={slicing || waitingForStoreAsset}
+                  aria-disabled={exportingZip || undefined}
+                  aria-busy={exportingZip || undefined}
+                  className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#FF6B6B] py-3.5 text-sm font-black text-white cursor-pointer disabled:opacity-60 aria-disabled:opacity-60"
                 >
                   {exportingZip ? (
                     <>

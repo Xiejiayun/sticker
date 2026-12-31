@@ -108,7 +108,8 @@ html:has(.verification-dialog[open], .editor-dialog[open]) {
   box-shadow: 1px 1px 0px #1E1B2E;
 }
 
-.sticker-btn:disabled {
+.sticker-btn:disabled,
+.sticker-btn[aria-disabled="true"] {
   transform: none;
   box-shadow: 3px 3px 0px #1E1B2E;
   cursor: not-allowed;
