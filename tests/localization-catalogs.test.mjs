@@ -117,6 +117,25 @@ test("care and reaction packs match library captions and fit the localized pose 
   }
 });
 
+test("localized sticker controls keep scale, sequence and different directions distinguishable", () => {
+  for (const locale of supportedLocales) {
+    const copy = createCopy(readCatalog(locale));
+    // The same preview is also used for the rectangular LINE icon.
+    for (const key of ["1:1 icon", "Inspect encoded file (1:1)"]) {
+      assert.match(copy(key), /1\s*[:：]\s*1/, `${locale}: ${key}`);
+    }
+    assert.match(copy("Polish sticker #{value0}", { value0: 16 }), /16/, locale);
+    for (const labels of [
+      ["Shift X", "Shift Y"], ["Head Focus", "Full Center"], ["Light", "Dark", "Grid", "Chat"],
+      ["Black", "White", "Blue"], ["Pop", "Pill", "Yellow"], ["Top", "Bottom"],
+      ["Auto Match", "Rounded Cute", "Bold Pop", "Handwritten Marker", "Brush Ink", "Pixel Arcade"],
+    ]) {
+      const names = labels.map(key => copy(key).trim());
+      assert.equal(new Set(names).size, names.length, `${locale}: ${names.join(", ")}`);
+    }
+  }
+});
+
 test("Hindi price labels spell out credits instead of interpreting cr as crore", () => {
   const copy = createCopy(readCatalog("hi"));
   assert.match(copy("Generate AI Cover ({value0} cr)", { value0: 5 }), /5 क्रेडिट/);
