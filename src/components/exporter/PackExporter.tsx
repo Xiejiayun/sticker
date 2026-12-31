@@ -227,14 +227,18 @@ function PackWorkspace({
 
   const triggerDownload = useCallback((blob: Blob, filename: string) => {
     if (!viewerActive.current) return;
-    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const url = URL.createObjectURL(blob);
+    try {
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      a.remove();
+      // Give the browser time to start reading the file before releasing it.
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
   }, []);
 
   const matchingInitialPack = useMemo(
