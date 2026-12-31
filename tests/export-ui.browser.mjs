@@ -821,6 +821,47 @@ test('sticker polish keeps the full counter, title and navigation visible at lar
   }
 });
 
+test('sticker polish keeps localized export labels and edit controls inside the scrolling panel', async suite => {
+  const page = await browserFixture(suite);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value:() => { throw new Error('Unexpected share'); } });
+  });
+  for (const locale of ['de', 'ja', 'ar']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.setViewportSize({ width:320, height:600 });
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    await page.getByTitle(copy('Click to polish')).first().press('Enter');
+    const modal = page.getByRole('dialog');
+    await modal.getByRole('button', { name:copy('Share'), exact:true }).waitFor();
+    await modal.getByRole('slider', { name:copy('Shift X') }).press('Home');
+    await modal.getByRole('checkbox', { name:copy('Override'), exact:true }).check();
+    await modal.getByRole('button', { name:copy('Reset'), exact:true }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, scale] of [[320, 100], [320, 150], [640, 150], [1024, 100]]) {
+      await page.setViewportSize({ width, height:600 });
+      const layout = await modal.locator('.overflow-y-auto').evaluate((panel, scale) => {
+        document.documentElement.style.fontSize = scale + '%';
+        const box = panel.getBoundingClientRect();
+        const outside = [...panel.querySelectorAll('button, input, select')].filter(control => {
+          const rect = control.getBoundingClientRect();
+          return rect.left < box.left - 1 || rect.right > box.right + 1;
+        });
+        const clipped = [...panel.querySelectorAll('button, button span')].filter(node =>
+          node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1
+        );
+        return {
+          fits:panel.scrollWidth <= panel.clientWidth + 1,
+          outside:outside.map(node => node.textContent || node.type),
+          clipped:clipped.map(node => node.textContent),
+        };
+      }, scale);
+      assert.deepEqual(layout, { fits:true, outside:[], clipped:[] }, `${locale} at ${width}px, ${scale}%`);
+    }
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state:'detached' });
+  }
+});
+
 test('export editing fields retain names and announce the displayed slider units', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
