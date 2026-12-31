@@ -991,7 +991,7 @@ export type AdjustUserCreditsResult =
     }
   | {
       ok: false;
-      error: "USER_NOT_FOUND" | "INVALID_AMOUNT" | "INSUFFICIENT_BALANCE";
+      error: "USER_NOT_FOUND" | "INVALID_AMOUNT" | "INSUFFICIENT_BALANCE" | "BALANCE_CHANGED";
       currentBalance?: number;
     };
 
@@ -1006,6 +1006,7 @@ export async function adjustUserCredits(params: {
   userId: string;
   mode: "delta" | "set";
   amount: number;
+  expectedBalance?: number;
   refId: string;
   note: string;
 }): Promise<AdjustUserCreditsResult> {
@@ -1032,23 +1033,16 @@ export async function adjustUserCredits(params: {
   await ensureWalletWithSignupBonus(params.userId);
   const truncatedNote = params.note.trim().slice(0, 500);
 
-  let row:
-    | {
-        old_balance: number;
-        new_balance: number;
-        applied_delta: number;
-        applied: boolean;
-        insufficient: boolean;
-      }
-    | undefined;
+  type AdjustmentRow = {
+    old_balance: number;
+    new_balance: number;
+    applied_delta: number;
+    applied: boolean;
+    rejection: "BALANCE_CHANGED" | "INSUFFICIENT_BALANCE" | null;
+  };
+  let row: AdjustmentRow | undefined;
   try {
-    const result = await db.execute<{
-      old_balance: number;
-      new_balance: number;
-      applied_delta: number;
-      applied: boolean;
-      insufficient: boolean;
-    }>(sql`
+    const result = await db.execute<AdjustmentRow>(sql`
       with locked as (
         select user_id, balance
         from ${creditWallets}
@@ -1058,7 +1052,6 @@ export async function adjustUserCredits(params: {
       calc as (
         select
           user_id,
-          balance as old_balance,
           case
             when ${params.mode}::text = 'set' then ${params.amount}::integer
             else balance + ${params.amount}::integer
@@ -1068,6 +1061,8 @@ export async function adjustUserCredits(params: {
             else ${params.amount}::integer
           end as planned_delta
         from locked
+        -- Compare after acquiring the lock. Older clients omit the preview.
+        where balance = coalesce(${params.expectedBalance ?? null}::integer, balance)
       ),
       recorded as (
         insert into ${creditLedger} (user_id, delta, type, ref_id, note)
@@ -1090,13 +1085,17 @@ export async function adjustUserCredits(params: {
         returning cw.user_id, cw.balance as new_balance, recorded.delta
       )
       select
-        calc.old_balance,
-        coalesce(updated.new_balance, calc.old_balance) as new_balance,
+        locked.balance as old_balance,
+        coalesce(updated.new_balance, locked.balance) as new_balance,
         coalesce(updated.delta, 0) as applied_delta,
         (updated.user_id is not null) as applied,
-        (calc.target_balance < 0) as insufficient
-      from calc
-      left join updated on updated.user_id = calc.user_id
+        case
+          when calc.user_id is null then 'BALANCE_CHANGED'
+          when calc.target_balance < 0 then 'INSUFFICIENT_BALANCE'
+        end as rejection
+      from locked
+      left join calc using (user_id)
+      left join updated using (user_id)
     `);
     row = result.rows[0];
   } catch (err) {
@@ -1115,10 +1114,11 @@ export async function adjustUserCredits(params: {
   if (!row) {
     return { ok: false, error: "USER_NOT_FOUND" };
   }
-  if (row.insufficient && !(await hasCreditEntry(params.userId, "ADJUSTMENT", params.refId))) {
+  // A successful retry may have committed while this statement waited for the lock.
+  if (row.rejection && !(await hasCreditEntry(params.userId, "ADJUSTMENT", params.refId))) {
     return {
       ok: false,
-      error: "INSUFFICIENT_BALANCE",
+      error: row.rejection,
       currentBalance: Number(row.old_balance),
     };
   }

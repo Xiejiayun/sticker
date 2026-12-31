@@ -136,7 +136,9 @@ function AccountDrawer({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...adjustment, requestId: pendingAdjustment.current.requestId }),
+          body: JSON.stringify({
+            ...adjustment, expectedBalance: adjustmentBalance, requestId: pendingAdjustment.current.requestId,
+          }),
         }
       );
       const json = (await res.json()) as {
@@ -145,9 +147,16 @@ function AccountDrawer({
         oldBalance?: number;
         newBalance?: number;
         delta?: number;
+        code?: string;
         error?: string;
       };
       if (!res.ok) {
+        if (res.status === 409 && json?.code === "BALANCE_CHANGED") {
+          // Refresh both the posted balance and any pending bonus. Keep the form and request ID.
+          onNotify(t.messages.adjustBalanceChanged, "error");
+          refreshDetail();
+          return;
+        }
         const message = typeof json?.error === "string" && json.error ? json.error : t.messages.requestFailed;
         onNotify(res.status >= 500 ? t.messages.adjustUnconfirmed : message, "error");
         return;
@@ -158,7 +167,7 @@ function AccountDrawer({
         !isCreditBalance(json.oldBalance) || !isCreditBalance(json.newBalance) ||
         json.delta !== json.newBalance - json.oldBalance ||
         json.changed !== (json.delta !== 0) ||
-        (json.changed && (mode === "set" ? json.newBalance : json.delta) !== parsedAmount)
+        (json.changed && (json.oldBalance !== adjustmentBalance || json.newBalance !== previewNewBalance))
       ) {
         onNotify(t.messages.adjustUnconfirmed, "error");
         return;

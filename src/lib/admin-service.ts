@@ -937,6 +937,7 @@ export async function adminAdjustUserCredits(params: {
   userId: string;
   mode: "delta" | "set";
   amount: number;
+  expectedBalance?: number;
   reason: string;
   adminEmail: string;
   requestId?: string;
@@ -947,6 +948,7 @@ export async function adminAdjustUserCredits(params: {
     userId: params.userId,
     mode: params.mode,
     amount: params.amount,
+    expectedBalance: params.expectedBalance,
     refId,
     note,
   });

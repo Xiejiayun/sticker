@@ -248,6 +248,7 @@ test("adjustment previews include pending signup credits while the profile shows
   await checkRefreshedAdjustment(page, 3);
   assert.doesNotMatch(await preview.innerText(), /sign-up bonus/);
   assert.deepEqual(calls.map(({ mode, amount }) => [mode, amount]), [["set", 3]]);
+  assert.equal(calls[0].expectedBalance, 20);
 });
 
 async function checkRefreshedAdjustment(page, balance) {
@@ -256,6 +257,39 @@ async function checkRefreshedAdjustment(page, balance) {
   assert.equal(await page.getByRole("spinbutton").inputValue(), "");
   assert.equal(await page.getByRole("textbox").inputValue(), "");
 }
+
+test("a changed balance refreshes the preview and requires another click with the original inputs", async t => {
+  const calls = [];
+  let balance = 5;
+  const page = await openDrawer(t, route => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length === 1) {
+      balance = 30;
+      return route.fulfill({ status: 409, json: { code: "BALANCE_CHANGED", currentBalance: balance } });
+    }
+    balance = 3;
+    return route.fulfill({ json: { ok: true, changed: true, oldBalance: 30, newBalance: 3, delta: -27 } });
+  }, () => balance);
+  await page.getByRole("button", { name: "Set Target" }).click();
+  const amount = page.getByRole("spinbutton");
+  const reason = page.getByRole("textbox");
+  const submit = page.getByRole("button", { name: "Apply Adjustment" });
+  await amount.fill("3");
+  await reason.fill("Correction");
+  assert.match(await page.locator("form").innerText(), /5 → 3/);
+  await submit.click();
+  await page.waitForFunction(() => window.notifications[0] === "error");
+  assert.equal(calls[0].expectedBalance, 5);
+  assert.match(await page.evaluate(() => window.lastMessage), /balance changed.*review/i);
+  await page.getByText("Preview: 30 → 3", { exact: true }).waitFor();
+  assert.equal(await amount.inputValue(), "3");
+  assert.equal(await reason.inputValue(), "Correction");
+  assert.equal(calls.length, 1);
+  await submit.click();
+  await checkRefreshedAdjustment(page, 3);
+  assert.deepEqual(calls[1], { ...calls[0], expectedBalance: 30 });
+  assert.deepEqual(await page.evaluate(() => window.notifications), ["error", "success"]);
+});
 
 test("the same adjustment survives a lost response and a confirmed new grant gets its own ID", async t => {
   const calls = [];
@@ -293,6 +327,7 @@ test("the same adjustment survives a lost response and a confirmed new grant get
   await submit.click();
   await page.waitForFunction(() => window.refreshes === 2);
   assert.notEqual(calls[2].requestId, calls[0].requestId);
+  assert.deepEqual(calls.map(call => call.expectedBalance), [5, 5, 8]);
   assert.equal(balance, 11);
   await checkRefreshedAdjustment(page, 11);
 });
@@ -307,6 +342,7 @@ test("incomplete or inconsistent adjustment receipts keep the form and original 
     { ...receipt, delta: undefined },
     { ...receipt, oldBalance: -1, newBalance: 2 },
     { ...receipt, oldBalance: 5.5, newBalance: 8.5 },
+    { ...receipt, oldBalance: 30, newBalance: 33 },
     { ...receipt, newBalance: 10 },
     { ...receipt, newBalance: 10, delta: 5 },
   ];
