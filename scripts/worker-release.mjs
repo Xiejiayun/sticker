@@ -85,24 +85,41 @@ export function checkCandidate(candidate, previous, commit, siteKey, routine) {
   }
 }
 
-function run(command, args, { capture = false, env = process.env } = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', env, stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'] });
-  if (result.status !== 0) throw new Error(`Release command failed: ${command} ${args.slice(0, 3).join(' ')}`);
+function run(command, args, { capture = false, env = process.env, spawn = spawnSync } = {}) {
+  const output = capture ? 'pipe' : 'inherit';
+  const result = spawn(command, args, { encoding: 'utf8', env, stdio: ['ignore', output, output] });
+  if (result.status !== 0) {
+    // Metadata can contain binding values. Keep only Wrangler's numeric diagnostic.
+    const code = result.stderr?.match(/\[code: (\d+)\]/)?.[1];
+    const message = `Release command failed: ${command} ${args.slice(0, 3).join(' ')}`;
+    const error = new Error(code ? `${message} [code: ${code}]` : message);
+    error.cloudflareCode = code;
+    throw error;
+  }
   return result.stdout;
 }
 
-function wrangler(args, capture = false) {
-  const output = run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', ...args, '--config', 'wrangler.jsonc', '--name', worker], { capture });
+function wrangler(args, capture = false, spawn) {
+  const output = run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', ...args, '--config', 'wrangler.jsonc', '--name', worker], { capture, spawn });
   if (capture) {
     try { return JSON.parse(output); } catch { throw new Error('Wrangler returned invalid metadata; not printing its contents.'); }
   }
 }
 
 function live() { return activeVersion(wrangler(['deployments', 'status', '--json'], true)); }
-function view(versionId) {
-  const version = wrangler(['versions', 'view', versionId, '--json'], true);
-  if (version.id !== versionId) throw new Error('Worker version identity mismatch.');
-  return version;
+
+export async function readVersion(versionId, { uploaded = false, wait = sleep, spawn } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const version = wrangler(['versions', 'view', versionId, '--json'], true, spawn);
+      if (version?.id !== versionId) throw new Error('Worker version identity mismatch.');
+      return version;
+    } catch (error) {
+      if (!uploaded || error.cloudflareCode !== '100146' || attempt >= 4) throw error;
+      console.log('Uploaded version not found (100146). Rechecking the same ID in 5 seconds.');
+      await wait(5000);
+    }
+  }
 }
 
 function note(message) {
@@ -110,7 +127,7 @@ function note(message) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${message}\n\n`);
 }
 
-function release(mode) {
+async function release(mode) {
   const commit = process.env.GITHUB_SHA;
   if (!['version', 'full'].includes(mode) || process.env.GITHUB_REF !== 'refs/heads/main' ||
       !/^[0-9a-f]{40}$/.test(commit) || !process.env.CLOUDFLARE_API_TOKEN ||
@@ -120,7 +137,7 @@ function release(mode) {
   }
   const previousId = live();
   note(`Previous live version / recovery target: ${previousId} (100%).`);
-  const previous = view(previousId);
+  const previous = await readVersion(previousId);
   const routine = mode === 'version';
   if (routine) checkConfig(deployedCommit(previous), commit, args => spawnSync('git', args).status);
   const receipt = join(process.env.RUNNER_TEMP || tmpdir(), `worker-release-${randomUUID()}.jsonl`);
@@ -130,7 +147,8 @@ function release(mode) {
       '--keep-vars', '--message', `github-main-${commit}`], { env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: receipt } });
     const versionId = receiptVersion(readFileSync(receipt, 'utf8'), routine ? 'version-upload' : 'deploy');
     note(`This run's ${routine ? 'uploaded' : 'deployed'} version: ${versionId}; commit: ${commit}.`);
-    checkCandidate(view(versionId), previous, commit, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY, routine);
+    const candidate = await readVersion(versionId, { uploaded: routine });
+    checkCandidate(candidate, previous, commit, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY, routine);
     if (routine) {
       if (live() !== previousId) throw new Error('Production moved after upload; not promoting this version.');
       wrangler(['versions', 'deploy', `${versionId}@100%`, '--yes']);
@@ -141,5 +159,5 @@ function release(mode) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { release(process.argv[2]); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try { await release(process.argv[2]); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
