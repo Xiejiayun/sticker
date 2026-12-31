@@ -2575,6 +2575,54 @@ test('choosing a sticker returns keyboard focus to the edited banner or apprecia
   }
 });
 
+test('WeChat companion controls stay usable with large text on narrow screens', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:320, height:620 });
+  const panel = page.getByRole('complementary');
+  for (const locale of ['en', 'ar']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    await page.getByTestId('sticker-card-15').waitFor();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      document.documentElement.style.fontSize = '150%';
+    });
+    await panel.getByRole('button', { name:copy('Store Pack'), exact:true }).click();
+    await panel.getByRole('button', { name:copy('WeChat Sticker Store') }).click();
+    const asset = label => panel.getByRole('group', { name:copy(label), exact:true });
+    const thanks = asset('Appreciation Thanks (750×750)');
+    await thanks.waitFor();
+    const fits = element => element.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+    assert.ok(await fits(panel), locale);
+
+    for (const group of [asset('Store Cover (240×240)'), thanks]) {
+      const last = group.getByRole('button', { name:'#16', exact:true });
+      await last.click();
+      assert.equal(await last.getAttribute('aria-pressed'), 'true');
+      assert.ok(await last.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        const picker = button.parentElement.getBoundingClientRect();
+        return rect.left >= picker.left - 1 && rect.right <= picker.right + 1;
+      }));
+    }
+    for (const group of [asset('Detail Banner (750×400 No Text)'), asset('Appreciation Guide (750×560)')]) {
+      const slot = group.getByRole('button', { expanded:false }).last();
+      await slot.click();
+      await group.getByRole('button', { name:'#16', exact:true, pressed:false }).press('Space');
+      assert.equal(await slot.innerText(), '#16');
+      assert.ok(await slot.evaluate(button => document.activeElement === button));
+      assert.ok(await fits(group));
+    }
+    await thanks.getByRole('button', { name:copy('Mint Breeze'), exact:true }).click();
+    await thanks.getByRole('button', { name:'✨ AI', exact:true }).click();
+    await thanks.getByRole('textbox').fill('Warm colors');
+    assert.ok(await fits(thanks));
+    await panel.getByRole('checkbox', { name:copy('Include in bundle') }).uncheck();
+    await thanks.waitFor({ state:'detached' });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  }
+});
+
 test('store thumbnail pickers scroll to the last sticker without widening the mobile page', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   for (const locale of ['en', 'zh', 'ar']) {
