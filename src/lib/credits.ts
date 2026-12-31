@@ -47,14 +47,14 @@ function isPgUniqueViolation(err: unknown, constraintHint?: string): boolean {
 }
 
 // Compatible with databases both before and after the signup_bonus_claimed column migration.
-const claimState = sql<boolean>`coalesce((to_jsonb(${creditWallets})->>'signup_bonus_claimed')::boolean, true)`;
+export const signupBonusClaimedSql = sql<boolean>`coalesce((to_jsonb(${creditWallets})->>'signup_bonus_claimed')::boolean, true)`;
 
 export async function ensureWalletWithSignupBonus(userId: string): Promise<number> {
   const db = getDb();
   const readWallet = async () =>
     (
       await db
-        .select({ balance: creditWallets.balance, claimed: claimState })
+        .select({ balance: creditWallets.balance, claimed: signupBonusClaimedSql })
         .from(creditWallets)
         .where(eq(creditWallets.userId, userId))
         .limit(1)
@@ -117,7 +117,7 @@ export async function getCreditSnapshot(userId: string, summary: boolean, orderI
     const query = getDb()
       .select({
         balance: creditWallets.balance,
-        claimed: claimState,
+        claimed: signupBonusClaimedSql,
         ...(recent && {
           entry: {
             id: recent.id,

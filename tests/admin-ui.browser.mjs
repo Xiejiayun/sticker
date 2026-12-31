@@ -28,7 +28,8 @@ async function openDrawer(t, onAdjustment, getBalance = () => 5, onRead) {
     if (userId && method === "GET") {
       const detail = {
         user: { id: userId, name: userId, email: `${userId}@example.invalid`, createdAt: "2026-01-01" },
-        wallet: { balance: getBalance() }, sessions: [], accounts: [], ledger: [], orders: [], packs: [],
+        wallet: { balance: getBalance() }, pendingSignupBonus: 0,
+        sessions: [], accounts: [], ledger: [], orders: [], packs: [],
       };
       return onRead ? onRead(route, detail) : route.fulfill({ json: detail });
     }
@@ -171,7 +172,8 @@ test("drawer feedback stays with the active user until the next result or close"
     if (url.pathname === "/api/admin/users/target" && method === "GET") {
       return route.fulfill({ json: {
         user: { id: "target", name: "Local", email: "target@example.invalid", createdAt: "2026-01-01" },
-        wallet: { balance: attempts < 2 ? 5 : 8 }, accounts: [], sessions: [], ledger: [], orders: [], packs: [],
+        wallet: { balance: attempts < 2 ? 5 : 8 }, pendingSignupBonus: 0,
+        accounts: [], sessions: [], ledger: [], orders: [], packs: [],
       } });
     }
     if (url.pathname === "/api/admin/users/target/credits" && method === "POST") {
@@ -200,6 +202,52 @@ test("drawer feedback stays with the active user until the next result or close"
   await submit.waitFor();
   assert.equal(await success.count(), 0);
   assert.equal(attempts, 2);
+});
+
+test("a missing pending bonus cannot be mistaken for a zero bonus", async t => {
+  const page = await openDrawer(t, assert.fail, undefined, (route, detail) => {
+    if (detail.user.id === "legacy") delete detail.pendingSignupBonus;
+    return route.fulfill({ json: detail });
+  });
+  await page.evaluate(() => window.selectUser("legacy"));
+  await page.getByText("Action failed, please try again", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("spinbutton").count(), 0);
+});
+
+test("adjustment previews include pending signup credits while the profile shows only posted credits", async t => {
+  const calls = [];
+  const page = await openDrawer(t, route => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, changed: true, oldBalance: 20, newBalance: 3, delta: -17 } });
+  }, () => 3, (route, detail) => {
+    if (!calls.length) {
+      detail.wallet = detail.user.id === "target" ? null : { balance: 5 };
+      detail.pendingSignupBonus = 20;
+    }
+    return route.fulfill({ json: detail });
+  });
+  const amount = page.getByRole("spinbutton");
+  const preview = page.locator("form");
+  await amount.fill("3");
+  assert.match(await preview.innerText(), /20 → 23/);
+  assert.equal(await page.getByText("0 cr", { exact: true }).count(), 1);
+  assert.match(await preview.innerText(), /20-credit sign-up bonus/);
+  await page.evaluate(() => window.selectUser("other"));
+  await page.getByText("5 cr", { exact: true }).waitFor();
+  await amount.fill("-24");
+  await page.getByRole("textbox").fill("Correction");
+  assert.match(await preview.innerText(), /25 → 1/);
+  assert.ok(await page.getByRole("button", { name: "Apply Adjustment" }).isEnabled());
+  await page.evaluate(() => window.selectUser("target"));
+  await page.getByText("0 cr", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Set Target" }).click();
+  await amount.fill("3");
+  await page.getByRole("textbox").fill("Correction");
+  assert.match(await preview.innerText(), /20 → 3/);
+  await page.getByRole("button", { name: "Apply Adjustment" }).click();
+  await checkRefreshedAdjustment(page, 3);
+  assert.doesNotMatch(await preview.innerText(), /sign-up bonus/);
+  assert.deepEqual(calls.map(({ mode, amount }) => [mode, amount]), [["set", 3]]);
 });
 
 async function checkRefreshedAdjustment(page, balance) {
