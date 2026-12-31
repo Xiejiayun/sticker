@@ -168,6 +168,7 @@ export interface AdminUserDetailData {
     isVip: boolean;
     isAllowlisted: boolean;
   };
+  pendingSignupBonus: number;
   wallet: {
     balance: number;
     updatedAt: string;
@@ -404,6 +405,8 @@ export const ADMIN_TEXT = {
       providers: "登录方式",
       creditBalance: "当前积分余额",
       adjustCreditsTitle: "积分调整（写入 ADJUSTMENT 流水）",
+      pendingSignupBonus: (bonus: number, balance: number) =>
+        `调账前将先发放 ${bonus} 积分的注册奖励，余额将变为 ${balance} 积分。`,
       modeDelta: "增减积分 (+/-)",
       modeSet: "设为目标余额",
       amountPlaceholder: "输入整数（如 100 或 -50）",
@@ -571,6 +574,8 @@ export const ADMIN_TEXT = {
       providers: "Providers",
       creditBalance: "Credit Balance",
       adjustCreditsTitle: "Adjust Credits (logged as ADJUSTMENT)",
+      pendingSignupBonus: (bonus: number, balance: number) =>
+        `The ${bonus}-credit sign-up bonus will bring the balance to ${balance} before this adjustment.`,
       modeDelta: "Delta (+/-)",
       modeSet: "Set Target",
       amountPlaceholder: "Integer (e.g. 100 or -50)",

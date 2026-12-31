@@ -84,7 +84,9 @@ function AccountDrawer({
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as AdminUserDetailData;
-        if (json?.user?.id !== userId) throw new Error(t.messages.requestFailed);
+        if (json?.user?.id !== userId || !isCreditBalance(json.pendingSignupBonus)) {
+          throw new Error(t.messages.requestFailed);
+        }
         if (!signal.aborted) setDetail(json);
       } catch (err) {
         if (!signal.aborted) setError(err instanceof Error ? err.message : t.messages.requestFailed);
@@ -100,6 +102,7 @@ function AccountDrawer({
   }, [refreshKey, t.messages.requestFailed, userId]);
 
   const currentBalance = detail?.wallet?.balance ?? 0;
+  const adjustmentBalance = currentBalance + (detail?.pendingSignupBonus ?? 0);
   const parsedAmount =
     amountInput.trim() !== "" && /^-?\d+$/.test(amountInput.trim())
       ? Number(amountInput.trim())
@@ -109,7 +112,7 @@ function AccountDrawer({
       ? null
       : mode === "set"
         ? parsedAmount
-        : currentBalance + parsedAmount;
+        : adjustmentBalance + parsedAmount;
   const canAdjust =
     !submittingAdjust && previewNewBalance !== null && previewNewBalance >= 0 &&
     (mode !== "delta" || parsedAmount !== 0) && Boolean(reason.trim());
@@ -339,6 +342,11 @@ function AccountDrawer({
                   <Coins className="h-4 w-4 text-[#FB5607]" />
                   <span>{t.drawer.adjustCreditsTitle}</span>
                 </div>
+                {detail.pendingSignupBonus > 0 && (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">
+                    {t.drawer.pendingSignupBonus(detail.pendingSignupBonus, adjustmentBalance)}
+                  </p>
+                )}
 
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -399,7 +407,7 @@ function AccountDrawer({
                     }`}
                   >
                     {previewNewBalance !== null
-                      ? t.drawer.previewBalance(currentBalance, previewNewBalance)
+                      ? t.drawer.previewBalance(adjustmentBalance, previewNewBalance)
                       : " "}
                   </span>
                   <button

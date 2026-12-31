@@ -17,6 +17,7 @@ import {
   getAccessAllowlist,
   getAdminEmail,
   getAdminEmails,
+  getSignupBonusCreditsForEmail,
   getVipCreditEmails,
   getVipSignupBonusCredits,
   isAccessAllowlistEnabled,
@@ -30,7 +31,7 @@ import {
   getSignupBonusCredits,
   isBillingPageEnabled,
 } from "@/config/pricing";
-import { adjustUserCredits, failPackAndRefundCredits } from "@/lib/credits";
+import { adjustUserCredits, failPackAndRefundCredits, signupBonusClaimedSql } from "@/lib/credits";
 import {
   deletePackStoreAssets,
   deletePackThumb,
@@ -784,6 +785,7 @@ export async function getAdminUserDetail(userId: string) {
       db
         .select({
           balance: creditWallets.balance,
+          claimed: signupBonusClaimedSql,
           updatedAt: creditWallets.updatedAt,
         })
         .from(creditWallets)
@@ -883,6 +885,8 @@ export async function getAdminUserDetail(userId: string) {
       isVip: isVipCreditEmail(u.email),
       isAllowlisted: isEmailAllowed(u.email),
     },
+    // Adjustments initialize the wallet first. Preview that grant without claiming it on a read.
+    pendingSignupBonus: walletRows[0]?.claimed ? 0 : getSignupBonusCreditsForEmail(u.email, getSignupBonusCredits()),
     wallet: walletRows[0]
       ? {
           balance: walletRows[0].balance,

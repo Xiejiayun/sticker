@@ -89,7 +89,7 @@ function setEnv(t, overrides) {
   }
 }
 
-async function createAdminFixture(t) {
+async function createAdminFixture(t, env = {}) {
   setEnv(t, {
     ADMIN_EMAILS: undefined,
     AUTH_ACCESS_ALLOWLIST: undefined,
@@ -97,6 +97,7 @@ async function createAdminFixture(t) {
     CREDITS_SIGNUP_BONUS: "100",
     CREDITS_VIP_EMAILS: undefined,
     CREDITS_VIP_SIGNUP_BONUS: undefined,
+    ...env,
   });
 
   const pg = await PGlite.create();
@@ -309,6 +310,44 @@ test("admin page returns 404 (notFound) for unauthenticated users and non-admins
   const rendered = await pageMod.default({ params: Promise.resolve({ locale: "zh" }) });
   assert.equal(rendered.props.adminEmail, "furnace2026@gmail.com");
   assert.equal(rendered.props.locale, "zh");
+});
+
+test("admin details preview the pending signup bonus without opening or funding a wallet", async t => {
+  const fx = await createAdminFixture(t, { CREDITS_VIP_EMAILS: "vip@example.invalid", CREDITS_VIP_SIGNUP_BONUS: "150" });
+  fx.setSession({ user: { id: "operator", email: accessControl.DEFAULT_ADMIN_EMAIL }, session: { id: "local" } });
+  await fx.pg.exec(`
+    insert into "user" (id, name, email) values
+      ('new', 'New', 'new@example.invalid'), ('vip', 'VIP', 'vip@example.invalid'),
+      ('existing', 'Existing', 'existing@example.invalid'), ('legacy', 'Legacy', 'legacy@example.invalid');
+    insert into credit_wallets (user_id, balance, signup_bonus_claimed) values
+      ('vip', 5, false), ('existing', 7, true), ('legacy', 4, true);
+  `);
+  const preview = async (id, balance, bonus) => {
+    const response = await fx.routes.userDetailRoute.GET(
+      new Request(`${ORIGIN}/api/admin/users/${id}`), { params: Promise.resolve({ id }) }
+    );
+    assert.equal(response.status, 200);
+    const detail = await response.json();
+    assert.equal(detail.wallet?.balance ?? null, balance);
+    assert.equal(detail.pendingSignupBonus, bonus);
+  };
+  await preview("new", null, 100);
+  await preview("vip", 5, 150);
+  await preview("existing", 7, 0);
+  assert.deepEqual((await fx.pg.query("select user_id, balance from credit_wallets order by user_id")).rows, [
+    { user_id: "existing", balance: 7 }, { user_id: "legacy", balance: 4 }, { user_id: "vip", balance: 5 },
+  ]);
+  assert.deepEqual((await fx.pg.query("select * from credit_ledger")).rows, []);
+
+  for (const [userId, before] of [["new", 100], ["vip", 155], ["existing", 7]]) {
+    const result = await fx.adminService.adminAdjustUserCredits({
+      userId, mode: "set", amount: 3, reason: "Correction", adminEmail: "admin@example.invalid",
+    });
+    assert.deepEqual(result, { ok: true, changed: true, oldBalance: before, newBalance: 3, delta: 3 - before });
+    await preview(userId, 3, 0);
+  }
+  await fx.pg.exec("alter table credit_wallets drop column signup_bonus_claimed");
+  await preview("legacy", 4, 0);
 });
 
 test("admin adjustment replays preserve subsequent credits and respect the original result", async t => {
