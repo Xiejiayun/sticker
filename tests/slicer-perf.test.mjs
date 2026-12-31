@@ -661,10 +661,10 @@ test("drawScaledRegion progressively halves large >2x reductions when pixelEdges
   assert.equal(counters.drawImageCalls - drawsBeforePixel, 1, "pixelEdges must keep single-step nearest draw");
 });
 
-test("findNonBgBounds fast coarse-and-refine path on >256px opaque cells matches exact edges", async () => {
+test("autoCenter centers a large opaque cell in a fixed-size frame", async () => {
   const { processor, registerSheet } = createMockBrowserEnv();
   const sheetUrl = "https://mock.local/large-opaque.png";
-  // 900x900 sheet -> 3x3 cells of 300x300 (>256px triggers coarse+refine path in findNonBgBounds)
+  // A 900x900 sheet gives nine 300x300 cells.
   registerSheet(sheetUrl, 900, 3);
   const canvas = await processor.renderSingleStickerCanvas(
     sheetUrl,
