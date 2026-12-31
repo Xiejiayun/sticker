@@ -328,7 +328,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Share failed",
   "Sheet",
   "Sticker sheet unavailable.",
-  "Sheet sliced & ready! Copy any sticker, click to polish, or switch to Store Submission Pack.",
+  "Sticker sheet generated. Once the stickers appear, you can copy, edit, or export them.",
   "Shift X",
   "Shift Y",
   "Slice, polish, and share anywhere.",

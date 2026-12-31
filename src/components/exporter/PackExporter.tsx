@@ -1120,7 +1120,7 @@ function PackWorkspace({
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 space-y-5 pb-20">
       {/* Celebratory Direct-Entry Banner when arriving straight from Studio generation */}
-      {justCompleted && (
+      {justCompleted && pack.status === "COMPLETED" && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#0F766E] bg-[#E8FAF8] px-4 py-2.5 text-xs sm:text-sm font-extrabold text-[#0F766E]"
           data-testid="generation-complete"
@@ -1128,7 +1128,7 @@ function PackWorkspace({
         >
           <span className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            {copy("Sheet sliced & ready! Copy any sticker, click to polish, or switch to Store Submission Pack.")}
+            {copy("Sticker sheet generated. Once the stickers appear, you can copy, edit, or export them.")}
           </span>
           {onStartNew && (
             <button
