@@ -1373,6 +1373,74 @@ async function pausePngSaves(page) {
   });
 }
 
+test('saving by keyboard retains focus without repeating a file or pulling focus back', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-0');
+  const save = card.getByTitle(/^Save sticker/);
+  const copy = card.getByRole('button', { name:'Copy', exact:true });
+  await save.waitFor();
+  await pausePngSaves(page);
+  await save.press('Enter');
+  await page.waitForFunction(() => window.pendingPng.length === 1);
+  assert.ok(await save.isDisabled());
+  assert.ok(await save.evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => window.pendingPng.length), 1);
+  await page.evaluate(() => window.pendingPng[0](false));
+  await card.getByRole('alert').waitFor();
+  assert.ok(await save.isEnabled());
+  assert.ok(await save.evaluate(node => document.activeElement === node));
+
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.pendingPng.length === 2);
+  await copy.focus();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => window.pendingPng[1](true)),
+  ]);
+  assert.match(file.suggestedFilename(), /_01_original\.png$/);
+  assert.ok(await copy.evaluate(node => document.activeElement === node));
+  assert.equal(await card.getByRole('alert').count(), 0);
+});
+
+test('a focused ZIP button accepts only one activation before and during packaging', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const zip = page.getByRole('button', { name:/^Download native PNG ZIP/ });
+  const control = await zip.elementHandle();
+  await page.waitForFunction(node => !node.disabled, control);
+  await control.evaluate(node => {
+    // Hold the first PNG and count the actual output cells for this 3×3 pack.
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    window.encoded = 0;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (type === 'image/png' && ++window.encoded === 1) {
+        window.resumeFirst = () => encode.call(this, done, type, quality);
+        return;
+      }
+      return encode.call(this, done, type, quality);
+    };
+    node.focus();
+    node.click();
+    node.click();
+  });
+  await page.waitForFunction(() => Boolean(window.resumeFirst));
+  assert.ok(await control.isDisabled());
+  assert.ok(await control.evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Enter');
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => window.resumeFirst()),
+  ]);
+  const archive = await JSZip.loadAsync(await readFile(await file.path()), { checkCRC32:true });
+  assert.equal(archive.file(/\.png$/).length, 9);
+  assert.equal(await page.evaluate(() => window.encoded), 9);
+  assert.ok(await zip.isEnabled());
+  assert.ok(await zip.evaluate(node => document.activeElement === node));
+});
+
 test('parallel sticker saves block only the files still encoding and allow a failed file to retry', async suite => {
   const page = await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

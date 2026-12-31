@@ -420,8 +420,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 <button
                   type="button"
                   onClick={() => onDownloadSingle(stickerIndex)}
-                  disabled={downloading}
-                  className={`sticker-btn flex min-w-0 grow basis-30 items-center justify-center gap-1.5 px-2 py-2 text-xs font-black tabular-nums cursor-pointer ${
+                  aria-disabled={downloading || undefined}
+                  aria-busy={downloading || undefined}
+                  className={`sticker-btn flex min-w-0 grow basis-30 items-center justify-center gap-1.5 px-2 py-2 text-xs font-black tabular-nums cursor-pointer aria-disabled:opacity-60 ${
                     downloaded ? "bg-[#0F766E] text-white" : "bg-[#FF6B6B] text-white"
                   }`}
                 >

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import { Archive, ChevronRight, Clapperboard, Download, Loader2, Play, Square, X } from "lucide-react";
 import { STORY_THEMES } from "@/config/themes";
@@ -33,6 +33,7 @@ export function StoryWorkshop({
   const [retry, setRetry] = useState(0);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [exportError, setExportError] = useState<{ id: number; message: string } | null>(null);
+  const activeArchive = useRef<AbortSignal | null>(null);
   const [progress, setProgress] = useState(0);
   // Group display positions up front so loading the images doesn't move the tools below.
   const storyboard = useMemo(() => mode && groupStories(
@@ -98,8 +99,10 @@ export function StoryWorkshop({
   }
 
   async function downloadAll() {
-    if (!groups || !current || progress) return;
+    // A replacement preview can start a new archive while the old one cancels.
+    if (!groups || !current || activeArchive.current === current.signal) return;
     const { signal } = current;
+    activeArchive.current = signal;
     setExportError(null);
     try {
       const zip = new JSZip();
@@ -114,7 +117,10 @@ export function StoryWorkshop({
     } catch {
       if (!signal.aborted) reportExportError(copy("ZIP export failed. Please try again."));
     } finally {
-      if (!signal.aborted) setProgress(0);
+      if (activeArchive.current === signal) {
+        activeArchive.current = null;
+        if (!signal.aborted) setProgress(0);
+      }
     }
   }
 
@@ -219,8 +225,9 @@ export function StoryWorkshop({
                 className="sticker-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-[#FF6B6B] px-2 py-2.5 disabled:opacity-50">
                 <Download className="h-4 w-4 shrink-0" /> {copy("Download GIF")}
               </button>
-              <button type="button" data-testid="download-stories" disabled={!current || !!progress} onClick={downloadAll}
-                className="sticker-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-white px-2 py-2.5 disabled:opacity-50">
+              <button type="button" data-testid="download-stories" disabled={!current} onClick={downloadAll}
+                aria-disabled={progress > 0 || undefined} aria-busy={progress > 0 || undefined}
+                className="sticker-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-white px-2 py-2.5 disabled:opacity-50 aria-disabled:opacity-50">
                 {progress > 0 ? <span role="status">{copy("Packaging ZIP...")} {progress}/{groups.length}</span> : (
                   <><Archive className="h-4 w-4 shrink-0" /> {copy("All GIFs (ZIP)")}</>
                 )}
