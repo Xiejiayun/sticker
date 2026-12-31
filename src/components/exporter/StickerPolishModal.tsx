@@ -300,7 +300,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
         </div>
 
         {/* Body */}
-        <div className="grid gap-5 overflow-y-auto p-4 sm:grid-cols-[290px_1fr] sm:p-5">
+        <div className="grid grid-cols-1 gap-4 overflow-y-auto p-3 wrap-anywhere sm:grid-cols-[min(290px,48%)_minmax(0,1fr)] sm:p-4 md:gap-5 md:p-5">
           {/* Left Preview Column */}
           <div className="space-y-3">
             <div
@@ -403,34 +403,36 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
             {/* Quick Export Buttons */}
             <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => onCopySticker(stickerIndex)}
-                className={`sticker-btn flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 py-2 text-xs font-black cursor-pointer ${
-                  copied ? "bg-[#0F766E] text-white" : "bg-white text-[#1E1B2E]"
-                }`}
-              >
-                {copied ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
-                <span className="truncate">{copied ? (copy("Copied")) : (copy("Copy"))}</span>
-              </button>
+              <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onCopySticker(stickerIndex)}
+                  className={`sticker-btn flex min-w-0 grow basis-24 items-center justify-center gap-1.5 px-2 py-2 text-xs font-black cursor-pointer ${
+                    copied ? "bg-[#0F766E] text-white" : "bg-white text-[#1E1B2E]"
+                  }`}
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="text-balance">{copied ? (copy("Copied")) : (copy("Copy"))}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => onDownloadSingle(stickerIndex)}
-                disabled={downloading}
-                className={`sticker-btn flex min-w-0 flex-[1.35] items-center justify-center gap-1.5 whitespace-nowrap px-2.5 py-2 text-xs font-black tabular-nums cursor-pointer ${
-                  downloaded ? "bg-[#0F766E] text-white" : "bg-[#FF6B6B] text-white"
-                }`}
-              >
-                {downloading ? (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                ) : downloaded ? (
-                  <Check className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <Download className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span className="truncate">{downloaded ? (copy("Saved")) : downloadLabel}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onDownloadSingle(stickerIndex)}
+                  disabled={downloading}
+                  className={`sticker-btn flex min-w-0 grow basis-30 items-center justify-center gap-1.5 px-2 py-2 text-xs font-black tabular-nums cursor-pointer ${
+                    downloaded ? "bg-[#0F766E] text-white" : "bg-[#FF6B6B] text-white"
+                  }`}
+                >
+                  {downloading ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : downloaded ? (
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="text-balance">{downloaded ? (copy("Saved")) : downloadLabel}</span>
+                </button>
+              </div>
 
               {canShare && (
                 <button
@@ -450,7 +452,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           <div className="space-y-4">
             {/* 1. Crop & Nudge */}
             <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-black">
                   {copy("Crop & Position Nudge")}
                 </span>
@@ -467,9 +469,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-x-1 text-[11px] font-bold">
                   <span>{copy("Zoom")}</span>
-                  <span className="tabular-nums text-[#645E78]">{zoomText}</span>
+                  <span className="whitespace-nowrap tabular-nums text-[#645E78]">{zoomText}</span>
                 </div>
                 <input
                   type="range"
@@ -484,11 +486,11 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   className="w-full accent-[#FF6B6B] cursor-pointer"
                 />
 
-                <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,105px),1fr))] gap-3 pt-1">
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
+                    <div className="flex flex-wrap items-center justify-between gap-x-1 text-[11px] font-bold">
                       <span>{copy("Shift X")}</span>
-                      <span className="tabular-nums text-[#645E78]">
+                      <span className="whitespace-nowrap tabular-nums text-[#645E78]">
                         {offsetXText}
                       </span>
                     </div>
@@ -506,9 +508,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     />
                   </div>
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
+                    <div className="flex flex-wrap items-center justify-between gap-x-1 text-[11px] font-bold">
                       <span>{copy("Shift Y")}</span>
-                      <span className="tabular-nums text-[#645E78]">
+                      <span className="whitespace-nowrap tabular-nums text-[#645E78]">
                         {offsetYText}
                       </span>
                     </div>
@@ -531,7 +533,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
             {/* 2. Per-Cell Cutout Override */}
             <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-black">
                   {copy("Per-Sticker Cutout Override")}
                 </span>
@@ -563,7 +565,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
               {hasCellOverride ? (
                 <div className="space-y-2.5 border-t border-[#1E1B2E]/10 pt-2.5">
-                  <label className="flex items-center justify-between text-xs font-bold cursor-pointer">
+                  <label className="flex items-center justify-between gap-2 text-xs font-bold cursor-pointer">
                     <span>{copy("Remove Solid Background")}</span>
                     <input
                       type="checkbox"
@@ -574,15 +576,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                           removeBackground: e.target.checked,
                         })
                       }
-                      className="h-4 w-4 accent-[#FF6B6B]"
+                      className="h-4 w-4 shrink-0 accent-[#FF6B6B]"
                     />
                   </label>
                   {cellRemoveBg && (
                     <>
                       <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] font-bold">
+                        <div className="flex justify-between gap-1 text-[11px] font-bold">
                           <span>{copy("Tolerance")}</span>
-                          <span className="tabular-nums text-[#645E78]">{cellTolerance}</span>
+                          <span className="whitespace-nowrap tabular-nums text-[#645E78]">{cellTolerance}</span>
                         </div>
                         <input
                           type="range"
@@ -601,9 +603,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                         />
                       </div>
                       <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] font-bold">
+                        <div className="flex justify-between gap-1 text-[11px] font-bold">
                           <span>{copy("White Border")}</span>
-                          <span className="tabular-nums text-[#645E78]">{cellWhiteBorder}px</span>
+                          <span className="whitespace-nowrap tabular-nums text-[#645E78]">{cellWhiteBorder}px</span>
                         </div>
                         <input
                           type="range"
@@ -634,9 +636,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
             {/* 3. Per-Cell Caption Overlay */}
             <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-black">
-                  <Type className="h-3.5 w-3.5 text-[#E04848]" />
+                  <Type className="h-3.5 w-3.5 shrink-0 text-[#E04848]" />
                   <span>{copy("Sticker Text Overlay")}</span>
                 </span>
                 {!overlayEnabled && (
@@ -672,7 +674,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   isCover ? "bg-[#B8F2E6]" : "bg-white hover:bg-[#FFF3C4]"
                 }`}
               >
-                <ImageIcon className="h-3.5 w-3.5" />
+                <ImageIcon className="h-3.5 w-3.5 shrink-0" />
                 <span>{isCover ? (copy("Store Cover ✓")) : (copy("Use as Cover"))}</span>
               </button>
               <button
@@ -682,7 +684,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   isIcon ? "bg-[#B8F2E6]" : "bg-white hover:bg-[#FFF3C4]"
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
                 <span>{isIcon ? (copy("Panel Icon ✓")) : (copy("Use as Icon"))}</span>
               </button>
             </div>
