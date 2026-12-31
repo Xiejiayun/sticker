@@ -566,6 +566,39 @@ async function mockCardClipboard(page) {
   });
 }
 
+test('quick chat recommends pasting only when PNG clipboard writes are available', async suite => {
+  const page = await browserFixture(suite);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value:{} });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-0');
+  const button = card.getByRole('button', { name:'Copy', exact:true });
+  const tip = page.getByRole('complementary').getByText('Tip: Click Copy on any card to paste straight into chat.');
+  await button.waitFor();
+  assert.equal(await tip.count(), 0);
+
+  // A rejected write is retryable, unlike a missing clipboard API.
+  await page.evaluate(() => {
+    navigator.clipboard.write = async () => { throw new DOMException('Denied by fixture', 'NotAllowedError'); };
+  });
+  await button.click();
+  await card.getByRole('alert').filter({ hasText:'Failed to copy image' }).waitFor();
+  await page.evaluate(() => {
+    navigator.clipboard.write = async ([item]) => { window.writtenBytes = (await item.getType('image/png')).size; };
+  });
+  await button.click();
+  await card.getByRole('button', { name:'Copied', exact:true }).waitFor();
+  assert.ok(await page.evaluate(() => window.writtenBytes > 0));
+  assert.ok(await tip.isVisible());
+
+  await page.evaluate(() => { Object.defineProperty(window, 'ClipboardItem', { value:undefined }); });
+  await card.getByRole('button', { name:/^(Copy|Copied)$/ }).click();
+  await card.getByRole('alert').filter({ hasText:'Clipboard image copy is not supported' }).waitFor();
+  assert.equal(await tip.count(), 0);
+  assert.ok(await card.getByRole('button', { name:'Native PNG', exact:true }).isEnabled());
+});
+
 test('export cards fit localized copy feedback and download labels at 320px', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:320, height:800 });
@@ -578,6 +611,9 @@ test('export cards fit localized copy feedback and download labels at 320px', as
     const button = label => card.getByRole('button', { name:copy(label), exact:true });
     await button('Share').waitFor();
     await page.evaluate(() => document.fonts.ready);
+    const tip = page.getByRole('complementary').getByText(copy('Tip: Click Copy on any card to paste straight into chat.'), { exact:true });
+    const pngSupported = await page.evaluate(() => ClipboardItem.supports?.('image/png') !== false);
+    assert.equal(await tip.isVisible(), pngSupported, locale);
     for (const label of ['Native PNG', 'Copy', 'Copied']) {
       if (label === 'Copied') await button('Copy').click();
       const layout = await button(label).evaluate(control => {
@@ -595,6 +631,7 @@ test('export cards fit localized copy feedback and download labels at 320px', as
       }
     }
     assert.ok(await page.evaluate(() => window.mockCopiedBytes > 0));
+    assert.ok(await tip.isVisible(), locale);
   }
   assert.deepEqual(clipped, []);
 });

@@ -118,6 +118,16 @@ function ToggleIndicator({ active }: { active: boolean }) {
 // Anchor to the whole toolbar until the canvas has room below each button.
 const SETTINGS_PANEL = "sticker-card absolute start-0 top-full z-30 w-72 max-w-full space-y-3 bg-white p-3.5 wrap-anywhere @lg:mt-2 @lg:max-w-none";
 
+function canWriteClipboardItems(): boolean {
+  try {
+    return typeof ClipboardItem === "function" && typeof navigator.clipboard?.write === "function";
+  } catch (error) {
+    // A restricted context can deny access to the API itself, before any write.
+    if (error instanceof DOMException && (error.name === "SecurityError" || error.name === "NotAllowedError")) return false;
+    throw error;
+  }
+}
+
 // One byte over a whole KB must still appear larger than the limit.
 function displayFileSizeKb(bytes: number): number {
   return Number((bytes / 1024).toFixed(3));
@@ -418,6 +428,7 @@ function PackWorkspace({
   const stickerError = actionError?.row === "zip" ? null : actionError;
   const downloadedKey = stickerFeedback?.kind === "saved" ? stickerFeedback.key : null;
   const copiedIndex = stickerFeedback?.kind === "copied" ? stickerFeedback.index : null;
+  const [suggestCopy, setSuggestCopy] = useState(false);
   const [canShare, setCanShare] = useState(false);
   const stickerAction = useRef(0);
 
@@ -431,6 +442,9 @@ function PackWorkspace({
   }, []);
 
   useEffect(() => {
+    // WebKit can construct a PNG item even when supports() reports false.
+    // Use that hint for the initial tip only. Let the user try the actual write.
+    setSuggestCopy(canWriteClipboardItems() && ClipboardItem.supports?.("image/png") !== false);
     setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
   }, []);
 
@@ -1097,7 +1111,8 @@ function PackWorkspace({
     if (!pack?.masterImageUrl) return;
     const action = beginStickerAction({ row: "tools", index });
     try {
-      if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
+      if (!canWriteClipboardItems()) {
+        setSuggestCopy(false);
         throw new DisplayError("Clipboard image copy is not supported in this browser; please download instead.");
       }
       const pngBlob = await exportSingleStickerPng(
@@ -1108,6 +1123,7 @@ function PackWorkspace({
       );
       if (!action.current()) return;
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+      if (action.current()) setSuggestCopy(true);
       action.success({ kind: "copied", index });
     } catch (err) {
       action.fail(errorCopy(copy, err, "Failed to copy image"));
@@ -2059,9 +2075,11 @@ function PackWorkspace({
                   <ExportActionError key={actionError.id} message={actionError.message} />
                 )}
 
-                <p className="text-center text-[11px] font-bold text-[#645E78]">
-                  {copy("Tip: Click Copy on any card to paste straight into chat.")}
-                </p>
+                {suggestCopy && (
+                  <p className="text-center text-[11px] font-bold text-[#645E78]">
+                    {copy("Tip: Click Copy on any card to paste straight into chat.")}
+                  </p>
+                )}
               </div>
             )}
             {hasOpenedStore && (
