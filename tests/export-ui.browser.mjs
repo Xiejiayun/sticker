@@ -524,6 +524,39 @@ test('completed packs show unavailable sheets and refresh the original detail be
   assert.equal(reads,3);
 });
 
+test('export card move and share buttons stay clickable before focus can scroll the card', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'canShare', { value:() => true });
+    Object.defineProperty(navigator, 'share', { value:async ({ files }) => {
+      window.sharedName = files[0].name;
+    } });
+  });
+
+  for (const locale of ['en', 'ar']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.setViewportSize({ width:320, height:560 });
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    const card = page.getByTestId('sticker-card-6');
+    const button = name => card.getByRole('button', { name:copy(name), exact:true });
+    await button('Share').waitFor();
+    await page.evaluate(async () => { await document.fonts.ready; document.documentElement.style.fontSize = '150%'; });
+    await card.evaluate(node => node.scrollIntoView({ block:'center' }));
+    assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    for (const key of ['Move sticker earlier', 'Move sticker later', 'Share']) {
+      const { x, y, accessible } = await button(key).evaluate(node => {
+        const box = node.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        return { x, y, accessible:box.width >= 24 && box.height >= 24 && node.contains(document.elementFromPoint(x, y)) };
+      });
+      assert.ok(accessible, `${locale} ${key}`);
+      // Locator clicks can scroll clipped controls into view before clicking.
+      if (key === 'Share') await page.mouse.click(x, y);
+    }
+    await page.waitForFunction(() => window.sharedName === 'stickerjam_07.png');
+  }
+});
+
 test('export cards fit localized copy feedback and download labels at 320px', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:320, height:800 });
