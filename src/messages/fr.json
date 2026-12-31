@@ -1570,7 +1570,7 @@
     "m6984b53": "Attendez la fin de votre pack d'autocollants avant de générer des actifs de magasin.",
     "ma50f7a56": "La feuille d’autocollants originale n’est pas disponible. Veuillez recharger et réessayer.",
     "mce50948d": "Paiement confirmé ! {value0} crédits ont été ajoutés à votre portefeuille.",
-    "me900a1d": "Échec du chargement du pack. Veuillez recharger et réessayer.",
+    "m95b4f185": "Impossible de charger le pack. Réessayez.",
     "m7767bc1a": "Le découpage a échoué. Veuillez recharger la feuille et réessayer.",
     "mfac1ec04": "L'exportation ZIP a échoué. Veuillez réessayer.",
     "m5f63786c": "Cet autocollant dépasse la limite de fichiers de la plateforme ({value0} / {value1} octets). Réduisez la bordure ou enregistrez plutôt un PNG natif.",

@@ -364,6 +364,49 @@ test('studio re-reads a malformed completed grid once without submitting another
   assert.equal(await pendingPack(page), null);
 });
 
+test('exporter can retry a stalled initial read, a stalled poll and a temporary error in place', { timeout:45000 }, async suite => {
+  const page = await browserFixture(suite);
+  await installDeadlineClock(page);
+  const endpoint = `**/api/packs/${id}`;
+  const pending = {
+    id, status:'PENDING', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
+    masterImageUrl:null, userPrompt:'', createdAt:'2026-12-01T00:00:00Z', slotsConfig:[],
+  };
+  const retry = page.getByRole('button', { name:'Retry', exact:true });
+  const error = page.getByRole('alert').filter({ hasText:'Failed to load pack. Please try again.' });
+  const card = page.getByTestId('sticker-card-8');
+  for (const stage of ['first', 'poll', '503']) {
+    const release = Promise.withResolvers();
+    const requests = [];
+    const failedRead = stage === 'poll' ? 2 : 1;
+    await page.route(endpoint, async route => {
+      requests.push(route.request().method());
+      if (requests.length < failedRead) return route.fulfill({ json:{ pack:pending } });
+      if (requests.length > failedRead) return route.fallback();
+      if (stage !== '503') await release.promise;
+      return route.fulfill({ status:503, json:{} });
+    });
+    try {
+      await Promise.all([page.waitForRequest(endpoint), page.goto(new URL(`/en/packs/view?id=${id}`, origin).href)]);
+      if (stage === 'poll') {
+        await page.getByText('Keep this page open; results appear automatically.').waitFor();
+        await Promise.all([page.waitForRequest(endpoint), page.clock.fastForward(3_000)]);
+      }
+      if (stage !== '503') await page.clock.fastForward(21_000);
+      await error.waitFor({ timeout:5000 });
+      await page.clock.fastForward(60_000);
+      assert.equal(requests.length, failedRead);
+      await retry.click();
+      await card.waitFor({ timeout:5000 });
+      assert.equal(await error.count(), 0);
+      assert.deepEqual(requests, Array(failedRead + 1).fill('GET'));
+    } finally {
+      release.resolve();
+      await page.unroute(endpoint);
+    }
+  }
+});
+
 test('exporter retries a transient poll but stops immediately on 401, 404 or 410', async suite => {
   const page=await browserFixture(suite);
   await page.clock.install();
@@ -381,6 +424,7 @@ test('exporter retries a transient poll but stops immediately on 401, 404 or 410
     await page.getByText('Keep this page open; results appear automatically.').waitFor();
     await page.clock.fastForward(3_000);
     await page.getByText(message,{exact:true}).waitFor({timeout:10_000});
+    assert.equal(await page.getByRole('button',{name:'Retry',exact:true}).count(),0);
     await page.clock.fastForward(60_000);
     assert.equal(reads,3);
     await page.unroute(detailUrl);

@@ -1570,7 +1570,7 @@
     "m6984b53": "Aguarde o término do seu pacote de adesivos antes de gerar os ativos da loja.",
     "ma50f7a56": "A folha de adesivos original não está disponível. Atualize e tente novamente.",
     "mce50948d": "Pagamento confirmado! {value0} créditos foram adicionados à sua carteira.",
-    "me900a1d": "Falha ao carregar o pacote. Atualize e tente novamente.",
+    "m95b4f185": "Não foi possível carregar o pacote. Tente novamente.",
     "m7767bc1a": "Falha no fatiamento. Atualize a planilha e tente novamente.",
     "mfac1ec04": "Falha na exportação ZIP. Por favor, tente novamente.",
     "m5f63786c": "Este adesivo excede o limite de arquivos da plataforma ({value0} / {value1} bytes). Reduza a borda ou salve um PNG nativo.",
