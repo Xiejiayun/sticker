@@ -571,6 +571,40 @@ export function clearImageCache(): void {
   imageCache.clear();
 }
 
+async function readStickerImage(src: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  let objectUrl: string | undefined;
+  try {
+    // WebKit can attach a retry to the same stalled <img> even after src is removed.
+    // Fetch remote bytes with an abort signal so a new read can use the original URL.
+    if (typeof window !== "undefined" && !src.startsWith("data:") && !src.startsWith("blob:")) {
+      const response = await fetch(src, { signal });
+      if (!response.ok) throw new Error("Failed to load image");
+      const blob = await response.blob();
+      signal.throwIfAborted();
+      objectUrl = URL.createObjectURL(blob);
+    }
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      signal.onabort = () => {
+        img.removeAttribute("src");
+        reject(new Error("Image load timed out"));
+      };
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Failed to load image"));
+      img.src = objectUrl ?? src;
+    });
+  } finally {
+    clearTimeout(timeout);
+    signal.onabort = null;
+    img.onload = null;
+    img.onerror = null;
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function loadStickerImage(src: string): Promise<HTMLImageElement> {
   const cached = imageCache.get(src);
   if (cached) {
@@ -579,16 +613,9 @@ export function loadStickerImage(src: string): Promise<HTMLImageElement> {
     return cached;
   }
 
-  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    if (!src.startsWith("data:") && !src.startsWith("blob:")) {
-      img.crossOrigin = "anonymous";
-    }
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Failed to load image"));
-    img.src = src;
-  }).catch((err) => {
-    imageCache.delete(src);
+  const promise = readStickerImage(src).catch((err) => {
+    // Eviction can start a new load for this URL before the old one fails.
+    if (imageCache.get(src) === promise) imageCache.delete(src);
     throw err;
   });
 

@@ -431,6 +431,41 @@ test('exporter retries a transient poll but stops immediately on 401, 404 or 410
   }
 });
 
+test('a stalled sheet releases the shared image so Retry can load the same URL', { timeout:30000 }, async suite => {
+  const page = await browserFixture(suite);
+  await page.clock.install();
+  const release = Promise.withResolvers();
+  const methods = [];
+  let images = 0;
+  await page.route(`**/api/packs/${id}`, route => {
+    methods.push(route.request().method());
+    return route.fallback();
+  });
+  await page.route('**/media/fixture.png', async route => {
+    images++;
+    if (images > 1) return route.fallback();
+    await release.promise;
+    return route.fulfill({ status:503, body:'' });
+  });
+  try {
+    await Promise.all([
+      page.waitForRequest('**/media/fixture.png'),
+      page.goto(new URL(`/en/packs/view?id=${id}`, origin).href),
+    ]);
+    await page.clock.fastForward(31_000);
+    await page.getByText('Sticker sheet unavailable.', { exact:true }).waitFor({ timeout:5000 });
+    assert.equal(images, 1);
+    await page.getByRole('button', { name:'Retry', exact:true }).click();
+    await page.getByTestId('sticker-card-8').waitFor({ timeout:5000 });
+    const file = await download(page, page.getByRole('button', { name:/Download native PNG ZIP/ }));
+    assert.equal((await JSZip.loadAsync(file, { checkCRC32:true })).file(/\.png$/).length, 9);
+    assert.equal(images, 2);
+    assert.deepEqual(methods, ['GET', 'GET']);
+  } finally {
+    release.resolve();
+  }
+});
+
 test('completed packs show unavailable sheets and refresh the original detail before retrying export', async suite => {
   const page=await browserFixture(suite);
   const missing={id,status:'COMPLETED',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
