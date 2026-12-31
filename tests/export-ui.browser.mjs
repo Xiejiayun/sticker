@@ -834,6 +834,70 @@ for (const [width, dims, themeId] of [[320, 3, 'daily-essentials'], [1024, 4, 's
   });
 }
 
+test('corrupt grid and polish previews retry locally without losing adjustments', async suite => {
+  const page = await browserFixture(suite, undefined, { distinctCells:true });
+  const requests = [];
+  page.on('request', request => {
+    if (request.method() !== 'GET' || request.url().endsWith('/media/fixture.png')) requests.push(request.method());
+  });
+  await page.addInitScript(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    window.previewFault = 'first';
+    HTMLCanvasElement.prototype.toBlob = function (done, mime, quality) {
+      if (this.width === 66 && window.previewFault) {
+        if (window.previewFault === 'first') window.previewFault = null;
+        if (window.previewFault === 'encode') return done(null);
+        return done(new Blob(['corrupt preview fixture'], { type:mime }));
+      }
+      return encode.call(this, done, mime, quality);
+    };
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const error = scope => scope.getByRole('alert').filter({ hasText:'Preview unavailable. Retry without using credits.' });
+  const retry = scope => error(scope).getByRole('button', { name:'Retry', exact:true });
+  const thumbnail = index => page.getByTestId(`sticker-card-${index}`).locator('img');
+  await retry(page).waitFor();
+  const goodUrl = await thumbnail(1).getAttribute('src');
+  await retry(page).press('Enter');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-sticker-position] img')]
+    .filter(img => img.complete && img.naturalWidth).length === 9);
+  assert.equal(await thumbnail(1).getAttribute('src'), goodUrl);
+  assert.equal(await error(page).count(), 0);
+
+  await page.getByTestId('sticker-card-4').getByTitle('Click to polish').click();
+  const dialog = page.getByRole('dialog');
+  const preview = dialog.getByRole('img', { name:'Sticker 5', exact:true });
+  const zoom = dialog.getByRole('slider').first();
+  await preview.waitFor();
+  await dialog.getByRole('button', { name:'Chat', exact:true }).click();
+  await page.evaluate(() => { window.previewFault = 'decode'; });
+  await zoom.press('Home');
+  const adjusted = await zoom.inputValue();
+  assert.ok(Number(adjusted) < 1);
+  await retry(dialog).waitFor();
+  assert.equal(await preview.count(), 0);
+  await page.evaluate(() => { window.previewFault = null; });
+  await retry(dialog).press('Enter');
+  await preview.evaluate(img => img.decode());
+  assert.equal(await zoom.inputValue(), adjusted);
+  assert.equal(await error(dialog).count(), 0);
+
+  await page.evaluate(() => { window.previewFault = 'encode'; });
+  await dialog.getByLabel(/Inspect encoded file/).check();
+  await retry(dialog).waitFor();
+  assert.doesNotMatch(await error(dialog).innerText(), /image\/png|encoding failed/i);
+  await page.evaluate(() => { window.previewFault = null; });
+  await retry(dialog).click();
+  await dialog.getByRole('img', { name:'Encoded file' }).evaluate(img => img.decode());
+  assert.equal(await zoom.inputValue(), adjusted);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state:'detached' });
+  await page.locator('[data-sticker-position="4"][draggable="true"]').waitFor();
+  await thumbnail(4).evaluate(img => img.decode());
+  assert.equal(await error(page).count(), 0);
+  assert.deepEqual(requests, ['GET']);
+});
+
 test('sticker polish and grid use the selected sticker file frame across platform changes', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4, distinctCells:true });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

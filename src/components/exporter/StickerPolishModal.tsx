@@ -21,12 +21,14 @@ import {
 } from "lucide-react";
 import type { GridSize } from "@/db/schema";
 import {
+  discardCachedPreviewUrl,
   revokePreviewUrl,
   sliceStickerPreviewCells,
   type StickerPreviewTarget,
   type CellAdjustment,
   type SliceOptions,
 } from "@/lib/slicer/sticker-processor";
+import { PreviewError } from "./PreviewError";
 import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
 
 interface StickerPolishModalProps {
@@ -37,6 +39,7 @@ interface StickerPolishModalProps {
   gridSize: GridSize;
   sliceOptions: SliceOptions;
   previewTarget: StickerPreviewTarget;
+  onRetryGrid: () => void;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
   downloadLabel: string;
   nativeAlternative: React.ReactNode;
@@ -89,6 +92,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     masterImageUrl,
     sliceOptions,
     previewTarget,
+    onRetryGrid,
     renderDownload,
     downloadLabel,
     nativeAlternative,
@@ -122,9 +126,10 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   const [actual, setActual] = useState(false);
   const [dimensions, setDimensions] = useState<{ url: string; width: number; height: number } | null>(null);
   const [backdrop, setBackdrop] = useState('#161616');
-  const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload }),
-    [actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload]);
-  const [result, setResult] = useState<{ request: typeof request; url?: string; error?: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload, attempt }),
+    [actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload, attempt]);
+  const [result, setResult] = useState<{ request: typeof request; url: string | null } | null>(null);
   const activeUrlRef = useRef<string | null>(null);
   const current = result?.request === request ? result : null;
   // Keep previous rendered frame visible while sliders debounce-rerender for the same sticker & mode
@@ -136,8 +141,20 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     result.request.previewTarget === request.previewTarget &&
     result.request.masterImageUrl === request.masterImageUrl;
   const previewUrl = sameSurface ? result.url : undefined;
-  const fileError = current?.error;
   const rendering = !current;
+
+  function handlePreviewError() {
+    if (!previewUrl || activeUrlRef.current !== previewUrl) return;
+    if (!actual) discardCachedPreviewUrl(previewUrl);
+    activeUrlRef.current = null;
+    revokePreviewUrl(previewUrl);
+    setResult((prev) => prev?.url === previewUrl ? { ...prev, url: null } : prev);
+  }
+
+  function retryPreview() {
+    setAttempt((n) => n + 1);
+    if (!actual) onRetryGrid();
+  }
 
   useEffect(() => {
     return () => {
@@ -150,9 +167,14 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
   useEffect(() => {
     const { actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload } = request;
-    if (stickerIndex === null) return;
+    if (stickerIndex === null) {
+      revokePreviewUrl(activeUrlRef.current);
+      activeUrlRef.current = null;
+      setResult(null);
+      return;
+    }
     let cancelled = false;
-    const commitUrl = (nextUrl: string) => {
+    const commitUrl = (nextUrl: string | null) => {
       const prevUrl = activeUrlRef.current;
       activeUrlRef.current = nextUrl;
       setResult({ request, url: nextUrl });
@@ -174,8 +196,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           return;
         }
         commitUrl(preview.dataUrl);
-      } catch (error) {
-        if (!cancelled) setResult({ request, error: error instanceof Error ? error.message : 'Preview failed' });
+      } catch {
+        if (!cancelled) commitUrl(null);
       }
     }, 60);
 
@@ -283,18 +305,21 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               }`}
               style={surfaceStyle}
             >
-              {actual ? <div
+              {current?.url === null ? (
+                <div className="absolute inset-0 grid items-center overflow-auto p-3">
+                  <PreviewError onRetry={retryPreview} />
+                </div>
+              ) : actual ? <div
                 role="region"
                 aria-label={copy("Encoded file")}
                 tabIndex={0}
                 className="absolute inset-0 overflow-auto"
                 style={{ backgroundColor: backdrop }}
               >
-                {previewUrl && <img src={previewUrl} className="max-w-none" alt={copy("Encoded file")} onLoad={event => {
+                {previewUrl && <img key={previewUrl} src={previewUrl} onError={handlePreviewError} className="max-w-none" alt={copy("Encoded file")} onLoad={event => {
                   const image = event.currentTarget;
                   setDimensions({ url: image.src, width: image.naturalWidth, height: image.naturalHeight });
                 }} />}
-                {fileError && <p role="alert" className="bg-white p-2 text-red-800">{fileError}</p>}
               </div> : previewBg === "chat" ? (
                 <div className="flex h-full flex-col justify-between p-3.5">
                   <div className="flex items-center justify-between">
@@ -333,7 +358,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                       <div className="h-36 w-36 p-1">
                         {previewUrl && (
                           <img
+                            key={previewUrl}
                             src={previewUrl}
+                            onError={handlePreviewError}
                             alt={copy("Sticker {value0}", { value0: displayNumber })}
                             className="h-full w-full object-contain"
                           />
@@ -346,7 +373,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 <div className="flex h-full w-full items-center justify-center p-4">
                   {previewUrl && (
                     <img
+                      key={previewUrl}
                       src={previewUrl}
+                      onError={handlePreviewError}
                       alt={copy("Sticker {value0}", { value0: displayNumber })}
                       className="h-full w-full object-contain"
                     />

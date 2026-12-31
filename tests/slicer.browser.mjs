@@ -962,6 +962,52 @@ async function run() {
       assert(Math.abs(alphaAt(58, 50) - 128) <= 1, 'Paper flattened translucent details');
     }
   });
+  await test('invalid data URLs fail on every attempt and a working PNG fallback still loads', async () => {
+    const { canvasToPreviewUrl } = await import('./sticker-processor.js');
+    const sheet = canvas(64);
+    const valid = sheet.toDataURL();
+    sheet.toBlob = done => done(null);
+    sheet.toDataURL = () => 'data:image/png;base64,YmFk';
+    for (let i = 0; i < 2; i++) {
+      const failed = await canvasToPreviewUrl(sheet).then(() => false, () => true);
+      assert(failed, 'A corrupt data URL must not be returned as a preview');
+    }
+    sheet.toDataURL = () => valid;
+    assert(await canvasToPreviewUrl(sheet) === valid, 'A valid data URL must still work');
+  });
+  await test('a failed preview batch releases its partial results while leaving other callers valid', async () => {
+    const { loadStickerImage, resetPreviewUrlCache, revokeStickerPreviews } = await import('./sticker-processor.js');
+    const sheet = canvas(300);
+    const url = sheet.toDataURL();
+    const image = await loadStickerImage(url);
+    const opts = { gridSize:'3x3', removeBackground:false, tolerance:32, whiteBorderPx:0 };
+    const kept = await sliceStickerPreviewCells(url, opts, [0], null);
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    const fallback = HTMLCanvasElement.prototype.toDataURL;
+    let calls = 0;
+    try {
+      HTMLCanvasElement.prototype.toBlob = function (done, ...args) {
+        if (++calls > 1) return done(null);
+        return encode.call(this, done, ...args);
+      };
+      HTMLCanvasElement.prototype.toDataURL = () => 'data:,';
+      let failed = false;
+      try {
+        await sliceStickerPreviewCells(url, opts, [0, 1, 2], null);
+      } catch (error) {
+        failed = error.message === 'Preview encoding failed';
+      }
+      assert(failed && calls === 3, 'An empty fallback must fail a partially cached batch');
+    } finally {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      HTMLCanvasElement.prototype.toDataURL = fallback;
+    }
+    resetPreviewUrlCache(image);
+    assert((await fetch(kept[0].dataUrl)).ok, 'The existing caller still needs its URL');
+    revokeStickerPreviews(kept);
+    const revoked = await fetch(kept[0].dataUrl).then(() => false, () => true);
+    assert(revoked, 'A failed batch must not leak its additional reference');
+  });
   await test('preview cache distinguishes native, rectangular and downscaled sticker frames', async () => {
     const sheet = canvas(300), ctx = sheet.getContext('2d');
     ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 300, 300);

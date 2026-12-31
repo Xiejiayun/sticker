@@ -332,7 +332,6 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Shift X",
   "Shift Y",
   "Slice, polish, and share anywhere.",
-  "Slicing failed. Please reload the sheet and try again.",
   "Slicing stickers...",
   "Smart Seam Slicing",
   "Soft matte (off: classic)",
