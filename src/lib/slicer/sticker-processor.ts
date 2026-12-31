@@ -25,6 +25,19 @@ export interface CellAdjustment {
   whiteBorderPx?: number;
 }
 
+export const CELL_ZOOM_RANGE = { min: 0.75, max: 1.5, step: 0.01 } as const;
+export const CELL_OFFSET_RANGE = { min: -0.25, max: 0.25, step: 0.01 } as const;
+
+function getCellTransform(adj?: CellAdjustment) {
+  const zoom = CELL_ZOOM_RANGE;
+  const offset = CELL_OFFSET_RANGE;
+  return {
+    zoom: Math.max(zoom.min, Math.min(zoom.max, adj?.zoom ?? 1)),
+    offsetX: Math.max(offset.min, Math.min(offset.max, adj?.offsetX ?? 0)),
+    offsetY: Math.max(offset.min, Math.min(offset.max, adj?.offsetY ?? 0)),
+  };
+}
+
 export interface SliceOptions {
   matteMode?: MatteMode;
   protectPaleColors?: boolean;
@@ -435,9 +448,7 @@ function getPreviewUrlCacheKey(
   const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
   const cellTolerance = adj?.tolerance ?? options.tolerance;
   const cellWhiteBorderPx = adj?.whiteBorderPx ?? options.whiteBorderPx;
-  const zoom = Math.max(0.75, Math.min(1.5, adj?.zoom ?? 1));
-  const offsetX = Math.max(-0.25, Math.min(0.25, adj?.offsetX ?? 0));
-  const offsetY = Math.max(-0.25, Math.min(0.25, adj?.offsetY ?? 0));
+  const { zoom, offsetX, offsetY } = getCellTransform(adj);
   const overlay = options.captionOverlay?.enabled ? options.captionOverlay : null;
   const caption = overlay ? (overlay.captions[cellIndex] ?? "").trim() : "";
   return [
@@ -2414,9 +2425,7 @@ function processSingleCell(
   const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
   const cellTolerance = adj?.tolerance ?? options.tolerance;
   const cellWhiteBorderPx = adj?.whiteBorderPx ?? options.whiteBorderPx;
-  const zoom = Math.max(0.75, Math.min(1.5, adj?.zoom ?? 1));
-  const offsetX = Math.max(-0.25, Math.min(0.25, adj?.offsetX ?? 0));
-  const offsetY = Math.max(-0.25, Math.min(0.25, adj?.offsetY ?? 0));
+  const { zoom, offsetX, offsetY } = getCellTransform(adj);
   const hasCropAdjustment = zoom !== 1 || offsetX !== 0 || offsetY !== 0;
 
   const targetDims =

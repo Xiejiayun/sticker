@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import type { GridSize } from "@/db/schema";
 import {
+  CELL_OFFSET_RANGE,
+  CELL_ZOOM_RANGE,
   discardCachedPreviewUrl,
   revokePreviewUrl,
   sliceStickerPreviewCells,
@@ -476,9 +478,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 <input
                   type="range"
                   dir="ltr"
-                  min={0.8}
-                  max={1.4}
-                  step={0.02}
+                  {...CELL_ZOOM_RANGE}
                   value={zoom}
                   onChange={(e) =>
                     onUpdateAdjustment(stickerIndex, { ...adj, zoom: Number(e.target.value) })
@@ -497,9 +497,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <input
                       type="range"
                       dir="ltr"
-                      min={-0.2}
-                      max={0.2}
-                      step={0.01}
+                      {...CELL_OFFSET_RANGE}
                       value={offsetX}
                       onChange={(e) =>
                         onUpdateAdjustment(stickerIndex, { ...adj, offsetX: Number(e.target.value) })
@@ -517,9 +515,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <input
                       type="range"
                       dir="ltr"
-                      min={-0.2}
-                      max={0.2}
-                      step={0.01}
+                      {...CELL_OFFSET_RANGE}
                       value={offsetY}
                       onChange={(e) =>
                         onUpdateAdjustment(stickerIndex, { ...adj, offsetY: Number(e.target.value) })
