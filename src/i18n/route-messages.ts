@@ -284,6 +284,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Native PNG (Recommended)",
   "Next sticker",
   "No-text template",
+  "Optional instructions for {value0}",
   "Optional note (e.g. front face close-up)",
   "Optional note (e.g. waving half-body)",
   "Optional scene direction (e.g. bowing gratefully with hearts)",
