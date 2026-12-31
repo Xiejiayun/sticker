@@ -234,7 +234,7 @@ function PackWorkspace({
 
   const [pack, setPack] = useState<PackDetail | null>(() => matchingInitialPack);
   const [loading, setLoading] = useState(() => matchingInitialPack === null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [failedSheetUrl, setFailedSheetUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -386,30 +386,30 @@ function PackWorkspace({
       setLoading(false);
     }
 
-    function showLoadError(error: unknown) {
-      setLoadError(
-        errorCopy(copyRef.current, error, "Failed to load pack. Please reload and try again.")
-      );
+    function showLoadError(error: unknown, retryable = true) {
+      setLoadError({
+        message: errorCopy(copyRef.current, error, "Failed to load pack. Please try again."),
+        retryable,
+      });
       setLoading(false);
     }
 
     async function fetchPack() {
       if (!isValidUuid(packId)) {
-        showLoadError("Sticker pack not found");
+        showLoadError("Sticker pack not found", false);
         return;
       }
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
       try {
-        const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`, {
-          signal: controller.signal,
-        });
-        if (!active) return;
+        const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`, { signal, cache: "no-store" });
+        signal.throwIfAborted();
         if (res.status === 401 || res.status === 404 || res.status === 410) {
-          showLoadError(res.status === 401 ? "Unauthorized" : "Sticker pack not found");
+          showLoadError(res.status === 401 ? "Unauthorized" : "Sticker pack not found", false);
           return;
         }
         if (!res.ok) throw new Error("Failed to load pack");
         const data = await res.json();
-        if (!active) return;
+        signal.throwIfAborted();
         const detail = data && typeof data === "object" && "pack" in data
           ? parsePackDetail(data.pack, packId, assetOwner)
           : null;
@@ -423,8 +423,9 @@ function PackWorkspace({
           timer = setTimeout(fetchPack, 2500);
         }
       } catch (err) {
-        if (!active || (err instanceof Error && err.name === "AbortError")) return;
-        if (hasLoadedPack && consecutivePollErrors < MAX_TRANSIENT_POLL_ERRORS) {
+        if (!active) return;
+        // A stalled poll has already spent its full deadline. Offer Retry immediately.
+        if (!signal.aborted && hasLoadedPack && consecutivePollErrors < MAX_TRANSIENT_POLL_ERRORS) {
           consecutivePollErrors++;
           const delay = Math.min(8000, 2500 * consecutivePollErrors);
           timer = setTimeout(fetchPack, delay);
@@ -963,9 +964,9 @@ function PackWorkspace({
         <div className="sticker-card p-8 text-center space-y-4">
           <AlertCircle className="mx-auto h-10 w-10 text-[#EE5253]" />
           <p role="alert" className="font-black text-lg">
-            {loadError || (missingSheet ? copy("Sticker sheet unavailable.") : copy("Pack not found"))}
+            {loadError?.message ?? (missingSheet ? copy("Sticker sheet unavailable.") : copy("Pack not found"))}
           </p>
-          {missingSheet && (
+          {(loadError?.retryable ?? missingSheet) && (
             <div>
               <button
                 type="button"

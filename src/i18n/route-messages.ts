@@ -249,7 +249,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Exported {value0} files · Max {value1}KB · All within platform byte limits ✅",
   "Failed to copy image",
   "Failed to generate",
-  "Failed to load pack. Please reload and try again.",
+  "Failed to load pack. Please try again.",
   "Festive Party",
   "File backdrop",
   "File size",
