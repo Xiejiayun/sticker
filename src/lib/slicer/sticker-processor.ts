@@ -2766,6 +2766,11 @@ function sameCellAdjustment(a?: CellAdjustment, b?: CellAdjustment): boolean {
   );
 }
 
+export function hasCellAdjustment(adjustment: CellAdjustment): boolean {
+  // Explicit cutout values still override future changes to the global settings.
+  return !sameCellAdjustment(adjustment, undefined);
+}
+
 /**
  * Determines which preview cell indices must be re-rendered after a SliceOptions
  * change. Returns "all" when any global option changed, or the minimal array of
