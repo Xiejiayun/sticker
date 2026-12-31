@@ -302,6 +302,68 @@ test('signing out while a PNG is encoding prevents a late download', async suite
   assert.deepEqual(saved, []);
 });
 
+test('exporter rejects a different pack before loading media on first read and poll', async suite => {
+  const page = await browserFixture(suite);
+  const detail = {
+    id, status:'PROCESSING', gridSize:'3x3', styleId:'old-style', themeId:'old-theme',
+    masterImageUrl:'/media/fixture.png', userPrompt:'', createdAt:'2026-12-01T00:00:00Z', slotsConfig:[],
+  };
+  const media = [];
+  await page.clock.install();
+  await page.route('**/media/fixture.png', route => {
+    media.push(route.request().method());
+    return route.fallback();
+  });
+  const sheet = page.getByRole('link', { name:'Save Sheet' });
+  const zip = page.getByRole('button', { name:/Download native PNG ZIP/ });
+  const endpoint = `**/api/packs/${id}`;
+  for (const poll of [false, true]) {
+    let reads = 0;
+    await page.route(endpoint, route => {
+      reads++;
+      if (poll && reads === 1) return route.fulfill({ json:{ pack:detail } });
+      return route.fulfill({ json:{ pack:{ ...detail, id:id.replace('1', '3'), status:'COMPLETED' } } });
+    });
+    await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+    if (poll) {
+      await page.getByText('Keep this page open; results appear automatically.').waitFor();
+      assert.equal(await sheet.count(), 0);
+      await page.clock.fastForward(3_000);
+    }
+    await page.locator('main [role="alert"]').waitFor({ timeout:5000 });
+    await page.clock.fastForward(60_000);
+    assert.equal(reads, poll ? 2 : 1);
+    assert.equal(await sheet.count(), 0);
+    assert.equal(await zip.count(), 0);
+    assert.deepEqual(media, []);
+    await page.unroute(endpoint);
+  }
+});
+
+test('studio re-reads a malformed completed grid once without submitting another generation', async suite => {
+  let original, posts = 0;
+  const reads = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    posts++;
+    original = pack;
+    return route.fulfill({ status:201, json:packReceipt({ ...pack, slotsConfig:[null] }, 90) });
+  });
+  await page.route('**/api/packs/*', route => {
+    reads.push([route.request().method(), new URL(route.request().url()).pathname]);
+    return route.fulfill({ json:{ pack:original } });
+  });
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('generate-pack-btn').click();
+  const file = await download(page, page.getByRole('button', { name:/Download native PNG ZIP/ }));
+  assert.equal((await JSZip.loadAsync(file, { checkCRC32:true })).file(/\.png$/).length, 9);
+  assert.deepEqual(reads, [['GET', `/api/packs/${original.id}`]]);
+  assert.equal(posts, 1);
+  assert.equal(await pendingPack(page), null);
+});
+
 test('exporter retries a transient poll but stops immediately on 401, 404 or 410', async suite => {
   const page=await browserFixture(suite);
   await page.clock.install();

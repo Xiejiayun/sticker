@@ -90,7 +90,6 @@ import {
   type StudioCreditCosts,
 } from "@/lib/credits-client";
 import { derivePackIdFromRequest } from "@/lib/pack-request-id";
-import type { PackDetail } from "../exporter/PackExporter";
 import {
   canonicalLookSheet,
   canApplyStudioEntry,
@@ -192,28 +191,6 @@ function isExpectedJob(job: ActivePackJob | undefined, id: string, gridSize: Gri
     (job.errorMessage == null || typeof job.errorMessage === "string") &&
     (job.errorCode == null || typeof job.errorCode === "string") &&
     (job.masterImageUrl == null || typeof job.masterImageUrl === "string");
-}
-
-function toInitialPackDetail(job: ActivePackJob): PackDetail | undefined {
-  if (
-    typeof job.styleId === "string" &&
-    typeof job.themeId === "string" &&
-    Array.isArray(job.slotsConfig)
-  ) {
-    return {
-      id: job.id,
-      status: job.status,
-      gridSize: job.gridSize,
-      styleId: job.styleId,
-      themeId: job.themeId,
-      userPrompt: job.userPrompt ?? "",
-      slotsConfig: job.slotsConfig,
-      masterImageUrl: job.masterImageUrl,
-      errorMessage: job.errorMessage,
-      createdAt: job.createdAt ?? new Date().toISOString(),
-    };
-  }
-  return undefined;
 }
 
 const GenerationElapsedLabel = memo(function GenerationElapsedLabel({
@@ -1759,11 +1736,6 @@ export function StudioWorkspace({
     [references]
   );
 
-  const completedInitialPack = useMemo(
-    () => (activeJob?.status === "COMPLETED" ? toInitialPackDetail(activeJob) : undefined),
-    [activeJob]
-  );
-
   // Both photos and generated candidates need a confirmed object before any
   // downstream generation. The presign and PUT share one upload deadline.
   async function uploadReferenceBlob(
@@ -2492,7 +2464,7 @@ export function StudioWorkspace({
     return (
       <PackExporter
         packId={activeJob.id}
-        initialPack={completedInitialPack}
+        initialPack={activeJob}
         justCompleted
         onStartNew={() => {
           setActiveJob(null);
