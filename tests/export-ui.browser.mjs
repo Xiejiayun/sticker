@@ -721,6 +721,54 @@ for (const editor of ['sticker polish', 'action library']) {
   });
 }
 
+test('sticker polish keeps arrow keys with controls, shortcuts and input methods', async suite => {
+  const page = await browserFixture(suite, undefined, { cellSize:512 });
+  await page.setViewportSize({ width:320, height:780 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTitle('Click to polish').first().click();
+  const modal = page.getByRole('dialog');
+  const close = modal.getByRole('button', { name:'Close', exact:true });
+  const checkSticker = async number => {
+    assert.equal(await modal.getAttribute('aria-label'), `Polish sticker #${number}`);
+  };
+
+  await modal.getByLabel('Inspect encoded file (1:1)').check();
+  const file = modal.getByRole('region', { name:'Encoded file' });
+  await file.getByRole('img').click();
+  assert.ok(await file.evaluate(node => node === document.activeElement && node.scrollWidth > node.clientWidth));
+  const frame = await file.boundingBox();
+  assert.ok(frame.x >= 0 && frame.x + frame.width <= 320);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.activeElement.scrollLeft > 0, null, { timeout:5000 });
+  await checkSticker(1);
+  const backdrop = modal.getByRole('combobox', { name:'File backdrop' });
+  await backdrop.press('ArrowRight');
+  await checkSticker(1);
+  const zoom = modal.getByRole('slider').first();
+  const start = Number(await zoom.inputValue());
+  await zoom.press('ArrowRight');
+  assert.ok(Number(await zoom.inputValue()) > start);
+  await checkSticker(1);
+  const caption = modal.getByRole('textbox');
+  await caption.fill('Cat');
+  await caption.press('ArrowLeft');
+  assert.equal(await caption.evaluate(input => input.selectionStart), 2);
+  await checkSticker(1);
+
+  for (const init of [{ altKey:true }, { ctrlKey:true }, { metaKey:true }, { shiftKey:true }, { isComposing:true }, { keyCode:229 }]) {
+    await close.dispatchEvent('keydown', { key:'ArrowRight', ...init });
+    await checkSticker(1);
+  }
+  await close.evaluate(node => node.addEventListener('keydown', event => event.preventDefault(), { once:true }));
+  await close.press('ArrowLeft');
+  await checkSticker(1);
+  await close.press('ArrowRight');
+  await checkSticker(2);
+  await close.press('ArrowLeft');
+  await checkSticker(1);
+  assert.equal(await caption.inputValue(), 'Cat');
+});
+
 for (const [width, dims, themeId] of [[320, 3, 'daily-essentials'], [1024, 4, 'story-flip']]) {
   test(`image readiness preserves the first cutout click on ${themeId} at ${width}px`, { timeout:30000 }, async suite => {
     const page = await browserFixture(suite, undefined, { dims, themeId });

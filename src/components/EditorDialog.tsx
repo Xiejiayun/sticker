@@ -2,11 +2,14 @@
 
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 
-type EditorDialogProps = Pick<ComponentProps<"dialog">, "aria-label" | "aria-labelledby" | "children" | "className"> & {
+type EditorDialogProps = Pick<
+  ComponentProps<"dialog">,
+  "aria-label" | "aria-labelledby" | "children" | "className" | "onKeyDown"
+> & {
   onClose: () => void;
 };
 
-export function EditorDialog({ children, className, onClose, ...label }: EditorDialogProps) {
+export function EditorDialog({ children, className, onClose, ...props }: EditorDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
 
   useLayoutEffect(() => {
@@ -21,7 +24,7 @@ export function EditorDialog({ children, className, onClose, ...label }: EditorD
   return (
     <dialog
       ref={dialog}
-      {...label}
+      {...props}
       className={`editor-dialog fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-center justify-center border-0 text-ink backdrop-blur-[2px] backdrop:bg-transparent open:flex ${className}`}
       onCancel={(event) => {
         event.preventDefault();

@@ -137,23 +137,6 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   const rendering = !current;
 
   useEffect(() => {
-    if (stickerIndex === null) return;
-    const handleKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (e.key === "ArrowLeft") {
-        if (onPrevious) onPrevious();
-        else onSelectIndex((stickerIndex - 1 + totalCount) % totalCount);
-      } else if (e.key === "ArrowRight") {
-        if (onNext) onNext();
-        else onSelectIndex((stickerIndex + 1) % totalCount);
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [stickerIndex, totalCount, onSelectIndex, onPrevious, onNext]);
-
-  useEffect(() => {
     return () => {
       if (activeUrlRef.current) {
         revokePreviewUrl(activeUrlRef.current);
@@ -214,6 +197,9 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
   if (stickerIndex === null) return null;
 
+  const showPrevious = onPrevious ?? (() => onSelectIndex((stickerIndex - 1 + totalCount) % totalCount));
+  const showNext = onNext ?? (() => onSelectIndex((stickerIndex + 1) % totalCount));
+
   const displayNumber = (displayPosition ?? stickerIndex) + 1;
   const adj: CellAdjustment = sliceOptions.cellAdjustments?.[stickerIndex] ?? {};
   const zoom = adj.zoom ?? 1;
@@ -243,6 +229,16 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
       className="bg-[#1E1B2E]/65 p-3 sm:p-6"
       aria-label={copy("Polish sticker #{value0}", { value0: displayNumber })}
       onClose={onClose}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        // Keep native arrows in form controls and scrollable file previews.
+        if (event.target !== event.currentTarget && !(event.target instanceof HTMLButtonElement)) return;
+        event.preventDefault();
+        if (event.key === "ArrowLeft") showPrevious();
+        else showNext();
+      }}
     >
       <div className="sticker-card relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden bg-[#FFFDF7]">
         {/* Modal Header */}
@@ -259,9 +255,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() =>
-                onPrevious ? onPrevious() : onSelectIndex((stickerIndex - 1 + totalCount) % totalCount)
-              }
+              onClick={showPrevious}
               className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
               aria-label={copy("Previous sticker")}
             >
@@ -269,9 +263,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             </button>
             <button
               type="button"
-              onClick={() =>
-                onNext ? onNext() : onSelectIndex((stickerIndex + 1) % totalCount)
-              }
+              onClick={showNext}
               className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
               aria-label={copy("Next sticker")}
             >
@@ -294,10 +286,18 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           {/* Left Preview Column */}
           <div className="space-y-3">
             <div
-              className="relative aspect-square w-full overflow-hidden rounded-2xl border-2 border-[#1E1B2E]"
+              className={`relative aspect-square w-full overflow-hidden rounded-2xl border-2 border-[#1E1B2E] ${
+                actual ? "focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink" : ""
+              }`}
               style={surfaceStyle}
             >
-              {actual ? <div className="h-full overflow-auto" style={{ backgroundColor: backdrop }}>
+              {actual ? <div
+                role="region"
+                aria-label={copy("Encoded file")}
+                tabIndex={0}
+                className="absolute inset-0 overflow-auto"
+                style={{ backgroundColor: backdrop }}
+              >
                 {previewUrl && <img src={previewUrl} className="max-w-none" alt={copy("Encoded file")} onLoad={event => {
                   const image = event.currentTarget;
                   setDimensions({ url: image.src, width: image.naturalWidth, height: image.naturalHeight });
