@@ -83,6 +83,7 @@ import {
   normalizeStickerOrder,
 } from "@/lib/slicer/order";
 import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
+import { ExportActionError } from "./ExportActionError";
 import { PreviewError } from "./PreviewError";
 import { StickerPolishModal } from "./StickerPolishModal";
 import { StoryWorkshop } from "./StoryWorkshop";
@@ -102,7 +103,8 @@ const StoreAssetWorkshop = dynamic(
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
 type StickerSuccess = { kind: "copied"; index: number } | { kind: "saved"; key: string };
-type StickerFeedback = StickerSuccess | { kind: "error"; id: number; message: string };
+type StickerActionTarget = { row: "zip" } | { row: "tools" | "file" | "native"; index: number };
+type StickerFeedback = StickerSuccess | (StickerActionTarget & { kind: "error"; id: number; message: string });
 
 function ToggleIndicator({ active }: { active: boolean }) {
   return active ? (
@@ -258,7 +260,6 @@ function PackWorkspace({
   const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [failedSheetUrl, setFailedSheetUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   // Canvas & slicing controls
   const [removeBackground, setRemoveBackground] = useState(false);
@@ -401,16 +402,12 @@ function PackWorkspace({
   const storeRevision = useRef(0);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [stickerFeedback, setStickerFeedback] = useState<StickerFeedback | null>(null);
+  const actionError = stickerFeedback?.kind === "error" ? stickerFeedback : null;
+  const stickerError = actionError?.row === "zip" ? null : actionError;
   const downloadedKey = stickerFeedback?.kind === "saved" ? stickerFeedback.key : null;
   const copiedIndex = stickerFeedback?.kind === "copied" ? stickerFeedback.index : null;
   const [canShare, setCanShare] = useState(false);
   const stickerAction = useRef(0);
-
-  // Returning to the same sticker must not revive a previous dialog's pending result.
-  useLayoutEffect(() => {
-    stickerAction.current++;
-    setStickerFeedback(null);
-  }, [packId, polishIndex]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -756,6 +753,12 @@ function PackWorkspace({
     invalid?: boolean;
   } | null>(null);
 
+  // Invalidate late feedback on edits or mode changes. Reordering keeps the same cell.
+  useLayoutEffect(() => {
+    stickerAction.current++;
+    setStickerFeedback(null);
+  }, [packId, masterImageUrl, polishIndex, sliceOptions, previewTarget, gridAttempt]);
+
   function retryGrid() {
     setGridAttempt((n) => n + 1);
   }
@@ -802,7 +805,6 @@ function PackWorkspace({
 
     // Changing the grid's frame alone must not restart GIFs or cancel a story ZIP.
     setSliceWork(sameArtwork ? "frame" : "artwork");
-    setError(null);
     let cancelled = false;
 
     // When the polish modal is open, give its 60ms single-cell preview priority and delay
@@ -903,8 +905,8 @@ function PackWorkspace({
   async function handleExportZip() {
     if (!pack?.masterImageUrl || exportingZip || (exportMode === "store" && waitingForStoreAsset)) return;
     const revision = storeRevision.current;
+    const action = beginStickerAction({ row: "zip" });
     setExportingZip(true);
-    setError(null);
     setLastStoreResult(null);
     setStoreExportError(null);
     try {
@@ -966,7 +968,7 @@ function PackWorkspace({
       }
     } catch (err) {
       const message = errorCopy(copy, err, "ZIP export failed. Please try again.");
-      if (exportMode === "chat") setError(message);
+      if (exportMode === "chat") action.fail(message);
       else if (storeRevision.current === revision) setStoreExportError(message);
     } finally {
       setExportingZip(false);
@@ -987,10 +989,9 @@ function PackWorkspace({
     return `${index}:${native ? 'original' : getSingleExportPreset()}`;
   }
 
-  function beginStickerAction() {
+  function beginStickerAction(target: StickerActionTarget) {
     const id = ++stickerAction.current;
     setStickerFeedback(null);
-    setError(null);
     const current = () => viewerActive.current && stickerAction.current === id;
     return {
       current,
@@ -1001,13 +1002,16 @@ function PackWorkspace({
       },
       fail(message: string) {
         if (!current()) return;
-        if (polishIndex === null) setError(message);
-        else setStickerFeedback({ kind: "error", id, message });
+        setStickerFeedback({ kind: "error", id, ...target, message });
       },
     };
   }
 
-  async function handleDownloadSingle(index: number, native = false, action = beginStickerAction()) {
+  async function handleDownloadSingle(
+    index: number,
+    native = false,
+    action = beginStickerAction({ row: native ? "native" : "file", index })
+  ) {
     if (!pack?.masterImageUrl) return;
     const key = singleKey(index, native);
     setDownloadingKey(key);
@@ -1028,7 +1032,7 @@ function PackWorkspace({
 
   async function handleCopySticker(index: number) {
     if (!pack?.masterImageUrl) return;
-    const action = beginStickerAction();
+    const action = beginStickerAction({ row: "tools", index });
     try {
       if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
         throw new DisplayError("Clipboard image copy is not supported in this browser; please download instead.");
@@ -1049,7 +1053,7 @@ function PackWorkspace({
 
   async function handleShareSticker(index: number) {
     if (!pack?.masterImageUrl || !navigator.share) return;
-    const action = beginStickerAction();
+    const action = beginStickerAction({ row: "tools", index });
     try {
       const { blob, ext } = await renderDownload(index);
       if (!action.current()) return;
@@ -1273,12 +1277,6 @@ function PackWorkspace({
           {pack.errorMessage && (
             <p className="text-xs font-bold text-[#EE5253]/80">{errorCopy(copy, pack.errorMessage, "Generation failed. Please try again; your credits have been refunded.")}</p>
           )}
-        </div>
-      )}
-
-      {error && (
-        <div role="alert" className="rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] p-4 text-sm font-bold text-[#EE5253]">
-          {error}
         </div>
       )}
 
@@ -1637,6 +1635,10 @@ function PackWorkspace({
                     const isDownloading = downloadingKey === singleKey(sticker.index, false);
                     const isDownloaded = downloadedKey === singleKey(sticker.index, false);
                     const isCopied = copiedIndex === sticker.index;
+                    const cardError = polishIndex === null && stickerError?.index === sticker.index ? stickerError : null;
+                    const warning = cardError && (
+                      <ExportActionError key={cardError.id} message={cardError.message} compact />
+                    );
                     const isAdjusted = Boolean(cellAdjustments[sticker.index]);
                     const isChatSelected =
                       previewBg === "chat" && selectedChatIndex === sticker.index;
@@ -1865,6 +1867,7 @@ function PackWorkspace({
                               <span className="text-balance [overflow-wrap:anywhere]">{isCopied ? copy("Copied") : copy("Copy")}</span>
                             </button>
                           </div>
+                          {cardError?.row === "tools" && warning}
 
                           <button
                             type="button"
@@ -1887,7 +1890,9 @@ function PackWorkspace({
                             <span className="text-balance [overflow-wrap:anywhere]">{isDownloaded ? copy("Saved") : downloadLabel}</span>
                           </button>
 
+                          {cardError?.row === "file" && warning}
                           {nativeAlternative(sticker.index)}
+                          {cardError?.row === "native" && warning}
                         </div>
                       </div>
                     );
@@ -1967,6 +1972,10 @@ function PackWorkspace({
                     </>
                   )}
                 </button>
+
+                {actionError?.row === "zip" && (
+                  <ExportActionError key={actionError.id} message={actionError.message} />
+                )}
 
                 <p className="text-center text-[11px] font-bold text-[#645E78]">
                   {copy("Tip: Click Copy on any card to paste straight into chat.")}
@@ -2157,7 +2166,7 @@ function PackWorkspace({
           onRetryGrid={retryGrid}
           renderDownload={renderDownload}
           downloadLabel={downloadLabel}
-          actionError={stickerFeedback?.kind === "error" ? stickerFeedback : null}
+          actionError={stickerError?.index === polishIndex ? stickerError : null}
           nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}
           caption={polishIndex !== null ? (overlayCaptions[polishIndex] ?? "") : ""}
           overlayEnabled={overlayEnabled}
