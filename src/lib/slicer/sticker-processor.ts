@@ -120,6 +120,9 @@ export interface CutoutCacheStats {
   size: number;
 }
 
+// An in-flight batch can finish after its sheet is evicted. Track instances so
+// a fresh load of the same URL can still populate its own caches.
+const evictedImages = new WeakSet<HTMLImageElement>();
 const MAX_CUTOUT_CACHE_PER_IMAGE = 32;
 let cutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, CutoutCacheEntry>>();
 let baseCutoutCacheByImage = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
@@ -236,7 +239,7 @@ function getOrCreateBaseCoverageCutout(
     }
   } else {
     map = new Map<string, HTMLCanvasElement>();
-    baseCutoutCacheByImage.set(img, map);
+    if (!evictedImages.has(img)) baseCutoutCacheByImage.set(img, map);
   }
 
   const nativeW = Math.max(1, Math.round(sw));
@@ -343,6 +346,7 @@ function getCachedCutout(img: HTMLImageElement, key: string): CutoutCacheEntry |
 }
 
 function setCachedCutout(img: HTMLImageElement, key: string, entry: CutoutCacheEntry): void {
+  if (evictedImages.has(img)) return;
   let map = cutoutCacheByImage.get(img);
   if (!map) {
     map = new Map<string, CutoutCacheEntry>();
@@ -470,6 +474,7 @@ function getCachedPreviewUrl(img: HTMLImageElement, key: string): PreviewUrlCach
 }
 
 function setCachedPreviewUrl(img: HTMLImageElement, key: string, entry: PreviewUrlCacheEntry): void {
+  if (evictedImages.has(img)) return;
   let map = previewUrlCacheByImage.get(img);
   if (!map) {
     map = new Map<string, PreviewUrlCacheEntry>();
@@ -587,6 +592,7 @@ function evictCachedImage(promise: Promise<HTMLImageElement> | undefined): void 
   if (!promise) return;
   promise
     .then((evictedImg) => {
+      evictedImages.add(evictedImg);
       resetPreviewUrlCache(evictedImg);
       resetCutoutCache(evictedImg);
     })
@@ -2856,7 +2862,7 @@ async function renderPreviewCell(
   const { width, height } = canvas;
   try {
     const dataUrl = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
-    // Cache holds one ref, and the caller receives one ref (to release via revokePreviewUrl)
+    // The caller always owns one ref, even if the sheet was evicted during encoding.
     setCachedPreviewUrl(img, cacheKey, { url: dataUrl, width, height });
     retainPreviewUrl(dataUrl);
     return { index, dataUrl, width, height };

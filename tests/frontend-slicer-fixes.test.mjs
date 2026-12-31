@@ -463,6 +463,45 @@ test("a late image failure cannot evict a newer load of the same URL", async () 
   processor.clearImageCache();
 });
 
+test("late preview batches cannot repopulate an evicted sheet or disturb its replacement", async () => {
+  const { counters, processor, registerSheet, FakeCanvas } = createSlicerTestEnv();
+  const url = "https://mock.local/replaced-sheet.png";
+  registerSheet(url, 90, 3);
+  const opts = { gridSize: "3x3", removeBackground: true, tolerance: 32, whiteBorderPx: 0 };
+  const held = Promise.withResolvers();
+  const encode = FakeCanvas.prototype.toBlob;
+  FakeCanvas.prototype.toBlob = function (done, ...args) {
+    FakeCanvas.prototype.toBlob = encode;
+    held.resolve(() => encode.call(this, done, ...args));
+  };
+
+  const pending = processor.sliceStickerPreviewCells(url, opts, [0, 1]);
+  const resume = await held.promise;
+  for (let i = 0; i < 5; i++) {
+    const other = `https://mock.local/evict-${i}.png`;
+    registerSheet(other, 90, 3);
+    await processor.loadStickerImage(other);
+  }
+  const fresh = await processor.sliceStickerPreviewCells(url, opts, [0]);
+  resume();
+  const stale = await pending;
+  const again = await processor.sliceStickerPreviewCells(url, opts, [0]);
+  assert.equal(again[0].dataUrl, fresh[0].dataUrl);
+  assert.notEqual(stale[0].dataUrl, fresh[0].dataUrl);
+  assert.ok(stale.every(cell => counters.activeObjectUrls.has(cell.dataUrl)));
+
+  processor.revokeStickerPreviews(stale);
+  assert.deepEqual([...counters.activeObjectUrls], [fresh[0].dataUrl]);
+  assert.equal(processor.getCutoutCacheStats().size, 1);
+  processor.revokeStickerPreviews(fresh);
+  processor.revokeStickerPreviews(again);
+  processor.clearImageCache();
+  await Promise.resolve();
+  assert.equal(processor.getCutoutCacheStats().size, 0);
+  assert.equal(counters.activeObjectUrls.size, 0);
+  assert.equal(counters.createObjectURL, counters.revokeObjectURL);
+});
+
 test("imageCache eviction properly revokes cached Blob URLs with zero refCount leaks", async () => {
   const { counters, processor, registerSheet } = createSlicerTestEnv();
   const opts = {
