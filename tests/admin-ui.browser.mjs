@@ -202,6 +202,13 @@ test("drawer feedback stays with the active user until the next result or close"
   assert.equal(attempts, 2);
 });
 
+async function checkRefreshedAdjustment(page, balance) {
+  // onDataChanged runs before React replaces the previous, disabled form.
+  await page.getByText(`${balance} cr`, { exact: true }).waitFor();
+  assert.equal(await page.getByRole("spinbutton").inputValue(), "");
+  assert.equal(await page.getByRole("textbox").inputValue(), "");
+}
+
 test("the same adjustment survives a lost response and a confirmed new grant gets its own ID", async t => {
   const calls = [];
   const received = new Set();
@@ -232,12 +239,14 @@ test("the same adjustment survives a lost response and a confirmed new grant get
   assert.equal(balance, 8);
   assert.match(calls[0].requestId, /^[0-9a-f-]{36}$/);
   assert.deepEqual(calls[1], calls[0]);
+  await checkRefreshedAdjustment(page, 8);
   await amount.fill("3");
   await reason.fill("Support");
   await submit.click();
   await page.waitForFunction(() => window.refreshes === 2);
   assert.notEqual(calls[2].requestId, calls[0].requestId);
   assert.equal(balance, 11);
+  await checkRefreshedAdjustment(page, 11);
 });
 
 test("incomplete or inconsistent adjustment receipts keep the form and original request ID", { timeout: 30_000 }, async t => {
@@ -279,7 +288,7 @@ test("incomplete or inconsistent adjustment receipts keep the form and original 
   for (const call of calls) assert.deepEqual(call, calls[0]);
   assert.equal(await page.evaluate(() => window.notifications.at(-1)), "success");
   assert.match(await page.evaluate(() => window.lastMessage), /8.*ledger/);
-  assert.equal(await amount.inputValue(), "");
+  await checkRefreshedAdjustment(page, 8);
 });
 
 test("a set receipt must match the target but its replay can reflect a later purchase", async t => {
@@ -303,6 +312,7 @@ test("a set receipt must match the target but its replay can reflect a later pur
   await page.waitForFunction(() => window.refreshes === 1);
   assert.deepEqual(calls[1], calls[0]);
   assert.match(await page.evaluate(() => window.lastMessage), /7.*ledger/);
+  await checkRefreshedAdjustment(page, 7);
 });
 
 test("adjustments cannot overlap and changing an unconfirmed amount starts a new request", { timeout: 30_000 }, async t => {
