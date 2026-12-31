@@ -1980,6 +1980,42 @@ test('clay downloads protect a cream surface adjoining white paper and can resto
   await checkCream(0);
 });
 
+test('studio: the generation message stays accurate while stickers load', async suite => {
+  const page = await browserFixture(suite, (route, pack) =>
+    route.fulfill({ status:201, json:packReceipt(pack, 90) })
+  );
+  await page.setViewportSize({ width:320, height:720 });
+  const release = Promise.withResolvers();
+  await page.route('**/media/fixture.png', async route => {
+    await release.promise;
+    return route.fallback();
+  });
+  try {
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+    await page.locator('#studio-prompt').fill('A round cat');
+    await page.getByTestId('step1-skip-to-pack-btn').click();
+    await page.getByTestId('generate-pack-btn').click();
+    const message = page.getByTestId('generation-complete');
+    const download = page.getByRole('button', { name:/Download native PNG ZIP/ });
+    await page.getByText('Slicing stickers...', { exact:true }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.getByTitle('Click to polish').count(), 0);
+    assert.equal(await download.isDisabled(), true);
+    const copy = 'Sticker sheet generated. Once the stickers appear, you can copy, edit, or export them.';
+    assert.ok(await message.getByText(copy, { exact:true }).isVisible());
+    const height = (await message.boundingBox()).height;
+
+    release.resolve();
+    await page.getByTestId('sticker-card-8').waitFor();
+    assert.equal(await download.isEnabled(), true);
+    assert.ok(await message.getByText(copy, { exact:true }).isVisible());
+    assert.equal((await message.boundingBox()).height, height);
+  } finally {
+    release.resolve();
+  }
+});
+
 test('studio: static generation submits one grid pack and opens exporter immediately', async suite => {
   const requests=[];
   const page=await browserFixture(suite,(route,pack)=>{
