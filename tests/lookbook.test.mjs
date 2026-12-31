@@ -398,11 +398,14 @@ test("zero-DB-migration lookbook rebate is atomic, single-use, owner-scoped, and
   });
 });
 
-test("POST /api/characters/explore validates input, charges 2 cr, uploads look sheet, and auto-refunds on failure", async () => {
+function lookRouteFixture() {
   const origin = "https://sticker.example";
   const refUrl = `${origin}/media/refs/user-a/1234.jpg`;
   const state = {
     balance: 20,
+    price: 2,
+    missingImages: false,
+    holdChecks: 0,
     holds: [],
     refunds: [],
     refundAttempts: [],
@@ -418,11 +421,13 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
     zod: require("zod"),
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/lib/studio-request": studioRequest,
-    "@/config/pricing": { getLookExploreCreditCost: () => 2 },
+    "@/config/pricing": { getLookExploreCreditCost: () => state.price },
     "@/config/styles": styles,
     "@/lib/credits": {
-      hasCreditHold: async (userId, refId) =>
-        state.holds.some((row) => row.userId === userId && row.refId === refId),
+      hasCreditHold: async (userId, refId) => {
+        state.holdChecks++;
+        return state.holds.some((row) => row.userId === userId && row.refId === refId);
+      },
       holdCredits: async (userId, cost, refId, note) => {
         if (state.balance < cost || state.holds.some((row) => row.refId === refId)) return null;
         state.balance -= cost;
@@ -443,8 +448,14 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
       isOwnedReferenceUrl: (url, uid) => media.ownedReference(url, uid, origin),
       isOwnedLookSheetUrl: (url, uid) => media.ownedLookSheet(url, uid, origin),
       referenceExists: async () => true,
-      getReferenceImage: async () => new Blob(["ref"], { type: "image/jpeg" }),
-      getLookSheetImage: async () => new Blob(["sheet"], { type: "image/webp" }),
+      getReferenceImage: async () => {
+        if (state.missingImages) throw new Error("removed reference");
+        return new Blob(["ref"], { type: "image/jpeg" });
+      },
+      getLookSheetImage: async () => {
+        if (state.missingImages) throw new Error("removed sheet");
+        return new Blob(["sheet"], { type: "image/webp" });
+      },
       uploadBufferToR2: async ({ key, body, contentType }) => {
         state.uploads.push({ key, size: body.byteLength, contentType });
         return `${origin}/media/${key}`;
@@ -482,6 +493,40 @@ test("POST /api/characters/explore validates input, charges 2 cr, uploads look s
       body: JSON.stringify(body),
     });
 
+  return { route, makeReq, refUrl, state };
+}
+
+test("accepted looks remain recoverable after repricing or removal of the original image", async () => {
+  const { route, makeReq, refUrl, state } = lookRouteFixture();
+  const post = (data) => route.POST(makeReq(data));
+  const preview = {
+    mode: "variant_grid_2x2", styleId: "3d-blindbox", clientRequestId: crypto.randomUUID(),
+    references: [{ url: refUrl, role: "pet", mimeType: "image/jpeg" }], expectedCreditCost: 2,
+  };
+  const accepted = await post(preview);
+  assert.equal(accepted.status, 201);
+  const refine = {
+    mode: "single_refine", styleId: preview.styleId, clientRequestId: crypto.randomUUID(),
+    baseLookUrl: (await accepted.json()).canonicalSheetUrl, expectedCreditCost: 2,
+  };
+  assert.equal((await post(refine)).status, 201);
+  assert.equal(state.holdChecks, 0, "no extra ledger reads on the successful path");
+
+  for (const [data, price, missing] of [[preview, 3, false], [preview, 2, true], [refine, 2, true]]) {
+    state.price = price;
+    state.missingImages = missing;
+    const retry = await post({ ...data, clientRequestId: data.clientRequestId.toUpperCase() });
+    assert.equal(retry.status, 409);
+    assert.equal((await retry.json()).code, "DUPLICATE_REQUEST");
+    const fresh = await post({ ...data, clientRequestId: crypto.randomUUID() });
+    assert.equal(fresh.status, missing ? 400 : 409);
+    assert.equal((await fresh.json()).code, missing ? "REFERENCE_MISSING" : "CREDIT_COST_CHANGED");
+  }
+  assert.deepEqual([state.holds.length, state.uploads.length, state.balance], [2, 2, 16]);
+});
+
+test("POST /api/characters/explore validates input, charges 2 cr, uploads look sheet, and auto-refunds on failure", async () => {
+  const { route, makeReq, refUrl, state } = lookRouteFixture();
   // 1. Reject empty subject + no refs
   const emptyRes = await route.POST(makeReq({ mode: "style_grid_2x2", styleId: "chibi-handdrawn" }));
   assert.equal(emptyRes.status, 400);
