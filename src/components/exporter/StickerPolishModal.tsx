@@ -260,18 +260,16 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     >
       <div className="sticker-card relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden bg-[#FFFDF7]">
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b-2 border-[#1E1B2E] bg-white px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2.5">
-            <span dir="ltr" className="rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-0.5 text-xs font-black">
-              #{displayNumber} / {totalCount}
-            </span>
-            <h3 className="text-sm font-black sm:text-base">
-              {copy("Sticker Quick Polish")}
-            </h3>
-          </div>
+        <div className="flex flex-wrap items-center gap-1 border-b-2 border-[#1E1B2E] bg-white px-2 py-2 sm:gap-x-2.5 sm:px-5 sm:py-3">
+          <span dir="ltr" className="shrink-0 whitespace-nowrap rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-1.5 py-0.5 text-xs font-black sm:px-2.5">
+            #{displayNumber} / {totalCount}
+          </span>
+          <h3 className="order-last basis-full text-sm font-black sm:order-none sm:flex-1 sm:text-base">
+            {copy("Sticker Quick Polish")}
+          </h3>
 
-          <div className="flex items-center gap-1.5">
-            <div dir="ltr" className="flex items-center gap-1.5">
+          <div className="ms-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <div dir="ltr" className="flex items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={showPrevious}

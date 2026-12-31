@@ -753,6 +753,42 @@ test('sticker polish follows the physical grid order in both writing directions'
   }
 });
 
+test('sticker polish keeps the full counter, title and navigation visible at large text sizes', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const lines = element => element.evaluate(node => {
+    const text = document.createRange();
+    text.selectNodeContents(node);
+    return new Set([...text.getClientRects()].map(box => Math.round(box.y))).size;
+  });
+  for (const locale of ['en', 'ar', 'de', 'hi']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.setViewportSize({ width:320, height:535 });
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    await page.getByTestId('sticker-card-15').getByTitle(copy('Click to polish')).press('Enter');
+    const modal = page.getByRole('dialog');
+    const badge = modal.getByText('#16 / 16', { exact:true });
+    const button = key => modal.getByRole('button', { name:copy(key), exact:true });
+    await badge.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const scale of [100, 150]) {
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale);
+      const context = `${locale} ${scale}%`;
+      assert.equal(await lines(badge), 1, context);
+      assert.ok(await lines(modal.getByRole('heading', { name:copy('Sticker Quick Polish') })) <= 2, context);
+      for (const key of ['Previous sticker', 'Next sticker', 'Close']) {
+        assert.ok(await button(key).evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return [box.left + 5, box.right - 5].every(x =>
+            node.contains(document.elementFromPoint(x, box.top + box.height / 2))
+          );
+        }), `${context}: ${key}`);
+      }
+    }
+    await button('Close').click();
+    await modal.waitFor({ state:'detached' });
+  }
+});
+
 test('export editing fields retain names and announce the displayed slider units', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
