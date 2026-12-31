@@ -207,6 +207,7 @@ function createPacksRouteFixture(generateGrid, options = {}) {
         where: (whereCond) => ({
           limit: async () => {
             const id = extractPackId(whereCond);
+            if (options.readUnavailable && packsById.has(id)) throw new Error("Read unavailable");
             if (id && packsById.has(id)) return [packsById.get(id)];
             return [];
           },
@@ -228,6 +229,8 @@ function createPacksRouteFixture(generateGrid, options = {}) {
               return [];
             }
             Object.assign(target, values);
+            if (options.completionReply === "lost") throw new Error("Commit acknowledgement lost");
+            if (options.completionReply === "replayed") return [];
             return [{ id: target.id }];
           };
           return {
@@ -488,6 +491,49 @@ test("POST /api/packs self-heals stale PROCESSING packs on clientRequestId dedup
   assert.equal(fx.state.refundCalls, 1);
   assert.equal(fx.state.holds, 0);
 });
+
+for (const completionReply of ["lost", "replayed"]) {
+  test(`POST /api/packs protects the paid sheet when the completion reply is ${completionReply}`, async () => {
+    for (const readUnavailable of [false, true]) {
+      const options = { completionReply, readUnavailable, failRefundAlways: readUnavailable };
+      const { POST, state, packsById } = createPacksRouteFixture(
+        async () => ({ imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/webp" }),
+        options
+      );
+      const clientRequestId = "12345678-1234-4234-8234-123456789abc";
+      const submit = () => POST(new Request(`${ORIGIN}/api/packs`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({
+          clientRequestId, gridSize: "3x3", styleId: "chibi-handdrawn",
+          themeId: "daily-essentials", captionMode: "en", userPrompt: "cat",
+        }),
+      }));
+      const response = await submit();
+      const receipt = await response.json();
+      const pack = packsById.get(receipt.packId);
+      assert.equal(pack.status, "COMPLETED");
+      assert.deepEqual(state.cleanupOrder, []);
+      if (readUnavailable) {
+        assert.equal(receipt.refundPending, true);
+        assert.equal(receipt.pack, undefined);
+      } else {
+        assert.equal(response.status, 200);
+        assert.equal(receipt.pack.status, "COMPLETED");
+        assert.equal(receipt.remainingBalance, 90);
+      }
+      options.readUnavailable = false;
+      const recovered = await (await submit()).json();
+      assert.equal(recovered.pack.id, pack.id);
+      assert.equal(recovered.pack.status, "COMPLETED");
+      assert.equal(recovered.pack.masterImageUrl.split("?")[0], pack.masterImageUrl);
+      assert.equal(state.holds, 1);
+      assert.equal(state.balance, 90);
+      assert.equal(state.uploadedKeys.length, 1);
+      assert.deepEqual(state.cleanupOrder, []);
+    }
+  });
+}
 
 test("POST /api/packs guards COMPLETED against already-FAILED race, cleans up orphan master, and never deletes master after COMPLETED", async () => {
   // Case 1: While AI runs, pack transitions to FAILED (e.g. stale reaper / admin refund).
