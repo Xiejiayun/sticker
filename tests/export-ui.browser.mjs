@@ -2045,6 +2045,41 @@ test('store thumbnail pickers scroll to the last sticker without widening the mo
   }
 });
 
+test('the store icon returns to the centered export after opposite arrow keys', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await panel.getByRole('button', { name:/^WhatsApp Stickers/ }).click();
+  const center = panel.getByRole('button', { name:'Full Center', exact:true });
+  const vertical = panel.getByRole('slider', { name:'Vertical', exact:true });
+  async function trayPixels() {
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      panel.getByRole('button', { name:/^Export WhatsApp/ }).click(),
+    ]);
+    const zip = await JSZip.loadAsync(await readFile(await file.path()), { checkCRC32:true });
+    const png = await zip.file('tray_icon_96x96.png').async('nodebuffer');
+    return sharp(png).ensureAlpha().raw().toBuffer();
+  }
+
+  await center.click();
+  assert.equal(Number(await vertical.inputValue()), 0);
+  const original = await trayPixels();
+  await vertical.press('ArrowRight');
+  assert.equal(Number(await vertical.inputValue()), 0.01);
+  await vertical.press('ArrowLeft');
+  assert.equal(Number(await vertical.inputValue()), 0);
+  assert.deepEqual(await trayPixels(), original);
+  await vertical.press('Home');
+  assert.equal(Number(await vertical.inputValue()), -0.25);
+  await vertical.press('End');
+  assert.equal(Number(await vertical.inputValue()), 0.25);
+  await center.click();
+  assert.equal(Number(await vertical.inputValue()), 0);
+});
+
 test('rendering the store icon keeps the selected thumbnail in place', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.setViewportSize({ width:320, height:800 });

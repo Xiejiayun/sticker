@@ -897,7 +897,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           dir="ltr"
                           min={-0.25}
                           max={0.25}
-                          step={0.02}
+                          step={0.01}
                           value={iconFocusY}
                           onChange={(e) =>
                             onChangeIconConfig({ iconFocusY: Number(e.target.value) })
