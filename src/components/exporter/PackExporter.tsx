@@ -1218,11 +1218,11 @@ function PackWorkspace({
               <div className="flex flex-wrap items-center gap-2">
                 {/* Pill 1: Cutout / Smart Seam */}
                 <div className="@lg:relative">
-                  <div className="flex items-center overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
+                  <div className="sticker-split-button flex overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
                     <button
                       type="button"
                       onClick={() => toggleTransparentBackground(!removeBackground)}
-                      className={`flex items-center gap-1.5 px-3 py-1 text-xs font-extrabold cursor-pointer ${
+                      className={`flex items-center gap-1.5 rounded-s-full px-3 py-1 text-xs font-extrabold cursor-pointer ${
                         removeBackground ? "bg-[#B8F2E6]" : "bg-white hover:bg-[#FFFDF7]"
                       }`}
                     >
@@ -1235,7 +1235,7 @@ function PackWorkspace({
                     <button
                       type="button"
                       onClick={() => setOpenPopover((p) => (p === "cutout" ? null : "cutout"))}
-                      className="scroll-mt-20 scroll-mb-2 border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
+                      className="flex scroll-mt-20 scroll-mb-2 items-center rounded-e-full border-s border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
                       aria-label={copy("Cutout settings")}
                       ref={cutoutButton}
                       aria-expanded={openPopover === "cutout"}
@@ -1325,11 +1325,11 @@ function PackWorkspace({
 
                 {/* Pill 2: Caption Overlay */}
                 <div className="@lg:relative">
-                  <div className="flex items-center overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
+                  <div className="sticker-split-button flex overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
                     <button
                       type="button"
                       onClick={() => setOverlayEnabled((v) => !v)}
-                      className={`flex items-center gap-1.5 px-3 py-1 text-xs font-extrabold cursor-pointer ${
+                      className={`flex items-center gap-1.5 rounded-s-full px-3 py-1 text-xs font-extrabold cursor-pointer ${
                         overlayEnabled ? "bg-[#FFF3C4]" : "bg-white hover:bg-[#FFFDF7]"
                       }`}
                     >
@@ -1339,7 +1339,7 @@ function PackWorkspace({
                     <button
                       type="button"
                       onClick={() => setOpenPopover((p) => (p === "caption" ? null : "caption"))}
-                      className="scroll-mt-20 scroll-mb-2 border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
+                      className="flex scroll-mt-20 scroll-mb-2 items-center rounded-e-full border-s border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
                       aria-label={copy("Caption style")}
                       ref={captionButton}
                       aria-expanded={openPopover === "caption"}

@@ -625,6 +625,20 @@ test('export settings and font names fit narrow screens in both writing directio
     await page.evaluate(() => document.fonts.ready);
     for (const name of ['Cutout settings', 'Caption style']) {
       const trigger = page.getByRole('button', { name:copy(name), exact:true });
+      await trigger.focus();
+      for (const key of ['Shift+Tab', 'Tab']) {
+        await page.keyboard.press(key);
+        const focus = await page.locator('button:focus-visible').evaluate(node => {
+          const style = getComputedStyle(node);
+          const width = parseFloat(style.outlineWidth);
+          return {
+            visible:style.outlineStyle !== 'none' && width >= 2 && width + parseFloat(style.outlineOffset) <= 0,
+            divider:parseFloat(style.borderInlineStartWidth) > 0,
+          };
+        });
+        assert.deepEqual(focus, { visible:true, divider:key === 'Tab' }, `${locale} ${name} after ${key}`);
+      }
+      assert.ok(await trigger.evaluate(node => node === document.activeElement));
       await trigger.click();
       const panel = page.getByRole('group', { name:copy(name), exact:true });
       await panel.waitFor();

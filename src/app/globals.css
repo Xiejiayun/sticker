@@ -118,3 +118,9 @@ html:has(.verification-dialog[open], .editor-dialog[open]) {
   outline: 2px solid #FF6B6B;
   outline-offset: 2px;
 }
+
+/* Keep the focused half visible inside the rounded, clipped button pair. */
+.sticker-split-button > button:focus-visible {
+  outline-color: #0F766E;
+  outline-offset: -4px;
+}
