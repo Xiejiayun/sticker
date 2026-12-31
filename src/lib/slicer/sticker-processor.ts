@@ -2374,78 +2374,48 @@ function processSingleCell(
     const cellCtx = cellCanvas.getContext("2d", { willReadFrequently: true })!;
     cellCtx.imageSmoothingEnabled = !options.pixelEdges;
 
-    // Auto-centering must measure the unedited cell before placing the manual crop.
-    if (!hasCropAdjustment || options.autoCenter) {
-      cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
-      if (geometry?.neighborBleedMask) {
-        applyNeighborBleedMaskToCanvas(
-          cellCanvas,
-          img,
-          Math.round(sx),
-          Math.round(sy),
-          nativeW,
-          nativeH,
-          geometry,
-          sheetHasNativeAlpha(img)
-        );
-      }
-    } else {
-      if (!sheetHasNativeAlpha(img)) {
-        const sheetBg = sheetBackground(img);
-        cellCtx.fillStyle = sheetBg ? `rgb(${sheetBg[0]}, ${sheetBg[1]}, ${sheetBg[2]})` : "#FFFFFF";
-        cellCtx.fillRect(0, 0, nativeW, nativeH);
-      }
-      const cropW = nativeW / zoom;
-      const cropH = nativeH / zoom;
-      const centerX = sx + sw / 2 - offsetX * sw;
-      const centerY = sy + sh / 2 - offsetY * sh;
-      const desiredSx = centerX - cropW / 2;
-      const desiredSy = centerY - cropH / 2;
-      const clampedSx = Math.max(0, desiredSx);
-      const clampedSy = Math.max(0, desiredSy);
-      const clampedEx = Math.min(img.naturalWidth, desiredSx + cropW);
-      const clampedEy = Math.min(img.naturalHeight, desiredSy + cropH);
-      if (clampedEx > clampedSx && clampedEy > clampedSy) {
-        const dstX = ((clampedSx - desiredSx) / cropW) * nativeW;
-        const dstY = ((clampedSy - desiredSy) / cropH) * nativeH;
-        const dstW = ((clampedEx - clampedSx) / cropW) * nativeW;
-        const dstH = ((clampedEy - clampedSy) / cropH) * nativeH;
-        cellCtx.imageSmoothingQuality = "high";
-        cellCtx.drawImage(
-          img,
-          clampedSx,
-          clampedSy,
-          clampedEx - clampedSx,
-          clampedEy - clampedSy,
-          dstX,
-          dstY,
-          dstW,
-          dstH
-        );
-        if (geometry?.neighborBleedMask) {
-          applyNeighborBleedMaskToCanvas(
-            cellCanvas,
-            img,
-            desiredSx,
-            desiredSy,
-            cropW,
-            cropH,
-            geometry,
-            sheetHasNativeAlpha(img)
-          );
-        }
-      }
+    // Isolate the resolved cell before resampling. Drawing a shifted crop from
+    // the full sheet can pick up neighbors, including through interpolation.
+    cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+    if (geometry?.neighborBleedMask) {
+      applyNeighborBleedMaskToCanvas(
+        cellCanvas,
+        img,
+        Math.round(sx),
+        Math.round(sy),
+        nativeW,
+        nativeH,
+        geometry,
+        sheetHasNativeAlpha(img)
+      );
     }
 
     if (!options.autoCenter) {
-      if (targetDims === null) return finalizeCellCanvas(cellCanvas, options, cellIndex);
+      if (!targetDims && !hasCropAdjustment) return finalizeCellCanvas(cellCanvas, options, cellIndex);
       const output = document.createElement("canvas");
-      output.width = targetDims.width;
-      output.height = targetDims.height;
+      output.width = targetDims?.width ?? nativeW;
+      output.height = targetDims?.height ?? nativeH;
       const ctx = output.getContext("2d")!;
-      const scale = Math.min(1, targetDims.width / nativeW, targetDims.height / nativeH);
-      const width = Math.round(nativeW * scale);
-      const height = Math.round(nativeH * scale);
+      const scale = Math.min(1, output.width / nativeW, output.height / nativeH);
+      const width = Math.max(1, Math.round(nativeW * scale));
+      const height = Math.max(1, Math.round(nativeH * scale));
+      const left = Math.floor((output.width - width) / 2);
+      const top = Math.floor((output.height - height) / 2);
+      if (hasCropAdjustment) {
+        // Keep preset margins transparent, including when the image is enlarged.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(left, top, width, height);
+        ctx.clip();
+        if (!sheetHasNativeAlpha(img)) {
+          const bg = sheetBackground(img);
+          ctx.fillStyle = bg ? `rgb(${bg[0]}, ${bg[1]}, ${bg[2]})` : "#FFFFFF";
+          ctx.fillRect(left, top, width, height);
+        }
+      }
+
+      const dw = width * zoom;
+      const dh = height * zoom;
       drawScaledRegion(
         ctx,
         cellCanvas,
@@ -2453,12 +2423,13 @@ function processSingleCell(
         0,
         nativeW,
         nativeH,
-        Math.floor((targetDims.width - width) / 2),
-        Math.floor((targetDims.height - height) / 2),
-        width,
-        height,
+        left + (width - dw) / 2 + offsetX * dw,
+        top + (height - dh) / 2 + offsetY * dh,
+        dw,
+        dh,
         Boolean(options.pixelEdges)
       );
+      if (hasCropAdjustment) ctx.restore();
       releaseCanvas(cellCanvas);
       return finalizeCellCanvas(output, options, cellIndex);
     }
