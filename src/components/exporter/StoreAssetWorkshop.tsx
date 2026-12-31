@@ -44,6 +44,7 @@ import {
   type BannerTemplateId,
 } from "@/lib/slicer/store-assets";
 import { displayPositionOfCell } from "@/lib/slicer/order";
+import { PreviewError } from "./PreviewError";
 import { assetReceipt, pendingAsset, savePendingAsset, type AssetRequest } from "./store-asset-receipt";
 
 const CHECKER_BG: React.CSSProperties = {
@@ -172,6 +173,9 @@ function useStorePreview(
   return {
     url: current?.url,
     failed: current?.url === null,
+    onError: () => {
+      if (current?.url) setPreview((prev) => prev === current ? { source: current.source, url: null } : prev);
+    },
     retry: () => {
       setPreview(null);
       setAttempt((n) => n + 1);
@@ -332,25 +336,16 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
   function previewError(preview: ReturnType<typeof useStorePreview>, aiUrl?: string) {
     if (!preview.failed) return null;
     return (
-      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FFF0F0] p-2 text-xs font-bold text-[#991B1B]">
-        <span>{copy("Preview unavailable. Retry without using credits.")}</span>
-        <button
-          type="button"
-          className="cursor-pointer rounded-lg border border-current bg-white px-3 py-2"
-          onClick={() => {
-            if (!aiUrl) return preview.retry();
-            const failed: Partial<Record<StoreAssetKind, string>> = {};
-            if (coverPreview.failed && aiCoverUrl) failed.cover = aiCoverUrl;
-            if (iconPreview.failed && aiIconUrl) failed.icon = aiIconUrl;
-            if (bannerPreview.failed && aiBannerUrl) failed.banner = aiBannerUrl;
-            if (guidePreview.failed && aiGuideUrl) failed.reward_guide = aiGuideUrl;
-            if (thanksPreview.failed && aiThanksUrl) failed.reward_thanks = aiThanksUrl;
-            onRefreshAssets(failed);
-          }}
-        >
-          {copy("Retry")}
-        </button>
-      </div>
+      <PreviewError onRetry={() => {
+        if (!aiUrl) return preview.retry();
+        const failed: Partial<Record<StoreAssetKind, string>> = {};
+        if (coverPreview.failed && aiCoverUrl) failed.cover = aiCoverUrl;
+        if (iconPreview.failed && aiIconUrl) failed.icon = aiIconUrl;
+        if (bannerPreview.failed && aiBannerUrl) failed.banner = aiBannerUrl;
+        if (guidePreview.failed && aiGuideUrl) failed.reward_guide = aiGuideUrl;
+        if (thanksPreview.failed && aiThanksUrl) failed.reward_thanks = aiThanksUrl;
+        onRefreshAssets(failed);
+      }} />
     );
   }
 
@@ -695,7 +690,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 >
                   {coverPreview.url && (
                     <img
+                      key={coverPreview.url}
                       src={coverPreview.url}
+                      onError={coverPreview.onError}
                       alt={copy("Store cover preview")}
                       className="h-full w-full object-contain p-0.5"
                     />
@@ -799,7 +796,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   >
                     {iconPreview.url && (
                       <img
+                        key={iconPreview.url}
                         src={iconPreview.url}
+                        onError={iconPreview.onError}
                         alt={copy("Icon preview")}
                         className="h-full w-full object-contain"
                       />
@@ -815,7 +814,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                       }}
                     >
                       {iconPreview.url && (
-                        <img src={iconPreview.url} alt={copy("1:1 icon")} className="h-full w-full object-contain" />
+                        <img key={iconPreview.url} src={iconPreview.url} onError={iconPreview.onError} alt={copy("1:1 icon")} className="h-full w-full object-contain" />
                       )}
                     </span>
                   </div>
@@ -981,7 +980,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 <div className="relative aspect-[15/8] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
                   {bannerPreview.url ? (
                     <img
+                      key={bannerPreview.url}
                       src={bannerPreview.url}
+                      onError={bannerPreview.onError}
                       alt={copy("Store banner preview")}
                       className="h-full w-full object-cover"
                     />
@@ -1183,7 +1184,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <div className="relative aspect-[750/560] w-full overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
                           {guidePreview.url ? (
                             <img
+                              key={guidePreview.url}
                               src={guidePreview.url}
+                              onError={guidePreview.onError}
                               alt={copy("Appreciation guide preview")}
                               className="h-full w-full object-cover"
                             />
@@ -1373,7 +1376,9 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                         <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-white">
                           {thanksPreview.url ? (
                             <img
+                              key={thanksPreview.url}
                               src={thanksPreview.url}
+                              onError={thanksPreview.onError}
                               alt={copy("Appreciation thanks preview")}
                               className="h-full w-full object-cover"
                             />

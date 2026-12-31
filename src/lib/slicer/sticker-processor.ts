@@ -492,6 +492,21 @@ function setCachedPreviewUrl(img: HTMLImageElement, key: string, entry: PreviewU
   trackedPreviewImages.add(img);
 }
 
+// A Blob can be nonempty yet fail when the browser displays it. Drop only
+// cache references for that URL, leaving other cells and active callers intact.
+export function discardCachedPreviewUrl(url: string): void {
+  for (const img of trackedPreviewImages) {
+    const map = previewUrlCacheByImage.get(img);
+    if (!map) continue;
+    for (const [key, entry] of map) {
+      if (entry.url !== url) continue;
+      map.delete(key);
+      revokePreviewUrl(url);
+    }
+    if (map.size === 0) trackedPreviewImages.delete(img);
+  }
+}
+
 export function resetPreviewUrlCache(img?: HTMLImageElement): void {
   if (img) {
     const map = previewUrlCacheByImage.get(img);
@@ -553,7 +568,16 @@ export async function canvasToPreviewUrl(
     }
   }
 
-  return canvas.toDataURL(mimeType === "image/jpeg" ? "image/jpeg" : "image/png", quality);
+  const url = canvas.toDataURL(mimeType === "image/jpeg" ? "image/jpeg" : "image/png", quality);
+  if (!url.startsWith("data:image/")) throw new Error("Preview encoding failed");
+  // Unlike object URLs, identical fallback strings won't fire another image
+  // error on retry. Validate this uncommon path before caching the result.
+  const image = new Image();
+  if (typeof image.decode === "function") {
+    image.src = url;
+    await image.decode();
+  }
+  return url;
 }
 
 const MAX_IMAGE_CACHE = 5;
@@ -2854,15 +2878,16 @@ export async function sliceStickerPreviewCells(
   if (cellIndices.length === 0) return [];
   const img = await loadStickerImage(masterImageUrl);
   const results: ProcessedSticker[] = [];
-  for (let i = 0; i < cellIndices.length; i++) {
-    const index = cellIndices[i];
-    const encoded = await renderPreviewCell(img, options, index, target);
-    results.push(encoded);
-    if (i + 1 < cellIndices.length) {
-      await yieldToMain();
+  try {
+    for (let i = 0; i < cellIndices.length; i++) {
+      results.push(await renderPreviewCell(img, options, cellIndices[i], target));
+      if (i + 1 < cellIndices.length) await yieldToMain();
     }
+    return results;
+  } catch (error) {
+    revokeStickerPreviews(results);
+    throw error;
   }
-  return results;
 }
 
 /**

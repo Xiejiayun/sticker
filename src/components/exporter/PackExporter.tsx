@@ -52,6 +52,7 @@ import {
 } from "@/lib/slicer/platform-specs";
 import {
   computeDirtyPreviewCells,
+  discardCachedPreviewUrl,
   exportSingleStickerFile,
   exportSingleStickerPng,
   exportStickerPackZip,
@@ -81,6 +82,7 @@ import {
   normalizeStickerOrder,
 } from "@/lib/slicer/order";
 import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
+import { PreviewError } from "./PreviewError";
 import { StickerPolishModal } from "./StickerPolishModal";
 import { StoryWorkshop } from "./StoryWorkshop";
 
@@ -356,6 +358,8 @@ function PackWorkspace({
   const currentAssetQuote = assetQuote?.packId === packId ? assetQuote : null;
 
   const [stickers, setStickers] = useState<ProcessedSticker[]>([]);
+  const [gridFailed, setGridFailed] = useState(false);
+  const [gridAttempt, setGridAttempt] = useState(0);
   const [stickerOrder, setStickerOrder] = useState<number[]>(() =>
     defaultStickerOrder(matchingInitialPack?.gridSize === "4x4" ? 16 : 9)
   );
@@ -734,7 +738,20 @@ function PackWorkspace({
     target: typeof previewTarget;
     options: SliceOptions;
     stickers: ProcessedSticker[];
+    invalid?: boolean;
   } | null>(null);
+
+  function retryGrid() {
+    setGridAttempt((n) => n + 1);
+  }
+
+  function handleThumbnailError(sticker: ProcessedSticker) {
+    const prev = prevPreviewRef.current;
+    if (prev?.stickers[sticker.index] !== sticker) return;
+    discardCachedPreviewUrl(sticker.dataUrl);
+    prev.invalid = true;
+    setGridFailed(true);
+  }
 
   // Release any active preview object URLs when PackExporter unmounts
   useEffect(() => {
@@ -761,7 +778,8 @@ function PackWorkspace({
       ? computeDirtyPreviewCells(prev.options, sliceOptions)
       : "all";
     const sameArtwork = Array.isArray(changed) && changed.length === 0;
-    const dirty = prev?.target === previewTarget ? changed : "all";
+    const dirty = prev?.target === previewTarget && !prev.invalid ? changed : "all";
+    setGridFailed(false);
     if (sameArtwork && dirty !== "all") {
       setSliceWork(null);
       return;
@@ -807,12 +825,13 @@ function PackWorkspace({
           options: sliceOptions,
           stickers: nextStickers,
         };
+        setGridFailed(false);
         setStickers(nextStickers);
         for (const oldUrl of replacedUrls) {
           revokePreviewUrl(oldUrl);
         }
-      } catch (err) {
-        if (!cancelled) setError(errorCopy(copyRef.current, err, "Slicing failed. Please reload the sheet and try again."));
+      } catch {
+        if (!cancelled) setGridFailed(true);
       } finally {
         if (!cancelled) setSliceWork(null);
       }
@@ -822,7 +841,7 @@ function PackWorkspace({
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, [packStatus, masterImageUrl, masterDims, sliceOptions, polishIndex, previewTarget]);
+  }, [packStatus, masterImageUrl, masterDims, sliceOptions, polishIndex, previewTarget, gridAttempt]);
 
   function toggleTransparentBackground(next: boolean) {
     setRemoveBackground(next);
@@ -1547,6 +1566,8 @@ function PackWorkspace({
               </div>
             )}
 
+            {gridFailed && !slicing && <PreviewError onRetry={retryGrid} />}
+
             {/* Status Hint & Reorder Reset */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#645E78]">
               <span>
@@ -1728,7 +1749,9 @@ function PackWorkspace({
                           title={copy("Click to polish")}
                         >
                           <img
+                            key={sticker.dataUrl}
                             src={sticker.dataUrl}
+                            onError={() => handleThumbnailError(sticker)}
                             alt={copy("Sticker {value0}", { value0: displayPos + 1 })}
                             draggable={false}
                             className="h-full w-full object-contain pointer-events-none select-none"
@@ -2102,6 +2125,7 @@ function PackWorkspace({
           gridSize={pack.gridSize}
           sliceOptions={sliceOptions}
           previewTarget={previewTarget}
+          onRetryGrid={retryGrid}
           renderDownload={renderDownload}
           downloadLabel={downloadLabel}
           nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}
