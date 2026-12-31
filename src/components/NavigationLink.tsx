@@ -1,11 +1,12 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 export function NavigationLink(props: ComponentProps<typeof Link>) {
   const router = useRouter();
+  const hoveredHref = useRef<string | null>(null);
   const { href } = props;
   if (
     props.prefetch !== undefined || typeof href !== "string" ||
@@ -20,9 +21,18 @@ export function NavigationLink(props: ComponentProps<typeof Link>) {
     <Link
       {...props}
       prefetch={false}
-      onMouseEnter={(event) => {
-        router.prefetch(href);
-        props.onMouseEnter?.(event);
+      onMouseMove={(event) => {
+        // WebKit can fire mouseenter when a link replaces the sign-out button
+        // under a stationary cursor. Wait for movement, once per visit.
+        if (hoveredHref.current !== href) {
+          hoveredHref.current = href;
+          router.prefetch(href);
+        }
+        props.onMouseMove?.(event);
+      }}
+      onMouseLeave={(event) => {
+        hoveredHref.current = null;
+        props.onMouseLeave?.(event);
       }}
       onFocus={(event) => {
         router.prefetch(href);

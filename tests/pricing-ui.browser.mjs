@@ -153,8 +153,16 @@ test("sign-out cancels an in-flight order lookup and hides the payment status", 
     await aborted;
     assert.doesNotMatch(await page.locator("body").innerText(), /Confirming your payment|Payment confirmed|Current Balance/);
     assert.deepEqual(await page.evaluate(() => window.prefetches), []);
+    // WebKit can put a new link under the stationary cursor after sign-out.
+    await signIn.dispatchEvent("mouseover");
+    assert.deepEqual(await page.evaluate(() => window.prefetches), []);
     await signIn.focus();
     assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth"]);
+
+    const nextLink = page.getByText("Sign In to Buy").nth(1);
+    await nextLink.dispatchEvent("mousemove");
+    await nextLink.dispatchEvent("mousemove");
+    assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth", "/auth"]);
   } finally {
     release.resolve();
   }
