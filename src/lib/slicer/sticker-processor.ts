@@ -784,6 +784,31 @@ export function sheetHasNativeAlpha(image: HTMLImageElement): boolean {
   return Boolean(sheetNativeAlpha.get(image));
 }
 
+const cellNativeAlpha = new WeakMap<HTMLImageElement, Map<string, boolean>>();
+
+function cellHasNativeAlpha(
+  image: HTMLImageElement,
+  sx: number,
+  sy: number,
+  ctx: CanvasRenderingContext2D
+): boolean {
+  if (sheetHasNativeAlpha(image)) return true;
+  // Only the source rectangle matters before masking and manual placement.
+  // Grid changes and smart seams can give the same cell index a different crop.
+  const { width, height } = ctx.canvas;
+  const key = `${Math.round(sx)},${Math.round(sy)},${width},${height}`;
+  let cells = cellNativeAlpha.get(image);
+  if (!cells) {
+    cells = new Map();
+    cellNativeAlpha.set(image, cells);
+  }
+  const cached = cells.get(key);
+  if (cached !== undefined) return cached;
+  const transparent = hasImageNativeAlpha(ctx.getImageData(0, 0, width, height));
+  cells.set(key, transparent);
+  return transparent;
+}
+
 export function removeSolidBackgroundOnCanvas(
   canvas: HTMLCanvasElement,
   tolerance = 32,
@@ -2378,8 +2403,7 @@ function processSingleCell(
     // the full sheet can pick up neighbors, including through interpolation.
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
     // The sheet perimeter can be opaque even when this sticker has transparent edges.
-    const transparentCrop = !options.autoCenter && hasCropAdjustment &&
-      (sheetHasNativeAlpha(img) || hasImageNativeAlpha(cellCtx.getImageData(0, 0, nativeW, nativeH)));
+    const transparentCrop = !options.autoCenter && hasCropAdjustment && cellHasNativeAlpha(img, sx, sy, cellCtx);
     if (geometry?.neighborBleedMask) {
       applyNeighborBleedMaskToCanvas(
         cellCanvas,

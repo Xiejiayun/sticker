@@ -908,6 +908,39 @@ async function run() {
     const data = pixels(await decode(png));
     for (let i = 3; i < data.length; i += 4) assert(data[i] === 255, 'Unexpected transparent seam');
   });
+  await test('manual edits reuse the transparency check only for the same source cell', async () => {
+    const sheet = canvas(300), ctx = sheet.getContext('2d');
+    ctx.fillStyle = '#f2dfbb'; ctx.fillRect(0, 0, 300, 300);
+    const opaque = sheet.toDataURL();
+    ctx.clearRect(100, 100, 100, 100);
+    ctx.fillStyle = '#1010e0'; ctx.fillRect(120, 120, 60, 60);
+    const mixed = sheet.toDataURL();
+    const options = { gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0, autoCenter: false };
+    const outputs = [];
+    const read = CanvasRenderingContext2D.prototype.getImageData;
+    let reads = 0;
+    CanvasRenderingContext2D.prototype.getImageData = function (x, y, w, h, ...rest) {
+      if (w === 100 && h === 100) reads++;
+      return read.call(this, x, y, w, h, ...rest);
+    };
+    try {
+      for (const [url, index, alpha] of [[mixed, 4, 0], [mixed, 5, 255], [opaque, 4, 255], [mixed, 4, 0]]) {
+        for (const [zoom, preset] of [[0.8, 'original'], [0.9, 'wechat']]) {
+          const cellAdjustments = { [index]: { zoom, offsetX: 0.1 } };
+          const blob = await exportSingleStickerPng(url, index, { ...options, cellAdjustments }, preset);
+          outputs.push([blob, alpha]);
+        }
+      }
+    } finally {
+      CanvasRenderingContext2D.prototype.getImageData = read;
+    }
+    assert(reads <= 3, `Expected at most one read per source cell, got ${reads}`);
+    for (const [blob, alpha] of outputs) {
+      const result = await decode(blob);
+      const start = (result.width - 100) / 2;
+      assert(pixels(result)[(start * result.width + start) * 4 + 3] === alpha, 'Stale transparency after changing cells or sheets');
+    }
+  });
   await test('uncentered edits keep local transparency on sheets with opaque borders', async () => {
     for (const transparentEdge of [true, false]) {
       const sheet = canvas(300), ctx = sheet.getContext('2d');
