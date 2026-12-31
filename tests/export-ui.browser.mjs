@@ -753,6 +753,27 @@ test('sticker polish follows the physical grid order in both writing directions'
   }
 });
 
+test('sticker polish reaches the full crop range and returns to neutral in one percent steps', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTitle('Click to polish').first().click();
+  const modal = page.getByRole('dialog');
+  const sliders = modal.getByRole('slider');
+  for (const [index, min, max, neutral] of [[0, 0.75, 1.5, 1], [1, -0.25, 0.25, 0], [2, -0.25, 0.25, 0]]) {
+    const slider = sliders.nth(index);
+    assert.equal(Number(await slider.inputValue()), neutral);
+    await slider.press('Home');
+    assert.equal(Number(await slider.inputValue()), min);
+    await slider.press('End');
+    assert.equal(Number(await slider.inputValue()), max);
+    await slider.fill(String(neutral - 0.01));
+    assert.equal(Number(await slider.inputValue()), neutral - 0.01);
+    await slider.press('ArrowUp');
+    assert.equal(Number(await slider.inputValue()), neutral);
+  }
+  assert.equal(await modal.getByRole('button', { name:'Reset', exact:true }).count(), 0);
+});
+
 test('sticker polish keeps arrow keys with controls, shortcuts and input methods', async suite => {
   const page = await browserFixture(suite, undefined, { cellSize:512 });
   await page.setViewportSize({ width:320, height:780 });
