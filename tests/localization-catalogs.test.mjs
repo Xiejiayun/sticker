@@ -137,6 +137,19 @@ test("localized sticker controls keep scale, sequence and different directions d
   }
 });
 
+test("WhatsApp badges and summaries include the exact 100 KB sticker limit", () => {
+  const { badgeEn, badgeZh, summaryEn, stickerMaxBytes } = STORE_PLATFORM_SPECS.whatsapp;
+  assert.equal(stickerMaxBytes, 100 * 1024);
+  assert.equal(badgeZh, "WebP ≤100KB");
+  const localizedLimits = { ar: /بحد أقصى 100 كيلوبايت/, ko: /100KB 이하/ };
+  for (const locale of supportedLocales) {
+    const copy = createCopy(readCatalog(locale));
+    const limit = localizedLimits[locale] ?? /≤\s*100\s*K[Bo]/;
+    assert.match(copy(badgeEn), limit, locale);
+    assert.match(copy(summaryEn), limit, locale);
+  }
+});
+
 test("Arabic export labels use words for upper limits so RTL mirroring cannot reverse them", () => {
   const copy = createCopy(readCatalog("ar"));
   const specs = STORE_PLATFORM_SPECS;
