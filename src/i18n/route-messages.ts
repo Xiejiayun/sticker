@@ -183,6 +183,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Download GIF",
   "All GIFs (ZIP)",
   "Could not create the GIF. Check your stickers and try again.",
+  "Could not start the download. Please try again.",
   "Checking your request. No need to submit again.",
   "Dismiss",
   "Generation and credit status are unconfirmed. Check again without resubmitting.",

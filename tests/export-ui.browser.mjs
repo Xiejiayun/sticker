@@ -3668,6 +3668,56 @@ test('studio: switch storyboard sizes, edit a comic, generate once and download 
   assert.equal(requests[0].slots[1].caption, '再改一版');
 });
 
+test('story export keeps the selected GIF when starting a download fails', async suite => {
+  const page = await browserFixture(suite, undefined, { distinctCells:true });
+  await page.emulateMedia({ reducedMotion:'no-preference' });
+  await page.setViewportSize({ width:320, height:560 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('export-story-flip').click();
+  const selected = page.getByTestId('story-group-3');
+  await selected.click();
+  const workshop = page.getByTestId('story-workshop');
+  const preview = page.getByTestId('story-preview');
+  await preview.waitFor();
+  const source = await preview.getAttribute('src');
+  const bytes = await preview.evaluate(async img => [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
+  const single = page.getByTestId('download-story');
+  const all = page.getByTestId('download-stories');
+  const alert = workshop.getByRole('alert').filter({ hasText:'Could not start the download. Please try again.' });
+
+  async function rejectNextDownload(button) {
+    // The preview is ready. Fail only the next file URL in this test page.
+    await page.evaluate(() => {
+      const create = URL.createObjectURL;
+      URL.createObjectURL = () => {
+        URL.createObjectURL = create;
+        throw new DOMException('File URL unavailable in fixture', 'InvalidStateError');
+      };
+    });
+    await button.evaluate(node => node.scrollIntoView({ block:'end' }));
+    await button.click();
+    await alert.waitFor();
+    assert.equal(await workshop.getByRole('alert').count(), 1);
+    assert.ok(await alert.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }));
+    assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+    assert.equal(await preview.getAttribute('src'), source);
+    assert.ok(await single.isEnabled() && await all.isEnabled());
+  }
+  await rejectNextDownload(single);
+  await rejectNextDownload(single);
+  const gif = await download(page, single, /_flip_04\.gif$/);
+  assert.deepEqual(gif, Buffer.from(bytes));
+  await alert.waitFor({ state:'detached' });
+  await rejectNextDownload(all);
+  const zip = await JSZip.loadAsync(await download(page, all, /_flip\.zip$/), { checkCRC32:true });
+  assert.equal(zip.file(/\.gif$/).length, 4);
+  assert.deepEqual(await zip.file('flip_04.gif').async('nodebuffer'), gif);
+  await alert.waitFor({ state:'detached' });
+});
+
 test('existing pack: preview matches downloaded GIF and responds to cutouts, order and group changes', async suite => {
   const page = await browserFixture(suite, undefined, { distinctCells:true });
   await page.emulateMedia({ reducedMotion:'no-preference' });
