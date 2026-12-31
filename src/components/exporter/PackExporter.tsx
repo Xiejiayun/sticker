@@ -1358,6 +1358,7 @@ function PackWorkspace({
                               dir="ltr"
                               min={0}
                               max={80}
+                              aria-label={copy("Tolerance")}
                               value={tolerance}
                               onChange={(e) => setTolerance(Number(e.target.value))}
                               className="w-full accent-[#FF6B6B] cursor-pointer"
@@ -1373,6 +1374,8 @@ function PackWorkspace({
                               dir="ltr"
                               min={0}
                               max={24}
+                              aria-label={copy("White Border")}
+                              aria-valuetext={`${whiteBorderPx}px`}
                               value={whiteBorderPx}
                               onChange={(e) => setWhiteBorderPx(Number(e.target.value))}
                               className="w-full accent-[#FF6B6B] cursor-pointer"

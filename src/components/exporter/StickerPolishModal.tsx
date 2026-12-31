@@ -216,10 +216,14 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   const showNext = onNext ?? (() => onSelectIndex((stickerIndex + 1) % totalCount));
 
   const displayNumber = (displayPosition ?? stickerIndex) + 1;
+  const captionLabel = copy("Caption for #{value0}", { value0: displayNumber });
   const adj: CellAdjustment = sliceOptions.cellAdjustments?.[stickerIndex] ?? {};
   const zoom = adj.zoom ?? 1;
   const offsetX = adj.offsetX ?? 0;
   const offsetY = adj.offsetY ?? 0;
+  const zoomText = `${Math.round(zoom * 100)}%`;
+  const offsetXText = `${Math.round(offsetX * 100)}%`;
+  const offsetYText = `${Math.round(offsetY * 100)}%`;
   const hasCellOverride =
     adj.removeBackground !== undefined ||
     adj.tolerance !== undefined ||
@@ -473,12 +477,14 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-bold">
                   <span>{copy("Zoom")}</span>
-                  <span className="tabular-nums text-[#645E78]">{Math.round(zoom * 100)}%</span>
+                  <span className="tabular-nums text-[#645E78]">{zoomText}</span>
                 </div>
                 <input
                   type="range"
                   dir="ltr"
                   {...CELL_ZOOM_RANGE}
+                  aria-label={copy("Zoom")}
+                  aria-valuetext={zoomText}
                   value={zoom}
                   onChange={(e) =>
                     onUpdateAdjustment(stickerIndex, { ...adj, zoom: Number(e.target.value) })
@@ -491,13 +497,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <div className="flex items-center justify-between text-[11px] font-bold">
                       <span>{copy("Shift X")}</span>
                       <span className="tabular-nums text-[#645E78]">
-                        {Math.round(offsetX * 100)}%
+                        {offsetXText}
                       </span>
                     </div>
                     <input
                       type="range"
                       dir="ltr"
                       {...CELL_OFFSET_RANGE}
+                      aria-label={copy("Shift X")}
+                      aria-valuetext={offsetXText}
                       value={offsetX}
                       onChange={(e) =>
                         onUpdateAdjustment(stickerIndex, { ...adj, offsetX: Number(e.target.value) })
@@ -509,13 +517,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     <div className="flex items-center justify-between text-[11px] font-bold">
                       <span>{copy("Shift Y")}</span>
                       <span className="tabular-nums text-[#645E78]">
-                        {Math.round(offsetY * 100)}%
+                        {offsetYText}
                       </span>
                     </div>
                     <input
                       type="range"
                       dir="ltr"
                       {...CELL_OFFSET_RANGE}
+                      aria-label={copy("Shift Y")}
+                      aria-valuetext={offsetYText}
                       value={offsetY}
                       onChange={(e) =>
                         onUpdateAdjustment(stickerIndex, { ...adj, offsetY: Number(e.target.value) })
@@ -587,6 +597,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                           dir="ltr"
                           min={0}
                           max={80}
+                          aria-label={copy("Tolerance")}
                           value={cellTolerance}
                           onChange={(e) =>
                             onUpdateAdjustment(stickerIndex, {
@@ -607,6 +618,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                           dir="ltr"
                           min={0}
                           max={24}
+                          aria-label={copy("White Border")}
+                          aria-valuetext={`${cellWhiteBorder}px`}
                           value={cellWhiteBorder}
                           onChange={(e) =>
                             onUpdateAdjustment(stickerIndex, {
@@ -652,7 +665,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   if (!overlayEnabled && e.target.value.trim()) onEnableOverlay();
                   onUpdateCaption(stickerIndex, truncateCaption(e.target.value));
                 }}
-                placeholder={copy("Caption for #{value0}", { value0: displayNumber })}
+                aria-label={captionLabel}
+                placeholder={captionLabel}
                 className="w-full rounded-xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-bold outline-none focus:border-[#1E1B2E]"
               />
             </div>

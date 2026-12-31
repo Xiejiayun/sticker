@@ -753,6 +753,56 @@ test('sticker polish follows the physical grid order in both writing directions'
   }
 });
 
+test('export editing fields retain names and announce the displayed slider units', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const slider = (root, name) => root.getByRole('slider', { name, exact:true });
+  async function checkCutout(root) {
+    assert.equal(await slider(root, 'Tolerance').count(), 1);
+    const border = slider(root, 'White Border');
+    await border.press('End');
+    assert.equal(await border.getAttribute('aria-valuetext'), '24px');
+    await border.press('Home');
+    assert.equal(await border.getAttribute('aria-valuetext'), '0px');
+  }
+  const cutout = page.getByRole('button', { name:'Cutout settings', exact:true });
+  await cutout.click();
+  await page.getByRole('checkbox', { name:'Transparent Cutout', exact:true }).check();
+  await checkCutout(page);
+  await cutout.click();
+
+  await page.getByTitle('Click to polish').first().click();
+  const modal = page.getByRole('dialog');
+  await modal.getByRole('checkbox', { name:'Override', exact:true }).check();
+  await checkCutout(modal);
+  for (const name of ['Zoom', 'Shift X', 'Shift Y']) {
+    const input = slider(modal, name);
+    await input.press('Home');
+    assert.equal(await input.getAttribute('aria-valuetext'), name === 'Zoom' ? '75%' : '-25%');
+  }
+  const caption = modal.getByLabel('Caption for #1', { exact:true });
+  await caption.fill('Hello');
+  assert.equal(await caption.inputValue(), 'Hello');
+  await modal.getByRole('button', { name:'Next sticker', exact:true }).click();
+  assert.equal(await modal.getByLabel('Caption for #2', { exact:true }).count(), 1);
+  await page.keyboard.press('Escape');
+
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await panel.getByRole('button', { name:/^WeChat Sticker Store/ }).click();
+  assert.equal(await slider(panel, 'Zoom').getAttribute('aria-valuetext'), '110%');
+  await slider(panel, 'Vertical').press('ArrowLeft');
+  assert.equal(await slider(panel, 'Vertical').getAttribute('aria-valuetext'), '-1%');
+  for (const name of [/Store Cover/, /Chat Panel Icon/, /Detail Banner/, /Appreciation Guide/, /Appreciation Thanks/]) {
+    const group = panel.getByRole('group', { name });
+    await group.getByRole('button', { name:'✨ AI', exact:true }).click();
+    const note = panel.getByRole('textbox', { name:'Optional instructions for ' + await group.getAttribute('aria-label'), exact:true });
+    await note.fill('Keep the colors');
+    assert.equal(await note.inputValue(), 'Keep the colors');
+  }
+});
+
 test('sticker polish reaches the full crop range and returns to neutral in one percent steps', async suite => {
   const page = await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

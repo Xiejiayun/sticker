@@ -727,6 +727,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     <input
                       type="text" dir="auto"
                       maxLength={200}
+                      aria-label={copy("Optional instructions for {value0}", { value0: copy(spec.cover.labelEn) })}
                       value={coverPrompt}
                       onChange={(e) => setCoverPrompt(e.target.value)}
                       placeholder={copy("Optional note (e.g. waving half-body)")}
@@ -880,6 +881,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           min={0.85}
                           max={2}
                           step={0.05}
+                          aria-valuetext={`${Math.round(iconZoom * 100)}%`}
                           value={iconZoom}
                           onChange={(e) =>
                             onChangeIconConfig({ iconZoom: Number(e.target.value) })
@@ -895,6 +897,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                           min={-0.25}
                           max={0.25}
                           step={0.01}
+                          aria-valuetext={`${Math.round(iconFocusY * 100)}%`}
                           value={iconFocusY}
                           onChange={(e) =>
                             onChangeIconConfig({ iconFocusY: Number(e.target.value) })
@@ -909,6 +912,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     <input
                       type="text" dir="auto"
                       maxLength={200}
+                      aria-label={copy("Optional instructions for {value0}", { value0: copy(spec.icon.labelEn) })}
                       value={iconPrompt}
                       onChange={(e) => setIconPrompt(e.target.value)}
                       placeholder={copy("Optional note (e.g. front face close-up)")}
@@ -1087,6 +1091,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   <textarea dir="auto"
                     rows={2}
                     maxLength={400}
+                    aria-label={copy("Optional instructions for {value0}", { value0: copy(spec.banner.labelEn) })}
                     value={bannerPrompt}
                     onChange={(e) => setBannerPrompt(e.target.value)}
                     placeholder={
@@ -1301,6 +1306,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                             dir="auto"
                             rows={2}
                             maxLength={400}
+                            aria-label={copy("Optional instructions for {value0}", { value0: copy(spec.rewardGuide.labelEn) })}
                             value={rewardGuidePrompt}
                             onChange={(e) => setRewardGuidePrompt(e.target.value)}
                             placeholder={copy(
@@ -1455,6 +1461,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                               dir="auto"
                               rows={2}
                               maxLength={400}
+                              aria-label={copy("Optional instructions for {value0}", { value0: copy(spec.rewardThanks.labelEn) })}
                               value={rewardThanksPrompt}
                               onChange={(e) => setRewardThanksPrompt(e.target.value)}
                               placeholder={copy(
