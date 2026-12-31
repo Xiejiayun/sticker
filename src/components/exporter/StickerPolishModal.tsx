@@ -325,8 +325,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                   setDimensions({ url: image.src, width: image.naturalWidth, height: image.naturalHeight });
                 }} />}
               </div> : previewBg === "chat" ? (
-                <div className="flex h-full flex-col justify-between p-3.5">
-                  <div className="flex items-center justify-between">
+                <div className="absolute inset-0 flex flex-col gap-2 p-3 wrap-anywhere">
+                  <div className="flex shrink-0 items-center justify-between gap-1">
                     <span
                       className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${
                         chatDark ? "text-white/75" : "text-[#645E78]"
@@ -348,33 +348,27 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                     </button>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex justify-start">
-                      <div
-                        className={`rounded-2xl rounded-tl-sm px-3 py-1.5 text-[11px] font-semibold shadow-sm ${
-                          chatDark ? "bg-[#262B3D] text-white/90" : "bg-white text-[#1E1B2E]"
-                        }`}
-                      >
-                        {copy("Send that sticker!")}
-                      </div>
-                    </div>
-                    <div className="flex justify-end">
-                      <div className="h-36 w-36 p-1">
-                        {previewUrl && (
-                          <img
-                            key={previewUrl}
-                            src={previewUrl}
-                            onError={handlePreviewError}
-                            alt={copy("Sticker {value0}", { value0: displayNumber })}
-                            className="h-full w-full object-contain"
-                          />
-                        )}
-                      </div>
-                    </div>
+                  <div
+                    className={`mt-auto shrink-0 self-start rounded-2xl rounded-ss-sm px-3 py-1.5 text-[11px] font-semibold shadow-sm ${
+                      chatDark ? "bg-[#262B3D] text-white/90" : "bg-white text-[#1E1B2E]"
+                    }`}
+                  >
+                    {copy("Send that sticker!")}
+                  </div>
+                  <div className="h-36 min-h-0 w-36 max-w-full self-end p-1">
+                    {previewUrl && (
+                      <img
+                        key={previewUrl}
+                        src={previewUrl}
+                        onError={handlePreviewError}
+                        alt={copy("Sticker {value0}", { value0: displayNumber })}
+                        className="h-full w-full object-contain object-right rtl:object-left"
+                      />
+                    )}
                   </div>
                 </div>
               ) : (
-                <div className="flex h-full w-full items-center justify-center p-4">
+                <div className="absolute inset-0 flex items-center justify-center p-4">
                   {previewUrl && (
                     <img
                       key={previewUrl}
