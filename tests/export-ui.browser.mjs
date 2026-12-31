@@ -721,6 +721,38 @@ for (const editor of ['sticker polish', 'action library']) {
   });
 }
 
+test('sticker polish follows the physical grid order in both writing directions', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.setViewportSize({ width:390, height:760 });
+  for (const locale of ['ar', 'en']) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    const first = page.getByTestId('sticker-card-0');
+    const second = page.getByTestId('sticker-card-1');
+    assert.ok((await first.boundingBox()).x < (await second.boundingBox()).x);
+    await first.getByTitle(copy('Click to polish')).press('Enter');
+    const modal = page.getByRole('dialog');
+    const button = name => modal.getByRole('button', { name:copy(name), exact:true });
+    const previous = button('Previous sticker'), next = button('Next sticker'), close = button('Close');
+    const [prevX, nextX, closeX] = await Promise.all(
+      [previous, next, close].map(async control => (await control.boundingBox()).x)
+    );
+    assert.ok(prevX < nextX);
+    assert.ok(locale === 'ar' ? closeX < prevX : closeX > nextX);
+    const badge = modal.getByText('#1 / 16', { exact:true });
+    assert.equal(await badge.evaluate(node => getComputedStyle(node).direction), 'ltr');
+
+    await previous.click();
+    await modal.getByText('#16 / 16', { exact:true }).waitFor();
+    await close.press('ArrowRight');
+    await badge.waitFor();
+    await next.click();
+    await modal.getByText('#2 / 16', { exact:true }).waitFor();
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state:'detached' });
+  }
+});
+
 test('sticker polish keeps arrow keys with controls, shortcuts and input methods', async suite => {
   const page = await browserFixture(suite, undefined, { cellSize:512 });
   await page.setViewportSize({ width:320, height:780 });

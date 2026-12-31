@@ -156,7 +156,7 @@ StickerJam 是面向个人消费者与跨平台贴纸创作者的 AI 表情包�
 - **无前缀公共 URL 与隐私缓存**：
   - 公共路径保持无语言前缀（`/`、`/studio`、`/auth`、`/packs`、`/packs/view`、`/privacy`、`/terms`；付费页 `/pricing` 默认隐藏）。访问带前缀链接（如 `/ja/studio`）会写入 `NEXT_LOCALE` Cookie 并 `307` 重定向至 `/studio`（保留查询参数）。
   - 静态 HTML / RSC 响应设置 `Cache-Control: private, no-cache, must-revalidate` 与 `Vary: Cookie, Accept-Language, RSC, ...`，严防跨访客缓存串语言。
-  - 阿拉伯语（`ar`）启用文档级 RTL 布局，同时保持贴纸宫格物理索引顺序与图像编辑控件方向不被反转。
+  - 阿拉伯语（`ar`）启用文档级 RTL 布局，同时保持贴纸宫格物理索引顺序与图像编辑控件方向不被反转。精修窗口的序号先显示当前编号，再显示总数。上一张在左，下一张在右，与方向键一致。标题与关闭按钮的位置随界面语言排列。
 - **翻译维护与路由级裁剪**：
   - 词条位于 `src/messages/<locale>.json`，由 `src/i18n/route-messages.ts` 按页面路由仅下发必需命名空间，降低前端水合体积。
   - 客户端通过 `useCopy()`、服务端通过 `createCopy(messages)` 消费词条，使用 `copyKey(sourceText)` 哈希英文模板并在翻译后再做命名插值。严禁翻译稳定 ID、金额、模型英文指令或用户输入。
