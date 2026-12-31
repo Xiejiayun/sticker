@@ -9,6 +9,7 @@ import { adminAdjustUserCredits } from "@/lib/admin-service";
 const AdjustCreditsSchema = z.object({
   mode: z.enum(["delta", "set"]),
   amount: z.number().int().min(-1_000_000).max(1_000_000),
+  expectedBalance: z.number().int().min(0).max(2_147_483_647).optional(),
   reason: z.string().trim().min(1).max(300),
   requestId: z.string().trim().min(1).max(100).optional(),
 });
@@ -48,6 +49,7 @@ export async function POST(
       userId: id,
       mode: parsed.data.mode,
       amount: parsed.data.amount,
+      expectedBalance: parsed.data.expectedBalance,
       reason: parsed.data.reason,
       adminEmail: guard.session.user.email,
       requestId: parsed.data.requestId,
@@ -56,6 +58,12 @@ export async function POST(
     if (!result.ok) {
       if (result.error === "USER_NOT_FOUND") {
         return adminJson({ error: "User not found" }, { status: 404 });
+      }
+      if (result.error === "BALANCE_CHANGED") {
+        return adminJson(
+          { error: "Balance changed since preview", code: result.error, currentBalance: result.currentBalance },
+          { status: 409 }
+        );
       }
       if (result.error === "INSUFFICIENT_BALANCE") {
         return adminJson(

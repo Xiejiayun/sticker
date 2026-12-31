@@ -350,6 +350,50 @@ test("admin details preview the pending signup bonus without opening or funding 
   await preview("legacy", 4, 0);
 });
 
+test("admin adjustments compare the reviewed balance under the wallet lock and preserve replays", async t => {
+  const fx = await createAdminFixture(t);
+  fx.setSession({ user: { id: "operator", email: accessControl.DEFAULT_ADMIN_EMAIL }, session: { id: "local" } });
+  await fx.pg.exec(`
+    insert into "user" (id, name, email) values ('target', 'Target', 'target@example.invalid');
+    insert into credit_wallets (user_id, balance) values ('target', 5);
+  `);
+  const submit = (overrides) => fx.routes.userCreditsRoute.POST(
+    new Request(`${ORIGIN}/api/admin/users/target/credits`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({ mode: "set", amount: 3, requestId: "correction", reason: "Correction", ...overrides }),
+    }),
+    { params: Promise.resolve({ id: "target" }) }
+  );
+  const adjustments = async () => (await fx.credits.getCreditLedger("target")).filter(row => row.type === "ADJUSTMENT");
+  await fx.credits.addCredits("target", 25, "PURCHASE", "top-up");
+  for (const change of [{}, { mode: "delta", amount: 3 }, { mode: "delta", amount: -40 }, { amount: 30 }]) {
+    const stale = await submit({ expectedBalance: 5, ...change });
+    assert.equal(stale.status, 409);
+    const body = await stale.json();
+    assert.equal(body.code, "BALANCE_CHANGED");
+    assert.equal(body.currentBalance, 30);
+  }
+  for (const expectedBalance of [-1, "30", 1.5, null, 2_147_483_648]) {
+    assert.equal((await submit({ expectedBalance })).status, 400);
+  }
+  assert.equal(await fx.credits.getCreditBalance("target"), 30);
+  assert.equal((await adjustments()).length, 0);
+
+  const confirmed = await submit({ expectedBalance: 30 });
+  assert.equal(confirmed.status, 200);
+  assert.deepEqual(await confirmed.json(), { ok: true, changed: true, oldBalance: 30, newBalance: 3, delta: -27 });
+  await fx.credits.addCredits("target", 4, "PURCHASE", "next");
+  assert.deepEqual(await (await submit({ expectedBalance: 30 })).json(), {
+    ok: true, changed: false, oldBalance: 7, newBalance: 7, delta: 0,
+  });
+  assert.equal((await adjustments()).length, 1);
+  assert.equal((await submit({ requestId: "zero", expectedBalance: 0 })).status, 409);
+  assert.equal((await submit({ requestId: "legacy", amount: 0 })).status, 200);
+  assert.equal((await submit({ requestId: "empty", expectedBalance: 0 })).status, 200);
+  assert.equal(await fx.credits.getCreditBalance("target"), 3);
+});
+
 test("admin adjustment replays preserve subsequent credits and respect the original result", async t => {
   const { pg, credits, adminService } = await createAdminFixture(t);
   await pg.exec(`
