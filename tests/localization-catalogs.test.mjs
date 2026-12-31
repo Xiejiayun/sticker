@@ -9,6 +9,7 @@ import { getPresetCaption } from "../src/config/captions.mjs";
 import { getSlotAllPoseVariants, getThemePackById } from "../src/config/themes.ts";
 import { copyKey, createCopy } from "../src/i18n/copy.ts";
 import { supportedLocales } from "../src/i18n/locales.ts";
+import { evaluatePlatformChecklist, STORE_PLATFORM_SPECS } from "../src/lib/slicer/platform-specs.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readCatalog = locale => JSON.parse(readFileSync(join(root, `src/messages/${locale}.json`), "utf8"));
@@ -133,6 +134,28 @@ test("localized sticker controls keep scale, sequence and different directions d
       const names = labels.map(key => copy(key).trim());
       assert.equal(new Set(names).size, names.length, `${locale}: ${names.join(", ")}`);
     }
+  }
+});
+
+test("Arabic export labels use words for upper limits so RTL mirroring cannot reverse them", () => {
+  const copy = createCopy(readCatalog("ar"));
+  const specs = STORE_PLATFORM_SPECS;
+  for (const { id, stickerMaxBytes } of Object.values(specs)) {
+    const items = evaluatePlatformChecklist({ platform: id, stickerCount: 16, removeBackground: true }, copy);
+    const target = items.find(item => item.id === "size").labelEn;
+    assert.ok(target.includes(`بحد أقصى ${stickerMaxBytes / 1024} كيلوبايت`), target);
+    assert.doesNotMatch(target, /[<>≤≥]/);
+  }
+
+  const appreciation = "JPG/GIF/PNG ≤500KB · Match sticker style · No unrelated content";
+  for (const message of [appreciation, ...Object.values(specs).map(spec => spec.summaryEn)]) {
+    const limits = [...message.matchAll(/≤(\d+)KB/g)].map(match => match[1]);
+    const label = copy(message);
+    assert.deepEqual([...label.matchAll(/بحد أقصى (\d+) كيلوبايت/g)].map(match => match[1]), limits, message);
+    assert.doesNotMatch(label, /[<>≤≥]/);
+  }
+  for (const message of [specs.slack.badgeEn, specs.slack.summaryEn]) {
+    assert.match(copy(message), /أقل من 128 كيلوبايت/);
   }
 });
 
