@@ -1065,19 +1065,22 @@ function PackWorkspace({
   async function handleDownloadSingle(
     index: number,
     native = false,
-    shareAction?: ReturnType<typeof beginStickerAction>
+    shareFallback?: {
+      action: ReturnType<typeof beginStickerAction>;
+      file: Awaited<ReturnType<typeof renderDownload>>;
+    }
   ) {
     if (!pack?.masterImageUrl) return;
     const key = singleKey(index, native);
     const pending = pendingDownloads.current;
     if (pending.has(key)) return;
-    const action = shareAction ?? beginStickerAction({ fileKey: key });
+    const action = shareFallback?.action ?? beginStickerAction({ fileKey: key });
     pending.add(key);
     setDownloadingKeys(new Set(pending));
     try {
-      const { blob, ext } = native
+      const { blob, ext } = shareFallback?.file ?? (native
         ? await exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original')
-        : await renderDownload(index);
+        : await renderDownload(index));
       const suffix = native ? 'original' : getSingleExportPreset();
       const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       triggerDownload(blob, `${BRAND.downloadPrefix}_${String(exportNumber).padStart(2, "0")}_${suffix}.${ext}`);
@@ -1115,8 +1118,9 @@ function PackWorkspace({
     if (!pack?.masterImageUrl || !navigator.share) return;
     const action = beginStickerAction({ row: "tools", index });
     try {
-      const { blob, ext } = await renderDownload(index);
+      const rendered = await renderDownload(index);
       if (!action.current()) return;
+      const { blob, ext } = rendered;
       const mimeType = ext === "webp" ? "image/webp" : "image/png";
       const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       const file = new File(
@@ -1125,7 +1129,7 @@ function PackWorkspace({
         { type: mimeType }
       );
       if (navigator.canShare && !navigator.canShare({ files: [file] })) {
-        await handleDownloadSingle(index, false, action);
+        await handleDownloadSingle(index, false, { action, file: rendered });
         return;
       }
       await navigator.share({

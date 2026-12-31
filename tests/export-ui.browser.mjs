@@ -1056,6 +1056,37 @@ test('the grid discards delayed copy failures after a trip through store mode', 
   assert.equal(await page.locator('[role="alert"]').filter({ hasText:'Failed to copy image' }).count(), 0);
 });
 
+test('unsupported file sharing downloads the checked PNG without encoding it again', async suite => {
+  const page = await browserFixture(suite);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value:async () => { window.shared = true; } });
+    Object.defineProperty(navigator, 'canShare', { value:({ files }) => {
+      window.checkedFile = files[0];
+      return false;
+    } });
+  });
+  await page.goto(new URL('/en/packs/view?id=' + id, origin).href);
+  const share = page.getByTestId('sticker-card-8').getByRole('button', { name:'Share', exact:true });
+  await share.waitFor();
+  await page.evaluate(() => {
+    window.extraEncodes = 0;
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (window.checkedFile && type === 'image/png') window.extraEncodes++;
+      return encode.call(this, done, type, quality);
+    };
+  });
+  const png = await download(page, share, /_09_original\.png$/);
+  const checked = await page.evaluate(async () => ({
+    bytes:Array.from(new Uint8Array(await window.checkedFile.arrayBuffer())),
+    extra:window.extraEncodes,
+    shared:!!window.shared,
+  }));
+  assert.equal(checked.shared, false);
+  assert.equal(checked.extra, 0);
+  assert.deepEqual(png, Buffer.from(checked.bytes));
+});
+
 test('sticker polish shows copy and share fallback failures beside the actions and keeps edits on retry', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:320, height:520 });
