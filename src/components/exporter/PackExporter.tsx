@@ -382,7 +382,8 @@ function PackWorkspace({
     return () => handle.removeEventListener("touchmove", preventFling);
   }, []);
   const [loadedSheet, setLoadedSheet] = useState<{ url: string; w: number; h: number } | null>(null);
-  const [slicing, setSlicing] = useState(false);
+  const [sliceWork, setSliceWork] = useState<"artwork" | "frame" | null>(null);
+  const slicing = sliceWork !== null;
   const [exportingZip, setExportingZip] = useState(false);
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
   const [storeExportError, setStoreExportError] = useState<string | null>(null);
@@ -723,8 +724,14 @@ function PackWorkspace({
     useAiRewardThanks && aiAssets.reward_thanks,
   ]);
 
+  const storeTarget = useMemo(
+    () => getStoreStickerTarget({ platform: storePlatform, discordMode }),
+    [storePlatform, discordMode]
+  );
+  const previewTarget = exportMode === "store" ? storeTarget : null;
   const prevPreviewRef = useRef<{
     masterImageUrl: string;
+    target: typeof previewTarget;
     options: SliceOptions;
     stickers: ProcessedSticker[];
   } | null>(null);
@@ -740,26 +747,28 @@ function PackWorkspace({
     };
   }, []);
 
-  // Re-slice previews whenever master image or settings change (incrementally for single-cell edits)
-  useEffect(() => {
+  // Mark the grid busy before painting a new output mode with the previous
+  // thumbnails. Actual slicing stays deferred and incremental for single edits.
+  useLayoutEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) return;
     // A deferred slice must not start a second request after the sheet timed out.
     if (!masterDims) {
-      setSlicing(true);
+      setSliceWork("artwork");
       return;
     }
     const prev = prevPreviewRef.current;
-    const dirty =
-      prev && prev.masterImageUrl === masterImageUrl
-        ? computeDirtyPreviewCells(prev.options, sliceOptions)
-        : "all";
-
-    if (Array.isArray(dirty) && dirty.length === 0) {
-      setSlicing(false);
+    const changed = prev?.masterImageUrl === masterImageUrl
+      ? computeDirtyPreviewCells(prev.options, sliceOptions)
+      : "all";
+    const sameArtwork = Array.isArray(changed) && changed.length === 0;
+    const dirty = prev?.target === previewTarget ? changed : "all";
+    if (sameArtwork && dirty !== "all") {
+      setSliceWork(null);
       return;
     }
 
-    setSlicing(true);
+    // Changing the grid's frame alone must not restart GIFs or cancel a story ZIP.
+    setSliceWork(sameArtwork ? "frame" : "artwork");
     setError(null);
     let cancelled = false;
 
@@ -773,11 +782,11 @@ function PackWorkspace({
         let replacedUrls: string[] = [];
 
         if (dirty === "all" || !prev || prev.masterImageUrl !== masterImageUrl) {
-          newlyCreated = await sliceStickerPreview(masterImageUrl, sliceOptions);
+          newlyCreated = await sliceStickerPreview(masterImageUrl, sliceOptions, previewTarget);
           nextStickers = newlyCreated;
           replacedUrls = prev ? prev.stickers.map((s) => s.dataUrl) : [];
         } else {
-          newlyCreated = await sliceStickerPreviewCells(masterImageUrl, sliceOptions, dirty);
+          newlyCreated = await sliceStickerPreviewCells(masterImageUrl, sliceOptions, dirty, previewTarget);
           const merged = [...prev.stickers];
           for (const item of newlyCreated) {
             const old = merged[item.index];
@@ -794,6 +803,7 @@ function PackWorkspace({
 
         prevPreviewRef.current = {
           masterImageUrl,
+          target: previewTarget,
           options: sliceOptions,
           stickers: nextStickers,
         };
@@ -804,7 +814,7 @@ function PackWorkspace({
       } catch (err) {
         if (!cancelled) setError(errorCopy(copyRef.current, err, "Slicing failed. Please reload the sheet and try again."));
       } finally {
-        if (!cancelled) setSlicing(false);
+        if (!cancelled) setSliceWork(null);
       }
     }, debounceMs);
 
@@ -812,7 +822,7 @@ function PackWorkspace({
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, [packStatus, masterImageUrl, masterDims, sliceOptions, polishIndex]);
+  }, [packStatus, masterImageUrl, masterDims, sliceOptions, polishIndex, previewTarget]);
 
   function toggleTransparentBackground(next: boolean) {
     setRemoveBackground(next);
@@ -1093,7 +1103,6 @@ function PackWorkspace({
     return Number.isInteger(parsed) && parsed >= 0 && parsed < totalCount ? parsed : null;
   }
 
-  const storeTarget = getStoreStickerTarget({ platform: storePlatform, discordMode });
   const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
     : copy("Native PNG");
 
@@ -1232,11 +1241,11 @@ function PackWorkspace({
         <StoryWorkshop
           key={pack.id}
           initialMode={getThemePackById(pack.themeId)?.storyMode}
-          stickerCount={totalCount}
+          stickerOrder={effectiveStickerOrder}
           masterImageUrl={pack.masterImageUrl}
           sliceOptions={sliceOptions}
           stickers={orderedStickers}
-          slicing={slicing}
+          slicing={sliceWork === "artwork"}
           downloadPrefix={`${BRAND.downloadPrefix}_${pack.id.slice(0, 6)}`}
           onDownload={triggerDownload}
         />
@@ -2092,6 +2101,7 @@ function PackWorkspace({
           masterImageUrl={pack.masterImageUrl}
           gridSize={pack.gridSize}
           sliceOptions={sliceOptions}
+          previewTarget={previewTarget}
           renderDownload={renderDownload}
           downloadLabel={downloadLabel}
           nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}

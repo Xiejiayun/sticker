@@ -371,6 +371,11 @@ function setCachedCutout(img: HTMLImageElement, key: string, entry: CutoutCacheE
   cutoutCacheTotalEntries++;
 }
 
+export type StickerPreviewTarget = { width: number; height: number } | null;
+
+const PREVIEW_MAX_SIDE = 384;
+const DEFAULT_PREVIEW_TARGET = { width: PREVIEW_MAX_SIDE, height: PREVIEW_MAX_SIDE };
+
 interface PreviewUrlCacheEntry {
   url: string;
   width: number;
@@ -419,7 +424,8 @@ function getPreviewUrlCacheKey(
   sw: number,
   sh: number,
   options: SliceOptions,
-  cellIndex: number
+  cellIndex: number,
+  target: StickerPreviewTarget
 ): string {
   const adj = options.cellAdjustments?.[cellIndex];
   const cellRemoveBg = adj?.removeBackground ?? options.removeBackground;
@@ -445,6 +451,7 @@ function getPreviewUrlCacheKey(
       offsetX,
       offsetY
     ),
+    target ? `${target.width}x${target.height}` : "native",
     Boolean(options.autoCenter) ? 1 : 0,
     cellWhiteBorderPx,
     overlay ? `${overlay.style}:${overlay.position}:${overlay.fontId ?? ""}:${caption}` : "",
@@ -2784,7 +2791,8 @@ function yieldToMain(): Promise<void> {
 async function renderPreviewCell(
   img: HTMLImageElement,
   options: SliceOptions,
-  index: number
+  index: number,
+  target: StickerPreviewTarget
 ): Promise<ProcessedSticker> {
   const geometry = resolveCellGeometry(img, options, index);
   const cell = geometry.rect;
@@ -2795,7 +2803,8 @@ async function renderPreviewCell(
     cell.width,
     cell.height,
     options,
-    index
+    index,
+    target
   );
   const cached = getCachedPreviewUrl(img, cacheKey);
   if (cached) {
@@ -2803,9 +2812,24 @@ async function renderPreviewCell(
     return { index, dataUrl: cached.url, width: cached.width, height: cached.height };
   }
 
-  const canvas = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, 384, options, index, geometry);
-  const width = canvas.width;
-  const height = canvas.height;
+  // Compose in the export frame first. A fixed square changes the crop and
+  // padding for small stickers and non-square platform files.
+  const frame = processSingleCell(img, cell.x, cell.y, cell.width, cell.height, target, options, index, geometry);
+  let canvas = frame;
+  const scale = PREVIEW_MAX_SIDE / Math.max(frame.width, frame.height);
+  if (scale < 1) {
+    try {
+      canvas = downscaleStickerCanvas(
+        frame,
+        Math.max(1, Math.round(frame.width * scale)),
+        Math.max(1, Math.round(frame.height * scale)),
+        options.pixelEdges
+      );
+    } finally {
+      releaseCanvas(frame);
+    }
+  }
+  const { width, height } = canvas;
   try {
     const dataUrl = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
     // Cache holds one ref, and the caller receives one ref (to release via revokePreviewUrl)
@@ -2824,14 +2848,15 @@ async function renderPreviewCell(
 export async function sliceStickerPreviewCells(
   masterImageUrl: string,
   options: SliceOptions,
-  cellIndices: number[]
+  cellIndices: number[],
+  target: StickerPreviewTarget = DEFAULT_PREVIEW_TARGET
 ): Promise<ProcessedSticker[]> {
   if (cellIndices.length === 0) return [];
   const img = await loadStickerImage(masterImageUrl);
   const results: ProcessedSticker[] = [];
   for (let i = 0; i < cellIndices.length; i++) {
     const index = cellIndices[i];
-    const encoded = await renderPreviewCell(img, options, index);
+    const encoded = await renderPreviewCell(img, options, index, target);
     results.push(encoded);
     if (i + 1 < cellIndices.length) {
       await yieldToMain();
@@ -2845,11 +2870,12 @@ export async function sliceStickerPreviewCells(
  */
 export async function sliceStickerPreview(
   masterImageUrl: string,
-  options: SliceOptions
+  options: SliceOptions,
+  target: StickerPreviewTarget = DEFAULT_PREVIEW_TARGET
 ): Promise<ProcessedSticker[]> {
   const dims = options.gridSize === "4x4" ? 4 : 3;
   const indices = Array.from({ length: dims * dims }, (_, i) => i);
-  return sliceStickerPreviewCells(masterImageUrl, options, indices);
+  return sliceStickerPreviewCells(masterImageUrl, options, indices, target);
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: "image/png" | "image/webp", quality?: number): Promise<Blob> {
