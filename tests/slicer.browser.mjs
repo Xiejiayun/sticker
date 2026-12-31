@@ -897,6 +897,38 @@ async function run() {
       }
     }
   });
+  await test('fractional crop edges do not punch a translucent seam through opaque paper', async () => {
+    const sheet = canvas(300), ctx = sheet.getContext('2d');
+    ctx.fillStyle = '#f2dfbb'; ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = '#1010e0'; ctx.fillRect(120, 120, 60, 60);
+    const png = await exportSingleStickerPng(sheet.toDataURL(), 4, {
+      gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0,
+      autoCenter: false, cellAdjustments: { 4: { zoom: 0.83, offsetX: 0.08, offsetY: -0.17 } },
+    }, 'original');
+    const data = pixels(await decode(png));
+    for (let i = 3; i < data.length; i += 4) assert(data[i] === 255, 'Unexpected transparent seam');
+  });
+  await test('uncentered edits keep local transparency on sheets with opaque borders', async () => {
+    for (const transparentEdge of [true, false]) {
+      const sheet = canvas(300), ctx = sheet.getContext('2d');
+      ctx.fillStyle = '#f2dfbb'; ctx.fillRect(0, 0, 300, 300);
+      if (transparentEdge) ctx.clearRect(100, 100, 100, 100);
+      ctx.fillStyle = '#1010e0'; ctx.fillRect(120, 120, 60, 60);
+      ctx.clearRect(130, 130, 40, 40);
+      ctx.fillStyle = 'rgba(10, 20, 30, 0.5)'; ctx.fillRect(140, 140, 20, 20);
+      const options = {
+        gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0,
+        autoCenter: false, cellAdjustments: { 4: { zoom: 0.8, offsetX: 0.1 } },
+      };
+      const result = await decode(await exportSingleStickerPng(sheet.toDataURL(), 4, options, 'original'));
+      const data = pixels(result);
+      const alphaAt = (x, y) => data[(y * result.width + x) * 4 + 3];
+      assert(alphaAt(0, 0) === (transparentEdge ? 0 : 255), 'Exposed margin must match the cell background');
+      assert(alphaAt(38, 50) === 255, 'Solid part of the sticker must stay opaque');
+      assert(alphaAt(46, 50) === 0, 'Paper filled the transparent opening');
+      assert(Math.abs(alphaAt(58, 50) - 128) <= 1, 'Paper flattened translucent details');
+    }
+  });
   await test('autoCenter places manual edits on a stable canvas without removing the background', async () => {
     for (const paper of ['#ffe0bc', null]) {
       const sheet = canvas(360), ctx = sheet.getContext('2d');
