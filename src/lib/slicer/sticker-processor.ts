@@ -2377,6 +2377,9 @@ function processSingleCell(
     // Isolate the resolved cell before resampling. Drawing a shifted crop from
     // the full sheet can pick up neighbors, including through interpolation.
     cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
+    // The sheet perimeter can be opaque even when this sticker has transparent edges.
+    const transparentCrop = !options.autoCenter && hasCropAdjustment &&
+      (sheetHasNativeAlpha(img) || hasImageNativeAlpha(cellCtx.getImageData(0, 0, nativeW, nativeH)));
     if (geometry?.neighborBleedMask) {
       applyNeighborBleedMaskToCanvas(
         cellCanvas,
@@ -2386,7 +2389,7 @@ function processSingleCell(
         nativeW,
         nativeH,
         geometry,
-        sheetHasNativeAlpha(img)
+        transparentCrop || sheetHasNativeAlpha(img)
       );
     }
 
@@ -2401,21 +2404,29 @@ function processSingleCell(
       const height = Math.max(1, Math.round(nativeH * scale));
       const left = Math.floor((output.width - width) / 2);
       const top = Math.floor((output.height - height) / 2);
+      const dw = width * zoom;
+      const dh = height * zoom;
+      const dx = left + (width - dw) / 2 + offsetX * dw;
+      const dy = top + (height - dh) / 2 + offsetY * dh;
       if (hasCropAdjustment) {
         // Keep preset margins transparent, including when the image is enlarged.
         ctx.save();
         ctx.beginPath();
         ctx.rect(left, top, width, height);
         ctx.clip();
-        if (!sheetHasNativeAlpha(img)) {
+        if (!transparentCrop) {
           const bg = sheetBackground(img);
           ctx.fillStyle = bg ? `rgb(${bg[0]}, ${bg[1]}, ${bg[2]})` : "#FFFFFF";
-          ctx.fillRect(left, top, width, height);
+          // Subtract the transformed cell from the frame. Filling underneath
+          // the image would flatten holes and translucent pixels onto paper.
+          // Only fully covered pixels can be left unpainted at fractional offsets.
+          const x = Math.ceil(dx);
+          const y = Math.ceil(dy);
+          ctx.rect(x, y, Math.max(0, Math.floor(dx + dw) - x), Math.max(0, Math.floor(dy + dh) - y));
+          ctx.fill("evenodd");
         }
       }
 
-      const dw = width * zoom;
-      const dh = height * zoom;
       drawScaledRegion(
         ctx,
         cellCanvas,
@@ -2423,8 +2434,8 @@ function processSingleCell(
         0,
         nativeW,
         nativeH,
-        left + (width - dw) / 2 + offsetX * dw,
-        top + (height - dh) / 2 + offsetY * dh,
+        dx,
+        dy,
         dw,
         dh,
         Boolean(options.pixelEdges)
