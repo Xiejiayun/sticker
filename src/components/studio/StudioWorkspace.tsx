@@ -179,6 +179,13 @@ function fetchPackStatus(id: string, signal?: AbortSignal) {
   });
 }
 
+function isDeletionReceipt(data: unknown, packId: string): boolean {
+  if (!data || typeof data !== "object") return false;
+  const receipt = data as Record<string, unknown>;
+  return receipt.code === "PACK_DELETED" && receipt.packId === packId &&
+    receipt.pack == null && receipt.status == null && receipt.remainingBalance == null && receipt.refundPending == null;
+}
+
 function isExpectedJob(job: ActivePackJob | undefined, id: string, gridSize: GridSize): job is ActivePackJob {
   return job?.id === id && job.gridSize === gridSize &&
     (job.status === "PENDING" || job.status === "PROCESSING" || job.status === "COMPLETED" || job.status === "FAILED") &&
@@ -1003,6 +1010,15 @@ export function StudioWorkspace({
     setRebateAmount(0);
   }, [rebateLookId]);
 
+  const finishDeletedRequest = useCallback((owner: string, packId: string) => {
+    clearPendingGeneration(owner, packId);
+    setStatusCheck(null);
+    setActiveJob(null);
+    setRecoveredNotice(false);
+    setError(copy("This sticker pack was deleted. Generating it again will cost credits."));
+    void fetchCreditsBalanceSummary({ userId: owner, force: true });
+  }, [copy]);
+
   // Poll active generation job with chained backoff (2s -> 3s -> 5s), AbortController, and 6.5m ceiling
   useEffect(() => {
     if (!userId || !activeJobId || !activeJobGridSize || statusCheck === "paused") {
@@ -1028,7 +1044,15 @@ export function StudioWorkspace({
       try {
         const res = await fetchPackStatus(activeJobId, controller.signal);
         if (cancelled) return;
-        if (res.status === 401 || res.status === 404) {
+        if (res.status === 410) {
+          const deletion = await res.json().catch(() => null);
+          if (cancelled) return;
+          if (isDeletionReceipt(deletion, activeJobId)) {
+            finishDeletedRequest(userId, activeJobId);
+            return;
+          }
+        }
+        if (res.status === 401 || res.status === 404 || res.status === 410) {
           // A lookup can beat the original POST to the insert. Release the UI,
           // but keep the request ID so retrying the same draft stays idempotent.
           setStatusCheck(null);
@@ -1074,7 +1098,7 @@ export function StudioWorkspace({
       clearTimeout(deadline);
       if (timer) clearTimeout(timer);
     };
-  }, [activeJobId, activeJobGridSize, statusCheck, userId, clearUsedRebate]);
+  }, [activeJobId, activeJobGridSize, statusCheck, userId, clearUsedRebate, finishDeletedRequest]);
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     if (workflowActionRef.current || workflowBusy) return;
@@ -2195,6 +2219,10 @@ export function StudioWorkspace({
       }
       try {
         const probe = await fetchPackStatus(packIdToProbe);
+        if (probe.status === 410 && isDeletionReceipt(await probe.json(), packIdToProbe)) {
+          finishDeletedRequest(ownerUserId, packIdToProbe);
+          return true;
+        }
         if (probe.ok) {
           const probed = (await probe.json()) as { pack?: ActivePackJob };
           if (isExpectedJob(probed?.pack, packIdToProbe, gridSize)) {
@@ -2358,6 +2386,16 @@ export function StudioWorkspace({
         error?: string;
         code?: string;
       };
+
+      if (res.status === 410 || data.code === "PACK_DELETED") {
+        if (res.status === 410 && isDeletionReceipt(data, expectedPackId)) {
+          finishDeletedRequest(session.user.id, expectedPackId);
+        } else {
+          setActiveJob(pendingJob(expectedPackId, gridSize));
+          setStatusCheck("checking");
+        }
+        return;
+      }
 
       const resolvedErrorCode =
         (typeof data.code === "string" ? data.code : undefined) ??

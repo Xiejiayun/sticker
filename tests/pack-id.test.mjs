@@ -95,6 +95,7 @@ function fixture(options = {}) {
       ne: (field, value) => ({ op: "ne", field, value }),
     },
     "@/lib/auth": { getServerSession: async () => (options.anonymous ? null : { user: { id: "user-a" } }) },
+    "@/lib/credits": { isDeletedPack: async () => false },
     "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": { UUID_RE },
     "@/db": {

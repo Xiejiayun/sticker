@@ -302,13 +302,13 @@ test('signing out while a PNG is encoding prevents a late download', async suite
   assert.deepEqual(saved, []);
 });
 
-test('exporter retries a transient poll but stops immediately on 401 or 404', async suite => {
+test('exporter retries a transient poll but stops immediately on 401, 404 or 410', async suite => {
   const page=await browserFixture(suite);
   await page.clock.install();
   const detailUrl=new URL(`/api/packs/${id}`,origin).href;
   const pack={id,status:'PROCESSING',gridSize:'3x3',styleId:'flat-vector',themeId:'daily-essentials',
     masterImageUrl:null,userPrompt:'Processing',createdAt:'2026-12-01T00:00:00Z',slotsConfig:[]};
-  for (const [status,message] of [[401,'Please sign in to continue.'],[404,'Sticker pack not found']]) {
+  for (const [status,message] of [[401,'Please sign in to continue.'],[404,'Sticker pack not found'],[410,'Sticker pack not found']]) {
     let reads=0;
     await page.route(detailUrl,route=>{
       reads++;
@@ -2591,6 +2591,48 @@ test('studio: dropped POST response recovers completed pack by derived ID withou
   assert.equal(requests.length, 1);
   assert.match(requests[0].clientRequestId, UUID_RE);
 });
+
+for (const via of ['submission', 'probe', 'reload']) {
+  test('studio requires a matching deletion receipt before replacing a pack request via ' + via, async suite => {
+    const ids = [];
+    let packId, reloaded = false;
+    const removed = () => ({ code:'PACK_DELETED', packId });
+    const page = await browserFixture(suite, async (route, pack) => {
+      ids.push(route.request().postDataJSON().clientRequestId);
+      if (ids.length > 1) return route.fulfill({ status:201, json:packReceipt(pack, 80) });
+      packId = pack.id;
+      if (via === 'probe') return route.abort('connectionreset');
+      const json = via === 'reload' ? { ...removed(), packId:id } : removed();
+      return route.fulfill({ status:410, json });
+    });
+    const lookups = [];
+    await page.route('**/api/packs/*', route => {
+      lookups.push(new URL(route.request().url()).pathname);
+      const json = via === 'reload' && !reloaded ? { ...removed(), refundPending:true } : removed();
+      return route.fulfill({ status:410, json });
+    });
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.locator('#studio-prompt').fill('A sticker pack deleted in another tab');
+    await page.getByTestId('step1-skip-to-pack-btn').click();
+    const generate = page.getByTestId('generate-pack-btn');
+    await generate.click();
+    if (via === 'reload') {
+      await page.getByRole('alert').filter({ hasText:'Sticker pack not found' }).waitFor({ timeout:5000 });
+      assert.equal((await pendingPack(page))?.clientRequestId, ids[0]);
+      reloaded = true;
+      await page.reload();
+    }
+    await page.getByRole('alert').filter({ hasText:'This sticker pack was deleted. Generating it again will cost credits.' }).waitFor({ timeout:5000 });
+    assert.equal(ids.length, 1);
+    assert.equal(await pendingPack(page), null);
+    assert.deepEqual(lookups, Array(via === 'submission' ? 0 : via === 'probe' ? 1 : 2).fill('/api/packs/' + packId));
+    await generate.click();
+    await page.getByTestId('generation-complete').waitFor();
+    assert.equal(ids.length, 2);
+    assert.notEqual(ids[0], ids[1]);
+    assert.equal(await pendingPack(page), null);
+  });
+}
 
 test('studio keeps the pack request through early 404s, a reload and gateway timeouts until a matching retry completes', async suite => {
   const requests = [], lookups = [];
