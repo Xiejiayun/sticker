@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import JSZip from 'jszip';
+import sharp from 'sharp';
 import { createCopy } from '../src/i18n/copy.ts';
 import { supportedLocales } from '../src/i18n/locales.ts';
 import { derivePackIdFromRequest, UUID_RE } from '../src/lib/pack-request-id.ts';
@@ -99,28 +100,51 @@ async function download(page, button, filename) {
 }
 
 async function inspectFile(page, bytes, type) {
-  return page.evaluate(async ({ bytes, type }) => {
-    const decoder=new ImageDecoder({ data:Uint8Array.from(bytes), type });
+  // createImageBitmap can sniff a different format even with a PNG MIME type.
+  if (type === 'image/png') assert.equal(bytes.toString('hex', 0, 8), '89504e470d0a1a0a');
+  // Exercise the browser's own decoder even on engines without WebCodecs.
+  const first = await page.evaluate(async ({ bytes, type }) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type }));
     try {
-      await decoder.tracks.ready;
-      const track=decoder.tracks.selectedTrack, frames=[];
-      for (let frameIndex=0; frameIndex<track.frameCount; frameIndex++) {
-        const {image}=await decoder.decode({frameIndex});
-        const surface=document.createElement('canvas'); surface.width=image.displayWidth; surface.height=image.displayHeight;
-        const ctx=surface.getContext('2d'); ctx.drawImage(image,0,0);
-        const rgba=ctx.getImageData(0,0,surface.width,surface.height).data;
-        let soft=0, ink=0, gold=0;
-        for(let off=0;off<rgba.length;off+=4) {
-          if (rgba[off]<=8 && Math.abs(rgba[off+3]-128)<=8) soft++;
-          if (rgba[off]===33 && rgba[off+1]===28 && rgba[off+2]===47) ink++;
-          if (rgba[off]===255 && rgba[off+1]===199 && rgba[off+2]===69) gold++;
-        }
-        frames.push({ms:image.duration/1000, soft, ink, gold, cornerAlpha:rgba[3], red:rgba[(Math.floor(surface.height/2)*surface.width+Math.floor(surface.width/2))*4]});
-        image.close();
+      const surface = document.createElement('canvas');
+      surface.width = image.width;
+      surface.height = image.height;
+      const ctx = surface.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const rgba = ctx.getImageData(0, 0, image.width, image.height).data;
+      let soft = 0;
+      for (let off = 0; off < rgba.length; off += 4) {
+        if (rgba[off] <= 8 && Math.abs(rgba[off + 3] - 128) <= 8) soft++;
       }
-      return { plays:track.repetitionCount===Infinity ? 0 : track.repetitionCount+1, frames };
-    } finally { decoder.close(); }
-  }, { bytes:[...bytes],type });
+      const center = (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) * 4;
+      return { soft, red:rgba[center], cornerAlpha:rgba[3] };
+    } finally {
+      image.close();
+    }
+  }, { bytes:[...bytes], type });
+  if (type === 'image/png') return { frames:[first] };
+
+  // createImageBitmap only reads the first frame. Sharp stacks every GIF frame vertically.
+  assert.equal(type, 'image/gif');
+  const gif = sharp(bytes, { animated:true });
+  const { width, pageHeight, pages, loop, delay } = await gif.metadata();
+  const rgba = await gif.ensureAlpha().raw().toBuffer();
+  const stride = width * pageHeight * 4;
+  assert.equal(delay.length, pages);
+  assert.equal(rgba.length, stride * pages);
+  const center = (Math.floor(pageHeight / 2) * width + Math.floor(width / 2)) * 4;
+  const frames = delay.map((ms, index) => {
+    const frame = rgba.subarray(index * stride, (index + 1) * stride);
+    let ink = 0, gold = 0;
+    for (let off = 0; off < frame.length; off += 4) {
+      if (frame[off] === 33 && frame[off + 1] === 28 && frame[off + 2] === 47) ink++;
+      if (frame[off] === 255 && frame[off + 1] === 199 && frame[off + 2] === 69) gold++;
+    }
+    return { ms, ink, gold, cornerAlpha:frame[3], red:frame[center] };
+  });
+  assert.equal(first.red, frames[0].red);
+  assert.equal(first.cornerAlpha, frames[0].cornerAlpha);
+  return { plays:loop, frames };
 }
 
 for (const path of [`/en/packs/view?id=${id}`, `/en/packs/${id}`]) {
