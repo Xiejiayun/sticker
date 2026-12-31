@@ -136,7 +136,11 @@ function useStorePreview(
   render: (target: PlatformCompanionSpec) => Promise<HTMLCanvasElement>,
   delay: number
 ) {
-  const [preview, setPreview] = useState<{ source: string; url: string | null } | null>(null);
+  const [preview, setPreview] = useState<{
+    target: PlatformCompanionSpec;
+    source: string;
+    url: string | null;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => () => revokePreviewUrl(preview?.url), [preview]);
 
@@ -153,13 +157,13 @@ function useStorePreview(
           if (cancelled) return;
           const url = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
           if (cancelled) revokePreviewUrl(url);
-          else setPreview({ source, url });
+          else setPreview({ target, source, url });
         } finally {
           canvas.width = 0;
           canvas.height = 0;
         }
       } catch {
-        if (!cancelled) setPreview({ source, url: null });
+        if (!cancelled) setPreview({ target, source, url: null });
       }
     }, delay);
     return () => {
@@ -168,13 +172,13 @@ function useStorePreview(
     };
   }, [target, source, render, delay, attempt]);
 
-  // Keep a live crop on screen while the slider moves, never across image sources.
-  const current = target && preview?.source === source ? preview : null;
+  // Keep a live crop while sliders move, but only for the same source and platform spec.
+  const current = preview && preview.target === target && preview.source === source ? preview : null;
   return {
     url: current?.url,
     failed: current?.url === null,
     onError: () => {
-      if (current?.url) setPreview((prev) => prev === current ? { source: current.source, url: null } : prev);
+      if (current?.url) setPreview((prev) => prev === current ? { ...current, url: null } : prev);
     },
     retry: () => {
       setPreview(null);
@@ -758,11 +762,11 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
           {/* B. Chat Panel / Tray Icon */}
           {spec.icon && (
             <div role="group" aria-label={copy(spec.icon.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-black">
                   {copy(spec.icon.labelEn)}
                 </span>
-                <div className="flex rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
+                <div className="flex shrink-0 rounded-lg border border-[#1E1B2E] bg-white p-0.5 text-[10px] font-extrabold">
                   <button
                     type="button"
                     aria-pressed={!useAiIcon}
@@ -787,9 +791,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
               </div>
 
               {previewError(iconPreview, aiIconUrl)}
-              <div className="flex items-start gap-3">
-                {/* Enlarged + 1:1 Real Tab Bar Preview */}
-                <div className="flex shrink-0 flex-col items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex grow flex-wrap items-center justify-center gap-3">
                   <div
                     className="h-14 w-14 overflow-hidden rounded-xl border-2 border-[#1E1B2E]"
                     style={CHECKER_BG}
@@ -806,13 +809,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   </div>
                   <div className="flex items-center gap-1 rounded-md border border-[#1E1B2E]/20 bg-[#EDEDED] px-1.5 py-0.5">
                     <span className="text-[9px] font-bold text-[#645E78]">1:1</span>
-                    <span
-                      className="shrink-0"
-                      style={{
-                        width: Math.min(34, Math.round(spec.icon.width * 0.55)),
-                        height: Math.min(34, Math.round(spec.icon.height * 0.55)),
-                      }}
-                    >
+                    <span className="shrink-0" style={{ width: spec.icon.width, height: spec.icon.height }}>
                       {iconPreview.url && (
                         <img key={iconPreview.url} src={iconPreview.url} onError={iconPreview.onError} alt={copy("1:1 icon")} className="h-full w-full object-contain" />
                       )}
@@ -821,8 +818,8 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                 </div>
 
                 {!useAiIcon ? (
-                  <div className="flex-1 space-y-2 min-w-0">
-                    <div className="flex items-center gap-1.5">
+                  <div className="min-w-0 grow basis-44 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         aria-pressed={iconHeadCrop}
@@ -908,7 +905,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex-1 space-y-1.5">
+                  <div className="min-w-0 grow basis-44 space-y-1.5">
                     <input
                       type="text" dir="auto"
                       maxLength={200}
