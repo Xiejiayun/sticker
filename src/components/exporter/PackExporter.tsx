@@ -83,7 +83,7 @@ import {
   normalizeStickerOrder,
 } from "@/lib/slicer/order";
 import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
-import { ExportActionError } from "./ExportActionError";
+import { ExportActionError, revealExportError } from "./ExportActionError";
 import { PreviewError } from "./PreviewError";
 import { StickerPolishModal } from "./StickerPolishModal";
 import { StoryWorkshop } from "./StoryWorkshop";
@@ -398,7 +398,7 @@ function PackWorkspace({
   const slicing = sliceWork !== null;
   const [exportingZip, setExportingZip] = useState(false);
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
-  const [storeExportError, setStoreExportError] = useState<string | null>(null);
+  const [storeExportError, setStoreExportError] = useState<{ id: number; message: string } | null>(null);
   const storeRevision = useRef(0);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [stickerFeedback, setStickerFeedback] = useState<StickerFeedback | null>(null);
@@ -902,6 +902,24 @@ function PackWorkspace({
     return storePlatform;
   }
 
+  function reportStoreExportError(message: string) {
+    // Reveal repeated failures even when retrying the same draft.
+    setStoreExportError((previous) => ({ id: (previous?.id ?? 0) + 1, message }));
+  }
+
+  function downloadStoreZip(result: StoreExportResult, revision = storeRevision.current) {
+    try {
+      triggerDownload(result.blob, result.filename);
+    } catch {
+      if (revision === storeRevision.current) {
+        reportStoreExportError(copy("Could not start the download. Please try again."));
+      }
+      return false;
+    }
+    if (revision === storeRevision.current) setStoreExportError(null);
+    return true;
+  }
+
   async function handleExportZip() {
     if (!pack?.masterImageUrl || exportingZip || (exportMode === "store" && waitingForStoreAsset)) return;
     const revision = storeRevision.current;
@@ -949,10 +967,8 @@ function PackWorkspace({
           cellOrder: effectiveOrder,
         });
         // Honor the requested download even if the user has since changed platforms.
+        if (result.allWithinLimits && !downloadStoreZip(result, revision)) return;
         if (storeRevision.current === revision) setLastStoreResult(result);
-        if (result.allWithinLimits) {
-          triggerDownload(result.blob, result.filename);
-        }
       } else {
         const zipBlob = await exportStickerPackZip(
           pack.masterImageUrl,
@@ -969,7 +985,7 @@ function PackWorkspace({
     } catch (err) {
       const message = errorCopy(copy, err, "ZIP export failed. Please try again.");
       if (exportMode === "chat") action.fail(message);
-      else if (storeRevision.current === revision) setStoreExportError(message);
+      else if (storeRevision.current === revision) reportStoreExportError(message);
     } finally {
       setExportingZip(false);
     }
@@ -2098,12 +2114,6 @@ function PackWorkspace({
                   )}
                 </button>
 
-                {storeExportError && (
-                  <div role="alert" className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] px-3 py-2 text-xs font-bold text-[#991B1B]">
-                    {storeExportError}
-                  </div>
-                )}
-
                 {lastStoreResult && lastStoreResult.allWithinLimits && (
                   <div
                     role="status"
@@ -2115,8 +2125,9 @@ function PackWorkspace({
 
                 {lastStoreResult && !lastStoreResult.allWithinLimits && (
                   <div
+                    ref={revealExportError}
                     role="alert"
-                    className="rounded-xl border-2 border-[#D97706] bg-[#FFFBEB] p-3 space-y-2 text-[11px] text-[#92400E]"
+                    className="scroll-my-2 rounded-xl border-2 border-[#D97706] bg-[#FFFBEB] p-3 space-y-2 text-[11px] text-[#92400E]"
                   >
                     <div className="font-black">
                       {copy("Byte-limit check failed ({value0} oversized file(s) — not submission-ready)", { value0: lastStoreResult.oversizedFiles.length })}
@@ -2136,13 +2147,17 @@ function PackWorkspace({
                     </p>
                     <button
                       type="button"
-                      onClick={() => triggerDownload(lastStoreResult.blob, lastStoreResult.filename)}
+                      onClick={() => downloadStoreZip(lastStoreResult)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#92400E]/40 bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
                       <span>{copy("Download Draft ZIP Anyway")}</span>
                     </button>
                   </div>
+                )}
+
+                {storeExportError && (
+                  <ExportActionError key={storeExportError.id} message={storeExportError.message} />
                 )}
               </div>
             )}
