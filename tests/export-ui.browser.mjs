@@ -557,15 +557,19 @@ test('export card move and share buttons stay clickable before focus can scroll 
   }
 });
 
-test('export cards fit localized copy feedback and download labels at 320px', async suite => {
-  const page = await browserFixture(suite);
-  await page.setViewportSize({ width:320, height:800 });
+async function mockCardClipboard(page) {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'share', { value:() => { throw new Error('Unexpected share'); } });
     Object.defineProperty(navigator, 'clipboard', { value:{ write:async items => {
       window.mockCopiedBytes = (await items[0].getType('image/png')).size;
     } } });
   });
+}
+
+test('export cards fit localized copy feedback and download labels at 320px', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:320, height:800 });
+  await mockCardClipboard(page);
   const clipped = [];
   for (const locale of supportedLocales) {
     const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), 'utf8')));
@@ -593,6 +597,81 @@ test('export cards fit localized copy feedback and download labels at 320px', as
     assert.ok(await page.evaluate(() => window.mockCopiedBytes > 0));
   }
   assert.deepEqual(clipped, []);
+});
+
+test('export cards keep whole words and dimensions readable at larger font sizes', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  const copy = createCopy(JSON.parse(await readFile(new URL('../src/messages/de.json', import.meta.url), 'utf8')));
+  await mockCardClipboard(page);
+  await page.goto(new URL(`/de/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-6');
+  const button = name => card.getByRole('button', { name, exact:true });
+  await button(copy('Share')).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+
+  const resize = async (width, scale) => {
+    await page.setViewportSize({ width, height:800 });
+    await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale);
+  };
+  for (const [width, columns] of [[320, 2], [1024, 4]]) {
+    await resize(width, 100);
+    assert.equal(await page.locator('[data-sticker-position]').evaluateAll(nodes =>
+      nodes.filter(node => node.offsetTop === nodes[0].offsetTop).length
+    ), columns);
+  }
+
+  const checkLabel = async name => {
+    const issues = await button(name).evaluate(control => {
+      const card = control.closest('[data-sticker-position]');
+      const problems = [];
+      if (card.scrollWidth > card.clientWidth + 1 || control.scrollWidth > control.clientWidth + 1) problems.push('overflow');
+      const nodes = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (nodes.nextNode()) {
+        const text = nodes.currentNode;
+        for (const match of text.data.matchAll(/\S+/gu)) {
+          range.setStart(text, match.index);
+          range.setEnd(text, match.index + match[0].length);
+          const lines = [...range.getClientRects()].filter(rect => rect.width > 0);
+          if (!lines.length || lines.some(rect => Math.abs(rect.top - lines[0].top) > 1)) problems.push(match[0]);
+        }
+      }
+      return problems;
+    });
+    assert.deepEqual(issues, [], name);
+  };
+  await resize(320, 200);
+  await checkLabel(copy('Native PNG'));
+  await checkLabel(copy('Copy'));
+  await button(copy('Copy')).click();
+  await checkLabel(copy('Copied'));
+  assert.ok(await page.evaluate(() => window.mockCopiedBytes > 0));
+  await Promise.all([
+    download(page, button(copy('Native PNG')), /_07_original\.png$/),
+    checkLabel(copy('Saved')),
+  ]);
+
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:copy('Store Pack'), exact:true }).click();
+  await panel.getByRole('button', { name:copy('LINE Creators Market') }).click();
+  for (const [width, scale] of [[320, 200], [1024, 150]]) {
+    await resize(width, scale);
+    await checkLabel('370×320 PNG');
+    await checkLabel(copy('Save native PNG instead'));
+  }
+
+  const last = page.getByTestId('sticker-card-15');
+  await last.getByTitle(copy('Click to polish')).press('Enter');
+  const modal = page.getByRole('dialog');
+  await modal.getByRole('slider').first().press('ArrowUp');
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state:'detached' });
+  for (const width of [468, 692, 868]) {
+    await resize(width, 200);
+    const handle = await last.getByTitle(copy('Drag to reorder')).boundingBox();
+    const badge = await last.getByTitle(copy('Polished'), { exact:true }).boundingBox();
+    assert.ok(handle.x + handle.width < badge.x, `overlapping badges at ${width}px`);
+  }
 });
 
 test('export settings dismiss on Escape or outside interaction without trapping focus', async suite => {

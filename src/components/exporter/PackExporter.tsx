@@ -1366,7 +1366,7 @@ function PackWorkspace({
       {pack.status === "COMPLETED" && pack.masterImageUrl && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_370px] items-start">
           {/* Left Canvas Column */}
-          <div className="sticker-card p-4 sm:p-5 space-y-4">
+          <div className="@container sticker-card p-4 sm:p-5 space-y-4">
             {/* Compact Canvas Toolbar */}
             <div className="@container relative flex flex-wrap items-center justify-between gap-2 border-b border-[#1E1B2E]/10 pb-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -1685,11 +1685,11 @@ function PackWorkspace({
               </div>
             </div>
 
-            {/* Sliced Stickers Grid */}
+            {/* Allow about 64px for labels plus 2.75rem for controls per card and 0.875rem between cards. */}
             <div
               dir="ltr"
-              className={`grid gap-3.5 ${
-                pack.gridSize === "4x4" ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3"
+              className={`grid grid-cols-1 gap-3.5 @min-[calc(128px+6.5rem)]:grid-cols-2 sm:@min-[calc(192px+10rem)]:grid-cols-3 ${
+                pack.gridSize === "4x4" ? "sm:@min-[calc(256px+13.5rem)]:grid-cols-4" : ""
               }`}
             >
               {slicing && stickers.length === 0
@@ -1856,7 +1856,7 @@ function PackWorkspace({
                           <span
                             ref={bindTouchHandle}
                             data-reorder-handle
-                            className={`absolute start-2 top-2 inline-flex min-h-6 min-w-9 select-none items-center justify-center gap-0.5 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E] ${
+                            className={`absolute start-1.5 top-1.5 inline-flex min-h-6 min-w-9 select-none items-center justify-center gap-0.5 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E] ${
                               slicing || exportingZip ? "" : "touch-none"
                             }`}
                             title={copy("Drag to reorder")}
@@ -1866,7 +1866,7 @@ function PackWorkspace({
                           </span>
                           {isAdjusted && (
                             <span
-                              className="absolute end-2 top-2 rounded-full bg-[#FFF3C4] border border-[#1E1B2E] px-1.5 py-0.5 text-[9px] font-black"
+                              className="absolute end-1.5 top-1.5 rounded-full bg-[#FFF3C4] border border-[#1E1B2E] px-1.5 py-0.5 text-[9px] font-black"
                               title={copy("Polished")}
                             >
                               <SlidersHorizontal className="h-2.5 w-2.5" />
