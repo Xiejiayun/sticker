@@ -2374,7 +2374,8 @@ function processSingleCell(
     const cellCtx = cellCanvas.getContext("2d", { willReadFrequently: true })!;
     cellCtx.imageSmoothingEnabled = !options.pixelEdges;
 
-    if (!hasCropAdjustment) {
+    // Auto-centering must measure the unedited cell before placing the manual crop.
+    if (!hasCropAdjustment || options.autoCenter) {
       cellCtx.drawImage(img, Math.round(sx), Math.round(sy), nativeW, nativeH, 0, 0, nativeW, nativeH);
       if (geometry?.neighborBleedMask) {
         applyNeighborBleedMaskToCanvas(
@@ -2471,67 +2472,27 @@ function processSingleCell(
     const bounds = nativeAlpha
       ? findAlphaBounds(imgData, 1)
       : findNonBgBounds(imgData, cellTolerance);
-    if (!bounds) {
-      if (targetDims === null) return finalizeCellCanvas(cellCanvas, options, cellIndex);
-      const output = document.createElement("canvas");
-      output.width = targetDims.width;
-      output.height = targetDims.height;
-      const ctx = output.getContext("2d")!;
-      if (!nativeAlpha) {
-        ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
-        ctx.fillRect(0, 0, targetDims.width, targetDims.height);
-      }
-      const scale = Math.min(1, targetDims.width / nativeW, targetDims.height / nativeH);
-      const w = Math.round(nativeW * scale);
-      const h = Math.round(nativeH * scale);
-      drawScaledRegion(
-        ctx,
-        cellCanvas,
-        0,
-        0,
-        nativeW,
-        nativeH,
-        Math.floor((targetDims.width - w) / 2),
-        Math.floor((targetDims.height - h) / 2),
-        w,
-        h,
-        Boolean(options.pixelEdges)
-      );
-      releaseCanvas(cellCanvas);
-      return finalizeCellCanvas(output, options, cellIndex);
+    if (!bounds && !targetDims && !hasCropAdjustment) {
+      return finalizeCellCanvas(cellCanvas, options, cellIndex);
     }
 
-    const bw = bounds.maxX - bounds.minX + 1;
-    const bh = bounds.maxY - bounds.minY + 1;
-    if (targetDims === null) {
-      const baseSide = Math.max(bw, bh);
-      const pad = Math.round(baseSide * 0.05);
-      const outSide = baseSide + pad * 2;
-      const output = document.createElement("canvas");
-      output.width = outSide;
-      output.height = outSide;
-      const ctx = output.getContext("2d")!;
-      if (!nativeAlpha) {
-        ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
-        ctx.fillRect(0, 0, outSide, outSide);
-      }
-      const dx = Math.round((outSide - bw) / 2);
-      const dy = Math.round((outSide - bh) / 2);
-      drawScaledRegion(ctx, cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, bw, bh, Boolean(options.pixelEdges));
-      releaseCanvas(cellCanvas);
-      return finalizeCellCanvas(output, options, cellIndex);
-    }
-
-    const outW = targetDims.width;
-    const outH = targetDims.height;
-    const pad = Math.round(Math.min(outW, outH) * 0.05);
+    // Size the frame from the unedited subject. If the paper has no detectable
+    // foreground, keep the original cell (including its aspect ratio) instead.
+    const bw = bounds ? bounds.maxX - bounds.minX + 1 : nativeW;
+    const bh = bounds ? bounds.maxY - bounds.minY + 1 : nativeH;
+    const baseSide = Math.max(bw, bh);
+    const padBase = targetDims ? Math.min(targetDims.width, targetDims.height) : baseSide;
+    const pad = bounds ? Math.round(padBase * 0.05) : 0;
+    const outW = targetDims?.width ?? (bounds ? baseSide + pad * 2 : nativeW);
+    const outH = targetDims?.height ?? (bounds ? baseSide + pad * 2 : nativeH);
     const availW = Math.max(1, outW - pad * 2);
     const availH = Math.max(1, outH - pad * 2);
-    const scale = Math.min(1, availW / bw, availH / bh);
-    const dw = Math.round(bw * scale);
-    const dh = Math.round(bh * scale);
-    const dx = Math.round((outW - dw) / 2);
-    const dy = Math.round((outH - dh) / 2);
+    const scale = Math.min(1, availW / bw, availH / bh) * zoom;
+    const dw = Math.max(1, Math.round(bw * scale));
+    const dh = Math.max(1, Math.round(bh * scale));
+    const center = bounds ? Math.round : Math.floor;
+    const dx = center((outW - dw) / 2) + Math.round(offsetX * outW);
+    const dy = center((outH - dh) / 2) + Math.round(offsetY * outH);
 
     const output = document.createElement("canvas");
     output.width = outW;
@@ -2541,7 +2502,10 @@ function processSingleCell(
       ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
       ctx.fillRect(0, 0, outW, outH);
     }
-    drawScaledRegion(ctx, cellCanvas, bounds.minX, bounds.minY, bw, bh, dx, dy, dw, dh, Boolean(options.pixelEdges));
+    drawScaledRegion(
+      ctx, cellCanvas, bounds?.minX ?? 0, bounds?.minY ?? 0, bw, bh,
+      dx, dy, dw, dh, Boolean(options.pixelEdges)
+    );
     releaseCanvas(cellCanvas);
     return finalizeCellCanvas(output, options, cellIndex);
   }

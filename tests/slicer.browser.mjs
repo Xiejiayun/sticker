@@ -876,6 +876,25 @@ async function run() {
       assert(alphaAtOrig(370, 340) === 255, `${fmt}: outer white right sleeve was damaged (alpha=${alphaAtOrig(370, 340)})`);
     }
   });
+  await test('autoCenter places manual edits on a stable canvas without removing the background', async () => {
+    for (const paper of ['#ffe0bc', null]) {
+      const sheet = canvas(360), ctx = sheet.getContext('2d');
+      if (paper) { ctx.fillStyle = paper; ctx.fillRect(0, 0, 360, 360); }
+      ctx.fillStyle = '#151525';
+      ctx.fillRect(138, 157, 40, 60); // Off-center subject in the middle cell.
+      const url = sheet.toDataURL();
+      const options = { gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0, autoCenter: true, pixelEdges: true };
+      for (const [preset, side, x, y] of [['original', 66, 24, 2], ['wechat', 240, 128, 72]]) {
+        const expected = canvas(side), paint = expected.getContext('2d');
+        if (paper) { paint.fillStyle = paper; paint.fillRect(0, 0, side, side); }
+        paint.fillStyle = '#151525';
+        paint.fillRect(x, y, 32, 48);
+        const cellAdjustments = { 4: { zoom: 0.8, offsetX: 0.1, offsetY: -0.1 } };
+        const png = await exportSingleStickerPng(url, 4, { ...options, cellAdjustments }, preset);
+        matchesCrop(await decode(png), expected, 0, 0, side, side);
+      }
+    }
+  });
   await test('native transparent sheet preserves alpha through autoCenter, crop adjustments, and classic cutout', async () => {
     const sheet = canvas(900), ctx = sheet.getContext('2d');
     // Leave background completely transparent (alpha=0) and paint an off-center sticker with a white belly in cell 0
