@@ -5,6 +5,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import { ownedReference, objectKey } from "../src/lib/storage/media.ts";
 import { UUID_RE } from "../src/lib/pack-request-id.ts";
+import * as packErrors from "../src/lib/pack-errors.ts";
 
 const source = fs.readFileSync(new URL("../src/app/api/packs/[id]/route.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -94,6 +95,7 @@ function fixture(options = {}) {
       ne: (field, value) => ({ op: "ne", field, value }),
     },
     "@/lib/auth": { getServerSession: async () => (options.anonymous ? null : { user: { id: "user-a" } }) },
+    "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": { UUID_RE },
     "@/db": {
       getDb: () => db,
@@ -162,6 +164,24 @@ test("authenticated GET and DELETE reject malformed UUIDs with 404 without query
   }
   assert.equal(counts.select, 0);
   assert.equal(counts.delete, 0);
+});
+
+test("GET omits old database diagnostics and preserves ordinary pack failures", async () => {
+  const { GET, packMap } = fixture({ status: "FAILED" });
+  const saved = packMap.get(VALID_UUID);
+  for (const [stored, expected] of [
+    ["Failed query: update sticker_packs params: local-input", "Could not confirm whether the sticker pack was saved."],
+    ["Generation timed out", "Generation timed out"],
+    [null, null],
+  ]) {
+    saved.errorMessage = stored;
+    const response = await GET(new Request(`${ORIGIN}/api/packs/${VALID_UUID}`), {
+      params: Promise.resolve({ id: VALID_UUID }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).pack.errorMessage, expected);
+    assert.equal(saved.errorMessage, stored);
+  }
 });
 
 test("authenticated GET and DELETE with valid UUID query DB and handle R2 cleanup", async () => {

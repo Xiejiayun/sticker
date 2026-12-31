@@ -9,6 +9,7 @@ import publicRoutes from "../cloudflare/public-routes.json" with { type: "json" 
 import * as media from "../src/lib/storage/media.ts";
 import { serveMedia } from "../cloudflare/media.js";
 import { UUID_RE } from "../src/lib/pack-request-id.ts";
+import * as packErrors from "../src/lib/pack-errors.ts";
 
 const require = createRequire(import.meta.url);
 const ORIGIN = "https://sticker.example";
@@ -417,6 +418,7 @@ test("DELETE /api/packs/[id] also deletes packs/{userId}/{packId}/thumb.webp cle
     "drizzle-orm": { and: (...a) => a, eq: (...a) => a, ne: (...a) => a, sql: (...a) => a },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/lib/credits": { failPackAndRefundCredits: async () => ({ refunded: false, balance: 0 }) },
+    "@/lib/pack-errors": packErrors,
     "@/lib/studio-request": { runWithWaitUntil: async (fn) => fn() },
     "@/lib/pack-request-id": { UUID_RE },
     "@/db": {

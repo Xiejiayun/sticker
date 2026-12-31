@@ -237,12 +237,14 @@ export async function runWithWaitUntil<T>(
       try {
         return await task();
       } catch (err) {
+        // Keep operation and retry details without logging the query or its arguments.
+        const kind = err instanceof Error ? err.name : typeof err;
         if (attempt < retries) {
-          console.warn(`[${label}] Transient failure, retrying:`, err);
+          console.warn(`[${label}] Attempt ${attempt + 1} failed, retrying`, kind);
           await new Promise((resolve) => setTimeout(resolve, 150));
           continue;
         }
-        console.error(`[${label}] Failed:`, err);
+        console.error(`[${label}] Failed after ${attempt + 1} attempt(s)`, kind);
         return null;
       }
     }
