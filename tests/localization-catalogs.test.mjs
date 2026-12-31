@@ -137,6 +137,22 @@ test("localized sticker controls keep scale, sequence and different directions d
   }
 });
 
+test("clipboard hints name the Copy button and distinguish pasting from sending", () => {
+  for (const locale of supportedLocales) {
+    const copy = createCopy(readCatalog(locale));
+    const tip = copy("Tip: Click Copy on any card to paste straight into chat.");
+    const fallback = copy("Clipboard image copy is not supported in this browser; please download instead.");
+    assert.ok(tip.includes(copy("Copy")), locale);
+    assert.doesNotMatch(fallback, /aus der Zwischenablage|del portapapeles|du presse-papiers|da área de transferência/i);
+    if (locale === "zh" || locale === "zh-TW") {
+      assert.match(tip, /粘贴|貼上/);
+      assert.doesNotMatch(tip, /Ctrl|发送|發送/);
+      assert.match(fallback, /下载|下載/);
+      assert.doesNotMatch(fallback, /长按|長按/);
+    }
+  }
+});
+
 test("WhatsApp badges and summaries include the exact 100 KB sticker limit", () => {
   const { badgeEn, badgeZh, summaryEn, stickerMaxBytes } = STORE_PLATFORM_SPECS.whatsapp;
   assert.equal(stickerMaxBytes, 100 * 1024);
