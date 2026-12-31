@@ -7,6 +7,7 @@ import { STORY_THEMES } from "@/config/themes";
 import { useCopy } from "@/i18n/useCopy";
 import { groupStories, STORY_LENGTH, type StoryMode } from "@/lib/stories";
 import type { ProcessedSticker, SliceOptions } from "@/lib/slicer/sticker-processor";
+import { ExportActionError } from "./ExportActionError";
 
 interface StoryWorkshopProps {
   initialMode?: StoryMode;
@@ -30,7 +31,8 @@ export function StoryWorkshop({
     typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
   const [retry, setRetry] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [exportError, setExportError] = useState<{ id: number; message: string } | null>(null);
   const [progress, setProgress] = useState(0);
   // Group display positions up front so loading the images doesn't move the tools below.
   const storyboard = useMemo(() => mode && groupStories(
@@ -55,7 +57,8 @@ export function StoryWorkshop({
 
   useEffect(() => {
     setPreview(null);
-    setFailed(false);
+    setPreviewFailed(false);
+    setExportError(null);
     setProgress(0);
     if (!job) return;
     const controller = new AbortController();
@@ -68,7 +71,7 @@ export function StoryWorkshop({
       posterUrl = URL.createObjectURL(poster);
       setPreview({ job, blob, url, posterUrl, signal });
     }).catch(() => {
-      if (!signal.aborted) setFailed(true);
+      if (!signal.aborted) setPreviewFailed(true);
     });
     return () => {
       controller.abort();
@@ -81,12 +84,25 @@ export function StoryWorkshop({
     return `${mode}_${String(index + 1).padStart(2, "0")}.gif`;
   }
 
+  function reportExportError(message: string) {
+    setExportError(previous => ({ id: (previous?.id ?? 0) + 1, message }));
+  }
+
+  function saveFile(blob: Blob, name: string) {
+    try {
+      onDownload(blob, name);
+      setExportError(null);
+    } catch {
+      reportExportError(copy("Could not start the download. Please try again."));
+    }
+  }
+
   async function downloadAll() {
     if (!groups || !current || progress) return;
     const { signal } = current;
-    const zip = new JSZip();
-    setFailed(false);
+    setExportError(null);
     try {
+      const zip = new JSZip();
       for (const index of groups.keys()) {
         signal.throwIfAborted();
         setProgress(index + 1);
@@ -94,9 +110,9 @@ export function StoryWorkshop({
         zip.file(filename(index), await blob.arrayBuffer());
       }
       const archive = await zip.generateAsync({ type: "blob" });
-      if (!signal.aborted) onDownload(archive, `${downloadPrefix}_${mode}.zip`);
+      if (!signal.aborted) saveFile(archive, `${downloadPrefix}_${mode}.zip`);
     } catch {
-      if (!signal.aborted) setFailed(true);
+      if (!signal.aborted) reportExportError(copy("ZIP export failed. Please try again."));
     } finally {
       if (!signal.aborted) setProgress(0);
     }
@@ -181,7 +197,7 @@ export function StoryWorkshop({
               {current ? (
                 <img data-testid="story-preview" src={playing ? current.url : current.posterUrl}
                   alt={`${copy("Story GIFs")} ${selected + 1}`} className="h-full w-full object-contain" />
-              ) : failed ? (
+              ) : previewFailed ? (
                 <button type="button" className="sticker-btn bg-white px-3 py-2 text-xs font-bold" onClick={() => setRetry(retry + 1)}>
                   {copy("Retry")}
                 </button>
@@ -199,7 +215,7 @@ export function StoryWorkshop({
                 <span>GIF {selected + 1} · 240×240{current && <span className="whitespace-nowrap"> · {Math.ceil(current.blob.size / 1024)} KB</span>}</span>
               </div>
               <button type="button" data-testid="download-story" disabled={!current || !!progress}
-                onClick={() => current && onDownload(current.blob, `${downloadPrefix}_${filename(selected)}`)}
+                onClick={() => current && saveFile(current.blob, `${downloadPrefix}_${filename(selected)}`)}
                 className="sticker-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-[#FF6B6B] px-2 py-2.5 disabled:opacity-50">
                 <Download className="h-4 w-4 shrink-0" /> {copy("Download GIF")}
               </button>
@@ -209,7 +225,8 @@ export function StoryWorkshop({
                   <><Archive className="h-4 w-4 shrink-0" /> {copy("All GIFs (ZIP)")}</>
                 )}
               </button>
-              {failed && <p role="alert" className="text-[#B53838]">{copy("Could not create the GIF. Check your stickers and try again.")}</p>}
+              {previewFailed && <p role="alert" className="text-[#B53838]">{copy("Could not create the GIF. Check your stickers and try again.")}</p>}
+              {exportError && <ExportActionError key={exportError.id} message={exportError.message} />}
             </div>
           </div>
         </div>
