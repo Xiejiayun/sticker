@@ -9,6 +9,8 @@ import { groupStories, STORY_LENGTH, type StoryMode } from "@/lib/stories";
 import type { ProcessedSticker, SliceOptions } from "@/lib/slicer/sticker-processor";
 import { ExportActionError } from "./ExportActionError";
 
+const DOWNLOAD_BUTTON = "sticker-btn flex w-full cursor-pointer items-center justify-center gap-1 px-1 py-2.5 disabled:opacity-50 max-sm:flex-wrap sm:gap-2 sm:px-2";
+
 interface StoryWorkshopProps {
   initialMode?: StoryMode;
   stickerOrder: readonly number[];
@@ -125,7 +127,7 @@ export function StoryWorkshop({
   }
 
   return (
-    <section data-testid="story-workshop" className="sticker-card space-y-4 bg-[#FFFDF7] px-4 py-3 sm:px-5">
+    <section data-testid="story-workshop" className="sticker-card space-y-4 bg-[#FFFDF7] px-[12px] py-3 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-base font-black">
           <Clapperboard className="h-5 w-5 text-[#E04848]" />
@@ -160,8 +162,8 @@ export function StoryWorkshop({
         </div>
       </div>
       {groups && storyboard && (
-        <div className="grid items-center gap-4 border-t border-[#1E1B2E]/10 pt-4 lg:grid-cols-[minmax(0,1fr)_390px]">
-          <div className="min-w-0 space-y-3">
+        <div className="grid grid-cols-1 items-center gap-4 border-t border-[#1E1B2E]/10 pt-4 lg:grid-cols-[minmax(0,1fr)_390px]">
+          <div className="@container min-w-0 space-y-3">
             <div className="space-y-1 text-xs font-bold text-[#645E78]">
               <p className="font-black text-[#0F766E]">
                 {copy("{value0} stickers + {value1} GIFs · No extra credits", { value0: stickerCount, value1: groups.length })}
@@ -171,7 +173,10 @@ export function StoryWorkshop({
                 {storyboard.remaining.length > 0 && copy("Sticker #{value0} is static only.", { value0: stickerCount })}
               </p>
             </div>
-            <div dir="ltr" className={`grid grid-cols-2 gap-2 ${mode === "flip" ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+            {/* The preview takes a separate column on desktop, leaving less room for groups. */}
+            <div dir="ltr" className={`grid grid-cols-1 gap-2 ${
+              mode === "flip" ? "@min-[9rem]:grid-cols-2 @md:grid-cols-4" : "@2xs:grid-cols-2 @md:grid-cols-3"
+            }`}>
               {groups.map((group, index) => (
                 <button
                   key={index}
@@ -181,13 +186,13 @@ export function StoryWorkshop({
                   aria-pressed={index === selected}
                   disabled={!ready || progress > 0}
                   onClick={() => setSelected(index)}
-                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-xl border-2 p-1.5 disabled:cursor-wait ${
+                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-xl border-2 p-1 disabled:cursor-wait @md:gap-1 @md:p-1.5 ${
                     index === selected ? "border-[#1E1B2E] bg-[#FFF3C4]" : "border-[#1E1B2E]/10 bg-white hover:border-[#1E1B2E]/50"
                   }`}
                 >
                   <span className="text-[10px] font-black text-[#645E78]">{index + 1}</span>
                   {group.map((position, frame) => (
-                    <span key={position} className="flex min-w-0 items-center gap-0.5">
+                    <span key={position} className="contents">
                       {frame > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-[#E04848]" />}
                       <span className={`aspect-square w-10 min-w-0 ${ready ? "" : "rounded-lg bg-[#F4EFE6]"}`}>
                         {ready && <img src={stickers[position].dataUrl} alt="" className="h-full w-full object-contain" />}
@@ -198,8 +203,8 @@ export function StoryWorkshop({
               ))}
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-4 rounded-2xl bg-[#F4EFE6] p-3">
-            <div className="grid aspect-square w-40 place-items-center overflow-hidden rounded-xl bg-white">
+          <div className="flex flex-wrap items-center justify-center gap-4 rounded-2xl bg-[#F4EFE6] p-3 max-sm:px-[8px]">
+            <div className="grid aspect-square w-40 max-w-full grid-cols-1 grid-rows-1 place-items-center overflow-hidden rounded-xl bg-white">
               {current ? (
                 <img data-testid="story-preview" src={playing ? current.url : current.posterUrl}
                   alt={`${copy("Story GIFs")} ${selected + 1}`} className="h-full w-full object-contain" />
@@ -222,12 +227,12 @@ export function StoryWorkshop({
               </div>
               <button type="button" data-testid="download-story" disabled={!current || !!progress}
                 onClick={() => current && saveFile(current.blob, `${downloadPrefix}_${filename(selected)}`)}
-                className="sticker-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-[#FF6B6B] px-2 py-2.5 disabled:opacity-50">
+                className={`${DOWNLOAD_BUTTON} bg-[#FF6B6B]`}>
                 <Download className="h-4 w-4 shrink-0" /> {copy("Download GIF")}
               </button>
               <button type="button" data-testid="download-stories" disabled={!current} onClick={downloadAll}
                 aria-disabled={progress > 0 || undefined} aria-busy={progress > 0 || undefined}
-                className="sticker-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-white px-2 py-2.5 disabled:opacity-50 aria-disabled:opacity-50">
+                className={`${DOWNLOAD_BUTTON} bg-white aria-disabled:opacity-50`}>
                 {progress > 0 ? <span role="status">{copy("Packaging ZIP...")} {progress}/{groups.length}</span> : (
                   <><Archive className="h-4 w-4 shrink-0" /> {copy("All GIFs (ZIP)")}</>
                 )}

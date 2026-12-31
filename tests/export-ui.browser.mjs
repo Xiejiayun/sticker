@@ -4035,6 +4035,41 @@ test('stopped story uses the downloaded first frame through grid format changes'
   assert.deepEqual(await pixels(Buffer.from(await readPreview())), await pixels(wechat));
 });
 
+test('story groups and GIF controls fit narrow screens with enlarged text in both directions', async suite => {
+  const page = await browserFixture(suite, undefined, { distinctCells:true });
+  await page.setViewportSize({ width:320, height:560 });
+  const workshop = page.getByTestId('story-workshop');
+  for (const locale of ['en', 'ar']) {
+    await page.goto(new URL(`/${locale}/packs/view?id=${id}`, origin).href);
+    await page.getByTestId('sticker-card-8').waitFor();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      document.documentElement.style.fontSize = '150%';
+    });
+    for (const [mode, last, colors] of [['flip', 3, [140, 160]], ['comic', 2, [140, 160, 180]]]) {
+      await page.getByTestId(`export-story-${mode}`).click();
+      const group = page.getByTestId(`story-group-${last}`);
+      if (mode === 'flip') await group.press('Enter');
+      else await group.click();
+      assert.equal(await group.getAttribute('aria-pressed'), 'true');
+      const preview = page.getByTestId('story-preview');
+      await preview.waitFor();
+      const { width, height } = await preview.boundingBox();
+      assert.ok(width >= 120 && Math.abs(width - height) < 1);
+      assert.ok(await workshop.evaluate(root => {
+        const box = root.getBoundingClientRect();
+        const controls = root.querySelectorAll('button, img');
+        return root.scrollWidth <= root.clientWidth + 1 && [...controls].every(node => {
+          const r = node.getBoundingClientRect();
+          return r.left >= box.left - 1 && r.right <= box.right + 1 && r.width >= 24 && r.height >= 24;
+        });
+      }), `${locale} ${mode} should fit the card with recognizable frames`);
+      const gif = await download(page, page.getByTestId('download-story'));
+      await inspectStory(page, gif, colors, 255);
+    }
+  }
+});
+
 test('saved flip pack opens all eight groups on mobile and respects reduced motion', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4, themeId:'story-flip', distinctCells:true });
   await page.setViewportSize({ width:375, height:812 });
