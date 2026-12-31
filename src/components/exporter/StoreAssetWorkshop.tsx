@@ -73,6 +73,13 @@ const PLATFORM_ORDER: StorePlatformId[] = [
   "slack",
 ];
 
+// Keep width before height inside translated prose, including labels with several sizes.
+function withDimensions(label: string) {
+  return label.split(/(\d+\s*×\s*\d+)/).map((part, index) =>
+    index % 2 ? <bdi key={index} dir="ltr" className="whitespace-nowrap">{part}</bdi> : part
+  );
+}
+
 interface StoreAssetWorkshopProps {
   active: boolean;
   packId: string;
@@ -574,7 +581,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
         </div>
 
         <p className="rounded-xl bg-[#F4EFE6] px-3 py-2 text-[11px] font-bold leading-relaxed text-[#645E78]">
-          {copy(spec.summaryEn)}
+          {withDimensions(copy(spec.summaryEn))}
         </p>
 
         {platform === "discord" && (
@@ -594,7 +601,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                   discordMode === m.id ? "bg-[#FFF3C4]" : "bg-white"
                 }`}
               >
-                {copy(m.en)}
+                {withDimensions(copy(m.en))}
               </button>
             ))}
           </div>
@@ -667,7 +674,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <div role="group" aria-label={copy(spec.cover.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5 max-sm:px-[10px]">
               <div className={ASSET_ROW}>
                 <span className="text-xs font-black">
-                  {copy(spec.cover.labelEn)}
+                  {withDimensions(copy(spec.cover.labelEn))}
                 </span>
                 <div className={ASSET_MODES}>
                   <button
@@ -772,7 +779,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <div role="group" aria-label={copy(spec.icon.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5 max-sm:px-[10px]">
               <div className={ASSET_ROW}>
                 <span className="text-xs font-black">
-                  {copy(spec.icon.labelEn)}
+                  {withDimensions(copy(spec.icon.labelEn))}
                 </span>
                 <div className={ASSET_MODES}>
                   <button
@@ -957,7 +964,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
             <div role="group" aria-label={copy(spec.banner.labelEn)} className="rounded-2xl border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] p-3 space-y-2.5 max-sm:px-[10px]">
               <div className={ASSET_ROW}>
                 <span className="text-xs font-black">
-                  {copy(spec.banner.labelEn)}
+                  {withDimensions(copy(spec.banner.labelEn))}
                 </span>
                 <div className={ASSET_MODES}>
                   <button
@@ -1163,7 +1170,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     <div role="group" aria-label={copy(spec.rewardGuide.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2 max-sm:px-[8px]">
                       <div className={ASSET_ROW}>
                         <span className="text-xs font-black">
-                          {copy(spec.rewardGuide.labelEn)}
+                          {withDimensions(copy(spec.rewardGuide.labelEn))}
                         </span>
                         <div className={ASSET_MODES}>
                           <button
@@ -1355,7 +1362,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     <div role="group" aria-label={copy(spec.rewardThanks.labelEn)} className="rounded-xl border border-[#1E1B2E]/15 bg-white p-2.5 space-y-2 max-sm:px-[8px]">
                       <div className={ASSET_ROW}>
                         <span className="text-xs font-black">
-                          {copy(spec.rewardThanks.labelEn)}
+                          {withDimensions(copy(spec.rewardThanks.labelEn))}
                         </span>
                         <div className={ASSET_MODES}>
                           <button
@@ -1534,7 +1541,7 @@ export function StoreAssetWorkshop(props: StoreAssetWorkshopProps) {
                     : "text-[#645E78]"
               }
             >
-              {copy(item.labelEn)}
+              {withDimensions(copy(item.labelEn))}
             </span>
           </div>
         ))}
