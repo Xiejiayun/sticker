@@ -430,7 +430,6 @@ function PackWorkspace({
     function applyPackDetail(nextPack: PackDetail) {
       hasLoadedPack = true;
       consecutivePollErrors = 0;
-      setFailedSheetUrl(null);
       setPack(nextPack);
       const isNewPack = captionsPackIdRef.current !== nextPack.id;
       captionsPackIdRef.current = nextPack.id;
@@ -481,6 +480,9 @@ function PackWorkspace({
           showLoadError("Invalid pack detail");
           return;
         }
+        // Studio starts loading its sheet before the initial pack effect runs.
+        // Only a fresh detail read should clear an already reported image failure.
+        setFailedSheetUrl(null);
         applyPackDetail(detail);
 
         if (detail.status === "PENDING" || detail.status === "PROCESSING") {
