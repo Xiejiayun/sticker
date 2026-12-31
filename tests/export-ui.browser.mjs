@@ -2016,6 +2016,45 @@ test('studio: the generation message stays accurate while stickers load', async 
   }
 });
 
+test('studio: an immediate sheet failure can retry the same pack without another generation', async suite => {
+  const submissions = [], reads = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    submissions.push(pack);
+    return route.fulfill({ status:201, json:packReceipt(pack, 90) });
+  });
+  await page.route('**/api/packs/*', route => {
+    reads.push([route.request().method(), new URL(route.request().url()).pathname]);
+    return route.fulfill({ json:{ pack:submissions[0] } });
+  });
+  // Resolve before the initial pack effect runs. A network round trip can hide this race.
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    window.sheetReads = 0;
+    window.fetch = (input, init) => {
+      if (String(input.url ?? input).endsWith('/media/fixture.png') && ++window.sheetReads === 1) {
+        return Promise.resolve(new Response(null, { status:404 }));
+      }
+      return send(input, init);
+    };
+  });
+
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').getByText('Credits: 100', { exact:true }).waitFor();
+  await page.locator('#studio-prompt').fill('A round cat');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  await page.getByTestId('generate-pack-btn').click();
+  await page.getByText('Sticker sheet unavailable.', { exact:true }).waitFor({ timeout:5000 });
+  assert.equal(await page.getByTestId('generation-complete').count(), 0);
+  assert.deepEqual(reads, []);
+
+  await page.getByRole('button', { name:'Retry', exact:true }).click();
+  await page.getByTestId('sticker-card-8').waitFor();
+  assert.equal(submissions.length, 1);
+  assert.deepEqual(reads, [['GET', `/api/packs/${submissions[0].id}`]]);
+  assert.equal(await page.evaluate(() => window.sheetReads), 2);
+  assert.ok(await page.getByRole('button', { name:/Download native PNG ZIP/ }).isEnabled());
+});
+
 test('studio: static generation submits one grid pack and opens exporter immediately', async suite => {
   const requests=[];
   const page=await browserFixture(suite,(route,pack)=>{
