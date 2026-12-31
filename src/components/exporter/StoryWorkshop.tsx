@@ -10,7 +10,7 @@ import type { ProcessedSticker, SliceOptions } from "@/lib/slicer/sticker-proces
 
 interface StoryWorkshopProps {
   initialMode?: StoryMode;
-  stickerCount: number;
+  stickerOrder: readonly number[];
   stickers: ProcessedSticker[];
   masterImageUrl: string;
   sliceOptions: SliceOptions;
@@ -20,9 +20,10 @@ interface StoryWorkshopProps {
 }
 
 export function StoryWorkshop({
-  initialMode, stickerCount, stickers, masterImageUrl, sliceOptions, slicing, downloadPrefix, onDownload,
+  initialMode, stickerOrder, stickers, masterImageUrl, sliceOptions, slicing, downloadPrefix, onDownload,
 }: StoryWorkshopProps) {
   const copy = useCopy();
+  const stickerCount = stickerOrder.length;
   const [mode, setMode] = useState(initialMode);
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(() =>
@@ -42,13 +43,13 @@ export function StoryWorkshop({
     return {
       async render(index: number, signal: AbortSignal) {
         const { renderStoryGif } = await import("@/lib/slicer/story-gif");
-        const frames = groups[index].map((position) => stickers[position].index);
+        const frames = groups[index].map((position) => stickerOrder[position]);
         return renderStoryGif(masterImageUrl, sliceOptions, mode, frames, signal);
       },
     };
-  }, [masterImageUrl, sliceOptions, groups, mode, selected, ready, stickers, slicing]);
+  }, [masterImageUrl, sliceOptions, groups, mode, selected, ready, stickerOrder, slicing]);
   const [preview, setPreview] = useState<{
-    job: NonNullable<typeof job>; blob: Blob; url: string; signal: AbortSignal;
+    job: NonNullable<typeof job>; blob: Blob; url: string; posterUrl: string; signal: AbortSignal;
   } | null>(null);
   const current = preview?.job === job ? preview : null;
 
@@ -60,16 +61,19 @@ export function StoryWorkshop({
     const controller = new AbortController();
     const { signal } = controller;
     let url: string | undefined;
-    job.render(selected, signal).then((blob) => {
+    let posterUrl: string | undefined;
+    job.render(selected, signal).then(({ blob, poster }) => {
       if (signal.aborted) return;
       url = URL.createObjectURL(blob);
-      setPreview({ job, blob, url, signal });
+      posterUrl = URL.createObjectURL(poster);
+      setPreview({ job, blob, url, posterUrl, signal });
     }).catch(() => {
       if (!signal.aborted) setFailed(true);
     });
     return () => {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
+      if (posterUrl) URL.revokeObjectURL(posterUrl);
     };
   }, [job, selected, retry]);
 
@@ -86,7 +90,7 @@ export function StoryWorkshop({
       for (const index of groups.keys()) {
         signal.throwIfAborted();
         setProgress(index + 1);
-        const blob = index === selected ? current.blob : await current.job.render(index, signal);
+        const { blob } = index === selected ? current : await current.job.render(index, signal);
         zip.file(filename(index), await blob.arrayBuffer());
       }
       const archive = await zip.generateAsync({ type: "blob" });
@@ -175,7 +179,7 @@ export function StoryWorkshop({
           <div className="flex flex-wrap items-center justify-center gap-4 rounded-2xl bg-[#F4EFE6] p-3">
             <div className="grid aspect-square w-40 place-items-center overflow-hidden rounded-xl bg-white">
               {current ? (
-                <img data-testid="story-preview" src={playing ? current.url : stickers[groups[selected][0]].dataUrl}
+                <img data-testid="story-preview" src={playing ? current.url : current.posterUrl}
                   alt={`${copy("Story GIFs")} ${selected + 1}`} className="h-full w-full object-contain" />
               ) : failed ? (
                 <button type="button" className="sticker-btn bg-white px-3 py-2 text-xs font-bold" onClick={() => setRetry(retry + 1)}>

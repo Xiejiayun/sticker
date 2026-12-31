@@ -834,6 +834,47 @@ for (const [width, dims, themeId] of [[320, 3, 'daily-essentials'], [1024, 4, 's
   });
 }
 
+test('sticker polish and grid use the selected sticker file frame across platform changes', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4, distinctCells:true });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = page.locator('[data-sticker-position="4"][draggable="true"]');
+  const modal = page.getByRole('dialog');
+  const dimensions = image => image.evaluate(async node => {
+    await node.decode();
+    return [node.naturalWidth, node.naturalHeight];
+  });
+  let previous = null;
+  async function checkFrame(expected) {
+    await page.waitForFunction(last => {
+      const img = document.querySelector('[data-sticker-position="4"][draggable="true"] img');
+      return img?.complete && img.currentSrc === img.src && img.src !== last;
+    }, previous);
+    const thumbnail = card.locator('img');
+    const size = await dimensions(thumbnail);
+    assert.deepEqual(size, expected);
+    previous = await thumbnail.getAttribute('src');
+    await card.getByTitle('Click to polish').click();
+    const inspect = modal.getByLabel(/Inspect encoded file/);
+    await inspect.uncheck();
+    const preview = modal.getByRole('img', { name:'Sticker 5', exact:true });
+    assert.deepEqual(await dimensions(preview), size);
+    assert.equal(await preview.getAttribute('src'), previous);
+    await inspect.check();
+    assert.deepEqual(await dimensions(modal.getByRole('img', { name:'Encoded file' })), size);
+    await modal.getByRole('button', { name:'Close', exact:true }).click();
+    await modal.waitFor({ state:'detached' });
+  }
+  await checkFrame([66, 66]);
+  await page.getByRole('button', { name:'Store Pack', exact:true }).click();
+  const panel = page.locator('aside');
+  await panel.getByRole('button', { name:/^LINE Creators Market/ }).click();
+  await checkFrame([370, 320]);
+  await panel.getByRole('button', { name:/^WeChat Sticker Store/ }).click();
+  await checkFrame([240, 240]);
+  await page.getByRole('button', { name:'Quick Chat', exact:true }).click();
+  await checkFrame([64, 64]);
+});
+
 test('static pack: change matte, inspect real file, save PNG and compare downloaded ZIP', async suite => {
   const page=await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);
@@ -3073,6 +3114,41 @@ test('existing pack: preview matches downloaded GIF and responds to cutouts, ord
   assert.deepEqual(await zip.file('flip_04.gif').async('nodebuffer'), fourth);
   const pngZip = await JSZip.loadAsync(await download(page, page.getByRole('button', { name:/Download native PNG ZIP/ })));
   assert.equal(pngZip.file(/\.png$/).length, 9);
+});
+
+test('stopped story uses the downloaded first frame through grid format changes', async suite => {
+  const page = await browserFixture(suite, undefined, { distinctCells:true });
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('export-story-flip').click();
+  const preview = page.getByTestId('story-preview');
+  const readPreview = () => preview.evaluate(async img => {
+    await img.decode();
+    return [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())];
+  });
+  const original = await download(page, page.getByTestId('download-story'));
+  const poster = Buffer.from(await readPreview());
+  assert.equal((await sharp(poster).metadata()).pages, 1);
+  const pixels = bytes => sharp(bytes, { page:0, pages:1 }).ensureAlpha().raw().toBuffer();
+  assert.deepEqual(await pixels(poster), await pixels(original));
+
+  await page.getByRole('button', { name:'Play preview' }).click();
+  assert.deepEqual(Buffer.from(await readPreview()), original);
+  await page.getByRole('button', { name:'Stop preview' }).click();
+  assert.deepEqual(Buffer.from(await readPreview()), poster);
+
+  await page.getByRole('button', { name:'Store Pack', exact:true }).click();
+  const platform = name => page.locator('aside').getByRole('button', { name });
+  await platform(/^LINE Creators Market/).click();
+  const waitForGrid = width => page.waitForFunction(w =>
+    document.querySelector('[data-sticker-position="0"][draggable="true"] img')?.naturalWidth === w, width);
+  await waitForGrid(370);
+  const current = await preview.getAttribute('src');
+  await platform(/^WeChat Sticker Store/).click();
+  await waitForGrid(240);
+  assert.equal(await preview.getAttribute('src'), current, 'Grid size changes must not restart the story');
+  const wechat = await download(page, page.getByTestId('download-story'));
+  assert.deepEqual(await pixels(Buffer.from(await readPreview())), await pixels(wechat));
 });
 
 test('saved flip pack opens all eight groups on mobile and respects reduced motion', async suite => {

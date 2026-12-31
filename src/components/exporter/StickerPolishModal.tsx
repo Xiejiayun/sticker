@@ -21,9 +21,9 @@ import {
 } from "lucide-react";
 import type { GridSize } from "@/db/schema";
 import {
-  canvasToPreviewUrl,
-  renderSingleStickerCanvas,
   revokePreviewUrl,
+  sliceStickerPreviewCells,
+  type StickerPreviewTarget,
   type CellAdjustment,
   type SliceOptions,
 } from "@/lib/slicer/sticker-processor";
@@ -36,6 +36,7 @@ interface StickerPolishModalProps {
   masterImageUrl: string;
   gridSize: GridSize;
   sliceOptions: SliceOptions;
+  previewTarget: StickerPreviewTarget;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
   downloadLabel: string;
   nativeAlternative: React.ReactNode;
@@ -87,6 +88,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     totalCount,
     masterImageUrl,
     sliceOptions,
+    previewTarget,
     renderDownload,
     downloadLabel,
     nativeAlternative,
@@ -120,8 +122,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   const [actual, setActual] = useState(false);
   const [dimensions, setDimensions] = useState<{ url: string; width: number; height: number } | null>(null);
   const [backdrop, setBackdrop] = useState('#161616');
-  const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload }),
-    [actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload]);
+  const request = useMemo(() => ({ actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload }),
+    [actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload]);
   const [result, setResult] = useState<{ request: typeof request; url?: string; error?: string } | null>(null);
   const activeUrlRef = useRef<string | null>(null);
   const current = result?.request === request ? result : null;
@@ -131,6 +133,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     result !== null &&
     result.request.stickerIndex === request.stickerIndex &&
     result.request.actual === request.actual &&
+    result.request.previewTarget === request.previewTarget &&
     result.request.masterImageUrl === request.masterImageUrl;
   const previewUrl = sameSurface ? result.url : undefined;
   const fileError = current?.error;
@@ -146,16 +149,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
   }, []);
 
   useEffect(() => {
-    const { actual, stickerIndex, masterImageUrl, sliceOptions, renderDownload } = request;
+    const { actual, stickerIndex, masterImageUrl, sliceOptions, previewTarget, renderDownload } = request;
     if (stickerIndex === null) return;
     let cancelled = false;
     const commitUrl = (nextUrl: string) => {
       const prevUrl = activeUrlRef.current;
       activeUrlRef.current = nextUrl;
       setResult({ request, url: nextUrl });
-      if (prevUrl && prevUrl !== nextUrl) {
-        revokePreviewUrl(prevUrl);
-      }
+      // Each cache hit owns another reference, even if the URL is unchanged.
+      revokePreviewUrl(prevUrl);
     };
     const timer = setTimeout(async () => {
       try {
@@ -166,24 +168,12 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           commitUrl(nextUrl);
           return;
         }
-        const canvas = await renderSingleStickerCanvas(
-          masterImageUrl,
-          stickerIndex,
-          sliceOptions,
-          384
-        );
-        let previewObjectUrl = '';
-        try {
-          previewObjectUrl = await canvasToPreviewUrl(canvas, "image/webp", 0.9);
-        } finally {
-          canvas.width = 0;
-          canvas.height = 0;
-        }
+        const [preview] = await sliceStickerPreviewCells(masterImageUrl, sliceOptions, [stickerIndex], previewTarget);
         if (cancelled) {
-          revokePreviewUrl(previewObjectUrl);
+          revokePreviewUrl(preview.dataUrl);
           return;
         }
-        commitUrl(previewObjectUrl);
+        commitUrl(preview.dataUrl);
       } catch (error) {
         if (!cancelled) setResult({ request, error: error instanceof Error ? error.message : 'Preview failed' });
       }

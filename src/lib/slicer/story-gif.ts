@@ -122,7 +122,7 @@ export async function renderStoryGif(
   mode: StoryMode,
   cellIndices: readonly number[],
   signal: AbortSignal
-): Promise<Blob> {
+): Promise<{ blob: Blob; poster: Blob }> {
   if (cellIndices.length !== STORY_LENGTH[mode]) throw new Error("Incomplete story");
   const poses: Uint8ClampedArray[] = [];
   for (const cellIndex of cellIndices) {
@@ -138,14 +138,21 @@ export async function renderStoryGif(
   const { indexed, palette } = indexPoses(poses);
   const encoder = GIFEncoder();
   let frameIndex = 0;
+  let poster: Blob | undefined;
   for (const { pixels, delay } of storyFrames(mode, indexed)) {
     signal.throwIfAborted();
     encoder.writeFrame(pixels, SIZE, SIZE, {
       palette: frameIndex === 0 ? palette : undefined,
       transparent: true, transparentIndex: CLEAR, dispose: 2, repeat: 0, delay,
     });
+    if (frameIndex === 0) {
+      // bytes() snapshots the complete first frame. Append the GIF trailer to
+      // that copy only, preserving its exact palette, transparency and framing.
+      poster = new Blob([encoder.bytes(), new Uint8Array([0x3b])], { type: "image/gif" });
+    }
     if (++frameIndex % 4 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
   }
   encoder.finish();
-  return new Blob([encoder.bytes()], { type: "image/gif" });
+  if (!poster) throw new Error("Missing story frame");
+  return { blob: new Blob([encoder.bytes()], { type: "image/gif" }), poster };
 }

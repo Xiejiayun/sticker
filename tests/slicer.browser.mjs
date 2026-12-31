@@ -962,6 +962,26 @@ async function run() {
       assert(Math.abs(alphaAt(58, 50) - 128) <= 1, 'Paper flattened translucent details');
     }
   });
+  await test('preview cache distinguishes native, rectangular and downscaled sticker frames', async () => {
+    const sheet = canvas(300), ctx = sheet.getContext('2d');
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 300, 300);
+    ctx.fillStyle = '#151525'; ctx.fillRect(120, 120, 60, 60);
+    const url = sheet.toDataURL();
+    const opts = { gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0, autoCenter: true };
+    const native = await sliceStickerPreview(url, opts, null);
+    assert(native[4].width === 66 && native[4].height === 66, 'Native preview must fit the native frame');
+    for (const [width, height, w, h] of [[370, 320, 370, 320], [512, 512, 384, 384], [512, 320, 384, 240]]) {
+      const [cell] = await sliceStickerPreviewCells(url, opts, [4], { width, height });
+      assert(cell.width === w && cell.height === h, 'Preview frame has the wrong aspect ratio or size');
+      const image = await decode(await (await fetch(cell.dataUrl)).blob());
+      assert(image.width === w && image.height === h, 'Encoded thumbnail must match reported dimensions');
+      const row = image.getContext('2d').getImageData(0, Math.floor(h / 2), w, 1).data;
+      const ink = row.filter((value, i) => i % 4 === 0 && value < 100).length;
+      assert(Math.abs(ink - 60 * w / width) <= 1, 'Resizing changed the relative width of the subject');
+    }
+    const [again] = await sliceStickerPreviewCells(url, opts, [4], null);
+    assert(again.dataUrl === native[4].dataUrl, 'Reopening native output should reuse the original thumbnail');
+  });
   await test('autoCenter places manual edits on a stable canvas without removing the background', async () => {
     for (const paper of ['#ffe0bc', null]) {
       const sheet = canvas(360), ctx = sheet.getContext('2d');
