@@ -2594,6 +2594,26 @@ test('store ZIP download failures keep the draft and never claim a successful ex
   assert.ok(await page.evaluate(() => window.zipAttempts.length === 4 && window.zipAttempts[2] === window.zipAttempts[3]));
   await error.waitFor({ state:'detached' });
   await draft.waitFor();
+
+  // A failed Quick Chat download leaves the same submission draft available.
+  const chat = panel.getByRole('button', { name:'Quick Chat', exact:true });
+  const store = panel.getByRole('button', { name:'Store Pack', exact:true });
+  await chat.click();
+  await page.evaluate(() => { window.rejectZip = true; });
+  await panel.getByRole('button', { name:/^Download native PNG ZIP/ }).click();
+  const failed = panel.getByRole('alert').filter({ hasText:'ZIP export failed' });
+  await failed.waitFor();
+  await store.click();
+  assert.equal(await failed.isVisible(), false);
+  await panel.getByText(/Byte-limit check failed/).waitFor();
+  await download(page, draft, /_wechat_store_draft_/);
+  assert.ok(await page.evaluate(() => window.zipAttempts.at(-1) === window.zipAttempts[3]));
+
+  await chat.click();
+  await page.getByTestId('sticker-card-15').getByRole('button', { name:'Move sticker earlier' }).click();
+  await store.click();
+  assert.equal(await draft.count(), 0);
+  assert.equal(await panel.getByText(/Byte-limit check failed/).count(), 0);
 });
 
 test('late ZIP results stay with the platform and options that were actually encoded', async suite => {
@@ -2655,6 +2675,13 @@ test('late ZIP results stay with the platform and options that were actually enc
   await panel.getByText(/Exported 16 files/).waitFor();
   await panel.getByRole('button', { name:'Quick Chat', exact:true }).click();
   await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await panel.getByText(/Exported 16 files/).waitFor();
+  await panel.getByRole('button', { name:'Quick Chat', exact:true }).click();
+  const native = panel.getByRole('button', { name:/^Download native PNG ZIP/ });
+  const chatZip = await JSZip.loadAsync(await download(page, native, /_png_/), { checkCRC32:true });
+  assert.equal(chatZip.file(/\.png$/).length, 16);
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  await panel.getByText(/Verified compliant: all files meet 128×128/).waitFor();
   await panel.getByText(/Exported 16 files/).waitFor();
 
   await wechat.click();

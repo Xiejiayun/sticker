@@ -925,16 +925,13 @@ function PackWorkspace({
     const revision = storeRevision.current;
     const action = beginStickerAction({ row: "zip" });
     setExportingZip(true);
-    setLastStoreResult(null);
-    setStoreExportError(null);
     try {
-      const captionsForNames = overlayEnabled
-        ? overlayCaptions
-        : pack.slotsConfig.map((s) => s.caption);
-
       const effectiveOrder = normalizeStickerOrder(stickerOrder, packGridCount);
 
       if (exportMode === "store") {
+        // Quick Chat can export a separate file while this draft is still valid.
+        setLastStoreResult(null);
+        setStoreExportError(null);
         const result = await exportStoreSubmissionZip({
           packId: pack.id,
           masterImageUrl: pack.masterImageUrl,
@@ -970,6 +967,9 @@ function PackWorkspace({
         if (result.allWithinLimits && !downloadStoreZip(result, revision)) return;
         if (storeRevision.current === revision) setLastStoreResult(result);
       } else {
+        const captionsForNames = overlayEnabled
+          ? overlayCaptions
+          : pack.slotsConfig.map((s) => s.caption);
         const zipBlob = await exportStickerPackZip(
           pack.masterImageUrl,
           sliceOptions,
