@@ -1811,12 +1811,12 @@ function PackWorkspace({
 
                         <div className="flex flex-col gap-1.5 border-t border-[#1E1B2E]/15 bg-[#FFFDF7] p-1.5">
                           <div className="flex flex-wrap gap-1">
-                            <div className="flex grow items-center gap-1">
+                            <div className="flex min-w-0 grow flex-wrap items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => reorderSticker(displayPos, displayPos - 1)}
                                 disabled={slicing || exportingZip || displayPos === 0}
-                                className="flex h-7 min-w-6 flex-1 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                                className="flex h-7 min-w-[24px] flex-1 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
                                 title={copy("Move sticker earlier")}
                                 aria-label={copy("Move sticker earlier")}
                               >
@@ -1826,7 +1826,7 @@ function PackWorkspace({
                                 type="button"
                                 onClick={() => reorderSticker(displayPos, displayPos + 1)}
                                 disabled={slicing || exportingZip || displayPos === orderedStickers.length - 1}
-                                className="flex h-7 min-w-6 flex-1 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                                className="flex h-7 min-w-[24px] flex-1 items-center justify-center rounded-md text-[#645E78] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-30 disabled:cursor-default"
                                 title={copy("Move sticker later")}
                                 aria-label={copy("Move sticker later")}
                               >
@@ -1837,7 +1837,7 @@ function PackWorkspace({
                                   type="button"
                                   onClick={() => handleShareSticker(sticker.index)}
                                   disabled={slicing || exportingZip}
-                                  className="flex h-7 min-w-6 flex-1 items-center justify-center rounded-lg border border-[#1E1B2E]/10 bg-white text-[#645E78] hover:border-[#1E1B2E]/30 hover:bg-[#F4EFE6] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-60"
+                                  className="flex h-7 min-w-[24px] flex-1 items-center justify-center rounded-lg border border-[#1E1B2E]/10 bg-white text-[#645E78] hover:border-[#1E1B2E]/30 hover:bg-[#F4EFE6] hover:text-[#1E1B2E] cursor-pointer disabled:opacity-60"
                                   title={copy("Share / Save")}
                                   aria-label={copy("Share")}
                                 >
