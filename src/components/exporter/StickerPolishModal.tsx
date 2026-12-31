@@ -244,7 +244,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b-2 border-[#1E1B2E] bg-white px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5">
-            <span className="rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-0.5 text-xs font-black">
+            <span dir="ltr" className="rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-0.5 text-xs font-black">
               #{displayNumber} / {totalCount}
             </span>
             <h3 className="text-sm font-black sm:text-base">
@@ -253,22 +253,24 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={showPrevious}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
-              aria-label={copy("Previous sticker")}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={showNext}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
-              aria-label={copy("Next sticker")}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+            <div dir="ltr" className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={showPrevious}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
+                aria-label={copy("Previous sticker")}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={showNext}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#1E1B2E] bg-white hover:bg-[#FFF3C4] cursor-pointer"
+                aria-label={copy("Next sticker")}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
             <button
               type="button"
               data-initial-focus
