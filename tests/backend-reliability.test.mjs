@@ -14,6 +14,7 @@ import * as fonts from "../src/config/fonts.ts";
 import * as styles from "../src/config/styles.ts";
 import * as themes from "../src/config/themes.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
+import * as packErrors from "../src/lib/pack-errors.ts";
 import * as media from "../src/lib/storage/media.ts";
 import * as studioRequest from "../src/lib/studio-request.ts";
 import { createCopy } from "../src/i18n/copy.ts";
@@ -265,6 +266,7 @@ function createPacksRouteFixture(generateGrid, options = {}) {
     },
     zod: require("zod"),
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
+    "@/lib/pack-errors": packErrors,
     "@/lib/studio-request": studioRequest,
     "@/lib/pack-request-id": packRequestId,
     "@/lib/packs-list": packsList,
@@ -527,6 +529,12 @@ test("pack database failures keep query text and parameters out of receipts, his
   assert.equal(packsById.get(body.packId).errorMessage, body.error);
   const replay = await (await submit(POST)).json();
   assert.equal(replay.pack.errorMessage, body.error);
+  const stored = packsById.get(body.packId);
+  stored.errorMessage = failure.message;
+  const legacyReplay = await (await submit(POST)).json();
+  assert.equal(legacyReplay.error, body.error);
+  assert.equal(legacyReplay.pack.errorMessage, body.error);
+  assert.equal(stored.errorMessage, failure.message);
   assert.equal(state.refundCalls, 1);
   assert.equal(state.holds, 1);
 
@@ -812,6 +820,7 @@ test("GET /api/packs/[id] self-heals stale PROCESSING packs (>6m) and DELETE fil
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth": { getServerSession: async () => ({ user: { id: "user-a" } }) },
     "@/db": db,
+    "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": packRequestId,
     "@/lib/credits": credits,
     "@/lib/studio-request": studioRequest,

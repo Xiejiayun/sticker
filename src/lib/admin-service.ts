@@ -40,6 +40,7 @@ import {
   isOwnedReferenceUrl,
   isR2Configured,
 } from "@/lib/r2";
+import { packErrorMessage } from "@/lib/pack-errors";
 import { UUID_RE } from "@/lib/pack-request-id";
 
 export const STUCK_PACK_MINUTES = 10;
@@ -862,7 +863,7 @@ export async function getAdminUserDetail(userId: string) {
       captionMode: p.captionMode,
       userPrompt: p.userPrompt,
       creditsCost: p.creditsCost,
-      errorMessage: p.errorMessage,
+      errorMessage: packErrorMessage(p.errorMessage),
       masterImageUrl: await safeReadUrl(p.masterImageUrl),
       isStuck:
         (p.status === "PENDING" || p.status === "PROCESSING") &&
@@ -1150,7 +1151,7 @@ export async function listAdminPacks(params: {
       finalPrompt: r.final_prompt,
       masterImageUrl: await safeReadUrl(r.master_image_key),
       creditsCost: Number(r.credits_cost),
-      errorMessage: r.error_message,
+      errorMessage: packErrorMessage(r.error_message),
       isStuck: Boolean(r.is_stuck),
       createdAt: toIso(r.created_at),
       updatedAt: toIso(r.updated_at),

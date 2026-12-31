@@ -25,6 +25,7 @@ import {
   holdCreditsAndCreatePack,
   holdCreditsAndCreatePackWithRebate,
 } from "@/lib/credits";
+import { PACK_SAVE_UNCONFIRMED, packErrorMessage } from "@/lib/pack-errors";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import {
   decodePackCursor,
@@ -443,7 +444,8 @@ export async function POST(request: Request) {
       .from(stickerPacks)
       .where(and(eq(stickerPacks.id, packId), eq(stickerPacks.userId, userId)))
       .limit(1);
-    return rows[0] ?? null;
+    const pack = rows[0];
+    return pack ? { ...pack, errorMessage: packErrorMessage(pack.errorMessage) } : null;
   }
 
   async function buildDeduplicatedResponse(
@@ -853,7 +855,7 @@ export async function POST(request: Request) {
     } catch (err) {
       // A driver error can include SQL and the full prompt. Never persist it as a provider message.
       const classified = completionAttempted
-        ? { status: 502, code: "GENERATION_FAILED", message: "Could not confirm whether the sticker pack was saved." }
+        ? { status: 502, code: "GENERATION_FAILED", message: PACK_SAVE_UNCONFIRMED }
         : fallbackClassifyGenerationError(err, {
             aborted: signal.aborted,
             abortedMessage: "Generation timed out or the connection was closed. Please try again.",

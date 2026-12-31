@@ -10,6 +10,7 @@ import { createCopy } from "../src/i18n/copy.ts";
 import { loadMessages } from "../src/i18n/catalog.mjs";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { derivePackIdFromRequest, UUID_RE } from "../src/lib/pack-request-id.ts";
+import * as packErrors from "../src/lib/pack-errors.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
 import { STYLE_PRESETS, getStylePresetById } from "../src/config/styles.ts";
 import {
@@ -103,6 +104,7 @@ function fixture(generate, options = {}) {
     zod: require("zod"),
     "@/lib/auth": { getServerSession: async () => options.anonymous ? null : { user: { id: activeUserId } } },
     "@/lib/studio-request": { checkStudioMutation },
+    "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": { derivePackIdFromRequest, UUID_RE },
     "@/lib/packs-list": packsListMod.exports,
     "@/db": { getDb: () => db, stickerPacks: { id: "id", userId: "userId", status: "status", gridSize: "gridSize", styleId: "styleId", themeId: "themeId", captionMode: "captionMode", userPrompt: "userPrompt", slotsConfig: "slotsConfig", referenceImages: "referenceImages", creditsCost: "creditsCost", createdAt: "createdAt", masterImageUrl: "masterImageUrl", errorMessage: "errorMessage" } },

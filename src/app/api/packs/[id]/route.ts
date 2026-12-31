@@ -10,6 +10,7 @@ import {
   isOwnedReferenceUrl,
   isR2Configured,
 } from "@/lib/r2";
+import { packErrorMessage } from "@/lib/pack-errors";
 import { UUID_RE } from "@/lib/pack-request-id";
 
 const STALE_PACK_MS = 6 * 60 * 1000;
@@ -154,6 +155,7 @@ export async function GET(
   return NextResponse.json({
     pack: {
       ...pack,
+      errorMessage: packErrorMessage(pack.errorMessage),
       masterImageUrl,
       referenceImages,
     },

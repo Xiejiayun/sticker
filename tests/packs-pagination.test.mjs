@@ -13,6 +13,7 @@ import * as styles from "../src/config/styles.ts";
 import * as themes from "../src/config/themes.ts";
 import * as pricing from "../src/config/pricing.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
+import * as packErrors from "../src/lib/pack-errors.ts";
 import { checkStudioMutation } from "../src/lib/studio-request.ts";
 import { createCopy } from "../src/i18n/copy.ts";
 import { loadMessages } from "../src/i18n/catalog.mjs";
@@ -110,6 +111,7 @@ test("GET /api/packs paginates 60 packs with identical timestamps without duplic
       getCreditBalance: async () => 100,
       holdCreditsAndCreatePack: async () => assert.fail("not used"),
     },
+    "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": packRequestId,
     "@/lib/packs-list": packsList,
     "@/lib/r2": {
@@ -260,6 +262,7 @@ test("GET /api/packs avoids duplicate COUNT(*) query when unfiltered", async (t)
       getCreditBalance: async () => 100,
       holdCreditsAndCreatePack: async () => assert.fail("not used"),
     },
+    "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": packRequestId,
     "@/lib/packs-list": packsList,
     "@/lib/r2": {

@@ -11,6 +11,7 @@ import * as schema from "../src/db/schema.ts";
 import * as pricing from "../src/config/pricing.ts";
 import * as accessControl from "../src/lib/access-control.ts";
 import * as packRequestId from "../src/lib/pack-request-id.ts";
+import * as packErrors from "../src/lib/pack-errors.ts";
 import * as localeUtils from "../src/i18n/locales.ts";
 import { checkTurnstile } from "../src/lib/turnstile.ts";
 import publicRoutes from "../cloudflare/public-routes.json" with { type: "json" };
@@ -158,6 +159,7 @@ async function createAdminFixture(t, env = {}) {
     "@/lib/access-control": accessControl,
     "@/config/pricing": pricing,
     "@/lib/credits": credits,
+    "@/lib/pack-errors": packErrors,
     "@/lib/r2": r2Mock,
     "@/lib/pack-request-id": packRequestId,
   });
@@ -435,6 +437,22 @@ test("admin adjustment replays preserve subsequent credits and respect the origi
     assert.equal((await adjust("b", "set", 9, "retry")).changed, true);
     assert.equal(await credits.getCreditBalance("b"), 9);
   });
+});
+
+test("admin pack lists and user details do not show stored driver diagnostics", async t => {
+  const { pg, adminService } = await createAdminFixture(t);
+  await pg.exec(`
+    insert into "user" (id, name, email) values ('target', 'Local', 'target@example.invalid');
+    insert into sticker_packs (user_id, status, style_id, theme_id, slots_config, credits_cost, error_message)
+    values ('target', 'FAILED', 'chibi-handdrawn', 'daily-essentials', '[]', 10, 'Failed query: update sticker_packs params: local-input'),
+           ('target', 'FAILED', 'chibi-handdrawn', 'daily-essentials', '[]', 10, 'Generation timed out');
+  `);
+  for (const result of [await adminService.listAdminPacks({}), await adminService.getAdminUserDetail("target")]) {
+    assert.deepEqual(result.packs.map(p => p.errorMessage).sort(), [
+      "Could not confirm whether the sticker pack was saved.",
+      "Generation timed out",
+    ]);
+  }
 });
 
 test("admin refund conflicts if generation completes or another refund wins after the initial read", async t => {
