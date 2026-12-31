@@ -568,6 +568,36 @@ test('export selections expose the active mode, platform and companion asset cho
   assert.equal(await chat.getAttribute('aria-pressed'), 'true');
 });
 
+test('mixed-case pack links load the stored artwork and price using the canonical ID', async suite => {
+  const page = await browserFixture(suite);
+  const packId = 'aa11bb22-cc33-4d44-aa44-ffee88889999';
+  const requests = [];
+  const icon = new URL('/media/fixture.png?icon', origin).href;
+  await page.route('**/api/packs/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push([route.request().method(), path]);
+    if (path.endsWith('/assets')) return route.fulfill({ json:{ assets:{icon}, creditCost:7 } });
+    return route.fulfill({ json:{ pack:{
+      id:packId, status:'COMPLETED', gridSize:'3x3', styleId:'flat-vector', themeId:'daily-essentials',
+      userPrompt:'A cat', masterImageUrl:'/media/fixture.png', errorMessage:null,
+      createdAt:'2026-11-29T00:00:00Z', slotsConfig:[],
+    } } });
+  });
+  for (const path of ['/en/packs/view?id=' + packId.toUpperCase(), '/en/packs/' + packId.replace('cc', 'CC')]) {
+    requests.length = 0;
+    await page.goto(new URL(path, origin).href);
+    await page.getByTestId('sticker-card-8').waitFor();
+    const detail = '/api/packs/' + packId;
+    assert.deepEqual(requests, [['GET', detail]]);
+    const panel = page.getByRole('complementary');
+    await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+    await panel.getByRole('button', { name:/WeChat Sticker Store/ }).click();
+    await panel.getByText('7 credits / AI', { exact:true }).waitFor({ timeout:5000 });
+    await panel.getByRole('group', { name:/Chat Panel Icon/ }).getByRole('button', { name:'✨ AI', pressed:true }).waitFor();
+    assert.deepEqual(requests, [['GET', detail], ['GET', detail + '/assets']]);
+  }
+});
+
 test('late store assets restore untouched choices without replacing manual crops or templates', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   const endpoint = `**/api/packs/${id}/assets`;

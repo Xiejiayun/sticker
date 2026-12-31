@@ -31,6 +31,7 @@ import {
   Type,
 } from "lucide-react";
 import { BRAND } from "@/config/brand";
+import { isValidUuid } from "@/lib/pack-request-id";
 import {
   CAPTION_FONT_PRESETS,
   DEFAULT_CAPTION_FONT_ID,
@@ -213,7 +214,9 @@ export function PackExporter(props: PackExporterProps) {
       </div>
     );
   }
-  return <PackWorkspace key={owner} {...props} assetOwner={owner} />;
+  // PostgreSQL returns UUIDs in lowercase for both path and query-string links.
+  const packId = isValidUuid(props.packId) ? props.packId.toLowerCase() : props.packId;
+  return <PackWorkspace key={owner} {...props} packId={packId} assetOwner={owner} />;
 }
 
 function PackWorkspace({
