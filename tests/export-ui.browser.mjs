@@ -862,6 +862,99 @@ test('sticker polish keeps localized export labels and edit controls inside the 
   }
 });
 
+test('sticker polish shows copy and share fallback failures beside the actions and keeps edits on retry', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:320, height:520 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value:undefined });
+    Object.defineProperty(navigator, 'canShare', { value:() => window.cancelShare });
+    Object.defineProperty(navigator, 'share', { value:async () => {
+      window.shared = true;
+      throw new DOMException('Cancelled by fixture', 'AbortError');
+    } });
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download && !window.allowDownload) throw new DOMException('Blocked by fixture', 'NotAllowedError');
+      return click.call(this);
+    };
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTitle('Click to polish').first().click();
+  const modal = page.getByRole('dialog');
+  const button = name => modal.getByRole('button', { name, exact:true });
+  const shift = modal.getByRole('slider', { name:'Shift X', exact:true });
+  await shift.press('End');
+  await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; });
+
+  async function checkError(name, message) {
+    await button(name).evaluate(node => node.scrollIntoView({ block:'end' }));
+    await button(name).click();
+    const alert = modal.getByRole('alert').filter({ hasText:message });
+    await alert.waitFor();
+    assert.ok(await alert.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }), message);
+    assert.equal(await page.locator('[role="alert"]').filter({ hasText:message }).count(), 1);
+  }
+  await checkError('Copy', 'Clipboard image copy is not supported');
+  await checkError('Share', 'Could not save this sticker');
+  await page.evaluate(() => { window.cancelShare = true; });
+  await button('Share').click();
+  await page.waitForFunction(() => window.shared);
+  await modal.getByRole('alert').waitFor({ state:'detached' });
+  await page.evaluate(() => { window.allowDownload = true; window.cancelShare = false; });
+  const png = await download(page, button('Share'), /_01_original\.png$/);
+  assert.equal((await sharp(png).metadata()).format, 'png');
+  assert.equal(await shift.getAttribute('aria-valuetext'), '25%');
+  assert.equal(await modal.getByRole('alert').count(), 0);
+});
+
+test('sticker polish ignores delayed feedback after changing stickers or reopening the same sticker', async suite => {
+  const page = await browserFixture(suite);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value:{ write:() => new Promise((resolve, reject) => {
+      window.finishCopy = ok => {
+        delete window.finishCopy;
+        if (ok) resolve();
+        else reject(new DOMException('Blocked by fixture', 'NotAllowedError'));
+      };
+    }) } });
+  });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const open = page.getByTitle('Click to polish').first();
+  const modal = page.getByRole('dialog');
+  const button = name => modal.getByRole('button', { name, exact:true });
+  const startCopy = async () => {
+    await button('Copy').click();
+    await page.waitForFunction(() => !!window.finishCopy);
+  };
+  const finishCopy = ok => page.evaluate(async ok => {
+    window.finishCopy(ok);
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }, ok);
+
+  await open.click();
+  await startCopy();
+  await button('Next sticker').click();
+  await finishCopy(false);
+  assert.equal(await page.locator('[role="alert"]').filter({ hasText:'Failed to copy image' }).count(), 0);
+  await button('Previous sticker').click();
+  await startCopy();
+  await button('Close').click();
+  await open.click();
+  await finishCopy(true);
+  assert.equal(await button('Copied').count(), 0);
+
+  await startCopy();
+  await finishCopy(false);
+  await modal.getByRole('alert').filter({ hasText:'Failed to copy image' }).waitFor();
+  await startCopy();
+  await finishCopy(true);
+  await button('Copied').waitFor();
+  assert.equal(await modal.getByRole('alert').count(), 0);
+});
+
 test('export editing fields retain names and announce the displayed slider units', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

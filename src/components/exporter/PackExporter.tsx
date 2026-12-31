@@ -101,6 +101,8 @@ const StoreAssetWorkshop = dynamic(
 
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
+type StickerSuccess = { kind: "copied"; index: number } | { kind: "saved"; key: string };
+type StickerFeedback = StickerSuccess | { kind: "error"; id: number; message: string };
 
 function ToggleIndicator({ active }: { active: boolean }) {
   return active ? (
@@ -398,9 +400,17 @@ function PackWorkspace({
   const [storeExportError, setStoreExportError] = useState<string | null>(null);
   const storeRevision = useRef(0);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
-  const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [stickerFeedback, setStickerFeedback] = useState<StickerFeedback | null>(null);
+  const downloadedKey = stickerFeedback?.kind === "saved" ? stickerFeedback.key : null;
+  const copiedIndex = stickerFeedback?.kind === "copied" ? stickerFeedback.index : null;
   const [canShare, setCanShare] = useState(false);
+  const stickerAction = useRef(0);
+
+  // Returning to the same sticker must not revive a previous dialog's pending result.
+  useLayoutEffect(() => {
+    stickerAction.current++;
+    setStickerFeedback(null);
+  }, [packId, polishIndex]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -977,11 +987,30 @@ function PackWorkspace({
     return `${index}:${native ? 'original' : getSingleExportPreset()}`;
   }
 
-  async function handleDownloadSingle(index: number, native = false) {
+  function beginStickerAction() {
+    const id = ++stickerAction.current;
+    setStickerFeedback(null);
+    setError(null);
+    const current = () => viewerActive.current && stickerAction.current === id;
+    return {
+      current,
+      success(result: StickerSuccess) {
+        if (!current()) return;
+        setStickerFeedback(result);
+        setTimeout(() => setStickerFeedback(prev => prev === result ? null : prev), 1500);
+      },
+      fail(message: string) {
+        if (!current()) return;
+        if (polishIndex === null) setError(message);
+        else setStickerFeedback({ kind: "error", id, message });
+      },
+    };
+  }
+
+  async function handleDownloadSingle(index: number, native = false, action = beginStickerAction()) {
     if (!pack?.masterImageUrl) return;
     const key = singleKey(index, native);
     setDownloadingKey(key);
-    setError(null);
     try {
       const { blob, ext } = native
         ? await exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original')
@@ -989,12 +1018,9 @@ function PackWorkspace({
       const suffix = native ? 'original' : getSingleExportPreset();
       const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       triggerDownload(blob, `${BRAND.downloadPrefix}_${String(exportNumber).padStart(2, "0")}_${suffix}.${ext}`);
-      setDownloadedKey(key);
-      setTimeout(() => {
-        setDownloadedKey((prev) => (prev === key ? null : prev));
-      }, 1500);
+      action.success({ kind: "saved", key });
     } catch (err) {
-      setError(errorCopy(copy, err, "Could not save this sticker. Please try again."));
+      action.fail(errorCopy(copy, err, "Could not save this sticker. Please try again."));
     } finally {
       setDownloadingKey((prev) => (prev === key ? null : prev));
     }
@@ -1002,7 +1028,7 @@ function PackWorkspace({
 
   async function handleCopySticker(index: number) {
     if (!pack?.masterImageUrl) return;
-    setError(null);
+    const action = beginStickerAction();
     try {
       if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
         throw new DisplayError("Clipboard image copy is not supported in this browser; please download instead.");
@@ -1013,25 +1039,20 @@ function PackWorkspace({
         sliceOptions,
         getSingleExportPreset()
       );
-      if (!viewerActive.current) return;
+      if (!action.current()) return;
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
-      setCopiedIndex(index);
-      setTimeout(() => {
-        setCopiedIndex((prev) => (prev === index ? null : prev));
-      }, 1500);
+      action.success({ kind: "copied", index });
     } catch (err) {
-      setError(
-        errorCopy(copy, err, "Failed to copy image")
-      );
+      action.fail(errorCopy(copy, err, "Failed to copy image"));
     }
   }
 
   async function handleShareSticker(index: number) {
     if (!pack?.masterImageUrl || !navigator.share) return;
-    setError(null);
+    const action = beginStickerAction();
     try {
       const { blob, ext } = await renderDownload(index);
-      if (!viewerActive.current) return;
+      if (!action.current()) return;
       const mimeType = ext === "webp" ? "image/webp" : "image/png";
       const exportNumber = displayPositionOfCell(stickerOrder, index) + 1;
       const file = new File(
@@ -1040,7 +1061,7 @@ function PackWorkspace({
         { type: mimeType }
       );
       if (navigator.canShare && !navigator.canShare({ files: [file] })) {
-        await handleDownloadSingle(index);
+        await handleDownloadSingle(index, false, action);
         return;
       }
       await navigator.share({
@@ -1049,7 +1070,7 @@ function PackWorkspace({
       });
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
-      setError(errorCopy(copy, err, "Share failed"));
+      action.fail(errorCopy(copy, err, "Share failed"));
     }
   }
 
@@ -2136,6 +2157,7 @@ function PackWorkspace({
           onRetryGrid={retryGrid}
           renderDownload={renderDownload}
           downloadLabel={downloadLabel}
+          actionError={stickerFeedback?.kind === "error" ? stickerFeedback : null}
           nativeAlternative={polishIndex !== null ? nativeAlternative(polishIndex) : null}
           caption={polishIndex !== null ? (overlayCaptions[polishIndex] ?? "") : ""}
           overlayEnabled={overlayEnabled}
