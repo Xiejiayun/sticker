@@ -753,6 +753,38 @@ test('sticker polish follows the physical grid order in both writing directions'
   }
 });
 
+test('chat preview fits the message and the whole sticker inside its frame', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:640, height:750 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTitle('Click to polish').first().click();
+  const modal = page.getByRole('dialog');
+  const button = name => modal.getByRole('button', { name, exact:true });
+  const sticker = modal.getByRole('img', { name:'Sticker 1', exact:true });
+  assert.ok(await sticker.evaluate(image => {
+    const frame = image.closest('.aspect-square').getBoundingClientRect();
+    const photo = image.getBoundingClientRect();
+    return Math.abs((photo.top - frame.top) - (frame.bottom - photo.bottom)) <= 1;
+  }), 'center the plain preview inside the frame border');
+  await button('Chat').click();
+  await sticker.evaluate(async image => { await image.decode(); await document.fonts.ready; });
+  for (const mode of ['Dark Mode', 'Light Mode']) {
+    for (const size of [100, 150]) {
+      const fits = await sticker.evaluate((image, size) => {
+        document.documentElement.style.fontSize = size + '%';
+        const frame = image.closest('.aspect-square');
+        const box = frame.getBoundingClientRect();
+        const photo = image.getBoundingClientRect();
+        return photo.height > 40 && photo.width > 40 && getComputedStyle(image).objectFit === 'contain' &&
+          photo.left >= box.left && photo.right <= box.right && photo.top >= box.top && photo.bottom <= box.bottom &&
+          frame.scrollHeight <= frame.clientHeight + 1 && frame.scrollWidth <= frame.clientWidth + 1;
+      }, size);
+      assert.ok(fits, `${mode} at ${size}%`);
+    }
+    await button(mode).click();
+  }
+});
+
 test('sticker polish keeps the full counter, title and navigation visible at large text sizes', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   const lines = element => element.evaluate(node => {
