@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { DisplayError, errorCopy } from "@/i18n/errors";
 
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useLocale } from "next-intl";
@@ -266,7 +266,39 @@ function PackWorkspace({
   const [chatDark, setChatDark] = useState(false);
   const [selectedChatIndex, setSelectedChatIndex] = useState(0);
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
+  const cutoutButton = useRef<HTMLButtonElement>(null);
+  const captionButton = useRef<HTMLButtonElement>(null);
+  const settingsPanel = useRef<HTMLDivElement>(null);
+  const cutoutPanelId = useId();
+  const captionPanelId = useId();
   const [polishIndex, setPolishIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const trigger = openPopover === "cutout" ? cutoutButton : captionButton;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+
+    function dismissOutside(event: Event) {
+      const target = event.target;
+      if (!(target instanceof Node) || trigger.current?.contains(target) || settingsPanel.current?.contains(target)) return;
+      setOpenPopover(null);
+    }
+
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      setOpenPopover(null);
+      // A focused button can still be hidden behind the sticky header.
+      trigger.current?.focus({ preventScroll: true });
+      trigger.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }, { signal });
+    // A tap on plain text may not click, and an assistive click may have no pointer event.
+    document.addEventListener("pointerdown", dismissOutside, { capture: true, signal });
+    document.addEventListener("click", dismissOutside, { capture: true, signal });
+    document.addEventListener("focusin", dismissOutside, { capture: true, signal });
+    return () => listeners.abort();
+  }, [openPopover]);
 
   // Export mode & store pack state
   const [exportMode, setExportMode] = useState<ExportMode>("chat");
@@ -505,6 +537,7 @@ function PackWorkspace({
       setAiAssets({});
       setAiChoices({});
       setCellAdjustments({});
+      setOpenPopover(null);
       setPolishIndex(null);
       setDraggingPos(null);
       setDragOverPos(null);
@@ -1202,15 +1235,24 @@ function PackWorkspace({
                     <button
                       type="button"
                       onClick={() => setOpenPopover((p) => (p === "cutout" ? null : "cutout"))}
-                      className="border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
+                      className="scroll-mt-20 scroll-mb-2 border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
                       aria-label={copy("Cutout settings")}
+                      ref={cutoutButton}
+                      aria-expanded={openPopover === "cutout"}
+                      aria-controls={openPopover === "cutout" ? cutoutPanelId : undefined}
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
                   {openPopover === "cutout" && (
-                    <div className={SETTINGS_PANEL}>
+                    <div
+                      ref={settingsPanel}
+                      id={cutoutPanelId}
+                      role="group"
+                      aria-label={copy("Cutout settings")}
+                      className={SETTINGS_PANEL}
+                    >
                       <label className="flex justify-between font-bold text-xs">{copy("Soft matte (off: classic)")}<input type="checkbox" checked={softMatte} onChange={event => { setSoftMatte(event.target.checked); if (event.target.checked) toggleTransparentBackground(true); }} /></label>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
                         <span>{copy("Smart Seam Slicing")}</span>
@@ -1297,15 +1339,24 @@ function PackWorkspace({
                     <button
                       type="button"
                       onClick={() => setOpenPopover((p) => (p === "caption" ? null : "caption"))}
-                      className="border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
+                      className="scroll-mt-20 scroll-mb-2 border-l border-[#1E1B2E]/20 px-2 py-1 hover:bg-[#FFF3C4] cursor-pointer"
                       aria-label={copy("Caption style")}
+                      ref={captionButton}
+                      aria-expanded={openPopover === "caption"}
+                      aria-controls={openPopover === "caption" ? captionPanelId : undefined}
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
                   {openPopover === "caption" && (
-                    <div className={SETTINGS_PANEL}>
+                    <div
+                      ref={settingsPanel}
+                      id={captionPanelId}
+                      role="group"
+                      aria-label={copy("Caption style")}
+                      className={SETTINGS_PANEL}
+                    >
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
                         <span>{copy("Enable Caption Overlay")}</span>
                         <input

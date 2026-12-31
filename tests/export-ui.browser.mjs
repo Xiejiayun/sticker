@@ -562,6 +562,60 @@ test('export cards fit localized copy feedback and download labels at 320px', as
   assert.deepEqual(clipped, []);
 });
 
+test('export settings dismiss on Escape or outside interaction without trapping focus', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const focused = control => control.evaluate(node => document.activeElement === node);
+  const names = ['Cutout settings', 'Caption style'];
+  for (const name of names) {
+    const trigger = page.getByRole('button', { name, exact:true });
+    const panel = page.getByRole('group', { name, exact:true });
+    const first = panel.getByRole('checkbox').first();
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+    await trigger.press('Enter');
+    await panel.waitFor();
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.ok(await panel.getAttribute('id'));
+    assert.equal(await trigger.getAttribute('aria-controls'), await panel.getAttribute('id'));
+
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(first));
+    const initial = await first.isChecked();
+    await page.keyboard.press('Space');
+    assert.equal(await first.isChecked(), !initial);
+    await first.dispatchEvent('keydown', { key:'Escape', isComposing:true });
+    await first.dispatchEvent('keydown', { key:'Escape', keyCode:229 });
+    assert.ok(await panel.isVisible());
+    await trigger.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 20));
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state:'detached' });
+    assert.ok(await focused(trigger));
+    assert.ok(await trigger.evaluate(node =>
+      node.getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom
+    ), 'Escape should reveal the focused settings button below the sticky header');
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+
+    await trigger.press('Enter');
+    assert.equal(await first.isChecked(), !initial);
+    await panel.locator('button, input').last().press('Tab');
+    await panel.waitFor({ state:'detached' });
+    assert.equal(await focused(trigger), false);
+
+    await trigger.click();
+    await panel.waitFor();
+    await page.locator('footer p').first().dispatchEvent('pointerdown', { pointerType:'touch' });
+    await panel.waitFor({ state:'detached' });
+  }
+
+  await page.getByRole('button', { name:names[0] }).click();
+  await page.getByRole('button', { name:names[1] }).click();
+  assert.equal(await page.getByRole('group', { name:names[0] }).count(), 0);
+  await page.getByRole('group', { name:names[1] }).waitFor();
+  await page.locator('footer p').first().click();
+  assert.equal(await page.getByRole('group', { name:names[1] }).count(), 0);
+});
+
 test('export settings and font names fit narrow screens in both writing directions', async suite => {
   const page = await browserFixture(suite);
   for (const locale of ['en', 'de', 'ar']) {
@@ -572,7 +626,7 @@ test('export settings and font names fit narrow screens in both writing directio
     for (const name of ['Cutout settings', 'Caption style']) {
       const trigger = page.getByRole('button', { name:copy(name), exact:true });
       await trigger.click();
-      const panel = trigger.locator('../..').locator('.sticker-card');
+      const panel = page.getByRole('group', { name:copy(name), exact:true });
       await panel.waitFor();
       for (const [width, size] of [[320, 100], [360, 100], [640, 100], [320, 125]]) {
         await page.setViewportSize({ width, height:600 });
