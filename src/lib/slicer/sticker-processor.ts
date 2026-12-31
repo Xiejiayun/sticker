@@ -904,10 +904,10 @@ export function findAlphaBounds(
 
 function findNonBgBounds(
   imageData: ImageData,
-  tolerance: number
+  tolerance: number,
+  [bgR, bgG, bgB]: [number, number, number]
 ): BoundingBox | null {
   const { width: w, height: h, data } = imageData;
-  const [bgR, bgG, bgB] = estimateBackgroundColor(data, w, h);
   const tolSq = Math.max(18, tolerance) ** 2 * 3;
   let minX = w;
   let minY = h;
@@ -923,79 +923,62 @@ function findNonBgBounds(
     return dr * dr + dg * dg + db * db > tolSq;
   };
 
-  if (w > 256 && h > 256) {
-    // Fast coarse scan (stride 2 -> 4x fewer pixels) followed by exact boundary refinement
-    const step = 2;
-    for (let y = 0; y < h; y += step) {
-      for (let x = 0; x < w; x += step) {
-        if (isForeground(x, y)) {
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-
-    if (maxX >= minX && maxY >= minY) {
-      // Refine top strip [max(0, minY - step + 1) .. minY - 1]
-      for (let y = Math.max(0, minY - step + 1); y < minY; y++) {
-        for (let x = 0; x < w; x++) {
-          if (isForeground(x, y)) {
-            minY = y;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            break;
-          }
-        }
-      }
-      // Refine bottom strip [maxY + 1 .. min(h - 1, maxY + step - 1)]
-      for (let y = Math.min(h - 1, maxY + step - 1); y > maxY; y--) {
-        for (let x = 0; x < w; x++) {
-          if (isForeground(x, y)) {
-            maxY = y;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            break;
-          }
-        }
-      }
-      // Refine left strip [max(0, minX - step + 1) .. minX - 1]
-      for (let x = Math.max(0, minX - step + 1); x < minX; x++) {
-        for (let y = minY; y <= maxY; y++) {
-          if (isForeground(x, y)) {
-            minX = x;
-            break;
-          }
-        }
-      }
-      // Refine right strip [maxX + 1 .. min(w - 1, maxX + step - 1)]
-      for (let x = Math.min(w - 1, maxX + step - 1); x > maxX; x--) {
-        for (let y = minY; y <= maxY; y++) {
-          if (isForeground(x, y)) {
-            maxX = x;
-            break;
-          }
-        }
-      }
-      return { minX, minY, maxX, maxY };
-    }
-    // Coarse scan found nothing (e.g. 1px detail strictly on odd coords); fall through to exact scan
-  }
-
+  // A detached one-pixel detail can fall between samples on a coarse grid.
+  // Only the first and last foreground pixels of each row can extend the bounds.
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (isForeground(x, y)) {
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
-      }
-    }
+    let left = 0;
+    while (left < w && !isForeground(left, y)) left++;
+    if (left === w) continue;
+
+    let right = w - 1;
+    while (right > left && !isForeground(right, y)) right--;
+    if (left < minX) minX = left;
+    if (right > maxX) maxX = right;
+    if (minY === h) minY = y;
+    maxY = y;
   }
 
   if (maxX < minX || maxY < minY) return null;
   return { minX, minY, maxX, maxY };
+}
+
+interface AutoCenterFrame {
+  gridSize: GridSize;
+  smartSeam: boolean;
+  tolerance: number;
+  bounds: BoundingBox | null;
+  background: [number, number, number] | null;
+}
+
+// Keep only the last measurement per cell, never the canvas or its pixels.
+const autoCenterFrames = new WeakMap<HTMLImageElement, Map<number, AutoCenterFrame>>();
+
+function getAutoCenterFrame(
+  img: HTMLImageElement,
+  ctx: CanvasRenderingContext2D,
+  index: number,
+  options: SliceOptions,
+  tolerance: number
+): AutoCenterFrame {
+  // For a given sheet, the grid and seam mode determine the source rect and mask.
+  const { gridSize } = options;
+  const smartSeam = Boolean(options.smartSeam);
+  const frames = autoCenterFrames.get(img);
+  const hit = frames?.get(index);
+  if (hit && hit.gridSize === gridSize && hit.smartSeam === smartSeam && hit.tolerance === tolerance) {
+    return hit;
+  }
+
+  const { width, height } = ctx.canvas;
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const background = hasImageNativeAlpha(pixels) ? null : estimateBackgroundColor(pixels.data, width, height);
+  const bounds = background ? findNonBgBounds(pixels, tolerance, background) : findAlphaBounds(pixels, 1);
+  const frame = { gridSize, smartSeam, tolerance, background, bounds };
+  if (!evictedImages.has(img)) {
+    if (frames) frames.set(index, frame);
+    else autoCenterFrames.set(img, new Map([[index, frame]]));
+  }
+  return frame;
 }
 
 interface SeamBounds {
@@ -2516,14 +2499,7 @@ function processSingleCell(
     }
 
     // Optional autoCenter for cells (preserves native transparency; trims opaque background margins)
-    const imgData = cellCtx.getImageData(0, 0, nativeW, nativeH);
-    const nativeAlpha = hasImageNativeAlpha(imgData);
-    const [bgR, bgG, bgB] = nativeAlpha
-      ? [0, 0, 0]
-      : estimateBackgroundColor(imgData.data, nativeW, nativeH);
-    const bounds = nativeAlpha
-      ? findAlphaBounds(imgData, 1)
-      : findNonBgBounds(imgData, cellTolerance);
+    const { background, bounds } = getAutoCenterFrame(img, cellCtx, cellIndex, options, cellTolerance);
     if (!bounds && !targetDims && !hasCropAdjustment) {
       return finalizeCellCanvas(cellCanvas, options, cellIndex);
     }
@@ -2550,8 +2526,8 @@ function processSingleCell(
     output.width = outW;
     output.height = outH;
     const ctx = output.getContext("2d")!;
-    if (!nativeAlpha) {
-      ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+    if (background) {
+      ctx.fillStyle = `rgb(${background.join(",")})`;
       ctx.fillRect(0, 0, outW, outH);
     }
     drawScaledRegion(

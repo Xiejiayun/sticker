@@ -1028,6 +1028,58 @@ async function run() {
     const [again] = await sliceStickerPreviewCells(url, opts, [4], null);
     assert(again.dataUrl === native[4].dataUrl, 'Reopening native output should reuse the original thumbnail');
   });
+  await test('autoCenter keeps detached one-pixel marks around a large opaque sticker', async () => {
+    const sheet = canvas(900), ctx = sheet.getContext('2d');
+    ctx.fillStyle = '#fff5ed';
+    ctx.fillRect(0, 0, 900, 900);
+    ctx.translate(300, 300);
+    ctx.fillStyle = '#151525';
+    ctx.fillRect(80, 80, 110, 130);
+    // The main shape covers even samples. These four extremes are on odd rows or columns.
+    ctx.fillStyle = '#dc3528';
+    ctx.fillRect(31, 63, 1, 91);
+    ctx.fillRect(229, 89, 1, 1);
+    ctx.fillRect(55, 33, 55, 1);
+    ctx.fillRect(127, 231, 1, 1);
+    const options = { gridSize: '3x3', removeBackground: false, autoCenter: true, tolerance: 32, whiteBorderPx: 0 };
+    const url = sheet.toDataURL();
+    // The full subject spans 199×199 pixels. Native padding is 10px on each side.
+    for (const [preset, side, pad] of [['original', 219, 10], ['wechat', 240, 21]]) {
+      const image = await decode(await exportSingleStickerPng(url, 4, options, preset));
+      matchesCrop(image, sheet, 331 - pad, 333 - pad, side, side);
+    }
+  });
+  await test('autoCenter reuses measurements across edits but respects cell tolerance, grid and sheet', async () => {
+    const sheet = canvas(1200), ctx = sheet.getContext('2d');
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 1200, 1200);
+    ctx.fillStyle = '#151525'; ctx.fillRect(80, 120, 60, 60);
+    ctx.fillStyle = '#c8c8c8'; ctx.fillRect(325, 121, 1, 1);
+    const paper = sheet.toDataURL();
+    ctx.clearRect(0, 0, 1200, 1200);
+    ctx.fillStyle = '#151525'; ctx.fillRect(90, 110, 40, 40);
+    const transparent = sheet.toDataURL();
+    const options = { gridSize: '3x3', removeBackground: false, autoCenter: true, tolerance: 32, whiteBorderPx: 0 };
+    const read = CanvasRenderingContext2D.prototype.getImageData;
+    let reads = 0;
+    CanvasRenderingContext2D.prototype.getImageData = function (x, y, w, h, ...rest) {
+      if (w === 400 && h === 400) reads++;
+      return read.call(this, x, y, w, h, ...rest);
+    };
+    const width = async (url, settings) => (await decode(await exportSingleStickerPng(url, 0, settings, 'original'))).width;
+    try {
+      assert(await width(paper, options) === 270, 'Missing pale mark');
+      for (const zoom of [0.75, 1.25]) {
+        assert(await width(paper, { ...options, cellAdjustments: { 0: { zoom } } }) === 270, 'Zoom changed the frame');
+      }
+      assert(reads === 1, `Expected a single measurement across zoom changes, got ${reads}`);
+      assert(await width(transparent, options) === 44, 'Reused another sheet');
+      assert(await width(paper, { ...options, cellAdjustments: { 0: { tolerance: 64 } } }) === 66, 'Stale tolerance');
+      assert(await width(paper, options) === 270, 'Stale override');
+      assert(await width(paper, { ...options, gridSize: '4x4' }) === 66, 'Reused a different grid');
+    } finally {
+      CanvasRenderingContext2D.prototype.getImageData = read;
+    }
+  });
   await test('autoCenter places manual edits on a stable canvas without removing the background', async () => {
     for (const paper of ['#ffe0bc', null]) {
       const sheet = canvas(360), ctx = sheet.getContext('2d');
