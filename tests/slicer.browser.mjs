@@ -876,6 +876,27 @@ async function run() {
       assert(alphaAtOrig(370, 340) === 255, `${fmt}: outer white right sleeve was damaged (alpha=${alphaAtOrig(370, 340)})`);
     }
   });
+  await test('uncentered zoom and shift sample only the chosen sticker, even at a touching edge', async () => {
+    for (const paper of ['#f2dfbb', null]) {
+      const sheet = canvas(300), ctx = sheet.getContext('2d');
+      if (paper) { ctx.fillStyle = paper; ctx.fillRect(0, 0, 300, 300); }
+      ctx.fillStyle = '#fc0400'; ctx.fillRect(18, 18, 264, 264);
+      ctx.fillStyle = '#1010e0'; ctx.fillRect(100, 100, 100, 100);
+      const options = {
+        gridSize: '3x3', removeBackground: false, tolerance: 32, whiteBorderPx: 0,
+        smartSeam: false, autoCenter: false, pixelEdges: true,
+        cellAdjustments: { 4: { zoom: 0.8, offsetX: 0.2, offsetY: -0.2 } },
+      };
+      for (const [preset, side, start] of [['original', 100, 0], ['wechat', 240, 70]]) {
+        const expected = canvas(side), paint = expected.getContext('2d');
+        if (paper) { paint.fillStyle = paper; paint.fillRect(start, start, 100, 100); }
+        // An 80px cell shifted 16px on each axis leaves only 74px inside the frame.
+        paint.fillStyle = '#1010e0'; paint.fillRect(start + 26, start, 74, 74);
+        const png = await exportSingleStickerPng(sheet.toDataURL(), 4, options, preset);
+        matchesCrop(await decode(png), expected, 0, 0, side, side);
+      }
+    }
+  });
   await test('autoCenter places manual edits on a stable canvas without removing the background', async () => {
     for (const paper of ['#ffe0bc', null]) {
       const sheet = canvas(360), ctx = sheet.getContext('2d');
