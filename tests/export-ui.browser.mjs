@@ -2993,6 +2993,66 @@ test('late ZIP results stay with the platform and options that were actually enc
   assert.equal(await failed.count(), 0);
 });
 
+test('Arabic export dimensions show width before height in labels, downloads and previews', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value:() => { throw new Error('Unexpected share'); } });
+  });
+  const copy = createCopy(JSON.parse(await readFile(new URL('../src/messages/ar.json', import.meta.url), 'utf8')));
+  await page.goto(new URL(`/ar/packs/view?id=${id}`, origin).href);
+  const card = page.getByTestId('sticker-card-0');
+  await card.waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:copy('Store Pack'), exact:true }).click();
+  const platforms = panel.getByRole('group', { name:copy('1. Target Platform') });
+
+  // The DOM string is identical when the browser displays the two numbers in reverse.
+  async function checkSizes(scope, expected) {
+    const sizes = await scope.locator('bdi').evaluateAll(labels => labels.flatMap(label => {
+      const match = label.textContent.match(/^(\d+)×(\d+)/);
+      if (!match || match[1] === match[2]) return [];
+      const digits = [];
+      const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (walk.nextNode()) {
+        const node = walk.currentNode;
+        for (const digit of node.data.matchAll(/\d/g)) {
+          range.setStart(node, digit.index);
+          range.setEnd(node, digit.index + 1);
+          digits.push(range.getBoundingClientRect());
+        }
+      }
+      const first = digits[0], last = digits.at(-1);
+      return [first.x < last.x && Math.abs(first.y - last.y) < 2 ? match[0] : 'incorrect visual order for ' + match[0]];
+    }));
+    assert.deepEqual(sizes.sort(), expected.sort());
+  }
+
+  await platforms.getByRole('button', { name:copy('WeChat Sticker Store') }).click();
+  await panel.getByRole('group', { name:copy('Detail Banner (750×400 No Text)'), exact:true }).waitFor();
+  await checkSizes(panel, ['750×400', '750×400', '750×560']);
+  await platforms.getByRole('button', { name:copy('LINE Creators Market') }).click();
+  const label = '370×320 PNG';
+  const save = card.getByRole('button', { name:label, exact:true });
+  await save.waitFor();
+  await checkSizes(panel, ['370×320', '370×320', '96×74', '96×74', '96×74']);
+  await checkSizes(save, ['370×320']);
+  assert.equal(await save.getAttribute('title'), `${copy('Save sticker')} · \u2066${label}\u2069`);
+  assert.equal(await save.evaluate(node => getComputedStyle(node).direction), 'rtl');
+
+  await card.getByTitle(copy('Click to polish')).press('Enter');
+  const modal = page.getByRole('dialog');
+  await modal.getByLabel(copy('Inspect encoded file (1:1)'), { exact:true }).check();
+  await modal.getByText(/370×320 px/).waitFor();
+  await checkSizes(modal, ['370×320', '370×320']);
+  await page.setViewportSize({ width:320, height:800 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await modal.getByRole('button', { name:copy('Share'), exact:true }).waitFor();
+  await checkSizes(modal, ['370×320', '370×320']);
+  const file = await download(page, modal.getByRole('button', { name:label, exact:true }), /_01_line\.png$/);
+  assert.deepEqual([file.readUInt32BE(16), file.readUInt32BE(20)], [370, 320]);
+});
+
 test('store cards identify the small file and offer native detail without changing cutout or store mode', async suite => {
   const page=await browserFixture(suite,undefined,{dims:4,cellSize:512});
   await page.goto(new URL(`/en/packs/view?id=${id}`,origin).href);

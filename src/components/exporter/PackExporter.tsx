@@ -1207,8 +1207,12 @@ function PackWorkspace({
     return Number.isInteger(parsed) && parsed >= 0 && parsed < totalCount ? parsed : null;
   }
 
-  const downloadLabel = exportMode === 'store' ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
+  const downloadText = exportMode === "store"
+    ? `${storeTarget.width}×${storeTarget.height} ${storeTarget.ext.toUpperCase()}`
     : copy("Native PNG");
+  const downloadLabel = exportMode === "store" ? <bdi dir="ltr">{downloadText}</bdi> : downloadText;
+  // A plain-text tooltip needs the Unicode equivalents of the label's LTR isolate.
+  const downloadTitle = locale === "ar" && exportMode === "store" ? `\u2066${downloadText}\u2069` : downloadText;
 
   function downloadWarning(key: string, surface: "grid" | "dialog") {
     if (surface === "grid" && polishIndex !== null) return null;
@@ -1946,7 +1950,7 @@ function PackWorkspace({
                                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                                 : "border-[#1E1B2E]/15 bg-white text-[#1E1B2E] hover:border-[#0F766E]/40 hover:bg-[#B8F2E6]"
                             }`}
-                            title={`${copy("Save sticker")} · ${downloadLabel}`}
+                            title={`${copy("Save sticker")} · ${downloadTitle}`}
                           >
                             {isDownloading ? (
                               <Loader2 className="h-3 w-3 shrink-0 animate-spin" />

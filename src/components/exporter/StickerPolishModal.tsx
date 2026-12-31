@@ -44,7 +44,7 @@ interface StickerPolishModalProps {
   previewTarget: StickerPreviewTarget;
   onRetryGrid: () => void;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
-  downloadLabel: string;
+  downloadLabel: React.ReactNode;
   actionError: React.ReactNode;
   nativeAlternative: React.ReactNode;
   caption: string;
@@ -392,7 +392,11 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
 
             {/* Surface Selector */}
             <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={actual} onChange={event => setActual(event.target.checked)} />{copy("Inspect encoded file (1:1)")}</label>
-            {actual && dimensions && dimensions.url === previewUrl && <p className="text-xs font-bold">{copy("File size")}: {dimensions.width}×{dimensions.height} px</p>}
+            {actual && dimensions && dimensions.url === previewUrl && (
+              <p className="text-xs font-bold">
+                {copy("File size")}: <bdi dir="ltr">{dimensions.width}×{dimensions.height} px</bdi>
+              </p>
+            )}
             {actual ? (
               <select aria-label={copy("File backdrop")} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
                 <option value="#161616">{copy("Black")}</option>
@@ -404,8 +408,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             )}
 
             {/* Quick Export Buttons */}
-            <div className="flex items-center gap-2 pt-1">
-              <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <div className="flex min-w-0 grow basis-30 flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => onCopySticker(stickerIndex)}
