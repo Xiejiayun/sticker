@@ -99,7 +99,7 @@ async function fallbackRunWithWaitUntil<T>(
       return await task();
     } catch (err) {
       if (attempt < retries) continue;
-      console.error(`[${label}] Failed:`, err);
+      console.error(`[${label}] Failed`, err instanceof Error ? err.name : typeof err);
       return null;
     }
   }
@@ -634,7 +634,7 @@ export async function POST(request: Request) {
         return buildDeduplicatedResponse(existing);
       }
     }
-    console.error(`[pack:${packId}] Failed to create sticker pack record:`, err);
+    console.error(`[pack:${packId}] Failed to create sticker pack record`, err instanceof Error ? err.name : typeof err);
     return NextResponse.json(
       { error: "Failed to create sticker pack" },
       { status: 500 }
@@ -851,12 +851,16 @@ export async function POST(request: Request) {
         }
       );
     } catch (err) {
-      const classified = fallbackClassifyGenerationError(err, {
-        aborted: signal.aborted,
-        abortedMessage: "Generation timed out or the connection was closed. Please try again.",
-        fallbackMessage: "Generation failed",
-      });
-      console.error(`[pack:${packId}] Generation failed (${classified.code}):`, err);
+      // A driver error can include SQL and the full prompt. Never persist it as a provider message.
+      const classified = completionAttempted
+        ? { status: 502, code: "GENERATION_FAILED", message: "Could not confirm whether the sticker pack was saved." }
+        : fallbackClassifyGenerationError(err, {
+            aborted: signal.aborted,
+            abortedMessage: "Generation timed out or the connection was closed. Please try again.",
+            fallbackMessage: "Generation failed",
+          });
+      const stage = completionAttempted ? "Completion unconfirmed" : "Generation failed";
+      console.error(`[pack:${packId}] ${stage} (${classified.code})`, err instanceof Error ? err.name : typeof err);
 
       // The guarded refund waits for an in-flight completion on the same row.
       const refundResult = await fallbackRunWithWaitUntil(

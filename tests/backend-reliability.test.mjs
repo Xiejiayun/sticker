@@ -219,7 +219,7 @@ function createPacksRouteFixture(generateGrid, options = {}) {
         where: (whereCond) => {
           const execute = async () => {
             if (options.failCompletedUpdate && values.status === "COMPLETED") {
-              throw new Error("Simulated Neon outage");
+              throw options.failCompletedUpdate;
             }
             const id = extractPackId(whereCond);
             const allowedStatuses = extractInArrayStatuses(whereCond);
@@ -294,6 +294,7 @@ function createPacksRouteFixture(generateGrid, options = {}) {
       getCreditBalance: async () => state.balance,
       holdCreditsAndCreatePackWithRebate: options.holdWithRebate,
       holdCreditsAndCreatePack: async (input) => {
+        if (options.failHold) throw options.failHold;
         state.holds++;
         state.initialStatuses.push(input.initialStatus ?? "PENDING");
         state.balance -= input.creditsCost;
@@ -490,6 +491,49 @@ test("POST /api/packs self-heals stale PROCESSING packs on clientRequestId dedup
   assert.equal(body.remainingBalance, 100);
   assert.equal(fx.state.refundCalls, 1);
   assert.equal(fx.state.holds, 0);
+});
+
+test("pack database failures keep query text and parameters out of receipts, history and logs", async t => {
+  const marker = "local-input-marker";
+  const failure = Object.assign(new Error(`Failed query: update sticker_packs params: ${marker}`), {
+    query: "update sticker_packs", params: [marker],
+  });
+  const logs = [];
+  for (const level of ["warn", "error"]) {
+    t.mock.method(console, level, (...args) => logs.push(String(args), JSON.stringify(args)));
+  }
+  const submit = POST => POST(new Request(`${ORIGIN}/api/packs`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify({
+      clientRequestId: "12345678-1234-4234-8234-123456789abc",
+      gridSize: "3x3", styleId: "chibi-handdrawn", themeId: "daily-essentials",
+      captionMode: "en", userPrompt: "cat",
+    }),
+  }));
+  const generate = async () => ({ imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/webp" });
+  const failedHold = createPacksRouteFixture(generate, { failHold: failure });
+  assert.equal((await submit(failedHold.POST)).status, 500);
+  assert.equal(failedHold.state.holds, 0);
+
+  const { POST, state, packsById } = createPacksRouteFixture(generate, { failCompletedUpdate: failure });
+  const result = await submit(POST);
+  const body = await result.json();
+  assert.equal(result.status, 502);
+  assert.equal(body.code, "GENERATION_FAILED");
+  assert.equal(body.remainingBalance, 100);
+  assert.equal(body.error, "Could not confirm whether the sticker pack was saved.");
+  assert.equal(body.pack.errorMessage, body.error);
+  assert.equal(packsById.get(body.packId).errorMessage, body.error);
+  const replay = await (await submit(POST)).json();
+  assert.equal(replay.pack.errorMessage, body.error);
+  assert.equal(state.refundCalls, 1);
+  assert.equal(state.holds, 1);
+
+  const task = async () => { throw failure; };
+  assert.equal(await studioRequest.runWithWaitUntil(task, "fixture:refund"), null);
+  assert.match(logs.join(" "), /fixture:refund/);
+  assert.doesNotMatch(JSON.stringify([body, replay, logs]), /local-input-marker|update sticker_packs|Failed query/);
 });
 
 for (const completionReply of ["lost", "replayed"]) {
