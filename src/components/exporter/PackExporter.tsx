@@ -118,6 +118,11 @@ function ToggleIndicator({ active }: { active: boolean }) {
 // Anchor to the whole toolbar until the canvas has room below each button.
 const SETTINGS_PANEL = "sticker-card absolute start-0 top-full z-30 w-72 max-w-full space-y-3 bg-white p-3.5 wrap-anywhere @lg:mt-2 @lg:max-w-none";
 
+// One byte over a whole KB must still appear larger than the limit.
+function displayFileSizeKb(bytes: number): number {
+  return Number((bytes / 1024).toFixed(3));
+}
+
 function masterSheetFileExtension(masterImageUrl: string): "png" | "webp" | "jpg" | "svg" {
   try {
     const pathname = new URL(masterImageUrl, "https://sticker.local").pathname.toLowerCase();
@@ -2196,7 +2201,7 @@ function PackWorkspace({
                         <li key={file.path} className="flex items-center justify-between gap-2">
                           <span className="truncate">{file.path}</span>
                           <span className="shrink-0 font-bold text-[#B45309]">
-                            {(file.bytes / 1024).toFixed(1)}KB &gt; {Math.round(file.maxBytes / 1024)}KB
+                            {displayFileSizeKb(file.bytes)}KB &gt; {displayFileSizeKb(file.maxBytes)}KB
                           </span>
                         </li>
                       ))}

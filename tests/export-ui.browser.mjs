@@ -2813,6 +2813,42 @@ test('the 1:1 store icon uses the current platform dimensions and keeps a live c
   }
 });
 
+test('oversized files show the difference even one byte past the limit', async suite => {
+  const page = await browserFixture(suite, undefined, { dims:4 });
+  await page.goto(new URL('/en/packs/view?id=' + id, origin).href);
+  await page.getByTestId('sticker-card-15').waitFor();
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack' }).click();
+  await panel.getByRole('button', { name:/^WeChat Sticker Store/ }).click();
+  await page.evaluate(() => {
+    // Pad each JPEG to a fixed size across retries, including one exactly at its limit.
+    const sizes = { 400:80 * 1024 + 1, 560:500 * 1024 + 51, 750:500 * 1024 };
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      const size = sizes[this.height];
+      if (this.width !== 750 || type !== 'image/jpeg' || !size) return encode.call(this, done, type, quality);
+      return encode.call(this, blob => done(new Blob([blob, new Uint8Array(size - blob.size)], { type })), type, quality);
+    };
+  });
+  await panel.getByRole('button', { name:/^Export WeChat/ }).click();
+  const alert = panel.getByRole('alert').filter({ hasText:'Byte-limit check failed' });
+  const draft = alert.getByRole('button', { name:'Download Draft ZIP Anyway' });
+  const zip = await JSZip.loadAsync(await download(page, draft, /_wechat_store_draft_/), { checkCRC32:true });
+  const files = alert.getByRole('listitem');
+  assert.equal(await files.count(), 2);
+  for (const [path, limit, extra] of [
+    ['05_详情页横幅_750x400.jpg', 80, 1], ['06_赞赏引导图_750x560.jpg', 500, 51],
+  ]) {
+    const bytes = (await zip.file(path).async('nodebuffer')).length;
+    assert.equal(bytes, limit * 1024 + extra);
+    const text = await files.filter({ hasText:path }).innerText();
+    const match = text.match(/([\d.]+)KB > (\d+)KB/);
+    assert.ok(match && Number(match[1]) > limit && Number(match[2]) === limit, text);
+    assert.equal(Math.round(Number(match[1]) * 1024), bytes);
+  }
+  assert.equal((await zip.file('07_赞赏致谢图_750x750.jpg').async('nodebuffer')).length, 500 * 1024);
+});
+
 test('store ZIP download failures keep the draft and never claim a successful export', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.setViewportSize({ width:320, height:540 });
