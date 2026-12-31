@@ -2100,6 +2100,37 @@ test('rendering the store icon keeps the selected thumbnail in place', async sui
   assert.equal(await position(), before);
 });
 
+test('the 1:1 store icon uses the current platform dimensions and keeps a live crop', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:320, height:800 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1_000));
+  const panel = page.getByRole('complementary');
+  await panel.getByRole('button', { name:'Store Pack', exact:true }).click();
+  const icon = panel.getByAltText('1:1 icon', { exact:true });
+  for (const [name, width, height] of [
+    [/^WeChat Sticker Store/, 50, 50],
+    [/^LINE Creators Market/, 96, 74],
+    [/^WhatsApp Stickers/, 96, 96],
+    [/^Telegram Stickers/, 100, 100],
+  ]) {
+    await panel.getByRole('button', { name }).click();
+    assert.equal(await icon.count(), 0, 'hide the previous platform while rendering');
+    await page.clock.fastForward(500);
+    const size = await icon.evaluate(async image => {
+      await image.decode();
+      const rect = image.getBoundingClientRect();
+      return [image.naturalWidth, image.naturalHeight, rect.width, rect.height];
+    });
+    assert.deepEqual(size, [width, height, width, height]);
+    const src = await icon.getAttribute('src');
+    await panel.getByRole('slider', { name:'Vertical', exact:true }).press('ArrowRight');
+    assert.equal(await icon.getAttribute('src'), src, 'keep the current crop during the debounce');
+  }
+});
+
 test('late ZIP results stay with the platform and options that were actually encoded', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
