@@ -225,6 +225,7 @@ const ROUTE_REACHABILITY = {
       "src/components/exporter/PackFromQuery.tsx",
       "src/components/exporter/PackExporter.tsx",
       "src/components/exporter/StoryWorkshop.tsx",
+      "src/components/exporter/PreviewBackgroundPicker.tsx",
       "src/components/exporter/StickerPolishModal.tsx",
       "src/components/exporter/StoreAssetWorkshop.tsx",
       "src/lib/slicer/platform-specs.ts",
@@ -263,6 +264,7 @@ const ROUTE_REACHABILITY = {
       // StudioWorkspace dynamically mounts PackExporter when generation completes:
       "src/components/exporter/PackExporter.tsx",
       "src/components/exporter/StoryWorkshop.tsx",
+      "src/components/exporter/PreviewBackgroundPicker.tsx",
       "src/components/exporter/StickerPolishModal.tsx",
       "src/components/exporter/StoreAssetWorkshop.tsx",
       "src/lib/slicer/platform-specs.ts",

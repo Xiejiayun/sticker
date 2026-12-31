@@ -27,8 +27,7 @@ import {
   type CellAdjustment,
   type SliceOptions,
 } from "@/lib/slicer/sticker-processor";
-
-export type PreviewBg = "wechat" | "dark" | "checker" | "chat";
+import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
 
 interface StickerPolishModalProps {
   isZh: boolean;
@@ -324,7 +323,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                           : "border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
                       }`}
                     >
-                      {chatDark ? (copy("Light")) : (copy("Dark"))}
+                      {chatDark ? copy("Light Mode") : copy("Dark Mode")}
                     </button>
                   </div>
 
@@ -373,29 +372,15 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
             {/* Surface Selector */}
             <label className="flex gap-2 text-xs font-bold"><input type="checkbox" checked={actual} onChange={event => setActual(event.target.checked)} />{copy("Inspect encoded file (1:1)")}</label>
             {actual && dimensions && dimensions.url === previewUrl && <p className="text-xs font-bold">{copy("File size")}: {dimensions.width}×{dimensions.height} px</p>}
-            {actual && <select aria-label={copy("File backdrop")} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
-              <option value="#161616">{copy("Black")}</option><option value="#ffffff">{copy("White")}</option><option value="#317eaf">{copy("Blue")}</option></select>}
-            <div className="grid grid-cols-4 gap-1.5">
-              {(
-                [
-                  { id: "wechat", zh: "微信灰", en: "Light" },
-                  { id: "dark", zh: "深色", en: "Dark" },
-                  { id: "checker", zh: "透明格", en: "Grid" },
-                  { id: "chat", zh: "气泡", en: "Chat" },
-                ] as const
-              ).map((bg) => (
-                <button
-                  key={bg.id}
-                  type="button"
-                  onClick={() => onChangePreviewBg(bg.id)}
-                  className={`rounded-lg border-2 border-[#1E1B2E] py-1 text-[11px] font-extrabold cursor-pointer ${
-                    previewBg === bg.id ? "bg-[#FFF3C4]" : "bg-white"
-                  }`}
-                >
-                  {copy(bg.en)}
-                </button>
-              ))}
-            </div>
+            {actual ? (
+              <select aria-label={copy("File backdrop")} value={backdrop} onChange={event => setBackdrop(event.target.value)}>
+                <option value="#161616">{copy("Black")}</option>
+                <option value="#ffffff">{copy("White")}</option>
+                <option value="#317eaf">{copy("Blue")}</option>
+              </select>
+            ) : (
+              <PreviewBackgroundPicker layout="dialog" value={previewBg} onChange={onChangePreviewBg} />
+            )}
 
             {/* Quick Export Buttons */}
             <div className="flex items-center gap-2 pt-1">
