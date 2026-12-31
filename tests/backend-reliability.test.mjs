@@ -293,10 +293,12 @@ function createPacksRouteFixture(generateGrid, options = {}) {
     "@/config/styles": styles,
     "@/config/themes": themes,
     "@/lib/credits": {
+      isDeletedPack: options.isDeletedPack ?? (async () => false),
       getCreditBalance: async () => state.balance,
       holdCreditsAndCreatePackWithRebate: options.holdWithRebate,
       holdCreditsAndCreatePack: async (input) => {
         if (options.failHold) throw options.failHold;
+        if (options.insufficient) return null;
         state.holds++;
         state.initialStatuses.push(input.initialStatus ?? "PENDING");
         state.balance -= input.creditsCost;
@@ -493,6 +495,38 @@ test("POST /api/packs self-heals stale PROCESSING packs on clientRequestId dedup
   assert.equal(body.remainingBalance, 100);
   assert.equal(fx.state.refundCalls, 1);
   assert.equal(fx.state.holds, 0);
+});
+
+test("POST identifies a deleted pack on replay even after a price change or reference cleanup", async () => {
+  const clientRequestId = crypto.randomUUID();
+  const packId = await packRequestId.derivePackIdFromRequest("user-a", clientRequestId);
+  const url = `${ORIGIN}/media/refs/user-a/${"b".repeat(64)}.webp`;
+  for (const [options, extra] of [
+    [{ failHold: new Error("Duplicate hold") }, {}],
+    [{ insufficient: true }, {}],
+    [{}, { expectedCreditCost: 8 }],
+    [{ missingRefUrls: [url] }, { references: [{ url, role: "pet", mimeType: "image/webp" }] }],
+    [{ holdWithRebate: async () => ({ priceChanged: true, creditsCost: 10, rebateAmount: 0 }) },
+      { rebateLookId: crypto.randomUUID(), expectedCreditCost: 7 }],
+  ]) {
+    const fx = createPacksRouteFixture(() => assert.fail("must not regenerate a deleted pack"), {
+      ...options,
+      isDeletedPack: async (user, id) => user === "user-a" && id === packId,
+    });
+    const response = await fx.POST(new Request(`${ORIGIN}/api/packs`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({
+        clientRequestId, gridSize: "3x3", styleId: "chibi-handdrawn", themeId: "daily-essentials",
+        captionMode: "en", userPrompt: "cat", ...extra,
+      }),
+    }));
+    assert.equal(response.status, 410);
+    assert.deepEqual(await response.json(), { error: "Sticker pack deleted", code: "PACK_DELETED", packId });
+    assert.equal(fx.state.holds, 0);
+    assert.equal(fx.state.balance, 100);
+    assert.equal(fx.state.refundCalls, 0);
+  }
 });
 
 test("pack database failures keep query text and parameters out of receipts, history and logs", async t => {
@@ -782,6 +816,49 @@ test("POST /api/packs accepts looks/* URL for character_anchor and reads referen
   assert.equal(fx.state.getRefCalls, 1);
   assert.equal(fx.state.seenGridReq.referenceImages.length, 2);
   assert.equal(fx.state.seenGridReq.referenceImages[0].role, "character_anchor");
+});
+
+test("GET only confirms a deleted pack when the same owner has a HOLD without a pack", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const ddl = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(schema));
+  await pg.exec(ddl.join(";\n"));
+  await pg.exec(`
+    insert into "user" (id, name, email)
+    values ('a', 'Author', 'a@example.invalid'), ('b', 'Other', 'b@example.invalid');
+  `);
+  const db = { ...schema, getDb: () => drizzle(pg, { schema }) };
+  const credits = loadTs("src/lib/credits.ts", {
+    "@/db": db, "@/config/pricing": pricing, "@/lib/access-control": accessControl,
+  });
+  let owner = "a";
+  const route = loadTs("src/app/api/packs/[id]/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/lib/auth": { getServerSession: async () => ({ user: { id: owner } }) },
+    "@/db": db, "@/lib/credits": credits, "@/lib/r2": {},
+    "@/lib/pack-errors": packErrors, "@/lib/pack-request-id": packRequestId,
+  });
+  const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const read = () => route.GET(new Request(`${ORIGIN}/api/packs/${id.toUpperCase()}`), {
+    params: Promise.resolve({ id: id.toUpperCase() }),
+  });
+  assert.equal((await read()).status, 404);
+  await pg.query(`insert into credit_ledger (user_id, delta, type, ref_id)
+    values ('b', -10, 'HOLD', $1), ('a', 10, 'REFUND', $1), ('a', -4, 'HOLD', $2)`, [id, "look:" + id]);
+  assert.equal((await read()).status, 404);
+  await pg.query(`insert into sticker_packs (id, user_id, status, style_id, theme_id, slots_config, credits_cost)
+    values ($1, 'a', 'PROCESSING', 'chibi-handdrawn', 'daily-essentials', '[]', 10)`, [id]);
+  await pg.query("insert into credit_ledger (user_id, delta, type, ref_id) values ('a', -10, 'HOLD', $1)", [id]);
+  // A delayed insert may have committed between the initial miss and the ledger check.
+  assert.equal(await credits.isDeletedPack(owner, id), false);
+  assert.equal((await read()).status, 200);
+  await pg.query("delete from sticker_packs where id = $1", [id]);
+  const removed = await read();
+  assert.equal(removed.status, 410);
+  assert.deepEqual(await removed.json(), { error: "Sticker pack deleted", code: "PACK_DELETED", packId: id });
+  owner = "b";
+  await pg.query("delete from credit_ledger where user_id = 'b'");
+  assert.equal((await read()).status, 404);
 });
 
 test("GET /api/packs/[id] self-heals stale PROCESSING packs (>6m) and DELETE filters shared refs in SQL", async (t) => {

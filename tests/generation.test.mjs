@@ -119,6 +119,7 @@ function fixture(generate, options = {}) {
           : resolveSlotsForGeneration(input),
     },
     "@/lib/credits": {
+      isDeletedPack: async () => false,
       getCreditBalance: async (userId) => {
         assert.equal(userId, activeUserId);
         return state.balance;

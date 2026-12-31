@@ -10,7 +10,8 @@ import {
   isOwnedReferenceUrl,
   isR2Configured,
 } from "@/lib/r2";
-import { packErrorMessage } from "@/lib/pack-errors";
+import { isDeletedPack } from "@/lib/credits";
+import { deletedPackResponse, packErrorMessage } from "@/lib/pack-errors";
 import { UUID_RE } from "@/lib/pack-request-id";
 
 const STALE_PACK_MS = 6 * 60 * 1000;
@@ -101,6 +102,7 @@ export async function GET(
     .limit(1);
 
   if (rows.length === 0) {
+    if (await isDeletedPack(session.user.id, id)) return deletedPackResponse(id);
     return NextResponse.json({ error: "Pack not found" }, { status: 404 });
   }
 

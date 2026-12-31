@@ -289,6 +289,7 @@ function createPacksPostFixture(generateGrid, options = {}) {
       resolveSlotsForGeneration,
     },
     "@/lib/credits": {
+      isDeletedPack: async () => false,
       getCreditBalance: async () => state.balance,
       holdCreditsAndCreatePack: async (input) => {
         state.balance -= input.creditsCost;

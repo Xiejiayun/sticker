@@ -419,7 +419,7 @@ function PackWorkspace({
           signal: controller.signal,
         });
         if (!active) return;
-        if (res.status === 401 || res.status === 404) {
+        if (res.status === 401 || res.status === 404 || res.status === 410) {
           showLoadError(res.status === 401 ? "Unauthorized" : "Sticker pack not found");
           return;
         }

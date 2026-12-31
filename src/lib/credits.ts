@@ -255,6 +255,21 @@ export async function getAssetCreditReceipt(userId: string, ref: string) {
   return { refId, remainingBalance, refunded };
 }
 
+// The first lookup can race a delayed insert. Only a HOLD without its pack in
+// the same snapshot proves deletion, since creation writes both atomically.
+export async function isDeletedPack(userId: string, packId: string): Promise<boolean> {
+  const result = await getDb().execute(sql`
+    select 1 from ${creditLedger} cl
+    where cl.user_id = ${userId} and cl.type = 'HOLD' and cl.ref_id = ${packId.toLowerCase()}
+      and not exists (
+        select 1 from ${stickerPacks} sp
+        where sp.id = ${packId}::uuid and sp.user_id = cl.user_id
+      )
+    limit 1
+  `);
+  return result.rows.length > 0;
+}
+
 export function hasCreditHold(userId: string, refId: string): Promise<boolean> {
   return hasCreditEntry(userId, "HOLD", refId);
 }

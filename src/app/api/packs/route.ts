@@ -24,8 +24,9 @@ import {
   getCreditBalance,
   holdCreditsAndCreatePack,
   holdCreditsAndCreatePackWithRebate,
+  isDeletedPack,
 } from "@/lib/credits";
-import { PACK_SAVE_UNCONFIRMED, packErrorMessage } from "@/lib/pack-errors";
+import { deletedPackResponse, PACK_SAVE_UNCONFIRMED, packErrorMessage } from "@/lib/pack-errors";
 import { derivePackIdFromRequest, UUID_RE } from "@/lib/pack-request-id";
 import {
   decodePackCursor,
@@ -559,6 +560,15 @@ export async function POST(request: Request) {
     }
   }
 
+  // Keep the normal submission path to one initial lookup. A failed retry
+  // might instead be an accepted request or one whose pack was deleted.
+  async function recoverPackRequest() {
+    if (!data.clientRequestId) return null;
+    const existing = await findExistingOwnedPack();
+    if (existing) return buildDeduplicatedResponse(existing);
+    return await isDeletedPack(userId, packId) ? deletedPackResponse(packId) : null;
+  }
+
   function changedQuote(creditCost: number, rebateAmount: number) {
     return NextResponse.json(
       { error: "Pack price changed", code: "CREDIT_COST_CHANGED", creditCost, baseCreditCost: baseCreditsCost, rebateAmount },
@@ -567,7 +577,7 @@ export async function POST(request: Request) {
   }
 
   if (!data.rebateLookId && data.expectedCreditCost !== undefined && data.expectedCreditCost !== baseCreditsCost) {
-    return changedQuote(baseCreditsCost, 0);
+    return (await recoverPackRequest()) ?? changedQuote(baseCreditsCost, 0);
   }
 
   // Load reference blobs directly in a single parallel pass (eliminating the
@@ -579,6 +589,8 @@ export async function POST(request: Request) {
     })
   );
   if (refLoadResults.some((item) => item.blob === null)) {
+    const recovered = await recoverPackRequest();
+    if (recovered) return recovered;
     return NextResponse.json(
       { error: "Invalid or unavailable reference image", code: "REFERENCE_MISSING" },
       { status: 400 }
@@ -616,9 +628,7 @@ export async function POST(request: Request) {
         expectedCreditCost: data.expectedCreditCost,
       });
       if (held && "priceChanged" in held) {
-        const existing = data.clientRequestId ? await findExistingOwnedPack() : null;
-        if (existing) return buildDeduplicatedResponse(existing);
-        return changedQuote(held.creditsCost, held.rebateAmount);
+        return (await recoverPackRequest()) ?? changedQuote(held.creditsCost, held.rebateAmount);
       }
       remainingBalance = held ? held.balance : null;
       if (held) {
@@ -631,10 +641,8 @@ export async function POST(request: Request) {
   } catch (err) {
     // Handle concurrent duplicate POST with the same clientRequestId cleanly without double-charging.
     if (data.clientRequestId) {
-      const existing = await findExistingOwnedPack().catch(() => null);
-      if (existing) {
-        return buildDeduplicatedResponse(existing);
-      }
+      const recovered = await fallbackRunWithWaitUntil(recoverPackRequest, `pack:${packId}:recover-hold`, 0);
+      if (recovered) return recovered;
     }
     console.error(`[pack:${packId}] Failed to create sticker pack record`, err instanceof Error ? err.name : typeof err);
     return NextResponse.json(
@@ -646,8 +654,8 @@ export async function POST(request: Request) {
   if (remainingBalance === null) {
     // A concurrent submission can spend the last credits after our first
     // lookup. In that case the wallet update stops before the unique insert.
-    const existing = data.clientRequestId ? await findExistingOwnedPack() : null;
-    if (existing) return buildDeduplicatedResponse(existing);
+    const recovered = await recoverPackRequest();
+    if (recovered) return recovered;
     return NextResponse.json(
       { error: "Insufficient credits", code: "INSUFFICIENT_CREDITS" },
       { status: 402 }
