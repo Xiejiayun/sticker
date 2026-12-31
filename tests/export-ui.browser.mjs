@@ -3368,6 +3368,39 @@ test('studio can submit a changed pack after an early 404 without replaying the 
   assert.notEqual(requests[0].clientRequestId, requests[1].clientRequestId);
 });
 
+test('exporter: dragging stickers after scrolling moves the originally pressed sticker', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:1280, height:1200 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.locator('[data-sticker-position="0"][draggable="true"]').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const card = i => page.getByTestId('sticker-card-' + i);
+  const first = await card(0).boundingBox();
+  const below = await card(3).boundingBox();
+  const point = { x:first.x + first.width / 2, y:first.y + first.height / 2 };
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  try {
+    // Chromium can target dragstart at the card that scrolled under the pointer.
+    await page.mouse.wheel(0, Math.round(below.y - first.y));
+    await page.waitForFunction(({ x, y }) =>
+      document.elementFromPoint(x, y)?.closest('[data-sticker-position]')?.dataset.stickerPosition === '3',
+      point
+    );
+    const target = await card(2).boundingBox();
+    const x = target.x + target.width / 2;
+    const y = target.y + target.height / 2;
+    await page.mouse.move(x, y, { steps:14 });
+    await page.mouse.move(x + 2, y);
+  } finally {
+    await page.mouse.up();
+  }
+  const order = await page.locator('[data-sticker-position]').evaluateAll(nodes =>
+    nodes.map(node => Number(node.dataset.stickerCell))
+  );
+  assert.deepEqual(order, [1, 2, 0, 3, 4, 5, 6, 7, 8]);
+});
+
 test('exporter: dragging stickers ignores external text and finished drags', async suite => {
   const page = await browserFixture(suite);
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
