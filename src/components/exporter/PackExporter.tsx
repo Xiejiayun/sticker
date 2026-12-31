@@ -98,6 +98,9 @@ const StoreAssetWorkshop = dynamic(
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
 
+// Anchor to the whole toolbar until the canvas has room below each button.
+const SETTINGS_PANEL = "sticker-card absolute start-0 top-full z-30 w-72 max-w-full space-y-3 bg-white p-3.5 wrap-anywhere @lg:mt-2 @lg:max-w-none";
+
 function masterSheetFileExtension(masterImageUrl: string): "png" | "webp" | "jpg" | "svg" {
   try {
     const pathname = new URL(masterImageUrl, "https://sticker.local").pathname.toLowerCase();
@@ -1178,10 +1181,10 @@ function PackWorkspace({
           {/* Left Canvas Column */}
           <div className="sticker-card p-4 sm:p-5 space-y-4">
             {/* Compact Canvas Toolbar */}
-            <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-[#1E1B2E]/10 pb-3">
+            <div className="@container relative flex flex-wrap items-center justify-between gap-2 border-b border-[#1E1B2E]/10 pb-3">
               <div className="flex flex-wrap items-center gap-2">
                 {/* Pill 1: Cutout / Smart Seam */}
-                <div className="relative">
+                <div className="@lg:relative">
                   <div className="flex items-center overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
                     <button
                       type="button"
@@ -1207,7 +1210,7 @@ function PackWorkspace({
                   </div>
 
                   {openPopover === "cutout" && (
-                    <div className="sticker-card absolute start-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
+                    <div className={SETTINGS_PANEL}>
                       <label className="flex justify-between font-bold text-xs">{copy("Soft matte (off: classic)")}<input type="checkbox" checked={softMatte} onChange={event => { setSoftMatte(event.target.checked); if (event.target.checked) toggleTransparentBackground(true); }} /></label>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
                         <span>{copy("Smart Seam Slicing")}</span>
@@ -1279,7 +1282,7 @@ function PackWorkspace({
                 </div>
 
                 {/* Pill 2: Caption Overlay */}
-                <div className="relative">
+                <div className="@lg:relative">
                   <div className="flex items-center overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
                     <button
                       type="button"
@@ -1302,7 +1305,7 @@ function PackWorkspace({
                   </div>
 
                   {openPopover === "caption" && (
-                    <div className="sticker-card absolute start-0 top-10 z-30 w-64 p-3.5 space-y-3 bg-white">
+                    <div className={SETTINGS_PANEL}>
                       <label className="flex items-center justify-between text-xs font-extrabold cursor-pointer">
                         <span>{copy("Enable Caption Overlay")}</span>
                         <input
@@ -1349,7 +1352,7 @@ function PackWorkspace({
                                 setOverlayEnabled(true);
                                 setOverlayFontId(font.id);
                               }}
-                              className={`truncate rounded-lg border border-[#1E1B2E] px-1.5 py-1 text-[11px] font-extrabold cursor-pointer ${
+                              className={`rounded-lg border border-[#1E1B2E] px-1.5 py-1 text-[11px] font-extrabold cursor-pointer ${
                                 overlayFontId === font.id ? "bg-[#FFF3C4]" : "bg-white"
                               }`}
                               style={{
