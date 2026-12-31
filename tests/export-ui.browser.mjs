@@ -3368,6 +3368,68 @@ test('studio can submit a changed pack after an early 404 without replaying the 
   assert.notEqual(requests[0].clientRequestId, requests[1].clientRequestId);
 });
 
+test('exporter: dragging stickers by touch leaves scrolling, taps and keyboard editing available', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:390, height:844 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.locator('[data-sticker-position="0"][draggable="true"]').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const card = i => page.getByTestId('sticker-card-' + i);
+  const image = i => card(i).getByTitle('Click to polish');
+  const handle = card(0).getByTitle('Drag to reorder');
+  const dialog = page.getByRole('dialog');
+  const order = () => page.locator('[data-sticker-position]').evaluateAll(nodes =>
+    nodes.slice(0, 3).map(node => Number(node.dataset.stickerCell))
+  );
+  const center = async locator => {
+    const box = await locator.boundingBox();
+    return { clientX:box.x + box.width / 2, clientY:box.y + box.height / 2 };
+  };
+  // Synthetic pointer events do not trigger the browser's default scrolling gesture.
+  assert.equal(await handle.evaluate(el => getComputedStyle(el).touchAction), 'none');
+  assert.equal(await image(0).evaluate(el => getComputedStyle(el).touchAction), 'auto');
+  const cancelsSwipe = source => source.evaluate(el =>
+    !el.dispatchEvent(new Event('touchmove', { bubbles:true, cancelable:true }))
+  );
+  const drag = async (source, end = 'pointerup') => {
+    await image(0).evaluate(el => el.scrollIntoView({ block:'center', behavior:'instant' }));
+    const touch = { pointerType:'touch', pointerId:12, isPrimary:true };
+    const to = await center(image(2));
+    await source.dispatchEvent('pointerdown', { ...touch, ...await center(source) });
+    assert.equal(await cancelsSwipe(source), false);
+    await source.dispatchEvent('pointermove', { ...touch, ...to });
+    assert.equal(await cancelsSwipe(source), source === handle);
+    await source.dispatchEvent(end, { ...touch, ...to });
+    assert.equal(await cancelsSwipe(source), false);
+  };
+  await drag(image(0));
+  assert.deepEqual(await order(), [0, 1, 2]);
+  await drag(handle, 'pointercancel');
+  assert.deepEqual(await order(), [0, 1, 2]);
+  await handle.click();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state:'detached' });
+
+  // A browser may or may not send a compatibility click immediately after the drag.
+  for (const action of ['mouse', 'keyboard', 'compatibility click']) {
+    await drag(handle);
+    assert.deepEqual(await order(), [1, 2, 0]);
+    assert.equal(await dialog.count(), 0);
+    if (action === 'compatibility click') {
+      await image(2).dispatchEvent('click', { detail:1 });
+      assert.equal(await dialog.count(), 0);
+    }
+    if (action === 'keyboard') await image(1).press('Enter');
+    else await image(1).click();
+    await page.getByRole('dialog', { name:'Polish sticker #2' }).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state:'detached' });
+    await page.getByRole('button', { name:'Reset order' }).click();
+    assert.deepEqual(await order(), [0, 1, 2]);
+  }
+});
+
 test('exporter: dragging stickers reorders cards, chat ZIP, WeChat bundle, and resets cleanly', async suite => {
   const page = await browserFixture(suite, undefined, { dims: 3, cellSize: 100, distinctCells: true });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

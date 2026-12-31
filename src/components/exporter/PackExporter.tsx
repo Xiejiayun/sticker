@@ -369,7 +369,17 @@ function PackWorkspace({
     startY: number;
     active: boolean;
   } | null>(null);
-  const suppressNextClickRef = useRef(false);
+  const suppressDragClickRef = useRef(false);
+  const bindTouchHandle = useCallback((handle: HTMLSpanElement | null) => {
+    if (!handle) return;
+    // A native fling can consume the next tap even with touch-action: none.
+    // React's passive touch listeners cannot cancel it. Limit this to active handle drags.
+    function preventFling(event: TouchEvent) {
+      if (pointerDragRef.current?.active && event.cancelable) event.preventDefault();
+    }
+    handle.addEventListener("touchmove", preventFling, { passive: false });
+    return () => handle.removeEventListener("touchmove", preventFling);
+  }, []);
   const [loadedSheet, setLoadedSheet] = useState<{ url: string; w: number; h: number } | null>(null);
   const [slicing, setSlicing] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
@@ -551,6 +561,8 @@ function PackWorkspace({
       setDraggingPos(null);
       setDragOverPos(null);
       draggingPosRef.current = null;
+      pointerDragRef.current = null;
+      suppressDragClickRef.current = false;
     }
   }, [packId]);
 
@@ -1518,7 +1530,7 @@ function PackWorkspace({
               <span>
                 {slicing
                   ? copy("Slicing stickers...")
-                  : copy("{value0} stickers · Drag to reorder · Click to polish", { value0: stickers.length })}
+                  : copy("{value0} stickers · Drag a number to reorder · Click to polish", { value0: stickers.length })}
               </span>
               <div className="flex items-center gap-2">
                 {hasCustomOrder && (
@@ -1569,7 +1581,7 @@ function PackWorkspace({
                         data-sticker-position={displayPos}
                         draggable={!slicing && !exportingZip}
                         onDragStart={(e) => {
-                          if (slicing || exportingZip) {
+                          if (slicing || exportingZip || pointerDragRef.current) {
                             e.preventDefault();
                             return;
                           }
@@ -1612,7 +1624,10 @@ function PackWorkspace({
                         <button
                           type="button"
                           onPointerDown={(e) => {
-                            if (e.pointerType !== "touch" || slicing || exportingZip) return;
+                            // A new press is independent even if the last drag produced no click.
+                            suppressDragClickRef.current = false;
+                            if (e.pointerType !== "touch" || !e.isPrimary || slicing || exportingZip) return;
+                            if (!(e.target instanceof Element) || !e.target.closest("[data-reorder-handle]")) return;
                             pointerDragRef.current = {
                               pointerId: e.pointerId,
                               fromPos: displayPos,
@@ -1629,39 +1644,32 @@ function PackWorkspace({
                                 return;
                               }
                               drag.active = true;
-                              draggingPosRef.current = drag.fromPos;
                               setDraggingPos(drag.fromPos);
-                              try {
-                                e.currentTarget.setPointerCapture(e.pointerId);
-                              } catch {
-                                // Ignore pointer capture errors on synthetic events
-                              }
+                              if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
                             }
                             const over = findDropPositionAtPoint(e.clientX, e.clientY);
-                            if (over !== null && over !== dragOverPos) {
-                              setDragOverPos(over);
-                            }
+                            if (over !== dragOverPos) setDragOverPos(over);
                           }}
                           onPointerUp={(e) => {
                             const drag = pointerDragRef.current;
                             if (!drag || drag.pointerId !== e.pointerId) return;
                             if (drag.active) {
                               const over = findDropPositionAtPoint(e.clientX, e.clientY);
-                              if (over !== null && over !== drag.fromPos) {
+                              if (over !== null && over !== drag.fromPos && !slicing && !exportingZip) {
                                 reorderSticker(drag.fromPos, over);
                               }
-                              suppressNextClickRef.current = true;
+                              suppressDragClickRef.current = true;
                             }
                             clearDragState();
                           }}
-                          onPointerCancel={() => {
-                            if (pointerDragRef.current) clearDragState();
+                          onPointerCancel={(e) => {
+                            if (pointerDragRef.current?.pointerId === e.pointerId) clearDragState();
                           }}
-                          onClick={() => {
-                            if (suppressNextClickRef.current) {
-                              suppressNextClickRef.current = false;
-                              return;
-                            }
+                          onClick={(e) => {
+                            // Keyboard and assistive activations have no pointer click count.
+                            const dragClick = suppressDragClickRef.current && e.detail > 0;
+                            suppressDragClickRef.current = false;
+                            if (dragClick) return;
                             setSelectedChatIndex(sticker.index);
                             setPolishIndex(sticker.index);
                           }}
@@ -1680,7 +1688,11 @@ function PackWorkspace({
                             className="h-full w-full object-contain pointer-events-none select-none"
                           />
                           <span
-                            className="absolute start-2 top-2 inline-flex items-center gap-0.5 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E]"
+                            ref={bindTouchHandle}
+                            data-reorder-handle
+                            className={`absolute start-2 top-2 inline-flex min-h-6 min-w-9 select-none items-center justify-center gap-0.5 rounded-full border border-[#1E1B2E]/25 bg-white/90 px-1.5 py-0.5 text-[10px] font-black text-[#1E1B2E] ${
+                              slicing || exportingZip ? "" : "touch-none"
+                            }`}
                             title={copy("Drag to reorder")}
                           >
                             <GripVertical className="h-2.5 w-2.5 text-[#645E78]" aria-hidden="true" />

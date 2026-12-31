@@ -382,7 +382,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "{value0} stickers (matches WeChat 16/24-pack rule)",
   "{value0} stickers (select 8 of them when submitting an 8-pack on LINE)",
   "{value0} stickers (within {value1}–{value2})",
-  "{value0} stickers · Drag to reorder · Click to polish",
+  "{value0} stickers · Drag a number to reorder · Click to polish",
 ];
 
 /**
