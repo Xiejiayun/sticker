@@ -326,7 +326,7 @@ function PackWorkspace({
     active: boolean;
   } | null>(null);
   const suppressNextClickRef = useRef(false);
-  const [masterDims, setMasterDims] = useState<{ w: number; h: number } | null>(null);
+  const [loadedSheet, setLoadedSheet] = useState<{ url: string; w: number; h: number } | null>(null);
   const [slicing, setSlicing] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
@@ -564,11 +564,13 @@ function PackWorkspace({
   const packStatus = pack?.status ?? null;
   const masterImageUrl = pack?.masterImageUrl === failedSheetUrl ? null : pack?.masterImageUrl ?? null;
 
+  const masterDims = loadedSheet?.url === masterImageUrl ? loadedSheet : null;
+
   // Share the slicer's image. Only the Studio that opened this sheet warms its thumbnail.
   const thumbnailPackId = initialPackKey && pack?.id === packId ? packId : null;
   useLayoutEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) {
-      setMasterDims(null);
+      setLoadedSheet(null);
       return;
     }
     const controller = new AbortController();
@@ -576,7 +578,7 @@ function PackWorkspace({
     loadStickerImage(masterImageUrl)
       .then((img) => {
         if (signal.aborted) return;
-        setMasterDims({ w: img.naturalWidth, h: img.naturalHeight });
+        setLoadedSheet({ url: masterImageUrl, w: img.naturalWidth, h: img.naturalHeight });
         if (thumbnailPackId) void uploadPackThumbFromImage(thumbnailPackId, img, signal);
       })
       .catch(() => {
@@ -671,6 +673,11 @@ function PackWorkspace({
   // Re-slice previews whenever master image or settings change (incrementally for single-cell edits)
   useEffect(() => {
     if (packStatus !== "COMPLETED" || !masterImageUrl) return;
+    // A deferred slice must not start a second request after the sheet timed out.
+    if (!masterDims) {
+      setSlicing(true);
+      return;
+    }
     const prev = prevPreviewRef.current;
     const dirty =
       prev && prev.masterImageUrl === masterImageUrl
@@ -688,7 +695,7 @@ function PackWorkspace({
 
     // When the polish modal is open, give its 60ms single-cell preview priority and delay
     // background grid thumbnail refresh slightly so dragging sliders doesn't double-encode.
-    const debounceMs = polishIndex !== null ? 300 : 150;
+    const debounceMs = polishIndex !== null ? 300 : prev?.masterImageUrl === masterImageUrl ? 150 : 0;
     const timeout = setTimeout(async () => {
       try {
         let nextStickers: ProcessedSticker[];
@@ -735,7 +742,7 @@ function PackWorkspace({
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, [packStatus, masterImageUrl, sliceOptions, polishIndex]);
+  }, [packStatus, masterImageUrl, masterDims, sliceOptions, polishIndex]);
 
   function toggleTransparentBackground(next: boolean) {
     setRemoveBackground(next);

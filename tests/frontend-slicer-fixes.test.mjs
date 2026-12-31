@@ -446,6 +446,23 @@ test("smoothDist cache hits across whiteBorderPx slider drags and recoverCoverag
   );
 });
 
+test("a late image failure cannot evict a newer load of the same URL", async () => {
+  const { processor, registerSheet } = createSlicerTestEnv();
+  const url = "https://mock.local/recovered.png";
+  const pending = processor.loadStickerImage(url);
+  assert.equal(processor.loadStickerImage(url), pending);
+  processor.clearImageCache();
+
+  // The first load has already queued its error. A fresh load now has valid data.
+  registerSheet(url, 90, 3);
+  const fresh = processor.loadStickerImage(url);
+  assert.notEqual(fresh, pending);
+  await assert.rejects(pending, /Failed to load image/);
+  assert.equal((await fresh).naturalWidth, 90);
+  assert.equal(processor.loadStickerImage(url), fresh);
+  processor.clearImageCache();
+});
+
 test("imageCache eviction properly revokes cached Blob URLs with zero refCount leaks", async () => {
   const { counters, processor, registerSheet } = createSlicerTestEnv();
   const opts = {
