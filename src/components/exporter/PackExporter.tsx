@@ -400,7 +400,10 @@ function PackWorkspace({
   const [lastStoreResult, setLastStoreResult] = useState<StoreExportResult | null>(null);
   const [storeExportError, setStoreExportError] = useState<{ id: number; message: string } | null>(null);
   const storeRevision = useRef(0);
-  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  // Share can fall back to a download after an await. Check the live set at
+  // the entry point and give React a snapshot for the grid and dialog.
+  const pendingDownloads = useRef(new Set<string>());
+  const [downloadingKeys, setDownloadingKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [stickerFeedback, setStickerFeedback] = useState<StickerFeedback | null>(null);
   const actionError = stickerFeedback?.kind === "error" ? stickerFeedback : null;
   const stickerError = actionError?.row === "zip" ? null : actionError;
@@ -1002,7 +1005,7 @@ function PackWorkspace({
   }, [masterImageUrl, sliceOptions, exportMode, storePlatform, discordMode]);
 
   function singleKey(index: number, native: boolean) {
-    return `${index}:${native ? 'original' : getSingleExportPreset()}`;
+    return `${packId}:${index}:${native ? 'original' : getSingleExportPreset()}`;
   }
 
   function beginStickerAction(target: StickerActionTarget) {
@@ -1026,11 +1029,15 @@ function PackWorkspace({
   async function handleDownloadSingle(
     index: number,
     native = false,
-    action = beginStickerAction({ row: native ? "native" : "file", index })
+    shareAction?: ReturnType<typeof beginStickerAction>
   ) {
     if (!pack?.masterImageUrl) return;
     const key = singleKey(index, native);
-    setDownloadingKey(key);
+    const pending = pendingDownloads.current;
+    if (pending.has(key)) return;
+    const action = shareAction ?? beginStickerAction({ row: native ? "native" : "file", index });
+    pending.add(key);
+    setDownloadingKeys(new Set(pending));
     try {
       const { blob, ext } = native
         ? await exportSingleStickerFile(pack.masterImageUrl, index, sliceOptions, 'original')
@@ -1042,7 +1049,8 @@ function PackWorkspace({
     } catch (err) {
       action.fail(errorCopy(copy, err, "Could not save this sticker. Please try again."));
     } finally {
-      setDownloadingKey((prev) => (prev === key ? null : prev));
+      pending.delete(key);
+      setDownloadingKeys(new Set(pending));
     }
   }
 
@@ -1174,7 +1182,7 @@ function PackWorkspace({
   function nativeAlternative(index: number) {
     if (exportMode !== 'store') return null;
     const key = singleKey(index, true);
-    return <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKey === key}
+    return <button type="button" onClick={() => handleDownloadSingle(index, true)} disabled={slicing || exportingZip || downloadingKeys.has(key)}
       className="w-full rounded-lg bg-[#E8FAF8] px-2 py-1.5 text-[11px] leading-tight font-bold text-[#0F605C] hover:bg-[#D4FAF4] hover:underline cursor-pointer disabled:opacity-60">
       {downloadedKey === key ? (copy("Saved native PNG")) : (copy("Save native PNG instead"))}
     </button>;
@@ -1648,7 +1656,7 @@ function PackWorkspace({
                     />
                   ))
                 : orderedStickers.map((sticker, displayPos) => {
-                    const isDownloading = downloadingKey === singleKey(sticker.index, false);
+                    const isDownloading = downloadingKeys.has(singleKey(sticker.index, false));
                     const isDownloaded = downloadedKey === singleKey(sticker.index, false);
                     const isCopied = copiedIndex === sticker.index;
                     const cardError = polishIndex === null && stickerError?.index === sticker.index ? stickerError : null;
@@ -2187,7 +2195,7 @@ function PackWorkspace({
           overlayEnabled={overlayEnabled}
           previewBg={previewBg}
           chatDark={chatDark}
-          downloading={polishIndex !== null && downloadingKey === singleKey(polishIndex, false)}
+          downloading={polishIndex !== null && downloadingKeys.has(singleKey(polishIndex, false))}
           downloaded={polishIndex !== null && downloadedKey === singleKey(polishIndex, false)}
           copied={polishIndex !== null && copiedIndex === polishIndex}
           canShare={canShare}

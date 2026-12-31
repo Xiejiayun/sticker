@@ -1362,6 +1362,49 @@ test('sticker polish and grid use the selected sticker file frame across platfor
   await checkFrame([64, 64]);
 });
 
+test('parallel sticker saves block only the files still encoding and allow a failed file to retry', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const first = page.getByTestId('sticker-card-0').getByTitle(/^Save sticker/);
+  const second = page.getByTestId('sticker-card-1').getByTitle(/^Save sticker/);
+  await second.waitFor();
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    window.pendingPng = [];
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (type !== 'image/png') return encode.call(this, done, type, quality);
+      window.pendingPng.push(ok => ok ? encode.call(this, done, type, quality) : done(null));
+    };
+  });
+
+  await first.click();
+  await page.waitForFunction(() => window.pendingPng.length === 1);
+  assert.ok(await first.isDisabled() && await second.isEnabled());
+  await second.click();
+  await page.waitForFunction(() => window.pendingPng.length === 2);
+  assert.ok(await first.isDisabled() && await second.isDisabled());
+  await first.evaluate(button => button.click());
+  await page.evaluate(() => window.pendingPng[1](false));
+  await page.getByTestId('sticker-card-1').getByRole('alert').waitFor();
+  assert.ok(await first.isDisabled() && await second.isEnabled());
+  await second.click();
+  await page.waitForFunction(() => window.pendingPng.length === 3);
+
+  async function finish(index, filename) {
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(i => window.pendingPng[i](true), index),
+    ]);
+    assert.match(file.suggestedFilename(), filename);
+    assert.equal((await sharp(await readFile(await file.path())).metadata()).format, 'png');
+  }
+  await finish(2, /_02_original\.png$/);
+  assert.ok(await first.isDisabled() && await second.isEnabled());
+  await finish(0, /_01_original\.png$/);
+  assert.ok(await first.isEnabled() && await second.isEnabled());
+  assert.equal(await page.evaluate(() => window.pendingPng.length), 3);
+});
+
 test('a rejected download releases its temporary link and file URL and can be retried', async suite => {
   const page = await browserFixture(suite);
   await page.clock.install();
