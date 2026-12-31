@@ -45,6 +45,7 @@ interface StickerPolishModalProps {
   onRetryGrid: () => void;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
   downloadLabel: string;
+  actionError: { id: number; message: string } | null;
   nativeAlternative: React.ReactNode;
   caption: string;
   overlayEnabled: boolean;
@@ -78,6 +79,10 @@ interface StickerPolishModalProps {
   onSetAsIcon: (idx: number) => void;
 }
 
+function revealActionError(alert: HTMLParagraphElement | null) {
+  alert?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 const CHECKER_STYLE: React.CSSProperties = {
   backgroundImage:
     "linear-gradient(45deg, #e5e5e5 25%, transparent 25%), linear-gradient(-45deg, #e5e5e5 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e5e5e5 75%), linear-gradient(-45deg, transparent 75%, #e5e5e5 75%)",
@@ -98,6 +103,7 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
     onRetryGrid,
     renderDownload,
     downloadLabel,
+    actionError,
     nativeAlternative,
     caption,
     overlayEnabled,
@@ -446,6 +452,16 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
               )}
             </div>
             {nativeAlternative}
+            {actionError && (
+              <p
+                key={actionError.id}
+                ref={revealActionError}
+                role="alert"
+                className="scroll-my-2 rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2 text-xs font-bold text-[#991B1B]"
+              >
+                {actionError.message}
+              </p>
+            )}
           </div>
 
           {/* Right Controls Column */}
