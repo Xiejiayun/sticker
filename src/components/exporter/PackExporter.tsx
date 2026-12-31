@@ -1581,7 +1581,10 @@ function PackWorkspace({
                         data-sticker-position={displayPos}
                         draggable={!slicing && !exportingZip}
                         onDragStart={(e) => {
-                          if (slicing || exportingZip || pointerDragRef.current) {
+                          if (
+                            e.target !== e.currentTarget || e.defaultPrevented ||
+                            slicing || exportingZip || pointerDragRef.current
+                          ) {
                             e.preventDefault();
                             return;
                           }
@@ -1589,10 +1592,14 @@ function PackWorkspace({
                           setDraggingPos(displayPos);
                           setDragOverPos(displayPos);
                           e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", String(displayPos));
+                          e.dataTransfer.setData("application/x-sticker-position", String(displayPos));
                         }}
                         onDragOver={(e) => {
                           e.preventDefault();
+                          if (draggingPosRef.current === null || slicing || exportingZip) {
+                            e.dataTransfer.dropEffect = "none";
+                            return;
+                          }
                           e.dataTransfer.dropEffect = "move";
                           if (dragOverPos !== displayPos) {
                             setDragOverPos(displayPos);
@@ -1600,16 +1607,14 @@ function PackWorkspace({
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
-                          const rawFrom =
-                            draggingPosRef.current ??
-                            Number.parseInt(e.dataTransfer.getData("text/plain"), 10);
-                          if (Number.isInteger(rawFrom) && rawFrom >= 0 && rawFrom < totalCount) {
-                            reorderSticker(rawFrom, displayPos);
-                          }
+                          // Only a drag started by this grid can change its export order.
+                          const fromPos = draggingPosRef.current;
+                          if (fromPos === null) return;
+                          if (!slicing && !exportingZip) reorderSticker(fromPos, displayPos);
                           clearDragState();
                         }}
                         onDragEnd={() => {
-                          clearDragState();
+                          if (draggingPosRef.current !== null) clearDragState();
                         }}
                         className={`group flex flex-col overflow-hidden rounded-2xl border-2 bg-white transition-all ${
                           isDragging

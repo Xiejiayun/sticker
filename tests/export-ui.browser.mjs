@@ -3368,6 +3368,47 @@ test('studio can submit a changed pack after an early 404 without replaying the 
   assert.notEqual(requests[0].clientRequestId, requests[1].clientRequestId);
 });
 
+test('exporter: dragging stickers ignores external text and finished drags', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.locator('[data-sticker-position="0"][draggable="true"]').waitFor();
+  const card = i => page.getByTestId('sticker-card-' + i);
+  const order = () => page.locator('[data-sticker-position]').evaluateAll(nodes =>
+    nodes.map(node => Number(node.dataset.stickerCell))
+  );
+  const initial = await order();
+  for (const text of ['0', '1', '1 apple', '3.14', '8', '12', 'hello']) {
+    const transfer = await page.evaluateHandle(text => {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      return data;
+    }, text);
+    await card(2).dispatchEvent('dragover', { dataTransfer:transfer });
+    await card(2).dispatchEvent('drop', { dataTransfer:transfer });
+    await transfer.dispose();
+    assert.deepEqual(await order(), initial, text);
+  }
+  assert.equal(await page.getByRole('button', { name:'Reset order' }).count(), 0);
+
+  const data = await page.evaluateHandle(() => new DataTransfer());
+  await card(0).getByTitle('Drag to reorder').dispatchEvent('dragstart', { dataTransfer:data });
+  await card(2).dispatchEvent('drop', { dataTransfer:data });
+  assert.deepEqual(await order(), initial);
+
+  await card(0).dispatchEvent('dragstart', { dataTransfer:data });
+  await card(0).dispatchEvent('dragend', { dataTransfer:data });
+  await card(2).dispatchEvent('drop', { dataTransfer:data });
+  assert.deepEqual(await order(), initial);
+
+  await card(0).dispatchEvent('dragstart', { dataTransfer:data });
+  await card(2).dispatchEvent('drop', { dataTransfer:data });
+  const reordered = [1, 2, 0, 3, 4, 5, 6, 7, 8];
+  assert.deepEqual(await order(), reordered);
+  await card(3).dispatchEvent('drop', { dataTransfer:data });
+  await data.dispose();
+  assert.deepEqual(await order(), reordered);
+});
+
 test('exporter: dragging stickers by touch leaves scrolling, taps and keyboard editing available', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:390, height:844 });
