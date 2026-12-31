@@ -41,7 +41,7 @@ import {
 import { getMarketProfile, getOrderedPlatformsForLocale } from "@/config/markets";
 import { getStylePresetById } from "@/config/styles";
 import { getThemeDisplayName, getThemePackById, isCustomThemeId } from "@/config/themes";
-import type { GridSize, StickerPackStatus, StickerSlotSnapshot } from "@/db/schema";
+import { parsePackDetail, type PackDetail } from "@/lib/pack-detail";
 import type { StoreAssetKind } from "@/lib/ai/types";
 import { useSession } from "@/lib/auth-client";
 import { fetchCreditsBalanceSummary } from "@/lib/credits-client";
@@ -94,32 +94,6 @@ const StoreAssetWorkshop = dynamic(
     ),
   }
 );
-
-export interface PackDetail {
-  id: string;
-  status: StickerPackStatus;
-  gridSize: GridSize;
-  styleId: string;
-  themeId: string;
-  userPrompt: string;
-  slotsConfig: StickerSlotSnapshot[];
-  masterImageUrl: string | null;
-  errorMessage: string | null;
-  createdAt: string;
-}
-
-function isUsableInitialPack(
-  initialPack: PackDetail | null | undefined,
-  packId: string
-): initialPack is PackDetail {
-  return Boolean(
-    initialPack &&
-      initialPack.id === packId &&
-      typeof initialPack.styleId === "string" &&
-      typeof initialPack.themeId === "string" &&
-      Array.isArray(initialPack.slotsConfig)
-  );
-}
 
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
@@ -180,7 +154,7 @@ async function uploadPackThumbFromImage(packId: string, img: HTMLImageElement, s
 
 interface PackExporterProps {
   packId: string;
-  initialPack?: PackDetail | null;
+  initialPack?: Partial<PackDetail> | null;
   justCompleted?: boolean;
   onStartNew?: () => void;
 }
@@ -248,7 +222,10 @@ function PackWorkspace({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, []);
 
-  const matchingInitialPack = isUsableInitialPack(initialPack, packId) ? initialPack : null;
+  const matchingInitialPack = useMemo(
+    () => parsePackDetail(initialPack, packId, assetOwner),
+    [initialPack, packId, assetOwner]
+  );
   const initialPackRef = useRef<PackDetail | null>(matchingInitialPack);
   initialPackRef.current = matchingInitialPack;
   const initialPackKey = matchingInitialPack
@@ -417,6 +394,10 @@ function PackWorkspace({
     }
 
     async function fetchPack() {
+      if (!isValidUuid(packId)) {
+        showLoadError("Sticker pack not found");
+        return;
+      }
       try {
         const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`, {
           signal: controller.signal,
@@ -427,11 +408,18 @@ function PackWorkspace({
           return;
         }
         if (!res.ok) throw new Error("Failed to load pack");
-        const data = (await res.json()) as { pack: PackDetail };
+        const data = await res.json();
         if (!active) return;
-        applyPackDetail(data.pack);
+        const detail = data && typeof data === "object" && "pack" in data
+          ? parsePackDetail(data.pack, packId, assetOwner)
+          : null;
+        if (!detail) {
+          showLoadError("Invalid pack detail");
+          return;
+        }
+        applyPackDetail(detail);
 
-        if (data.pack.status === "PENDING" || data.pack.status === "PROCESSING") {
+        if (detail.status === "PENDING" || detail.status === "PROCESSING") {
           timer = setTimeout(fetchPack, 2500);
         }
       } catch (err) {
@@ -468,7 +456,7 @@ function PackWorkspace({
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [packId, initialPackKey, loadAttempt]);
+  }, [packId, assetOwner, initialPackKey, loadAttempt]);
 
   const packGridCount = (pack?.gridSize ?? "3x3") === "4x4" ? 16 : 9;
   useEffect(() => {
