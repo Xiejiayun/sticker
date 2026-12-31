@@ -1362,12 +1362,7 @@ test('sticker polish and grid use the selected sticker file frame across platfor
   await checkFrame([64, 64]);
 });
 
-test('parallel sticker saves block only the files still encoding and allow a failed file to retry', async suite => {
-  const page = await browserFixture(suite);
-  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
-  const first = page.getByTestId('sticker-card-0').getByTitle(/^Save sticker/);
-  const second = page.getByTestId('sticker-card-1').getByTitle(/^Save sticker/);
-  await second.waitFor();
+async function pausePngSaves(page) {
   await page.evaluate(() => {
     const encode = HTMLCanvasElement.prototype.toBlob;
     window.pendingPng = [];
@@ -1376,6 +1371,15 @@ test('parallel sticker saves block only the files still encoding and allow a fai
       window.pendingPng.push(ok => ok ? encode.call(this, done, type, quality) : done(null));
     };
   });
+}
+
+test('parallel sticker saves block only the files still encoding and allow a failed file to retry', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const first = page.getByTestId('sticker-card-0').getByTitle(/^Save sticker/);
+  const second = page.getByTestId('sticker-card-1').getByTitle(/^Save sticker/);
+  await second.waitFor();
+  await pausePngSaves(page);
 
   await first.click();
   await page.waitForFunction(() => window.pendingPng.length === 1);
@@ -1403,6 +1407,47 @@ test('parallel sticker saves block only the files still encoding and allow a fai
   await finish(0, /_01_original\.png$/);
   assert.ok(await first.isEnabled() && await second.isEnabled());
   assert.equal(await page.evaluate(() => window.pendingPng.length), 3);
+});
+
+test('concurrent PNG failures stay with their cards until each file is retried', async suite => {
+  const page = await browserFixture(suite);
+  await page.setViewportSize({ width:320, height:560 });
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  const card = index => page.getByTestId(`sticker-card-${index}`);
+  const save = index => card(index).getByTitle(/^Save sticker/);
+  const failure = index => card(index).getByRole('alert').filter({ hasText:'Could not save this sticker' });
+  await save(8).waitFor();
+  await pausePngSaves(page);
+  await save(0).click();
+  await page.waitForFunction(() => window.pendingPng.length === 1);
+  await save(8).click();
+  await page.waitForFunction(() => window.pendingPng.length === 2);
+  await page.evaluate(() => window.pendingPng[1](false));
+  await failure(8).waitFor();
+
+  // A late failure above the viewport must not move us back to the first card.
+  const copy = card(8).getByRole('button', { name:'Copy', exact:true });
+  await copy.focus();
+  await page.evaluate(() => window.pendingPng[0](false));
+  await failure(0).waitFor();
+  assert.ok(await failure(8).isVisible());
+  assert.ok(await copy.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return document.activeElement === node &&
+      node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  }));
+
+  for (const [index, attempt] of [[8, 2], [0, 3]]) {
+    await save(index).click();
+    await page.waitForFunction(i => window.pendingPng.length === i + 1, attempt);
+    await failure(index).waitFor({ state:'detached' });
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(i => window.pendingPng[i](true), attempt),
+    ]);
+    assert.ok(file.suggestedFilename().endsWith(`_0${index + 1}_original.png`));
+    assert.equal(await failure(0).count(), index === 8 ? 1 : 0);
+  }
 });
 
 test('a rejected download releases its temporary link and file URL and can be retried', async suite => {

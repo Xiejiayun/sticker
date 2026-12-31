@@ -31,7 +31,6 @@ import {
   type CellAdjustment,
   type SliceOptions,
 } from "@/lib/slicer/sticker-processor";
-import { ExportActionError } from "./ExportActionError";
 import { PreviewError } from "./PreviewError";
 import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
 
@@ -46,7 +45,7 @@ interface StickerPolishModalProps {
   onRetryGrid: () => void;
   renderDownload: (index: number) => Promise<{ blob: Blob }>;
   downloadLabel: string;
-  actionError: { id: number; message: string } | null;
+  actionError: React.ReactNode;
   nativeAlternative: React.ReactNode;
   caption: string;
   overlayEnabled: boolean;
@@ -448,8 +447,8 @@ export function StickerPolishModal(props: StickerPolishModalProps) {
                 </button>
               )}
             </div>
+            {actionError}
             {nativeAlternative}
-            {actionError && <ExportActionError key={actionError.id} message={actionError.message} />}
           </div>
 
           {/* Right Controls Column */}
