@@ -304,6 +304,7 @@ const PACK_EXPORTER_COPY_MESSAGES: readonly string[] = [
   "Pop",
   "Position",
   "Preserves original artwork details",
+  "Preview background",
   "Previous sticker",
   "Protect pale materials on white (off: classic)",
   "Quick Chat",

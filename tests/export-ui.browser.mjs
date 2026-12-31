@@ -799,6 +799,84 @@ test('static pack: change matte, inspect real file, save PNG and compare downloa
   assert.deepEqual(await zip.file(/^sticker_01.*\.png$/)[0].async('nodebuffer'),single);
 });
 
+test('export selections keep canvas toggles, caption choices and preview backgrounds in sync', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);
+  await page.getByTestId('sticker-card-8').waitFor();
+  const button = (scope, name) => scope.getByRole('button', { name, exact:true });
+  const group = (scope, name) => scope.getByRole('group', { name, exact:true });
+  const checkChoice = async (area, name, count) => {
+    assert.equal(await area.getByRole('button', { pressed:false }).count(), count - 1);
+    const selected = area.getByRole('button', { pressed:true });
+    assert.equal(await selected.innerText(), name);
+    assert.match(await selected.evaluate(node => getComputedStyle(node).textDecorationLine), /underline/);
+  };
+  const backgrounds = group(page, 'Preview background');
+  await checkChoice(backgrounds, 'Light', 4);
+  if (await page.evaluate(() => matchMedia('(hover:hover)').matches)) {
+    const dark = button(backgrounds, 'Dark');
+    const border = () => dark.evaluate(node => getComputedStyle(node).borderTopColor);
+    await page.mouse.move(0, 0);
+    const idle = await border();
+    await dark.hover();
+    assert.notEqual(await border(), idle);
+    assert.equal(await dark.getAttribute('aria-pressed'), 'false');
+  }
+  for (const [label, settings, checkbox] of [
+    ['Cutout', 'Cutout settings', 'Transparent Cutout'],
+    ['Text', 'Caption style', 'Enable Caption Overlay'],
+  ]) {
+    const toggle = button(page, label);
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    await toggle.press('Space');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    if (label === 'Cutout') await checkChoice(backgrounds, 'Grid', 4);
+    await button(page, settings).press('Enter');
+    const box = group(page, settings).getByRole('checkbox', { name:checkbox, exact:true });
+    assert.equal(await box.isChecked(), true);
+    await box.press('Space');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    if (label === 'Cutout') await checkChoice(backgrounds, 'Light', 4);
+    await page.keyboard.press('Escape');
+  }
+
+  await button(page, 'Caption style').press('Enter');
+  const panel = group(page, 'Caption style');
+  for (const [name, initial, next, count] of [
+    ['Style', 'Pop', 'Pill', 3],
+    ['Font', 'Auto Match', 'Rounded Cute', 6],
+    ['Position', 'Bottom', 'Top', 2],
+  ]) {
+    const choices = group(panel, name);
+    await checkChoice(choices, initial, count);
+    await button(choices, next).press('Enter');
+    await checkChoice(choices, next, count);
+    assert.equal(await button(page, 'Text').getAttribute('aria-pressed'), 'true');
+  }
+  await page.keyboard.press('Escape');
+  await button(backgrounds, 'Dark').press('Space');
+  await page.getByTestId('sticker-card-0').getByTitle('Click to polish').click();
+  const modal = page.getByRole('dialog');
+  const preview = group(modal, 'Preview background');
+  await preview.waitFor();
+  await checkChoice(preview, 'Dark', 4);
+  await button(preview, 'Chat').press('Space');
+  await button(modal, 'Dark Mode').press('Enter');
+  await checkChoice(preview, 'Chat', 4);
+
+  const actual = modal.getByLabel('Inspect encoded file (1:1)');
+  const backdrop = modal.getByRole('combobox', { name:'File backdrop' });
+  await actual.check();
+  assert.equal(await preview.count(), 0);
+  await backdrop.selectOption({ label:'Blue' });
+  await actual.uncheck();
+  assert.equal(await backdrop.count(), 0);
+  await checkChoice(preview, 'Chat', 4);
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state:'detached' });
+  await checkChoice(backgrounds, 'Chat', 4);
+});
+
 test('export selections expose the active mode, platform and companion asset choices to assistive technology', async suite => {
   const page = await browserFixture(suite, undefined, { dims:4 });
   await page.goto(new URL(`/en/packs/view?id=${id}`, origin).href);

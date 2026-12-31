@@ -19,7 +19,6 @@ import {
   Download,
   GripVertical,
   Image as ImageIcon,
-  Layers,
   Loader2,
   MessageCircle,
   Plus,
@@ -28,7 +27,8 @@ import {
   Share2,
   SlidersHorizontal,
   Store,
-  Type,
+  ToggleLeft,
+  ToggleRight,
 } from "lucide-react";
 import { BRAND } from "@/config/brand";
 import { isValidUuid } from "@/lib/pack-request-id";
@@ -80,7 +80,8 @@ import {
   moveStickerInOrder,
   normalizeStickerOrder,
 } from "@/lib/slicer/order";
-import { StickerPolishModal, type PreviewBg } from "./StickerPolishModal";
+import { PreviewBackgroundPicker, type PreviewBg } from "./PreviewBackgroundPicker";
+import { StickerPolishModal } from "./StickerPolishModal";
 import { StoryWorkshop } from "./StoryWorkshop";
 
 const StoreAssetWorkshop = dynamic(
@@ -97,6 +98,14 @@ const StoreAssetWorkshop = dynamic(
 
 type ExportMode = "chat" | "store";
 type OpenPopover = "cutout" | "caption" | null;
+
+function ToggleIndicator({ active }: { active: boolean }) {
+  return active ? (
+    <ToggleRight className="h-5 w-5 shrink-0 text-[#0F766E] rtl:-scale-x-100" aria-hidden="true" />
+  ) : (
+    <ToggleLeft className="h-5 w-5 shrink-0 text-[#645E78] rtl:-scale-x-100" aria-hidden="true" />
+  );
+}
 
 // Anchor to the whole toolbar until the canvas has room below each button.
 const SETTINGS_PANEL = "sticker-card absolute start-0 top-full z-30 w-72 max-w-full space-y-3 bg-white p-3.5 wrap-anywhere @lg:mt-2 @lg:max-w-none";
@@ -1221,16 +1230,14 @@ function PackWorkspace({
                   <div className="sticker-split-button flex overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
                     <button
                       type="button"
+                      aria-pressed={removeBackground}
                       onClick={() => toggleTransparentBackground(!removeBackground)}
                       className={`flex items-center gap-1.5 rounded-s-full px-3 py-1 text-xs font-extrabold cursor-pointer ${
                         removeBackground ? "bg-[#B8F2E6]" : "bg-white hover:bg-[#FFFDF7]"
                       }`}
                     >
-                      <Layers className="h-3.5 w-3.5" />
+                      <ToggleIndicator active={removeBackground} />
                       <span>{copy("Cutout")}</span>
-                      <span className="text-[10px] font-black text-[#0F766E]">
-                        {removeBackground ? "ON" : "OFF"}
-                      </span>
                     </button>
                     <button
                       type="button"
@@ -1328,12 +1335,13 @@ function PackWorkspace({
                   <div className="sticker-split-button flex overflow-hidden rounded-full border-2 border-[#1E1B2E] bg-white">
                     <button
                       type="button"
+                      aria-pressed={overlayEnabled}
                       onClick={() => setOverlayEnabled((v) => !v)}
                       className={`flex items-center gap-1.5 rounded-s-full px-3 py-1 text-xs font-extrabold cursor-pointer ${
                         overlayEnabled ? "bg-[#FFF3C4]" : "bg-white hover:bg-[#FFFDF7]"
                       }`}
                     >
-                      <Type className="h-3.5 w-3.5 text-[#E04848]" />
+                      <ToggleIndicator active={overlayEnabled} />
                       <span>{copy("Text")}</span>
                     </button>
                     <button
@@ -1368,7 +1376,7 @@ function PackWorkspace({
                       </label>
                       <div className="space-y-1">
                         <div className="text-[11px] font-extrabold">{copy("Style")}</div>
-                        <div className="grid grid-cols-3 gap-1">
+                        <div role="group" aria-label={copy("Style")} className="grid grid-cols-3 gap-1">
                           {(
                             [
                               { id: "bold-pop", zh: "波普", en: "Pop" },
@@ -1378,13 +1386,14 @@ function PackWorkspace({
                           ).map((st) => (
                             <button
                               key={st.id}
+                              aria-pressed={overlayStyle === st.id}
                               type="button"
                               onClick={() => {
                                 setOverlayEnabled(true);
                                 setOverlayStyle(st.id);
                               }}
                               className={`rounded-lg border border-[#1E1B2E] py-1 text-[11px] font-extrabold cursor-pointer ${
-                                overlayStyle === st.id ? "bg-[#FFF3C4]" : "bg-white"
+                                overlayStyle === st.id ? "underline underline-offset-2 bg-[#FFF3C4]" : "bg-white"
                               }`}
                             >
                               {copy(st.en)}
@@ -1394,17 +1403,18 @@ function PackWorkspace({
                       </div>
                       <div className="space-y-1">
                         <div className="text-[11px] font-extrabold">{copy("Font")}</div>
-                        <div className="grid grid-cols-2 gap-1">
+                        <div role="group" aria-label={copy("Font")} className="grid grid-cols-2 gap-1">
                           {CAPTION_FONT_PRESETS.map((font) => (
                             <button
                               key={font.id}
+                              aria-pressed={overlayFontId === font.id}
                               type="button"
                               onClick={() => {
                                 setOverlayEnabled(true);
                                 setOverlayFontId(font.id);
                               }}
                               className={`rounded-lg border border-[#1E1B2E] px-1.5 py-1 text-[11px] font-extrabold cursor-pointer ${
-                                overlayFontId === font.id ? "bg-[#FFF3C4]" : "bg-white"
+                                overlayFontId === font.id ? "underline underline-offset-2 bg-[#FFF3C4]" : "bg-white"
                               }`}
                               style={{
                                 fontFamily:
@@ -1418,7 +1428,7 @@ function PackWorkspace({
                       </div>
                       <div className="space-y-1">
                         <div className="text-[11px] font-extrabold">{copy("Position")}</div>
-                        <div className="grid grid-cols-2 gap-1">
+                        <div role="group" aria-label={copy("Position")} className="grid grid-cols-2 gap-1">
                           {(
                             [
                               { id: "bottom", zh: "底部", en: "Bottom" },
@@ -1427,13 +1437,14 @@ function PackWorkspace({
                           ).map((pos) => (
                             <button
                               key={pos.id}
+                              aria-pressed={overlayPosition === pos.id}
                               type="button"
                               onClick={() => {
                                 setOverlayEnabled(true);
                                 setOverlayPosition(pos.id);
                               }}
                               className={`rounded-lg border border-[#1E1B2E] py-1 text-[11px] font-extrabold cursor-pointer ${
-                                overlayPosition === pos.id ? "bg-[#B8F2E6]" : "bg-white"
+                                overlayPosition === pos.id ? "underline underline-offset-2 bg-[#B8F2E6]" : "bg-white"
                               }`}
                             >
                               {copy(pos.en)}
@@ -1449,30 +1460,7 @@ function PackWorkspace({
                 </div>
               </div>
 
-              {/* Right Preview Surface Switcher */}
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { id: "wechat", zh: "微信灰", en: "Light" },
-                    { id: "dark", zh: "深色", en: "Dark" },
-                    { id: "checker", zh: "透明格", en: "Grid" },
-                    { id: "chat", zh: "气泡", en: "Chat" },
-                  ] as const
-                ).map((bg) => (
-                  <button
-                    key={bg.id}
-                    type="button"
-                    onClick={() => setPreviewBg(bg.id)}
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-extrabold cursor-pointer ${
-                      previewBg === bg.id
-                        ? "border-[#1E1B2E] bg-[#FFF3C4]"
-                        : "border-[#1E1B2E]/20 bg-white text-[#645E78] hover:border-[#1E1B2E]"
-                    }`}
-                  >
-                    {copy(bg.en)}
-                  </button>
-                ))}
-              </div>
+              <PreviewBackgroundPicker layout="toolbar" value={previewBg} onChange={setPreviewBg} />
             </div>
 
             {/* Live Chat Bubble Strip (when "气泡" preview is active) */}
