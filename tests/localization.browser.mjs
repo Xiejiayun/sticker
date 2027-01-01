@@ -605,6 +605,54 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
   }
 });
 
+async function studioNoticeInView(notice) {
+  return notice.evaluate(async el => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const r = el.getBoundingClientRect();
+    const top = document.querySelector("header").getBoundingClientRect().bottom;
+    const bar = document.querySelector('[data-testid="studio-bottom-bar"]');
+    const bottom = Math.min(innerHeight, bar.getBoundingClientRect().top);
+    return el === document.activeElement && r.top >= top && r.bottom <= bottom &&
+      r.left >= 0 && r.right <= document.documentElement.clientWidth && el.scrollWidth <= el.clientWidth + 1;
+  });
+}
+
+test("Studio reveals a sign-in link on each guest generation attempt and keeps the draft", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block" });
+  await blockServices(page);
+  let submissions = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/packs") submissions++;
+  });
+  await page.goto(new URL("/studio", origin).href);
+  await page.locator("#studio-prompt").fill("An orange kitten");
+  await page.getByTestId("step1-skip-to-pack-btn").click();
+  const generate = page.getByTestId("generate-pack-btn");
+  const notice = page.getByRole("alert", { name: "Please sign in to continue." });
+  const signIn = notice.getByRole("link", { name: "Sign In", exact: true });
+  await generate.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, size] of [[1280, 100], [320, 200]]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.evaluate(scale => {
+      document.documentElement.style.fontSize = scale + "%";
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }, size);
+    if (width === 1280) await generate.click();
+    else await generate.press("Enter");
+    await signIn.waitFor();
+    assert.ok(await studioNoticeInView(notice), `Guest notice at ${width}px`);
+  }
+  assert.equal(submissions, 0);
+  await signIn.press("Enter");
+  await page.waitForURL(new URL("/auth", origin).href);
+  await page.getByRole("button", { name: "Continue with Google" }).waitFor();
+  const draft = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), studioDraftKey(null));
+  assert.equal(draft.userPrompt, "An orange kitten");
+  assert.equal(draft.workflowStep, 3);
+});
+
 test("Studio validation reveals the missing subject on each attempt and clears it on edit", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block" });
@@ -633,15 +681,7 @@ test("Studio validation reveals the missing subject on each attempt and clears i
           await action.click();
         }
         await hint.waitFor();
-        assert.ok(await hint.evaluate(async el => {
-          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-          const r = el.getBoundingClientRect();
-          const top = document.querySelector("header").getBoundingClientRect().bottom;
-          const bar = document.querySelector('[data-testid="studio-bottom-bar"]');
-          const bottom = Math.min(innerHeight, bar.getBoundingClientRect().top);
-          return el === document.activeElement && r.top >= top && r.bottom <= bottom &&
-            r.left >= 0 && r.right <= document.documentElement.clientWidth && el.scrollWidth <= el.clientWidth + 1;
-        }), `${locale} ${width}px ${size}% ${id}`);
+        assert.ok(await studioNoticeInView(hint), `${locale} ${width}px ${size}% ${id}`);
         assert.equal(await page.getByTestId("stepper-step-1").getAttribute("aria-current"), "step");
       }
       const dismiss = hint.getByRole("button", { name: copy("Dismiss") });
