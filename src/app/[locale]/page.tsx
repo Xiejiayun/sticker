@@ -91,31 +91,34 @@ export default async function HomePage({ params }: {
         </div>
 
         {/* Visual Proof Showcase Card */}
-        <div className="sticker-card @container min-w-0 bg-white p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
-            <span className="rounded-full bg-[#F4EFE6] px-3 py-1 text-[#1E1B2E]">
+        <div className="sticker-card @container min-w-0 bg-white p-[12px] sm:p-6 space-y-4">
+          <div className="flex flex-col items-center justify-between gap-1 text-center text-xs font-extrabold text-balance wrap-anywhere @xs:flex-row @xs:gap-2">
+            <span className="max-w-full rounded-2xl bg-[#F4EFE6] px-[10px] py-1 text-[#1E1B2E]">
               {copy("🎨 Art Style Samples")}
             </span>
-            <span aria-hidden="true" className="text-[#645E78] rtl:-scale-x-100">→</span>
-            <span className="rounded-full bg-[#E8FAF8] px-3 py-1 text-[#0F766E]">
+            <span aria-hidden="true" className="text-[#645E78] @max-xs:rotate-90 @xs:rtl:-scale-x-100">→</span>
+            <span className="max-w-full rounded-2xl bg-[#E8FAF8] px-[10px] py-1 text-[#0F766E]">
               {copy("✨ Create with Your Character")}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-[#1E1B2E]/15 bg-[#FAF8F3] p-3">
+          <div className="grid grid-cols-1 gap-[6px] rounded-2xl border border-[#1E1B2E]/15 bg-[#FAF8F3] p-[6px] @[15rem]:grid-cols-3 @xs:gap-2.5 @xs:p-3">
             {heroPreviewCells.map((cell, idx) => (
               <div
                 key={idx}
-                className="relative overflow-hidden rounded-xl border border-[#1E1B2E]/15 bg-white p-1"
+                className="flex items-center gap-1 rounded-xl border border-[#1E1B2E]/15 bg-white p-[4px] @[15rem]:flex-col"
               >
                 <img
                   src={cell.img}
                   alt={cell.caption}
                   width={160}
                   height={160}
-                  className="aspect-square w-full rounded-lg object-cover"
+                  className="aspect-square w-[30%] min-w-[48px] shrink-0 rounded-lg object-cover @[15rem]:w-full"
                 />
-                <span className="absolute bottom-1.5 right-1.5 rounded-full border border-[#1E1B2E]/80 bg-white/95 px-2 py-0.5 text-[10px] font-black text-[#1E1B2E]">
+                <span
+                  aria-hidden="true"
+                  className="max-w-full text-center text-xs font-black text-balance wrap-anywhere text-[#1E1B2E] @xs:rounded-full @xs:border @xs:border-[#1E1B2E]/80 @xs:px-2 @xs:py-0.5"
+                >
                   {cell.caption}
                 </span>
               </div>

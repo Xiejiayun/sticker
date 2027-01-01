@@ -191,6 +191,50 @@ test("guest sign-in links wait for intent and share the request with navigation"
   }
 });
 
+test("home samples keep nine readable images and captions at mobile and desktop text sizes", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  await blockServices(page);
+  for (const locale of ["en", "fr", "ar"]) {
+    await page.goto(new URL(`/${locale}`, origin).href);
+    const images = page.locator("main section").first().locator("img");
+    await images.first().waitFor();
+    assert.equal(await images.count(), 9);
+    await images.evaluateAll(list => Promise.all(list.map(img => img.decode())));
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, size] of [[320, 100], [320, 200], [1280, 100]]) {
+      await page.setViewportSize({ width, height: 740 });
+      const result = await images.evaluateAll((list, size) => {
+        document.documentElement.style.fontSize = size + "%";
+        const fits = (el, box) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 &&
+            r.top >= box.top - 1 && r.bottom <= box.bottom + 1 &&
+            el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+        };
+        const grid = list[0].parentElement.parentElement;
+        const header = grid.previousElementSibling;
+        const samples = list.every(img => {
+          const cell = img.parentElement.getBoundingClientRect();
+          const label = img.nextElementSibling;
+          const a = img.getBoundingClientRect();
+          const b = label.getBoundingClientRect();
+          return img.alt && img.alt === label.textContent && a.width >= 48 && Math.abs(a.height - a.width) <= 1 &&
+            fits(img, cell) && fits(label, cell) && (a.bottom <= b.top || a.right <= b.left || b.right <= a.left);
+        });
+        return {
+          samples,
+          badges: [...header.children].every(el => fits(el, header.getBoundingClientRect())),
+          columns: new Set(list.map(img => img.parentElement.getBoundingClientRect().x)).size,
+        };
+      }, size);
+      const context = `${locale} at ${width}px, ${size}%`;
+      assert.ok(result.samples && result.badges, context);
+      if (size === 100) assert.equal(result.columns, 3, context);
+    }
+  }
+});
+
 test("the sample card keeps its full invitation and studio link usable as text grows", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 740 } });
