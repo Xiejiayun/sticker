@@ -431,6 +431,48 @@ test("the admin link follows the page language on desktop and mobile without pre
   assert.equal(dashboardRequests, 0);
 });
 
+test("legal notices and contact links stay inside the card at enlarged text sizes", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en", serviceWorkers: "block", viewport: { width: 320, height: 740 } });
+  await blockServices(page);
+
+  for (const [locale, width, size] of [["de", 320, 200], ["fr", 320, 200], ["ar", 320, 200], ["zh", 320, 200], ["en", 960, 100]]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const route of ["terms", "privacy"]) {
+      const path = `/${locale}/${route}`;
+      await page.goto(new URL(path, origin).href);
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; return document.fonts.ready; }, size);
+      const layout = await viewportLayout(page);
+      assert.equal(layout.content, layout.viewport, `${path} overflows: ${JSON.stringify(layout.overflowing)}`);
+      const card = page.locator("main .sticker-card");
+      assert.ok(await card.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const items = el.querySelectorAll("span, h1, h2, p, a");
+        return el.scrollWidth <= el.clientWidth + 1 && [...items].every(item => {
+          const r = item.getBoundingClientRect();
+          return r.width > 0 && r.left >= box.left && r.right <= box.right;
+        });
+      }), `${path} content must fit inside the card`);
+
+      const mail = card.getByRole("link");
+      assert.equal(await mail.getAttribute("href"), "mailto:" + (await mail.innerText()).trim());
+      assert.equal(await mail.locator("span").evaluate(el => getComputedStyle(el).direction), "ltr");
+      assert.ok(await mail.evaluate(link => {
+        const mark = document.createRange();
+        mark.selectNodeContents(link.parentElement.lastChild);
+        const box = mark.getBoundingClientRect();
+        return box.width > 0 && box.top < link.getBoundingClientRect().bottom;
+      }), `${path} punctuation must stay with the email`);
+      await mail.focus();
+      assert.ok(await mail.evaluate(link => {
+        const box = link.getBoundingClientRect();
+        return document.activeElement === link &&
+          link.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), `${path} focused email link is visible`);
+    }
+  }
+});
+
 test("resizing text keeps the full balance or sign-in link and mobile controls reachable", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "en", serviceWorkers: "block" });
@@ -462,6 +504,8 @@ test("resizing text keeps the full balance or sign-in link and mobile controls r
         content: header.scrollWidth, viewport: document.documentElement.clientWidth,
       }));
       assert.equal(content, viewport, `header in ${locale} at ${width}px and ${size}%`);
+      const layout = await viewportLayout(page);
+      assert.equal(layout.content, layout.viewport, `page in ${locale} at ${width}px and ${size}%`);
       if (signedIn) assert.ok(await account.evaluate((link, lang) =>
         link.innerText.includes(new Intl.NumberFormat(lang).format(2147483647)), locale));
       await toggle.press("Enter");
