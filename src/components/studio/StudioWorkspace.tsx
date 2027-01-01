@@ -3800,7 +3800,7 @@ export function StudioWorkspace({
             </div>
 
             {storyboard ? (
-              <div data-testid="storyboard" className="space-y-2">
+              <div data-testid="storyboard" className="@container space-y-2">
                 <div className="flex flex-wrap gap-x-2 text-xs font-extrabold text-[#0F766E]">
                   <span>{copy("{value0} stickers + {value1} GIFs · No extra credits", {
                     value0: activeSlotCount, value1: storyboard.groups.length,
@@ -3809,17 +3809,24 @@ export function StudioWorkspace({
                     <span key={slot.index}>{copy("Sticker #{value0} is static only.", { value0: slot.index + 1 })}</span>
                   ))}
                 </div>
-                <div dir="ltr" className="grid gap-1.5 sm:grid-cols-2">
+                <div dir="ltr" className="grid grid-cols-1 gap-1.5 @min-[52rem]:grid-cols-2">
                   {storyboard.groups.map((group, index) => (
-                    <div key={index} className="flex min-w-0 items-center gap-1.5 rounded-xl border border-[#1E1B2E]/15 bg-white px-2.5 py-2 text-xs font-bold">
+                    <div
+                      key={index}
+                      className={`flex min-w-0 flex-col items-center gap-[6px] rounded-xl border border-[#1E1B2E]/15 bg-white p-[10px] text-xs font-bold ${
+                        group.length === 2
+                          ? "@min-[16rem]:flex-row @max-[16rem]:[&_svg]:rotate-90"
+                          : "@min-[24rem]:flex-row @max-[24rem]:[&_svg]:rotate-90"
+                      }`}
+                    >
                       <span className="shrink-0 text-[10px] font-black text-[#E04848]">GIF {index + 1}</span>
                       {group.map((slot, position) => {
                         const caption = captionMode !== "none" && slot.caption.trim();
                         const text = caption || slot.customPose || copy(slot.pose);
                         return (
-                          <span key={slot.index} className="flex min-w-0 items-center gap-1.5">
+                          <span key={slot.index} className="flex w-full min-w-0 items-center gap-[6px] [flex-direction:inherit]">
                             {position > 0 && <ArrowRight aria-hidden="true" className="h-3 w-3 shrink-0 text-[#645E78]" />}
-                            <bdi className={`min-w-0 text-center leading-snug [overflow-wrap:anywhere] ${caption ? "" : "line-clamp-3"}`} title={text}>
+                            <bdi className="w-full min-w-0 text-center leading-snug" title={text}>
                               {text}
                             </bdi>
                           </span>
