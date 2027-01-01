@@ -24,22 +24,22 @@ export default async function PrivacyPage({
 ];
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 space-y-6">
+    <div className="@container mx-auto max-w-3xl space-y-6 px-[min(1rem,4vw)] py-12 sm:px-6">
       <Link
         href="/"
-        className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#645E78] hover:text-[#1E1B2E]"
+        className="inline-flex max-w-full items-center gap-1.5 text-xs wrap-anywhere font-extrabold text-[#645E78] hover:text-[#1E1B2E]"
       >
-        <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
+        <ArrowLeft className="h-3.5 w-3.5 shrink-0 rtl:-scale-x-100" />
         <span>{copy("Back to Home")}</span>
       </Link>
 
-      <div className="sticker-card p-7 sm:p-9 space-y-6">
+      <div className="sticker-card space-y-6 p-[16px] @xs:p-7 @min-[37rem]:p-9">
         <div className="space-y-2 border-b border-[#1E1B2E]/10 pb-5">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/30 bg-[#E8FAF8] px-3 py-1 text-xs font-extrabold text-[#0F766E]">
-            <ShieldCheck className="h-3.5 w-3.5" />
+          <span className="inline-flex max-w-full items-center gap-[6px] rounded-2xl border border-[#0F766E]/30 bg-[#E8FAF8] px-[8px] py-1 text-xs font-extrabold text-balance wrap-anywhere hyphens-auto @xs:gap-1.5 @xs:rounded-full @xs:px-3 text-[#0F766E]">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             <span>{copy("Privacy & Data Protection")}</span>
           </span>
-          <h1 className="font-display text-3xl font-bold text-[#1E1B2E]">
+          <h1 className="font-display text-xl font-bold text-balance hyphens-auto text-[#1E1B2E] @min-[14rem]:text-2xl @xs:text-3xl">
             {copy("Privacy Policy")}
           </h1>
           <p className="text-xs font-semibold text-[#645E78]">
@@ -61,14 +61,16 @@ export default async function PrivacyPage({
             </h2>
             <p className="text-sm leading-relaxed text-[#645E78]">
               {copy("If you have questions about this privacy policy, data deletion, or account support, email us at ")}{" "}
-              <a
-                href={`mailto:${BRAND.contactEmail}`}
-                className="inline-flex items-center gap-1 font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 hover:text-[#E04848] hover:decoration-[#E04848]"
-              >
-                <Mail className="h-3.5 w-3.5 shrink-0" />
-                <span>{BRAND.contactEmail}</span>
-              </a>
-              {copy(".")}
+              <span className="inline-flex max-w-full items-end">
+                <a
+                  href={`mailto:${BRAND.contactEmail}`}
+                  className="inline-flex min-w-0 items-center gap-1 font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 hover:text-[#E04848] hover:decoration-[#E04848]"
+                >
+                  <Mail className="size-[18px] shrink-0 @xs:size-3.5" />
+                  <span dir="ltr">{BRAND.contactEmail}</span>
+                </a>
+                {copy(".")}
+              </span>
             </p>
           </section>
         </div>

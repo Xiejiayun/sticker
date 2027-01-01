@@ -12,8 +12,8 @@ export function Footer() {
   const brand = useTranslations("brand");
 
   return (
-    <footer className="mt-16 border-t-2 border-[#1E1B2E] bg-[#FFFDF7]">
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+    <footer className="mt-16 border-t-2 border-[#1E1B2E] bg-[#FFFDF7] wrap-anywhere">
+      <div className="mx-auto max-w-6xl px-[min(1rem,5vw)] py-8 sm:px-6">
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div className="space-y-2">
             <Link href="/" className="inline-flex items-center gap-2 font-extrabold tracking-tight">
@@ -42,7 +42,7 @@ export function Footer() {
 
           <nav
             aria-label={copy("Footer")}
-            className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold text-[#645E78]"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold hyphens-auto text-[#645E78]"
           >
             <Link href="/studio" className="hover:text-[#1E1B2E]">
               {copy("Studio")}
