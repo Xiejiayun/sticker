@@ -441,6 +441,80 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
   }
 });
 
+test("Studio photo and description controls fit narrow cards with enlarged text", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  await blockServices(page);
+  const photo = await readFile(new URL("../public/styles/doodle-meme.webp", import.meta.url));
+  for (const locale of ["de", "fr", "ar"]) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    const prompt = page.locator("#studio-prompt");
+    await prompt.fill("A".repeat(600));
+    const card = page.locator("section").filter({ has: prompt });
+    const add = card.getByRole("button", { name: copy("Add Photo"), exact: true });
+    await card.locator('input[type="file"]').setInputFiles({ name: "sample.webp", mimeType: "image/webp", buffer: photo });
+    await card.getByText(copy("Please sign in before uploading photos"), { exact: true }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, size] of [[320, 100], [320, 200], [1024, 200]]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate(scale => { document.documentElement.style.fontSize = scale + "%"; }, size);
+      const context = `${locale} ${width}px ${size}%`;
+      const layout = await card.evaluate(section => {
+        const box = section.getBoundingClientRect();
+        const controls = [...section.querySelectorAll("label, button, textarea, a")];
+        const counters = [...section.querySelectorAll("label + span")];
+        return {
+          fits: section.scrollWidth <= section.clientWidth && controls.every(control => {
+            const rect = control.getBoundingClientRect();
+            return rect.width > 0 && rect.left >= box.left && rect.right <= box.right;
+          }),
+          counts: counters.filter(counter => counter.clientHeight <= parseFloat(getComputedStyle(counter).lineHeight) + 1)
+            .map(counter => counter.textContent),
+        };
+      });
+      assert.deepEqual(layout, { fits: true, counts: ["0 / 4", "600 / 600"] }, context);
+      const bounds = await add.boundingBox();
+      assert.ok(bounds.width >= 48 && bounds.height >= 48, context);
+      const { content, viewport } = await viewportLayout(page);
+      assert.equal(content, viewport, context);
+    }
+  }
+});
+
+test("Studio photo roles have room for the longest localized option", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  const user = { id: "photo-fixture", name: "Photo Tester", email: "photo@example.invalid" };
+  await blockServices(page);
+  await page.route("**/api/auth/get-session", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
+  await page.route("**/api/credits", route => route.fulfill({ json: { balance: 10 } }));
+  await page.route("**/api/uploads/presign", route => route.fulfill({ status: 503, json: {} }));
+  await page.goto(new URL("/fr/studio", origin).href);
+  await page.getByTestId("studio-credit-balance").waitFor();
+  const card = page.getByTestId("studio-stage-1");
+  const photo = await readFile(new URL("../public/styles/doodle-meme.webp", import.meta.url));
+  await card.locator('input[type="file"]').setInputFiles({ name: "sample.webp", mimeType: "image/webp", buffer: photo });
+  const group = card.getByRole("group");
+  await group.getByRole("alert").waitFor();
+  const role = group.getByRole("combobox");
+  await role.selectOption("pet");
+  await page.evaluate(() => document.fonts.ready);
+  for (const size of [100, 200]) {
+    await page.evaluate(scale => { document.documentElement.style.fontSize = scale + "%"; }, size);
+    const fits = await role.evaluate(select => {
+      const width = select.getBoundingClientRect().width;
+      select.style.width = "max-content";
+      const intrinsic = select.getBoundingClientRect().width;
+      select.style.removeProperty("width");
+      const container = select.closest("section");
+      return width >= intrinsic - 1 && container.scrollWidth <= container.clientWidth;
+    });
+    assert.ok(fits, `French photo role at ${size}%`);
+    assert.equal(await role.inputValue(), "pet");
+  }
+});
+
 test("Studio arrows follow the step order without reversing GIF frames", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
