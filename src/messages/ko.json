@@ -6,6 +6,7 @@
   "nav": {
     "studio": "스튜디오",
     "packs": "내 스티커",
+    "admin": "관리자 페이지",
     "pricing": "요금",
     "signIn": "로그인",
     "signOut": "로그아웃",

@@ -339,6 +339,43 @@ test("signed-in gallery localizes filters and keeps card actions readable at 320
   }
 });
 
+test("the admin link follows the page language on desktop and mobile without prefetching the dashboard", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block" });
+  const user = { id: "nav-admin", name: "Menu Tester" };
+  await blockServices(page);
+  await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 2147483647, isAdmin: true } }));
+  let dashboardRequests = 0;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/admin") dashboardRequests++;
+  });
+
+  for (const locale of supportedLocales) {
+    const { nav } = JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8"));
+    assert.ok(nav.admin, locale);
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await page.goto(new URL(`/${locale}/terms`, origin).href);
+    const link = page.locator("header").getByRole("link", { name: nav.admin, exact: true });
+    await page.locator('header a[href="/admin"]').waitFor();
+    assert.equal(await link.getAttribute("href"), "/admin", locale);
+    await page.evaluate(() => document.fonts.ready);
+    const desktop = page.getByRole("navigation", { name: nav.mainNavigation });
+    const wrapped = await desktop.getByRole("link").evaluateAll(links => links.filter(el => {
+      const style = getComputedStyle(el);
+      const textHeight = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      return textHeight > parseFloat(style.lineHeight) + 1;
+    }).map(el => el.textContent));
+    assert.deepEqual(wrapped, [], locale);
+    await link.focus();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.getByRole("button", { name: nav.openMenu }).click();
+    await page.getByRole("navigation", { name: nav.mobileNavigation }).waitFor();
+    assert.equal(await link.getAttribute("href"), "/admin", locale);
+  }
+  assert.equal(dashboardRequests, 0);
+});
+
 test("mobile navigation dismisses without moving the page or stealing the next interaction", async suite => {
   const browser = await launchBrowser(suite);
   const viewport = { width: 390, height: 844 };
@@ -360,6 +397,7 @@ test("mobile navigation dismisses without moving the page or stealing the next i
   const mainY = (await page.locator("main").boundingBox()).y;
   await toggle.press("Enter");
   await panel.waitFor();
+  assert.equal(await page.locator('header a[href="/admin"]').count(), 0);
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
   assert.ok(await panel.getAttribute("id"));
   assert.equal(await toggle.getAttribute("aria-controls"), await panel.getAttribute("id"));
