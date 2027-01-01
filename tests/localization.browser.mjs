@@ -605,7 +605,7 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
   }
 });
 
-test("Studio keyboard navigation back through the description keeps Add Photo visible", async suite => {
+test("Studio keyboard navigation back through the description keeps Add Photo and the previous step control visible", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 640, height: 360 } });
   await blockServices(page);
@@ -616,11 +616,13 @@ test("Studio keyboard navigation back through the description keeps Add Photo vi
   await page.evaluate(() => { document.documentElement.style.fontSize = "150%"; });
   await page.evaluate(() => document.fonts.ready);
   const example = prompt.locator("..").getByRole("button").first();
-  for (let pass = 0; pass < 3; pass++) {
+  const previous = page.getByTestId("stepper-step-3");
+  for (const target of [add, previous, add, previous]) {
     await example.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Shift+Tab");
-    assert.ok(await add.evaluate(async el => {
+    if (target === previous) await page.keyboard.press("Shift+Tab");
+    assert.ok(await target.evaluate(async el => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const box = el.getBoundingClientRect();
       return el === document.activeElement && box.top >= document.querySelector("header").getBoundingClientRect().bottom + 4 &&

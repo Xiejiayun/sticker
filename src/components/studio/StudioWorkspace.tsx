@@ -2596,16 +2596,17 @@ export function StudioWorkspace({
       onMouseDownCapture={() => { pressingControl.current = true; }}
       onMouseUpCapture={() => { pressingControl.current = false; }}
       onKeyDownCapture={() => { pressingControl.current = false; }}
-      onFocus={({ target, relatedTarget }) => {
+      onFocus={({ target }) => {
         // Firefox can focus a tapped textarea between mousedown and mouseup, after :active ends.
         if (!pressingControl.current && target.matches(":focus-visible") && !target.closest("dialog")) {
           revealStudioControl(target);
-          // A pending caret scroll can run after focus has already left the field.
-          if (relatedTarget?.matches("textarea, input")) {
-            requestAnimationFrame(() => {
-              if (document.activeElement === target && !pressingControl.current) revealStudioControl(target);
-            });
-          }
+          // A pending caret scroll can outlive several quick Tab presses in Firefox.
+          const position = window.scrollY;
+          requestAnimationFrame(() => {
+            if (document.activeElement === target && !pressingControl.current && window.scrollY !== position) {
+              revealStudioControl(target);
+            }
+          });
         }
       }}
       className="@container mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6 scroll-mt-20"
