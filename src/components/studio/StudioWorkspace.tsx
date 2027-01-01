@@ -14,7 +14,7 @@ import { errorCopy, DisplayError } from "@/i18n/errors";
 import { useCopy } from "@/i18n/useCopy";
 
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useLocale } from "next-intl";
@@ -191,6 +191,63 @@ function isExpectedJob(job: ActivePackJob | undefined, id: string, gridSize: Gri
     (job.errorMessage == null || typeof job.errorMessage === "string") &&
     (job.errorCode == null || typeof job.errorCode === "string") &&
     (job.masterImageUrl == null || typeof job.masterImageUrl === "string");
+}
+
+function WorkflowStepButton({
+  step, current, complete, generating, disabled, onClick, shortLabel, label, children,
+}: {
+  step: StudioWorkflowStep;
+  current: boolean;
+  complete?: boolean;
+  generating?: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  shortLabel: string;
+  label: string;
+  children: ReactNode;
+}) {
+  const state = generating
+    ? "border-2 border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
+    : current
+      ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
+      : complete
+        ? "border border-[#0F766E]/35 bg-[#E8FAF8] text-[#0F766E] hover:bg-[#D1F5EF]"
+        : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]";
+
+  return (
+    <button
+      type="button"
+      data-testid={`stepper-step-${step}`}
+      aria-current={current ? "step" : undefined}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex w-full min-w-0 items-center gap-[8px] rounded-xl px-[8px] py-2 text-start text-[0.6875rem] font-extrabold leading-tight transition-colors cursor-pointer disabled:cursor-not-allowed
+        @min-[17rem]:flex-1 @min-[17rem]:flex-col @min-[17rem]:gap-1 @min-[17rem]:px-[2px] @min-[17rem]:text-center
+        @min-[35rem]:flex-row @min-[35rem]:gap-2.5 @min-[35rem]:px-3 @min-[35rem]:py-2.5 @min-[35rem]:text-start sm:text-xs ${state}`}
+    >
+      {generating ? (
+        <Loader2 className="size-4 shrink-0 animate-spin sm:size-5" />
+      ) : complete ? (
+        <CheckCircle2 className="size-4 shrink-0 text-[#0F766E] sm:size-5" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={`flex size-4 shrink-0 items-center justify-center rounded-full text-[0.625rem] font-black sm:size-5 ${
+            current ? "bg-[#1E1B2E] text-white" : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
+          }`}
+        >
+          {step}
+        </span>
+      )}
+      <span className="min-w-0 max-w-full">
+        <span className="block leading-snug sm:hidden">{shortLabel}</span>
+        <span className="hidden leading-snug sm:block">{label}</span>
+        <span className="hidden text-[0.625rem] font-semibold leading-snug opacity-80 sm:block">
+          {children}
+        </span>
+      </span>
+    </button>
+  );
 }
 
 const GenerationElapsedLabel = memo(function GenerationElapsedLabel({
@@ -2569,131 +2626,48 @@ export function StudioWorkspace({
         )}
       </div>
 
-      {/* 3-Step Focused Workflow Stepper */}
       <nav
         aria-label={copy("Creation progress")}
         data-testid="studio-workflow-stepper"
-        className="grid grid-cols-3 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFFDF7] p-1.5 sm:p-2 shadow-[3px_3px_0px_#1E1B2E]"
+        className="@container flex flex-wrap gap-[4px] rounded-2xl border-2 border-[#1E1B2E] bg-[#FFFDF7] p-[4px] shadow-[3px_3px_0px_#1E1B2E] sm:gap-2 sm:p-2"
       >
-        <button
-          type="button"
-          data-testid="stepper-step-1"
-          aria-current={!isGenerating && workflowStep === 1 ? "step" : undefined}
+        <WorkflowStepButton
+          step={1}
+          current={!isGenerating && workflowStep === 1}
+          complete={hasSubjectInput && (workflowStep > 1 || isGenerating)}
           disabled={workflowBusy}
           onClick={() => navigateToStep(1, { skipValidation: true })}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
-            !isGenerating && workflowStep === 1
-              ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
-              : hasSubjectInput
-                ? "border border-[#0F766E]/35 bg-[#E8FAF8] text-[#0F766E] hover:bg-[#D1F5EF]"
-                : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]"
-          }`}
+          shortLabel={copy("Character")}
+          label={copy("1. Character & Style")}
         >
-          {hasSubjectInput && (workflowStep > 1 || isGenerating) ? (
-            <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#0F766E]" />
-          ) : (
-            <span
-              className={`flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
-                !isGenerating && workflowStep === 1
-                  ? "bg-[#1E1B2E] text-white"
-                  : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
-              }`}
-            >
-              1
-            </span>
-          )}
-          <div className="min-w-0">
-            <div className="truncate leading-tight">
-              <span className="sm:hidden">{copy("Character")}</span>
-              <span className="hidden sm:inline">{copy("1. Character & Style")}</span>
-            </div>
-            <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
-              {hasSubjectInput
-                ? copy(activeStyle.nameEn)
-                : copy("Photo or description")}
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          data-testid="stepper-step-2"
-          aria-current={!isGenerating && workflowStep === 2 ? "step" : undefined}
+          {hasSubjectInput ? copy(activeStyle.nameEn) : copy("Photo or description")}
+        </WorkflowStepButton>
+        <WorkflowStepButton
+          step={2}
+          current={!isGenerating && workflowStep === 2}
+          complete={Boolean(lockedAnchor)}
           disabled={workflowBusy}
           onClick={() => navigateToStep(2)}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
-            !isGenerating && workflowStep === 2
-              ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
-              : lockedAnchor
-                ? "border border-[#0F766E]/35 bg-[#E8FAF8] text-[#0F766E] hover:bg-[#D1F5EF]"
-                : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]"
-          }`}
+          shortLabel={copy("Look")}
+          label={copy("2. Look Preview")}
         >
-          {lockedAnchor ? (
-            <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#0F766E]" />
-          ) : (
-            <span
-              className={`flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
-                !isGenerating && workflowStep === 2
-                  ? "bg-[#1E1B2E] text-white"
-                  : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
-              }`}
-            >
-              2
-            </span>
-          )}
-          <div className="min-w-0">
-            <div className="truncate leading-tight">
-              <span className="sm:hidden">{copy("Look")}</span>
-              <span className="hidden sm:inline">{copy("2. Look Preview")}</span>
-            </div>
-            <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
-              {lockedAnchor
-                ? copy("Look locked")
-                : copy("Optional · {value0} cr rebated", { value0: lookExploreCost })}
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          data-testid="stepper-step-3"
-          aria-current={isGenerating || workflowStep === 3 ? "step" : undefined}
+          {lockedAnchor
+            ? copy("Look locked")
+            : copy("Optional · {value0} cr rebated", { value0: lookExploreCost })}
+        </WorkflowStepButton>
+        <WorkflowStepButton
+          step={3}
+          current={isGenerating || workflowStep === 3}
+          generating={isGenerating}
           disabled={workflowBusy}
           onClick={() => navigateToStep(3)}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 text-left text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed ${
-            isGenerating
-              ? "border-2 border-[#E04848] bg-[#FFF0F0] text-[#E04848]"
-              : workflowStep === 3
-                ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]"
-                : "border border-transparent bg-white text-[#645E78] hover:bg-[#FAF8F3]"
-          }`}
+          shortLabel={copy("Generate")}
+          label={copy("3. Direct & Generate")}
         >
-          {isGenerating ? (
-            <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 animate-spin text-[#E04848]" />
-          ) : (
-            <span
-              className={`flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
-                workflowStep === 3
-                  ? "bg-[#1E1B2E] text-white"
-                  : "border border-[#1E1B2E]/25 bg-white text-[#1E1B2E]"
-              }`}
-            >
-              3
-            </span>
-          )}
-          <div className="min-w-0">
-            <div className="truncate leading-tight">
-              <span className="sm:hidden">{copy("Generate")}</span>
-              <span className="hidden sm:inline">{copy("3. Direct & Generate")}</span>
-            </div>
-            <div className="hidden sm:block truncate text-[10px] font-semibold opacity-80">
-              {isGenerating && !statusCheck
-                ? <GenerationElapsedLabel active={isGenerating} />
-                : `${gridSize} · ${copy("{value0} credits", { value0: currentCost })}`}
-            </div>
-          </div>
-        </button>
+          {isGenerating && !statusCheck
+            ? <GenerationElapsedLabel active={isGenerating} />
+            : `${gridSize} · ${copy("{value0} credits", { value0: currentCost })}`}
+        </WorkflowStepButton>
       </nav>
 
       {/* Remix Banner */}
