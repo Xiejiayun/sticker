@@ -331,6 +331,54 @@ test("a malformed order link only requests the buyer's own wallet", { timeout: 3
   assert.equal(await page.getByRole("button", { name: "Recheck" }).count(), 0);
 });
 
+for (const changed of ["summary", "full"]) {
+  test(`pricing hides the previous buyer's account when a ${changed} response belongs to someone else`, { timeout: 30_000 }, async t => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    const entry = { id: "entry", type: "ADJUSTMENT", note: "First buyer", delta: 42, createdAt: "2026-01-01" };
+    let reads = 0;
+    const page = await mountPricing(t, (route, url) => {
+      if (++reads === 1) return route.fulfill({ json: {
+        userId: "owner", balance: 42, ledger: [entry],
+        gridCosts: { "3x3": 15, "4x4": 20 }, lookExploreCost: 3, isAdmin: true,
+      } });
+      assert.equal(url.searchParams.has("summary"), changed === "summary");
+      return route.fulfill({ json: {
+        userId: "other", balance: 75, ledger: [{ ...entry, note: "Second buyer" }],
+        gridCosts: { "3x3": 55, "4x4": 60 }, lookExploreCost: 7, isAdmin: true,
+        order: { id, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z" },
+      } });
+    }, { props: { checkoutStatus: "success", checkoutOrderId: id } });
+    await page.getByText("First buyer").waitFor({ timeout: 5000 });
+    if (changed === "summary") {
+      await page.setViewportSize({ width: 320, height: 480 });
+      await stylePricing(page);
+      // A tall footer can keep the page scrolled past a much shorter replacement.
+      await page.evaluate(() => {
+        const footer = document.createElement("footer");
+        footer.style.height = "150vh";
+        document.body.append(footer);
+        window.scrollTo(0, document.body.scrollHeight);
+      });
+      assert.ok(await page.evaluate(() => window.scrollY > innerHeight));
+      await page.evaluate(() => window.refreshSummary());
+    } else {
+      await page.getByRole("button", { name: "Recheck" }).click();
+    }
+    const notice = page.getByRole("alert").filter({ hasText: /account has changed/ });
+    await notice.waitFor({ timeout: 4000 });
+    assert.ok(await notice.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= innerHeight;
+    }));
+    assert.doesNotMatch(await page.locator("body").innerText(), /First buyer|Second buyer|Current Balance|Payment confirmed|Buy Now/);
+    assert.deepEqual(await page.evaluate(() => window.readWallet()), { balance: null, costs: null, admin: false });
+    assert.equal(reads, 2);
+    const reloaded = page.waitForEvent("domcontentloaded");
+    await page.getByRole("button", { name: "Reload page" }).click();
+    await reloaded;
+  });
+}
+
 test("a failed wallet read after switching accounts cannot show the former buyer's ledger or receipt", { timeout: 30_000 }, async t => {
   let owner = "owner";
   const orderId = "11111111-2222-4333-8444-555555555555";

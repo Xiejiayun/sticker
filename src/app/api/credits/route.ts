@@ -19,6 +19,7 @@ export async function GET(request: Request) {
   const snapshot = await getCreditSnapshot(session.user.id, isSummary, UUID_RE.test(orderId) ? orderId : undefined);
   return NextResponse.json({
     ...snapshot,
+    userId: session.user.id,
     gridCosts: {
       "3x3": getGridCreditCost("3x3"),
       "4x4": getGridCreditCost("4x4"),

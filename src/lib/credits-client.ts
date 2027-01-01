@@ -7,6 +7,7 @@ export interface CreditsBalanceSnapshot {
 }
 
 export interface CreditSnapshot {
+  userId?: unknown;
   balance?: unknown;
   readAtMicros?: unknown;
   gridCosts?: { "3x3"?: unknown; "4x4"?: unknown };
@@ -34,6 +35,7 @@ let cachedBalance: number | null = null;
 let cachedStudioCosts: StudioCreditCosts | null = null;
 let cachedIsAdmin = false;
 let cachedUserId: string | null = null;
+let changedAccount: string | null = null;
 let cachedAt = 0;
 let inFlightRequest: Promise<number | null> | null = null;
 let cacheEpoch = 0;
@@ -134,9 +136,18 @@ export function refreshUnconfirmedBalance(userId: string): void {
 // Only the current session may select an owner. A delayed payment or generation
 // response must never switch the store back to the account that submitted it.
 export function resetCreditsStore(userId: string | null = null): void {
-  if (cachedUserId === userId) return;
+  if (cachedUserId === userId && changedAccount === null) return;
+  clearWallet(userId, null);
+}
+
+export function hasWalletAccountChanged(userId: string | null): boolean {
+  return userId !== null && userId === changedAccount;
+}
+
+function clearWallet(userId: string | null, previousAccount: string | null) {
   invalidateCreditsCache();
   cachedUserId = userId;
+  changedAccount = previousAccount;
   cachedBalance = null;
   cachedStudioCosts = null;
   cachedIsAdmin = false;
@@ -148,9 +159,14 @@ export function resetCreditsStore(userId: string | null = null): void {
 export function createCreditsSnapshotUpdater(userId: string) {
   const started = ++cacheEpoch;
   return (data: CreditSnapshot | null): number | null => {
-    if (!userId || userId !== cachedUserId || started < lastInvalidation || !isCreditBalance(data?.balance)) {
+    if (!userId || userId !== cachedUserId || started < lastInvalidation || !data) return null;
+    // Another tab may have switched accounts before the session hook refreshed.
+    // Never select the new owner from the response. Older Workers omitted userId.
+    if (data.userId !== undefined && data.userId !== userId) {
+      clearWallet(null, userId);
       return null;
     }
+    if (!isCreditBalance(data.balance)) return null;
     const stamp = data.readAtMicros;
     const readAtMicros = typeof stamp === "number" && Number.isSafeInteger(stamp) && stamp > 0 ? stamp : null;
     // If a different read published while this one was pending, only a later
