@@ -14,6 +14,18 @@ assert.ok(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].inclu
 const id = '11111111-2222-4333-8444-555555555555';
 const user = { id:'quality-fixture', name:'Quality Tester', email:'quality@example.invalid' };
 
+// Share only the browser process. Each fixture owns its storage, routes, clock and downloads.
+let browser;
+test.before(async () => {
+  browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
+});
+test.after(async () => {
+  if (!browser) return;
+  const remaining = browser.contexts().length;
+  await browser.close();
+  assert.equal(remaining, 0, 'All export fixtures must close their contexts');
+});
+
 function pendingPack(page, owner = user.id) {
   return page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), pendingGenerationKey(owner));
 }
@@ -23,9 +35,9 @@ function packReceipt(pack, remainingBalance) {
 }
 
 async function browserFixture(suite, submit, { dims = 3, cellSize = 100, styleId = 'flat-vector', themeId = 'daily-essentials', distinctCells = false } = {}) {
-  const browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chrome' });
-  suite.after(() => browser.close());
-  const page = await browser.newPage({ locale:'en-US', serviceWorkers:'block' });
+  const context = await browser.newContext({ locale:'en-US', serviceWorkers:'block' });
+  suite.after(() => context.close());
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   suite.after(() => assert.deepEqual(errors, []));
