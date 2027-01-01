@@ -39,6 +39,12 @@ async function mountPricing(t, onCredits, { account = () => "owner", onCheckout,
   });
 }
 
+async function stylePricing(page) {
+  const from = resolve("src/app/globals.css");
+  const { css } = await postcss([tailwind()]).process(await readFile(from, "utf8"), { from });
+  await page.addStyleTag({ content: css });
+}
+
 test("pricing retains a valid wallet and quotes on invalid numeric updates", { timeout: 30_000 }, async t => {
   const page = await mountPricing(t, route => route.fulfill({ json: {
     balance: -1.5, gridCosts: { "3x3": 2.5, "4x4": -2 },
@@ -61,9 +67,7 @@ test("pricing keeps package amounts, balances and long ledger notes inside their
       { id: "refund", type: "REFUND", delta: 15, note: `Auto refund for failed pack ${packId}`, createdAt: "2026-01-01" },
     ],
   } }));
-  const from = resolve("src/app/globals.css");
-  const { css } = await postcss([tailwind()]).process(await readFile(from, "utf8"), { from });
-  await page.addStyleTag({ content: css });
+  await stylePricing(page);
   await page.getByText(note).waitFor();
   await page.getByText("Current Balance: 2,147,483,647 Credits").waitFor();
   for (const [width, size, dir] of [[768, 100, "ltr"], [320, 200, "rtl"], [1280, 100, "ltr"]]) {
@@ -277,6 +281,70 @@ test("sign-out cancels an in-flight order lookup and hides the payment status", 
     await page.waitForFunction(() => window.prefetches.length >= 2);
     assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth", "/auth"]);
   } finally {
+    release.resolve();
+  }
+});
+
+test("checkout errors stay with the selected pack without taking focus from another link", { timeout: 30_000 }, async t => {
+  const retry = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const scrolled = Promise.withResolvers();
+  const purchases = [];
+  const page = await mountPricing(t, route => route.fulfill({ json: { balance: 42 } }), {
+    onCheckout: async route => {
+      purchases.push(route.request().postDataJSON().packageId);
+      if (purchases.length === 2) {
+        retry.resolve();
+        await release.promise;
+      }
+      if (purchases.length === 4) await scrolled.promise;
+      await route.fulfill({ status: 503, json: {} });
+    },
+  });
+  try {
+    await stylePricing(page);
+    await page.setViewportSize({ width: 320, height: 480 });
+    const buy = page.getByRole("button", { name: "Buy Now" });
+    const studio = buy.last();
+    const alert = page.getByRole("alert");
+    await studio.evaluate(button => button.scrollIntoView({ block: "end" }));
+    await studio.press("Enter");
+    await alert.getByText("Failed to start checkout").waitFor();
+    assert.ok(await alert.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= innerHeight;
+    }), "the failure should be visible without searching above the packs");
+    assert.ok(await studio.evaluate(button => document.activeElement === button));
+    assert.equal(await page.locator("button[aria-describedby]").count(), 1);
+    assert.equal(await studio.getAttribute("aria-describedby"), await alert.getAttribute("id"));
+    assert.ok(await studio.evaluate(button => button.closest(".sticker-card").contains(document.querySelector('[role="alert"]'))));
+
+    await page.keyboard.press("Enter");
+    await retry.promise;
+    await alert.waitFor({ state: "detached" });
+    const contact = page.locator('a[href^="mailto:"]');
+    await contact.focus();
+    release.resolve();
+    await alert.waitFor();
+    assert.ok(await contact.evaluate(link => document.activeElement === link && link.getBoundingClientRect().bottom <= innerHeight));
+
+    await page.setViewportSize({ width: 812, height: 375 });
+    await buy.first().click();
+    await page.locator(".sticker-card").first().getByRole("alert").waitFor();
+    assert.equal(await alert.count(), 1);
+    assert.equal(await studio.getAttribute("aria-describedby"), null);
+    const tops = await buy.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().top));
+    assert.ok(Math.max(...tops) - Math.min(...tops) <= 2, "an inline error should keep adjacent packs aligned");
+    await studio.click();
+    await alert.waitFor({ state: "detached" });
+    await contact.focus();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    scrolled.resolve();
+    await alert.waitFor();
+    assert.equal(await page.evaluate(() => window.scrollY), 0, "keep a deliberate scroll away from the focused link");
+    assert.deepEqual(purchases, ["pack-studio", "pack-studio", "pack-starter", "pack-studio"]);
+  } finally {
+    scrolled.resolve();
     release.resolve();
   }
 });

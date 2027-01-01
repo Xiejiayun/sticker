@@ -3,7 +3,7 @@ import { useCopy } from "@/i18n/useCopy";
 import { errorCopy } from "@/i18n/errors";
 
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useLocale } from "next-intl";
 import { Coins, Loader2, CheckCircle2, AlertCircle, Sparkles, ShieldCheck, RefreshCw, Infinity as InfinityIcon, Mail } from "lucide-react";
@@ -91,6 +91,30 @@ interface PricingClientProps {
   cost4x4?: number;
 }
 
+function checkoutError(packageId: string, message: string) {
+  // A focused link may shift when the card grows. Only keep it in view if it was visible.
+  const focused = document.activeElement;
+  const rect = focused && focused !== document.body ? focused.getBoundingClientRect() : null;
+  const reveal = !rect || (rect.bottom > 0 && rect.top < window.innerHeight);
+  return { packageId, message, reveal };
+}
+
+function revealCheckoutError(actions: HTMLDivElement | null) {
+  const button = actions?.querySelector("button");
+  if (!actions || !button) return;
+  // Disabling the button can drop focus to the body. Respect a buyer who moved on.
+  const focused = document.activeElement;
+  if (focused && focused !== document.body && focused !== button) {
+    focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  // A newly inserted alert can enter the viewport even when the button is behind the header.
+  const { left, top, width, height } = button.getBoundingClientRect();
+  if (!button.contains(document.elementFromPoint(left + width / 2, top + height / 2))) return;
+  button.focus({ preventScroll: true });
+  actions.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function PricingClient(props: PricingClientProps) {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
@@ -148,7 +172,8 @@ function AccountPricing({
   );
   const [confirmAttempt, setConfirmAttempt] = useState(0);
   const [buyingId, setBuyingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReturnType<typeof checkoutError> | null>(null);
+  const errorId = useId();
   const checkout = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => () => checkout.current?.abort(), []);
@@ -218,7 +243,7 @@ function AccountPricing({
     if (checkout.current) return;
     setError(null);
     if (!userId) {
-      setError(copy("Please sign in before purchasing credits"));
+      setError(checkoutError(packageId, copy("Please sign in before purchasing credits")));
       return;
     }
 
@@ -231,7 +256,7 @@ function AccountPricing({
       controller.abort();
       checkout.current = null;
       setBuyingId(null);
-      setError(message);
+      setError(message ? checkoutError(packageId, message) : null);
     }
 
     window.addEventListener("pagehide", () => finish(null), { signal: controller.signal });
@@ -374,16 +399,10 @@ function AccountPricing({
         )}
       </div>
 
-      {error && (
-        <div role="alert" className="flex items-center gap-2 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#EE5253]">
-          <AlertCircle className="h-5 w-5 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
       {/* Package Cards */}
       <div className="grid grid-cols-1 gap-6 @min-[42rem]:grid-cols-3">
         {DEFAULT_CREDIT_PACKAGES.map((pkg) => {
+          const failed = error?.packageId === pkg.id;
           const summary = formatCreditPackageSummary(pkg, activeCost3x3, activeCost4x4);
           const discountBadge =
             summary.savingsPercent > 0
@@ -393,11 +412,11 @@ function AccountPricing({
           return (
           <div
             key={pkg.id}
-            className={`sticker-card @container flex flex-col justify-between gap-6 px-[min(1rem,4vw)] py-5 @min-[54rem]:p-6 ${
+            className={`sticker-card grid gap-6 @min-[42rem]:row-span-2 @min-[42rem]:grid-rows-subgrid px-[min(1rem,4vw)] py-5 @min-[54rem]:p-6 ${
               pkg.popular ? "bg-[#FFF3C4]" : "bg-white"
             }`}
           >
-            <div className="space-y-2">
+            <div className="@container space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xl font-black @max-[11rem]:text-base">
                   {copy(pkg.nameEn)}
@@ -416,7 +435,7 @@ function AccountPricing({
               </span>
             </div>
 
-            <div className="space-y-4">
+            <div className="@container space-y-4">
               <div className="flex flex-col gap-1">
                 <span className="text-3xl font-black tabular-nums @min-[16rem]:text-4xl">
                   {/* Allow a line break between the USD code and the localized amount. */}
@@ -428,24 +447,32 @@ function AccountPricing({
               </div>
 
               {userId ? (
-                <button
-                  type="button"
-                  onClick={() => handleBuy(pkg.id)}
-                  disabled={buyingId !== null}
-                  className="sticker-btn flex w-full items-center justify-center gap-[6px] bg-[#1E1B2E] px-[6px] py-2.5 text-sm font-extrabold text-white cursor-pointer disabled:opacity-60"
-                >
-                  {buyingId === pkg.id ? (
-                    <>
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                      <span>{copy("Redirecting to Stripe...")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4 shrink-0" />
-                      <span>{copy("Buy Now")}</span>
-                    </>
+                <div ref={failed && error.reveal ? revealCheckoutError : undefined} className="scroll-mt-20 scroll-mb-2 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => handleBuy(pkg.id)}
+                    disabled={buyingId !== null}
+                    aria-describedby={failed ? errorId : undefined}
+                    className="sticker-btn flex w-full items-center justify-center gap-[6px] bg-[#1E1B2E] px-[6px] py-2.5 text-sm font-extrabold text-white cursor-pointer disabled:opacity-60"
+                  >
+                    {buyingId === pkg.id ? (
+                      <>
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                        <span>{copy("Redirecting to Stripe...")}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4 shrink-0" />
+                        <span>{copy("Buy Now")}</span>
+                      </>
+                    )}
+                  </button>
+                  {failed && (
+                    <p id={errorId} role="alert" className="rounded-xl border-2 border-[#EE5253] bg-[#FFF0F0] p-2 text-xs font-bold text-[#991B1B]">
+                      {error.message}
+                    </p>
                   )}
-                </button>
+                </div>
               ) : (
                 <Link
                   href="/auth"
@@ -492,7 +519,7 @@ function AccountPricing({
         </span>
         <a
           href={`mailto:${BRAND.contactEmail}`}
-          className="font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 transition-colors hover:text-[#E04848] hover:decoration-[#E04848]"
+          className="scroll-mb-2 font-bold text-[#1E1B2E] underline decoration-[#1E1B2E]/30 underline-offset-2 transition-colors hover:text-[#E04848] hover:decoration-[#E04848]"
         >
           {BRAND.contactEmail}
         </a>
