@@ -860,9 +860,9 @@ export function CharacterLookbookPanel({
                 aria-expanded={showRefinePanel}
                 onClick={() => changeRefinement({ expanded: !showRefinePanel })}
                 data-testid="toggle-refine-look-btn"
-                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+                className="max-w-full rounded-full border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] px-4 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer @max-[18rem]:w-full @max-[18rem]:rounded-[16px] @max-[18rem]:px-[6px]"
               >
-                <Wand2 className="h-3.5 w-3.5 text-[#FB5607]" />
+                <Wand2 className="me-[6px] inline-block size-3.5 text-[#FB5607]" />
                 <span>
                   {copy("Refine Selected Look ({value0} Credits)", {
                     value0: lookExploreCost,
@@ -877,18 +877,18 @@ export function CharacterLookbookPanel({
                 onClick={() =>
                   onLockCandidate(selectedCandidate, activeEntry)
                 }
-                className="sticker-btn inline-flex items-center gap-2 bg-[#0F766E] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
+                className={`${previewActionClass} bg-[#0F766E] py-2.5 text-white cursor-pointer disabled:opacity-60 @min-[32rem]:text-sm`}
               >
                 {locking ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="animate-spin" />
                     <span>{copy("Locking Character Look...")}</span>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-4 w-4" />
+                    <CheckCircle2 />
                     <span>{copy("Lock This Look & Continue")}</span>
-                    <ArrowRight className="h-4 w-4 rtl:-scale-x-100" />
+                    <ArrowRight className="ms-[6px] rtl:-scale-x-100" />
                   </>
                 )}
               </button>
@@ -898,7 +898,7 @@ export function CharacterLookbookPanel({
           {/* Inline Targeted Refinement Panel */}
           {showRefinePanel && selectedCandidate && (
             <div
-              className="rounded-xl border-2 border-[#FB5607]/35 bg-[#FFF9EC] p-4 space-y-3"
+              className="@container space-y-3 rounded-xl border-2 border-[#FB5607]/35 bg-[#FFF9EC] p-[8px] [overflow-wrap:anywhere] @min-[20rem]:p-4"
               data-testid="look-refine-panel"
             >
               <div className="text-xs font-black text-[#1E1B2E]">
@@ -913,7 +913,7 @@ export function CharacterLookbookPanel({
                       type="button"
                       aria-pressed={active}
                       onClick={() => toggleQuickTweak(tweak.id)}
-                      className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition-colors cursor-pointer ${
+                      className={`rounded-full px-[10px] py-1 text-[11px] font-extrabold transition-colors cursor-pointer ${
                         active
                           ? "border-2 border-[#1E1B2E] bg-[#FB5607] text-white"
                           : "border border-[#1E1B2E]/20 bg-white text-[#1E1B2E] hover:bg-[#FFF3C4]"
@@ -925,7 +925,7 @@ export function CharacterLookbookPanel({
                 })}
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   type="text"
                   dir="auto"
@@ -947,7 +947,7 @@ export function CharacterLookbookPanel({
                   placeholder={copy(
                     "Or describe exact tweak, e.g., remove glasses, change scarf to mint green, keep everything else..."
                   )}
-                  className="flex-1 rounded-xl border-2 border-[#1E1B2E]/20 bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B2E] outline-none focus:border-[#1E1B2E]"
+                  className="min-w-0 flex-[1_1_16rem] rounded-xl border-2 border-[#1E1B2E]/20 bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B2E] outline-none focus:border-[#1E1B2E] @max-[18rem]:px-[8px]"
                 />
                 <button
                   type="button"
@@ -958,9 +958,9 @@ export function CharacterLookbookPanel({
                   }
                   onClick={handleRunRefine}
                   data-testid="submit-refine-look-btn"
-                  className="sticker-btn inline-flex shrink-0 items-center justify-center gap-1.5 bg-[#FB5607] px-4 py-2 text-xs font-black text-white cursor-pointer disabled:opacity-55"
+                  className={`${previewActionClass} bg-[#FB5607] py-2 text-white cursor-pointer disabled:opacity-55 @max-[28rem]:w-full`}
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles />
                   <span>
                     {copy("Apply Tweak ({value0} cr)", {
                       value0: lookExploreCost,
