@@ -3422,18 +3422,18 @@ export function StudioWorkspace({
       </section>
 
       {/* Theme Pack & Optional Per-Slot Editor */}
-      <section className="sticker-card p-6 space-y-5">
+      <section className="sticker-card @container space-y-5 p-[min(1.5rem,4vw)] [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#B8F2E6] text-xs font-black">
+          <div className="flex items-center gap-[10px]">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#B8F2E6] text-xs font-black">
               3B
             </span>
-            <h2 className="text-lg font-black">
+            <h2 className="text-base font-black @min-[20rem]:text-lg">
               {copy("Theme Pack & Per-Slot Editor")}
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 [&_svg]:shrink-0 @max-[16rem]:[&>button]:px-[10px]">
             <button
               type="button"
               onClick={handleRandomMix}
@@ -3508,7 +3508,7 @@ export function StudioWorkspace({
         </div>
 
         {(themeCategory === "all" || themeCategory === "story") && (
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 @min-[36rem]:grid-cols-2">
             {STORY_THEMES.map((theme) => {
               const active = theme.id === themeId;
               const length = STORY_LENGTH[theme.storyMode];
@@ -3519,7 +3519,7 @@ export function StudioWorkspace({
                   data-testid={theme.id}
                   aria-pressed={active}
                   onClick={() => handleSelectTheme(theme.id)}
-                  className={`min-w-0 cursor-pointer rounded-2xl border-2 px-4 py-3 text-start transition-colors ${
+                  className={`min-w-0 cursor-pointer rounded-2xl border-2 px-[min(1rem,3vw)] py-3 text-start transition-colors ${
                     active ? "border-[#1E1B2E] bg-[#FFF3C4] shadow-[3px_3px_0_#1E1B2E]" :
                     "border-[#1E1B2E]/15 bg-white hover:border-[#1E1B2E] hover:bg-[#FFFDF7]"
                   }`}
@@ -3535,7 +3535,7 @@ export function StudioWorkspace({
                     {captionMode === "none" ? <span dir="auto">{copy(theme.descriptionEn)}</span> :
                       theme.slots.slice(0, length).map((slot, index) => (
                         <span key={index} className="inline-flex items-center gap-1.5">
-                          {index > 0 && <ArrowRight aria-hidden="true" className="h-3 w-3 text-[#E04848]" />}
+                          {index > 0 && <ArrowRight aria-hidden="true" className="h-3 w-3 shrink-0 text-[#E04848]" />}
                           <bdi>{getDefaultSlotCaption(slot, captionMode)}</bdi>
                         </span>
                       ))}
@@ -3547,7 +3547,7 @@ export function StudioWorkspace({
         )}
 
         {/* Theme Tabs */}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 @max-[16rem]:[&>button]:px-[10px]">
           {visibleThemes.map((theme) => {
             const active = theme.id === themeId;
             const isLocalPick = Boolean(
@@ -3773,7 +3773,7 @@ export function StudioWorkspace({
             )}
           </div>
         ) : (
-          <div className="rounded-2xl border border-[#1E1B2E]/12 bg-[#FAF8F3] p-4 space-y-3">
+          <div className="space-y-3 rounded-2xl border border-[#1E1B2E]/12 bg-[#FAF8F3] p-[min(1rem,3vw)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-[#1E1B2E]">
                 {activeTheme.emoji} {copy(activeTheme.descriptionEn)}
@@ -3783,7 +3783,7 @@ export function StudioWorkspace({
                 data-testid="toggle-slot-editor-btn"
                 aria-expanded={effectiveShowSlotEditor}
                 onClick={() => setShowSlotEditor((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/25 bg-white px-3.5 py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-[6px] rounded-2xl border-2 border-[#1E1B2E]/25 bg-white px-[min(0.875rem,3vw)] py-1 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer [&_svg]:shrink-0"
               >
                 {effectiveShowSlotEditor ? (
                   <>
@@ -3834,16 +3834,16 @@ export function StudioWorkspace({
                 {visibleSlots.map((slot) => (
                   <span
                     key={slot.index}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1E1B2E]"
+                    className="inline-flex max-w-full items-center gap-1 rounded-2xl border border-[#1E1B2E]/15 bg-white px-[10px] py-1 text-[11px] font-bold text-[#1E1B2E]"
                   >
-                    <span className="text-[10px] font-black text-[#645E78]">
+                    <span dir="ltr" className="shrink-0 text-[10px] font-black text-[#645E78]">
                       #{slot.index + 1}
                     </span>
                     {captionMode === "none" && getSlotPreviewEmoji(themeId, slot)}
-                    <span className="max-w-[140px] truncate">
+                    <span dir="auto">
                       {captionMode !== "none" && slot.caption.trim()
                         ? slot.caption.trim()
-                        : copy(slot.pose)}
+                        : slot.customPose?.trim() || copy(slot.pose)}
                     </span>
                   </span>
                 ))}

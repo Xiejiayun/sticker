@@ -3846,6 +3846,37 @@ test('studio batch tools only replace the visible grid and preserve hidden draft
   assert.equal(await caption(16).inputValue(), 'Plan 16');
 });
 
+test('studio fits the theme controls and full wordless previews at 320px with enlarged text', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL('/de/studio?theme=daily-essentials', origin).href);
+  await page.getByTestId('studio-credit-balance').waitFor();
+  await page.locator('#studio-prompt').fill('A sleepy tabby');
+  await page.getByTestId('stepper-step-3').press('Enter');
+  const stage = page.getByTestId('studio-stage-3');
+  await stage.locator('select').selectOption('none');
+  await stage.getByRole('button', { name:/4 × 4/ }).press('Space');
+  const toggle = stage.getByTestId('toggle-slot-editor-btn');
+  await toggle.press('Enter');
+  const action = 'Tap a bongo drum with both paws';
+  await stage.locator('textarea').first().fill(action);
+  await toggle.press('Enter');
+  await page.setViewportSize({ width:320, height:640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await stage.getByText(action, { exact:true }).waitFor();
+  assert.ok(await toggle.evaluate(button => {
+    const card = button.closest('section');
+    const previews = button.parentElement.nextElementSibling.children;
+    const fits = el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+    return document.documentElement.scrollWidth === document.documentElement.clientWidth &&
+      fits(card) && fits(button.parentElement) && fits(button) &&
+      [...card.querySelectorAll('button svg')].every(icon => icon.getBoundingClientRect().width >= 10) &&
+      previews.length === 16 && [...previews].every(item => fits(item) && fits(item.lastElementChild));
+  }));
+  await toggle.press('Space');
+  assert.equal(await stage.locator('textarea').first().inputValue(), action);
+});
+
 test('studio keeps edits when collapsing the editor or reselecting a theme and allows an explicit reset', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:390, height:844 });
