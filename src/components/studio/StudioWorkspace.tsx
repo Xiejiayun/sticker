@@ -2794,35 +2794,35 @@ export function StudioWorkspace({
       {!isGenerating && workflowStep > 1 && (
         <div
           data-testid="studio-context-pill"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#1E1B2E]/15 bg-white px-4 py-3 shadow-[2px_2px_0px_rgba(30,27,46,0.08)]"
+          className="flex flex-wrap items-center justify-between gap-[10px] rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-[8px] shadow-[2px_2px_0px_rgba(30,27,46,0.08)] @min-[16rem]:gap-3 @min-[16rem]:px-4 @min-[16rem]:py-3"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 border-[#1E1B2E] bg-[#FFFDF7]">
+          <div className="flex min-w-0 items-center gap-[8px] @min-[16rem]:gap-3">
+            <div className="relative size-[48px] shrink-0 overflow-hidden rounded-[12px] @min-[16rem]:size-12 @min-[16rem]:rounded-xl border-2 border-[#1E1B2E] bg-[#FFFDF7]">
               <img
                 src={characterThumbUrl}
                 alt={lockedAnchor ? copy("Locked character look") : copy("Character")}
                 className="h-full w-full object-cover"
               />
               {lockedAnchor && (
-                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#1E1B2E] bg-[#0F766E] text-[9px] font-black text-white">
+                <span className="absolute -bottom-[2px] -right-[2px] flex size-[16px] items-center justify-center rounded-full border border-[#1E1B2E] bg-[#0F766E] text-[9px] font-black text-white">
                   ✓
                 </span>
               )}
             </div>
             <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/20 bg-[#FFF3C4] px-2.5 py-0.5 text-[11px] font-black text-[#1E1B2E]">
+              <div className="flex flex-wrap items-center gap-[6px]">
+                <span className="inline-flex items-center gap-[4px] rounded-full border border-[#1E1B2E]/20 bg-[#FFF3C4] px-[10px] py-0.5 text-[11px] font-black text-[#1E1B2E]">
                   <span>{activeStyle.badgeEmoji}</span>
                   <span>{copy(activeStyle.nameEn)}</span>
                 </span>
                 {lockedAnchor && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
-                    <CheckCircle2 className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-[4px] rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-[10px] py-0.5 text-[11px] font-extrabold text-[#0F766E]">
+                    <CheckCircle2 className="size-[12px] shrink-0" />
                     <span>{copy("Look locked")}</span>
                   </span>
                 )}
                 {activeRebate > 0 && (
-                  <span className="rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
+                  <span className="rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-[8px] py-0.5 text-[10px] font-black text-[#0F766E]">
                     {copy("-{value0} cr rebate", { value0: activeRebate })}
                   </span>
                 )}
@@ -2833,23 +2833,23 @@ export function StudioWorkspace({
             </div>
           </div>
 
-          <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-[8px] @max-[16rem]:w-full @max-[16rem]:[&_button]:w-full @max-[16rem]:[&_button]:rounded-[16px] @max-[16rem]:[&_button]:px-[8px]">
             <button
               type="button"
               disabled={lookBusy}
               onClick={() => navigateToStep(1, { skipValidation: true })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-full border border-[#1E1B2E]/20 bg-[#FFFDF7] px-3 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Pencil className="h-3 w-3" />
+              <Pencil className="me-[6px] inline-block size-3 align-middle @max-[16rem]:size-[16px]" />
               <span>{copy("Edit Character")}</span>
             </button>
             {workflowStep === 3 && (
               <button
                 type="button"
                 onClick={() => navigateToStep(2, { skipValidation: true })}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-3 py-1.5 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#D1F5EF] transition-colors cursor-pointer"
+                className="rounded-full border border-[#0F766E]/35 bg-[#E8FAF8] px-3 py-1.5 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#D1F5EF] transition-colors cursor-pointer"
               >
-                <Eye className="h-3 w-3" />
+                <Eye className="me-[6px] inline-block size-3 align-middle @max-[16rem]:size-[16px]" />
                 <span>
                   {lockedAnchor
                     ? copy("Change Look")

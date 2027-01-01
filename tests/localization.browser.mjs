@@ -967,8 +967,32 @@ test("Studio character actions stay inside their card and navigate at 320px in e
       });
     });
     assert.deepEqual(fits, [true, true], locale);
+
+    const enlarged = await card.evaluate(container => {
+      document.documentElement.style.fontSize = "200%";
+      const bounds = container.getBoundingClientRect();
+      const fits = [...container.querySelectorAll("button, img, span, svg")].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+          (!el.matches("svg") || rect.width >= 10);
+      });
+      const breaks = [];
+      for (const label of container.querySelectorAll("button span")) {
+        for (const match of label.textContent.matchAll(/\p{Script=Latin}{3,}/gu)) {
+          const word = document.createRange();
+          word.setStart(label.firstChild, match.index);
+          word.setEnd(label.firstChild, match.index + match[0].length);
+          if (word.getClientRects().length > 1) breaks.push(match[0]);
+        }
+      }
+      return { fits: fits && container.scrollWidth <= container.clientWidth, breaks };
+    });
+    assert.deepEqual(enlarged, { fits: true, breaks: [] }, locale);
     await actions.nth(1).click();
     await page.getByTestId("studio-stage-2").waitFor();
+    assert.equal(await card.locator("p").textContent(), subject, locale);
+    assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth), locale);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.getByTestId("step2-next-btn").click();
     await page.getByTestId("studio-stage-3").waitFor();
     const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
@@ -979,6 +1003,36 @@ test("Studio character actions stay inside their card and navigate at 320px in e
     await actions.first().click();
     assert.equal(await prompt.inputValue(), subject, locale);
   }
+});
+
+test("Studio keeps the full preview price together in the character summary", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  const user = { id: "look-quote", name: "Quote Tester" };
+  const price = 2147483647;
+  await blockServices(page);
+  await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: {
+    balance: price, gridCosts: { "3x3": 10, "4x4": 15 }, lookExploreCost: price,
+  } }));
+  await page.goto(new URL("/en/studio", origin).href);
+  await page.locator("#studio-prompt").fill("A tabby kitten");
+  await page.getByTestId("step1-skip-to-pack-btn").click();
+  const summary = page.getByTestId("studio-context-pill");
+  const preview = summary.getByRole("button", { name: `Preview Look (${price} cr)`, exact: true });
+  await preview.waitFor();
+  await page.addStyleTag({ content: "html { font-size: 200%; scrollbar-gutter: stable } main button { font-family: Verdana, system-ui, sans-serif }" });
+  await page.evaluate(() => document.fonts.ready);
+  const lines = await preview.locator("span").evaluate((el, digits) => {
+    const start = el.textContent.indexOf(digits);
+    const range = document.createRange();
+    range.setStart(el.firstChild, start);
+    range.setEnd(el.firstChild, start + digits.length);
+    return range.getClientRects().length;
+  }, String(price));
+  assert.equal(lines, 1);
+  await preview.press("Enter");
+  await page.getByTestId("studio-stage-2").waitFor();
 });
 
 test("signed-in gallery localizes filters and keeps card actions readable at 320px", async suite => {
