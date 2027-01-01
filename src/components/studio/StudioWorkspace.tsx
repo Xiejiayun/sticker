@@ -2572,7 +2572,7 @@ export function StudioWorkspace({
   return (
     <div
       ref={studioTopRef}
-      className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6 pb-32 scroll-mt-20"
+      className="@container mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6 scroll-mt-20"
     >
       {temporaryDraft && (
         <p role="status" className="rounded-xl bg-[#FFF3C4] px-4 py-3 text-sm font-bold">
@@ -4032,25 +4032,28 @@ export function StudioWorkspace({
         );
       })()}
 
-      {/* Context-Aware Sticky Bottom Action Bar (1 Primary Action per Step) */}
+      {/* Keep the actions within the workspace. Short or narrow views need the full editing area. */}
       {!isGenerating && (
-      <div className="fixed bottom-4 left-0 right-0 z-30 px-4">
         <div
           data-testid="studio-bottom-bar"
-          className="mx-auto flex max-w-4xl items-center justify-between gap-2.5 rounded-full border-2 border-[#1E1B2E] bg-white px-3.5 sm:px-5 py-2.5 shadow-[4px_4px_0px_#1E1B2E]"
+          className="bottom-3 z-30 mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-[8px] rounded-[24px] border-2 border-[#1E1B2E] bg-white p-[8px] shadow-[4px_4px_0px_#1E1B2E]
+            @min-[16rem]:[@media(min-height:36rem)]:sticky @min-[36rem]:gap-2.5 @min-[36rem]:rounded-4xl @min-[36rem]:px-5 @min-[36rem]:py-2.5
+            [&_button]:max-w-full [&_button]:scroll-mt-20 [&_button]:justify-center [&_button_span]:min-w-0 [&_button_span]:wrap-break-word [&_button_svg]:shrink-0
+            @max-[16rem]:-mx-2 @max-[16rem]:[&_button_svg]:size-[20px]
+            @max-[36rem]:[&_button]:rounded-[16px]! @max-[36rem]:[&_button]:gap-[5px] @max-[36rem]:[&_button]:px-[8px]"
         >
           {workflowStep === 1 && (
             <>
-              <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
+              <div className="hidden max-w-full items-center gap-2 text-xs font-extrabold text-[#1E1B2E] @min-[36rem]:flex">
                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FFF3C4] border border-[#1E1B2E] text-xs">
                   {activeStyle.badgeEmoji}
                 </span>
-                <span className="truncate">
+                <span className="wrap-anywhere">
                   {copy(activeStyle.nameEn)}
                 </span>
               </div>
 
-              <div className="ml-auto flex items-center gap-2">
+              <div className="ms-auto flex w-full flex-wrap items-center gap-[8px] @max-[36rem]:[&_button]:flex-[1_1_min-content] @min-[36rem]:w-auto">
                 <button
                   type="button"
                   data-testid="step1-skip-to-pack-btn"
@@ -4066,7 +4069,7 @@ export function StudioWorkspace({
                   data-testid="step1-next-btn"
                   onClick={() => navigateToStep(2)}
                   disabled={anyUploading}
-                  className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-55"
+                  className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-4 sm:px-6 py-2.5 text-xs @min-[36rem]:text-sm font-black text-white cursor-pointer disabled:opacity-55"
                 >
                   <Eye className="h-4 w-4" />
                   <span>{copy("Next: Preview Look")}</span>
@@ -4089,8 +4092,8 @@ export function StudioWorkspace({
                 <span>{copy("Back")}</span>
               </button>
 
-              <div className="hidden md:flex items-center gap-2 text-xs font-bold text-[#645E78] min-w-0">
-                <span className="truncate">
+              <div className="hidden max-w-full items-center gap-2 text-xs font-bold text-[#645E78] @min-[44rem]:flex">
+                <span className="wrap-anywhere">
                   {lockedAnchor
                     ? copy("Character Look Locked")
                     : copy("Optional · {value0} cr rebated", { value0: lookExploreCost })}
@@ -4102,7 +4105,7 @@ export function StudioWorkspace({
                 data-testid="step2-next-btn"
                 onClick={() => navigateToStep(3)}
                 disabled={lookBusy}
-                className={`sticker-btn inline-flex items-center gap-2 px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-black cursor-pointer disabled:opacity-55 ${
+                className={`sticker-btn ms-auto inline-flex items-center gap-2 px-4 @max-[36rem]:flex-[1_1_min-content] sm:px-6 py-2.5 text-xs @min-[36rem]:text-sm font-black cursor-pointer disabled:opacity-55 ${
                   lockedAnchor
                     ? "bg-[#0F766E] text-white"
                     : "bg-[#FFF3C4] text-[#1E1B2E]"
@@ -4127,10 +4130,10 @@ export function StudioWorkspace({
                 className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E]/20 bg-[#FFFDF7] px-3.5 py-2 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" />
-                <span className="sr-only sm:not-sr-only">{copy("Back")}</span>
+                <span className="sr-only @min-[36rem]:not-sr-only">{copy("Back")}</span>
               </button>
 
-              <div className="hidden sm:flex items-center gap-2 text-xs font-extrabold text-[#1E1B2E] min-w-0">
+              <div className="hidden max-w-full items-center gap-2 text-xs font-extrabold text-[#1E1B2E] @min-[36rem]:flex">
                 {lockedAnchor ? (
                   <img
                     src={lockedAnchor.previewUrl}
@@ -4140,24 +4143,24 @@ export function StudioWorkspace({
                 ) : (
                   <ImageIcon className="h-4 w-4 shrink-0 text-[#E04848]" />
                 )}
-                <span className="truncate">
+                <span className="wrap-anywhere">
                   {`${copy("HD 1:1")} · ${gridSize} · ${
                     copy("{value0} credits", { value0: currentCost })
                   }`}
                 </span>
                 {activeRebate > 0 && (
-                  <span className="shrink-0 rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
+                  <span className="rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-black text-[#0F766E]">
                     {copy("-{value0} cr rebate", { value0: activeRebate })}
                   </span>
                 )}
               </div>
 
-              <div className="ml-auto flex items-center gap-2">
+              <div className="ms-auto flex max-w-full items-center @max-[36rem]:flex-[1_1_min-content] [&_button]:w-full">
                 {hasInsufficientCredits ? (
                   <button
                     type="button"
                     disabled
-                    className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-black text-[#1E1B2E] opacity-75 cursor-not-allowed"
+                    className="sticker-btn flex items-center gap-2 bg-[#FFF3C4] px-5 sm:px-6 py-2.5 text-xs @min-[36rem]:text-sm font-black text-[#1E1B2E] opacity-75 cursor-not-allowed"
                   >
                     <Coins className="h-4 w-4 text-[#FB5607]" />
                     <span>
@@ -4170,7 +4173,7 @@ export function StudioWorkspace({
                     data-testid="generate-pack-btn"
                     onClick={handleGenerate}
                     disabled={workflowBusy || anyUploading}
-                    className="sticker-btn flex items-center gap-2 bg-[#E04848] px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-60"
+                    className="sticker-btn flex items-center gap-2 bg-[#E04848] px-5 sm:px-7 py-2.5 text-xs @min-[36rem]:text-sm font-black text-white cursor-pointer disabled:opacity-60"
                   >
                     <Sparkles className="h-4 w-4" />
                     <span>
@@ -4182,7 +4185,6 @@ export function StudioWorkspace({
             </>
           )}
         </div>
-      </div>
       )}
     </div>
   );

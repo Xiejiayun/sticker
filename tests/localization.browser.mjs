@@ -605,6 +605,66 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
   }
 });
 
+test("Studio bottom actions remain reachable without covering the footer", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  await blockServices(page);
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
+  for (const locale of ["de", "es", "id", "ar"]) {
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    await page.locator("#studio-prompt").fill("A cat with a scarf");
+    if (locale === "es") {
+      await page.addStyleTag({ content: "html { scrollbar-gutter: stable } main button { font-family: Verdana, system-ui, sans-serif }" });
+    }
+    await page.evaluate(() => document.fonts.ready);
+    for (const step of [1, 2, 3]) {
+      const bar = page.getByTestId("studio-bottom-bar");
+      await page.getByTestId(`studio-stage-${step}`).waitFor();
+      for (const [width, height, size] of [[320, 740, 100], [1024, 768, 100], [320, 740, 200], [640, 360, 200]]) {
+        await page.setViewportSize({ width, height });
+        const layout = await bar.evaluate((el, size) => {
+          document.documentElement.style.fontSize = size + "%";
+          window.scrollTo({ top: 0, behavior: "instant" });
+          const fits = node => node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1;
+          const buttons = [...el.querySelectorAll("button")].map(button => {
+            // On compact screens the actions may follow the form in reading order.
+            if (size > 100) button.scrollIntoView({ block: "center", behavior: "instant" });
+            const rect = button.getBoundingClientRect();
+            const bounds = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            const label = button.querySelector("span").getBoundingClientRect();
+            const readable = button.dataset.testid === "step3-back-btn" || (label.width > 1 && label.height > 1);
+            return !button.disabled && readable && button.contains(hit) && fits(button) &&
+              rect.left >= bounds.left && rect.right <= bounds.right &&
+              rect.top >= document.querySelector("header").getBoundingClientRect().bottom && rect.bottom <= innerHeight &&
+              [...button.querySelectorAll("svg")].every(icon => icon.getBoundingClientRect().width >= 10);
+          });
+          const bounds = el.getBoundingClientRect();
+          const inside = bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth && fits(el) &&
+            [...el.querySelectorAll("span")].every(label => label.getBoundingClientRect().height <= 1 || fits(label));
+          window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" });
+          const clear = el.getBoundingClientRect().bottom <= document.querySelector("footer").getBoundingClientRect().top;
+          return { buttons, inside, clear };
+        }, size);
+        assert.deepEqual(layout, { buttons: [true, true], inside: true, clear: true }, `${locale} step ${step} ${width}px ${size}%`);
+        if ((locale === "de" || locale === "es") && step === 1 && width === 320 && size === 200) {
+          const lines = await bar.locator("button span").evaluateAll(labels => labels.map(label => {
+            const word = document.createRange();
+            word.setStart(label.firstChild, 0);
+            word.setEnd(label.firstChild, label.textContent.split(/[ :]/)[0].length);
+            return word.getClientRects().length;
+          }));
+          assert.deepEqual(lines, [1, 1], "keep whole words together when buttons wrap");
+        }
+      }
+      if (step === 1) await page.getByTestId("step1-next-btn").click();
+      if (step === 2) await page.getByTestId("step2-next-btn").press("Enter");
+    }
+    await page.getByTestId("step3-back-btn").click();
+    await page.getByTestId("studio-stage-2").waitFor();
+  }
+});
+
 test("Studio character actions stay inside their card and navigate at 320px in every language", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
