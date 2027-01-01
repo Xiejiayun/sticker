@@ -3420,6 +3420,39 @@ for (const phase of ['sign-out during encoding', 'account switch during upload',
   });
 }
 
+for (const kind of ['look', 'pack']) {
+  test(`studio keeps the original draft after a ${kind} author change without starting recovery`, async suite => {
+    const page = await browserFixture(suite);
+    const requests = [];
+    const look = kind === 'look';
+    await page.route(look ? '**/api/characters/explore' : '**/api/packs', route => {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ status:409, json:{ code:'ACCOUNT_CHANGED', error:'Account changed' } });
+    });
+    await page.goto(new URL('/en/studio', origin).href);
+    await page.getByRole('link', { name:'Credits: 100 · ' + user.name }).waitFor();
+    await page.locator('#studio-prompt').fill('Original cat');
+    await page.getByTestId(look ? 'step1-next-btn' : 'step1-skip-to-pack-btn').click();
+    const submit = page.getByTestId(look ? 'generate-look-btn' : 'generate-pack-btn');
+    await submit.click();
+    await page.getByRole('alert').filter({ hasText:/Your account has changed/ }).first().waitFor({ timeout:5000 });
+    assert.equal(requests[0].expectedUserId, user.id);
+    assert.ok(await submit.isEnabled());
+    assert.equal(await pendingPack(page), null);
+    assert.equal(await page.locator('header a[aria-label*="100"]').count(), 0);
+
+    await page.reload();
+    await submit.waitFor({ timeout:5000 });
+    const draft = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), studioDraftKey(user.id));
+    assert.equal(draft.ownerUserId, user.id);
+    assert.equal(draft.userPrompt, 'Original cat');
+    assert.equal(draft.lookHistory, undefined);
+    assert.equal(draft.activeLookId, undefined);
+    assert.equal(await pendingPack(page), null);
+    assert.equal(requests.length, 1);
+  });
+}
+
 test('studio uses runtime prices and asks again before charging a changed look or pack price', async suite => {
   const looks = [], packs = [];
   const page = await browserFixture(suite, (route, pack) => {
@@ -6246,6 +6279,34 @@ async function openLookbook(suite, { locale = 'en', refineCost = 2, lookMetadata
   await page.getByTestId('character-lookbook-panel').waitFor();
   return { page, exploreRequests, packRequests, lookIds, anchorUrl };
 }
+
+test('studio keeps the original refinement after an author change', async suite => {
+  const { page, lookIds } = await openLookbook(suite);
+  await page.route('**/api/uploads/preview', route => route.fulfill({
+    json:{ items:route.request().postDataJSON().urls.map(url => ({ url, previewUrl:url + '?signature=fresh' })) },
+  }));
+  await page.getByTestId('generate-look-btn').click();
+  await page.getByTestId('look-candidate-1').click();
+  await page.getByTestId('toggle-refine-look-btn').click();
+  const instruction = page.getByTestId('look-refine-panel').locator('input');
+  await instruction.fill('Keep the scarf');
+  const attempts = [];
+  await page.route('**/api/characters/explore', route => {
+    attempts.push(route.request().postDataJSON());
+    return route.fulfill({ status:409, json:{ code:'ACCOUNT_CHANGED' } });
+  });
+  await page.getByTestId('submit-refine-look-btn').click();
+  await page.getByRole('alert').filter({ hasText:/Your account has changed/ }).first().waitFor({ timeout:5000 });
+  assert.equal(await instruction.inputValue(), 'Keep the scarf');
+  assert.deepEqual(attempts.map(body => [body.mode, body.expectedUserId]), [['single_refine', user.id]]);
+  await page.reload();
+  await instruction.waitFor({ timeout:5000 });
+  assert.equal(await instruction.inputValue(), 'Keep the scarf');
+  const draft = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), studioDraftKey(user.id));
+  assert.deepEqual(draft.lookHistory.map(look => look.lookId), [lookIds[0]]);
+  assert.equal(draft.lookRefinements[0].submittedLookId, undefined);
+  assert.equal(attempts.length, 1);
+});
 
 test('studio remembers an incomplete manual style selection, its order and the preview mode', async suite => {
   const { page, exploreRequests } = await openLookbook(suite);

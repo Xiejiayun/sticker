@@ -8,7 +8,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import { createCopy } from "../src/i18n/copy.ts";
 import { loadMessages } from "../src/i18n/catalog.mjs";
-import { checkStudioMutation } from "../src/lib/studio-request.ts";
+import { checkExpectedUser, checkStudioMutation } from "../src/lib/studio-request.ts";
 import { derivePackIdFromRequest, UUID_RE } from "../src/lib/pack-request-id.ts";
 import * as packErrors from "../src/lib/pack-errors.ts";
 import { ownedReference } from "../src/lib/storage/media.ts";
@@ -103,7 +103,7 @@ function fixture(generate, options = {}) {
     },
     zod: require("zod"),
     "@/lib/auth": { getServerSession: async () => options.anonymous ? null : { user: { id: activeUserId } } },
-    "@/lib/studio-request": { checkStudioMutation },
+    "@/lib/studio-request": { checkExpectedUser, checkStudioMutation },
     "@/lib/pack-errors": packErrors,
     "@/lib/pack-request-id": { derivePackIdFromRequest, UUID_RE },
     "@/lib/packs-list": packsListMod.exports,
@@ -601,6 +601,32 @@ test("POST /api/packs rejects legacy animated themeIds without charging credits"
     assert.equal(res.status, 400);
   }
   assert.equal(state.holds, 0);
+});
+
+test("pack generation checks the displayed author before creating or charging for a pack", async () => {
+  const { post, state } = fixture(async () => ({
+    imageBytes: new Uint8Array([1, 2, 3]), mimeType: "image/png",
+  }));
+  const clientRequestId = crypto.randomUUID();
+  const submit = expectedUserId => post(new Request("https://sticker.example/api/packs", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      expectedUserId, clientRequestId, gridSize: "3x3", styleId: "test", themeId: "test",
+      captionMode: "none", userPrompt: "cat", references: [],
+    }),
+  }));
+
+  const changed = await submit("user-b");
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).code, "ACCOUNT_CHANGED");
+  assert.equal((await submit("")).status, 400);
+  assert.equal(state.holds, 0);
+  assert.equal(state.packs.size, 0);
+  assert.equal((await submit("user-a")).status, 201);
+  assert.equal(state.holds, 1);
+  assert.equal(state.pack.userId, "user-a");
+  assert.equal((await submit("user-b")).status, 409, "a duplicate also needs the original author");
+  assert.equal(state.holds, 1);
 });
 
 test("POST /api/packs deduplicates retries by user-scoped clientRequestId without double charging", async () => {

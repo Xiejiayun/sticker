@@ -496,6 +496,26 @@ function lookRouteFixture() {
   return { route, makeReq, refUrl, state };
 }
 
+test("look generation checks the displayed author before a preview or refinement", async () => {
+  const { route, makeReq, state } = lookRouteFixture();
+  const submit = data => route.POST(makeReq({
+    mode: "style_grid_2x2", styleId: "chibi-handdrawn", userPrompt: "cat",
+    expectedUserId: "user-b", ...data,
+  }));
+  for (const data of [{}, { mode: "single_refine", baseLookUrl: "https://sticker.example/media/refs/user-b/cat.jpg" }]) {
+    const changed = await submit(data);
+    assert.equal(changed.status, 409);
+    assert.equal((await changed.json()).code, "ACCOUNT_CHANGED");
+  }
+  assert.equal((await submit({ expectedUserId: null })).status, 400);
+  assert.equal(state.holds.length, 0);
+  assert.equal(state.enhanceCalls.length, 0);
+  assert.equal(state.lastGenerateReq, null);
+  assert.equal((await submit({ expectedUserId: "user-a" })).status, 201);
+  assert.equal(state.holds.length, 1);
+  assert.equal(state.holds[0].userId, "user-a");
+});
+
 test("accepted looks remain recoverable after repricing or removal of the original image", async () => {
   const { route, makeReq, refUrl, state } = lookRouteFixture();
   const post = (data) => route.POST(makeReq(data));
