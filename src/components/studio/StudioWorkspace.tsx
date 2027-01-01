@@ -2850,23 +2850,23 @@ export function StudioWorkspace({
       {/* STEP 1: Character & Style (Focused Stage) */}
       {!isGenerating && workflowStep === 1 && (
       <div className="space-y-6" data-testid="studio-stage-1">
-      <section className="sticker-card p-6 space-y-5">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#FF8FAB] text-xs font-black">
+      <section className="sticker-card @container space-y-5 p-[min(1.5rem,4vw)] [overflow-wrap:anywhere]">
+        <div className="flex flex-col items-start gap-2 @[15rem]:flex-row @[15rem]:items-center">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#FF8FAB] text-xs font-black">
             1A
           </span>
-          <h2 className="text-lg font-black">
+          <h2 className="text-lg font-black hyphens-auto">
             {copy("Subject & Reference Photos (0–4)")}
           </h2>
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 @min-[55rem]:grid-cols-2">
           {/* Reference Photo Uploader */}
           <div
-            className={`space-y-3 rounded-2xl border-2 border-dashed p-3 transition-colors ${
+            className={`space-y-3 rounded-2xl border-2 border-dashed p-[6px] transition-colors ${
               isDragging
                 ? "border-[#E04848] bg-[#FFF3C4]/50"
-                : "border-transparent p-0"
+                : "border-transparent"
             }`}
             onDragOver={(e) => {
               e.preventDefault();
@@ -2885,11 +2885,11 @@ export function StudioWorkspace({
               }
             }}
           >
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-extrabold text-[#1E1B2E]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-extrabold text-[#1E1B2E] hyphens-auto">
                 {copy("Reference Photos (Click or drag & drop)")}
               </label>
-              <span className="text-xs font-bold text-[#645E78]">{references.length} / 4</span>
+              <span dir="ltr" className="whitespace-nowrap text-xs font-bold text-[#645E78]">{references.length} / 4</span>
             </div>
 
             {guestUploadNotice && (
@@ -2904,19 +2904,19 @@ export function StudioWorkspace({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="flex flex-wrap items-start gap-3">
               {references.map((ref, index) => (
                 <div
                   key={ref.id}
                   role="group"
                   aria-label={copy("Reference photo {value0}", { value0: index + 1 })}
-                  className="sticker-panel relative bg-[#FFFDF7] p-1.5 space-y-1.5"
+                  className="sticker-panel min-w-min basis-28 space-y-1.5 bg-[#FFFDF7] p-[6px]"
                 >
                   <div className="relative aspect-square overflow-hidden rounded-lg bg-neutral-100">
                     <img
                       src={ref.previewUrl}
                       alt={copy("Reference photo")}
-                      className="h-full w-full object-cover"
+                      className="absolute inset-0 h-full w-full object-cover"
                     />
                     {ref.uploading && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/40">
@@ -2939,7 +2939,7 @@ export function StudioWorkspace({
                     onChange={(e) =>
                       updateReferenceRole(ref.id, e.target.value as UploadedReference["role"])
                     }
-                    className="w-full rounded-lg border border-[#1E1B2E]/30 bg-white px-1.5 py-1 text-[11px] font-bold focus-visible:ring-2 focus-visible:ring-[#1E1B2E]"
+                    className="w-full min-w-max rounded-lg border border-[#1E1B2E]/30 bg-white px-[6px] py-1 text-[11px] font-bold focus-visible:ring-2 focus-visible:ring-[#1E1B2E]"
                   >
                     {ROLE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -2964,7 +2964,7 @@ export function StudioWorkspace({
                   ref={addPhotoRef}
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#1E1B2E]/35 bg-[#FFFDF7] text-[#645E78] hover:border-[#1E1B2E] hover:bg-[#FFF3C4]/50 transition-colors cursor-pointer"
+                  className="flex aspect-square w-28 max-w-full flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#1E1B2E]/35 bg-[#FFFDF7] text-[#645E78] hover:border-[#1E1B2E] hover:bg-[#FFF3C4]/50 transition-colors cursor-pointer"
                 >
                   <Upload className="h-5 w-5" />
                   <span className="text-[11px] font-bold">
@@ -2993,12 +2993,13 @@ export function StudioWorkspace({
 
           {/* Character Description + Quick Inspiration Chips */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="studio-prompt" className="text-xs font-extrabold text-[#1E1B2E]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="studio-prompt" className="text-xs font-extrabold text-[#1E1B2E] hyphens-auto">
                 {copy("Character / Pet Description (hair, outfit, accessories, colors)")}
               </label>
               <span
-                className={`text-[11px] font-bold ${
+                dir="ltr"
+                className={`whitespace-nowrap text-[11px] font-bold ${
                   userPrompt.length >= 550 ? "text-[#C93636]" : "text-[#645E78]"
                 }`}
               >
@@ -3018,7 +3019,7 @@ export function StudioWorkspace({
               placeholder={
                 copy("e.g., A chubby orange-and-white tabby cat wearing a cozy red knit scarf and round glasses...")
               }
-              className="w-full rounded-xl border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] p-3 text-sm font-medium outline-none focus:border-[#1E1B2E] focus:bg-white transition-colors"
+              className="w-full rounded-xl border-2 border-[#1E1B2E]/25 bg-[#FFFDF7] p-[min(0.75rem,3vw)] text-sm font-medium outline-none focus:border-[#1E1B2E] focus:bg-white transition-colors"
             />
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-extrabold text-[#645E78]">
