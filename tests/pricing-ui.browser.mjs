@@ -231,6 +231,46 @@ test("sign-out cancels an in-flight order lookup and hides the payment status", 
   }
 });
 
+test("a stalled checkout releases purchases without redirecting or resubmitting", { timeout: 30_000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const purchases = [];
+  const page = await mountPricing(t, route => route.fulfill({ json: { balance: 42, ledger: [] } }), {
+    onCheckout: async route => {
+      purchases.push(route.request().postDataJSON().packageId);
+      if (purchases.length > 1) return route.fulfill({ status: 503, json: {} });
+      started.resolve(route.request());
+      await release.promise;
+      await route.fulfill({ json: { checkoutUrl: "/timed-out-order" } });
+      finished.resolve();
+    },
+  });
+  try {
+    await installRequestClock(page);
+    const buy = page.getByRole("button", { name: "Buy Now" });
+    await buy.first().click();
+    const request = await started.promise;
+    assert.equal(await page.locator("button:disabled").count(), 3);
+    const aborted = page.waitForEvent("requestfailed", { predicate: r => r === request, timeout: 5000 });
+    await page.clock.fastForward(31_000);
+    await aborted;
+    await page.getByRole("alert").getByText(/Could not connect to checkout/).waitFor();
+    assert.equal(await buy.count(), 3);
+    await page.clock.fastForward(60_000);
+    assert.deepEqual(purchases, ["pack-starter"]);
+
+    await buy.nth(1).click();
+    await page.getByText("Failed to start checkout").waitFor();
+    release.resolve();
+    await finished.promise;
+    assert.deepEqual(purchases, ["pack-starter", "pack-creator"]);
+    assert.equal(new URL(page.url()).pathname, "/");
+  } finally {
+    release.resolve();
+  }
+});
+
 test("an old checkout cannot disable purchases or redirect a new buyer", { timeout: 30_000 }, async t => {
   let owner = "owner";
   const started = Promise.withResolvers();
