@@ -681,7 +681,36 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
     await page.getByTestId("step2-next-btn").click();
     assert.equal(await arrowDirection(page.getByTestId("step3-back-btn")), -forward, locale);
     await page.getByTestId("story-flip").click();
-    assert.equal(await arrowDirection(page.getByTestId("storyboard")), 1, locale);
+    const board = page.getByTestId("storyboard");
+    assert.equal(await arrowDirection(board), 1, locale);
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    for (const [theme, length] of [["story-flip", 2], ["story-comic", 3]]) {
+      await page.getByTestId(theme).press("Enter");
+      for (const mode of [locale, "none"]) {
+        await page.getByTestId("studio-stage-3").locator("select").selectOption(mode);
+        assert.ok(await board.evaluate((el, length) => {
+          const groups = [...el.lastElementChild.children];
+          return groups.length === Math.floor(9 / length) && groups.every(group => {
+            const frames = [...group.querySelectorAll("bdi")];
+            const arrows = [...group.querySelectorAll("svg")];
+            return frames.length === length && arrows.length === length - 1 &&
+              frames.every((frame, index) => {
+                const rect = frame.getBoundingClientRect();
+                if (rect.width < 100 || frame.scrollWidth > frame.clientWidth + 1 ||
+                    frame.scrollHeight > frame.clientHeight + 1) return false;
+                if (!index) return true;
+                const arrow = arrows[index - 1];
+                const icon = arrow.getBoundingClientRect();
+                return arrow.getScreenCTM().b > 0 && frames[index - 1].getBoundingClientRect().bottom <= icon.top &&
+                  icon.bottom <= rect.top;
+              });
+          });
+        }, length), `${locale} ${theme} ${mode}`);
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
   }
 });
 
