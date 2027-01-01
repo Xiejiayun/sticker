@@ -3978,7 +3978,11 @@ export function StudioWorkspace({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPickerSlotIndex(slot.index)}
+                      onClick={(event) => {
+                        // WebKit doesn't focus clicked buttons. Give the dialog a return target.
+                        event.currentTarget.focus({ preventScroll: true });
+                        setPickerSlotIndex(slot.index);
+                      }}
                       title={copy("Replace from library")}
                       aria-label={copy("Pick library action for slot {value0}", { value0: slot.index + 1 })}
                       className="flex h-6 w-6 items-center justify-center rounded-md border border-[#1E1B2E]/15 bg-white text-[#645E78] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] hover:text-[#1E1B2E] cursor-pointer"
