@@ -160,8 +160,15 @@ test("sign-out cancels an in-flight order lookup and hides the payment status", 
     assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth"]);
 
     const nextLink = page.getByText("Sign In to Buy").nth(1);
+    await nextLink.evaluate(link => {
+      link.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      link.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    });
+    await page.waitForTimeout(200);
+    assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth"]);
     await nextLink.dispatchEvent("mousemove");
     await nextLink.dispatchEvent("mousemove");
+    await page.waitForFunction(() => window.prefetches.length >= 2);
     assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth", "/auth"]);
   } finally {
     release.resolve();
