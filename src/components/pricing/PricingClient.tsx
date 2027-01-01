@@ -226,9 +226,10 @@ function AccountPricing({
     checkout.current = controller;
     setBuyingId(packageId);
     try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
-        signal: controller.signal,
+        signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ packageId, locale }),
       });
@@ -238,7 +239,7 @@ function AccountPricing({
         error?: string;
       };
 
-      if (controller.signal.aborted) return;
+      signal.throwIfAborted();
       if (!res.ok || !data.checkoutUrl) {
         setError(errorCopy(copy, data.error, "Failed to start checkout"));
         return;
@@ -361,7 +362,7 @@ function AccountPricing({
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#EE5253]">
+        <div role="alert" className="flex items-center gap-2 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#EE5253]">
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>{error}</span>
         </div>
