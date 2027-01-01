@@ -225,6 +225,16 @@ function AccountPricing({
     const controller = new AbortController();
     checkout.current = controller;
     setBuyingId(packageId);
+    const connectionError = copy("Could not connect to checkout. Please try again.");
+    function finish(message: string | null) {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      checkout.current = null;
+      setBuyingId(null);
+      setError(message);
+    }
+
+    window.addEventListener("pagehide", () => finish(null), { signal: controller.signal });
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
       const res = await fetch("/api/billing/checkout", {
@@ -241,16 +251,19 @@ function AccountPricing({
 
       signal.throwIfAborted();
       if (!res.ok || !data.checkoutUrl) {
-        setError(errorCopy(copy, data.error, "Failed to start checkout"));
-        return;
+        return finish(errorCopy(copy, data.error, "Failed to start checkout"));
       }
 
+      // The buyer can still click while the payment page is loading. If navigation
+      // is canceled, pagehide may never fire, so give the redirect its own deadline.
+      const options = { signal: controller.signal };
+      AbortSignal.timeout(30_000).addEventListener("abort", () => finish(connectionError), options);
+      window.addEventListener("pageshow", event => {
+        if (event.persisted) finish(null);
+      }, options);
       window.location.href = data.checkoutUrl;
     } catch {
-      if (!controller.signal.aborted) setError(copy("Could not connect to checkout. Please try again."));
-    } finally {
-      checkout.current = null;
-      if (!controller.signal.aborted) setBuyingId(null);
+      finish(connectionError);
     }
   }
 
