@@ -1045,6 +1045,67 @@ test("Studio shows the start of each description even when its direction differs
   }
 });
 
+function previewPriceFragments(button, price) {
+  return button.locator("span").evaluate((el, digits) => {
+    const start = el.textContent.indexOf(digits);
+    if (start < 0) return 0;
+    const range = document.createRange();
+    range.setStart(el.firstChild, start);
+    range.setEnd(el.firstChild, start + digits.length);
+    return range.getClientRects().length;
+  }, String(price));
+}
+
+test("Studio look options, comparison and pricing fit at 320px with enlarged text", async suite => {
+  const browser = await launchBrowser(suite);
+  const price = 2147483647;
+  for (const [locale, balance] of [["fr", null], ["ar", 0], ["de", price], ["en", price]]) {
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+    await blockServices(page);
+    if (balance !== null) {
+      const user = { id: "preview-tester", name: "Preview Tester" };
+      await page.route("**/api/auth/get-session*", route => route.fulfill({ json: { user, session: { userId: user.id } } }));
+      await page.route("**/api/credits*", route => route.fulfill({ json: {
+        balance, gridCosts: { "3x3": 10, "4x4": 15 }, lookExploreCost: price,
+      } }));
+    }
+    await page.goto(new URL(`/${locale}/studio?style=embroidered-patch`, origin).href);
+    if (balance !== null) await page.getByTestId("studio-credit-balance").waitFor();
+    await page.locator("#studio-prompt").fill("Calico kitten");
+    await page.getByTestId("stepper-step-2").press("Enter");
+    const panel = page.getByTestId("character-lookbook-panel");
+    const compare = panel.getByTestId("look-mode-style-compare");
+    const variants = panel.getByTestId("look-mode-variant-takes");
+    const action = balance === null ? panel.getByRole("link")
+      : balance === 0 ? panel.getByRole("button", { disabled: true }) : panel.getByTestId("generate-look-btn");
+    await action.waitFor();
+    await page.addStyleTag({ content: "html { font-size: 200%; scrollbar-gutter: stable }" });
+    await page.evaluate(() => document.fonts.ready);
+    await variants.press("Enter");
+    assert.equal(await variants.getAttribute("aria-pressed"), "true");
+    assert.ok(await action.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale);
+    await compare.click();
+    await panel.locator("button[aria-expanded=false]").press("Enter");
+    assert.equal(await panel.getByRole("listitem").count(), 4);
+    assert.equal(await panel.getByRole("button", { pressed: true }).count(), 5);
+    const fits = await panel.evaluate(el => {
+      const card = el.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll("button, a, li, svg")].every(control => {
+        const box = control.getBoundingClientRect();
+        return box.left >= card.left - 1 && box.right <= card.right + 1 && box.height <= innerHeight &&
+          (control.matches("svg") ? box.width >= 10 : control.scrollWidth <= control.clientWidth + 1);
+      });
+    });
+    assert.ok(fits, locale);
+    if (balance === null) assert.equal(await action.getAttribute("href"), "/auth");
+    else {
+      assert.equal(await action.isDisabled(), balance === 0);
+      assert.equal(await previewPriceFragments(action, price), 1, locale);
+    }
+    await page.close();
+  }
+});
+
 test("Studio keeps the full preview price together in the character summary", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
@@ -1063,14 +1124,7 @@ test("Studio keeps the full preview price together in the character summary", as
   await preview.waitFor();
   await page.addStyleTag({ content: "html { font-size: 200%; scrollbar-gutter: stable } main button { font-family: Verdana, system-ui, sans-serif }" });
   await page.evaluate(() => document.fonts.ready);
-  const lines = await preview.locator("span").evaluate((el, digits) => {
-    const start = el.textContent.indexOf(digits);
-    const range = document.createRange();
-    range.setStart(el.firstChild, start);
-    range.setEnd(el.firstChild, start + digits.length);
-    return range.getClientRects().length;
-  }, String(price));
-  assert.equal(lines, 1);
+  assert.equal(await previewPriceFragments(preview, price), 1);
   await preview.press("Enter");
   await page.getByTestId("studio-stage-2").waitFor();
 });

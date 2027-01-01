@@ -262,6 +262,8 @@ export async function sliceLookSheetToCells(params: {
   return results.map((item) => ({ ...item, previewUrl: URL.createObjectURL(item.blob) }));
 }
 
+const previewActionClass = "sticker-btn max-w-full px-5 text-center text-xs font-black [overflow-wrap:anywhere] @max-[18rem]:w-full @max-[18rem]:rounded-[16px]! @max-[18rem]:px-[6px] [&_svg]:me-[6px] [&_svg]:inline-block [&_svg]:size-4";
+
 export function CharacterLookbookPanel({
   isAuthenticated,
   balance,
@@ -395,7 +397,7 @@ export function CharacterLookbookPanel({
 
   return (
     <section
-      className="sticker-card p-6 space-y-5 bg-gradient-to-b from-[#FFFDF7] to-[#FFF9EC]"
+      className="sticker-card @container space-y-5 bg-gradient-to-b from-[#FFFDF7] to-[#FFF9EC] p-[8px] @min-[18rem]:p-4 @min-[30rem]:p-6"
       data-testid="character-lookbook-panel"
     >
       {/* Header */}
@@ -405,7 +407,7 @@ export function CharacterLookbookPanel({
             <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#B8F2E6] text-xs font-black">
               2
             </span>
-            <h2 className="text-lg font-black text-[#1E1B2E]">
+            <h2 className="text-base font-black text-[#1E1B2E] @min-[16rem]:text-lg">
               {copy("Character Lookbook — Preview & Lock First")}
             </h2>
             <span className="rounded-full border border-[#0F766E]/40 bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
@@ -422,10 +424,10 @@ export function CharacterLookbookPanel({
             type="button"
             onClick={onSkipToStep2}
             data-testid="skip-lookbook-btn"
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#1E1B2E]/25 bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
+            className="rounded-full border border-[#1E1B2E]/25 bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:border-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer @max-[18rem]:rounded-[16px] @max-[18rem]:px-[8px]"
           >
             <span>{copy("Skip Lookbook · Direct Generate")}</span>
-            <ArrowRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
+            <ArrowRight className="ms-[6px] inline-block size-3.5 rtl:-scale-x-100" />
           </button>
         )}
       </div>
@@ -526,20 +528,20 @@ export function CharacterLookbookPanel({
 
       {/* Mode Switcher + Trigger Controls (focused: hidden once locked or reviewing unless toggled open) */}
       {showGeneratorCard && (
-      <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-4 space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
+      <div className="space-y-4 rounded-2xl border-2 border-[#1E1B2E]/15 bg-white p-[8px] [overflow-wrap:anywhere] @min-[18rem]:p-4">
+        <div className="grid grid-cols-1 gap-3 @min-[32rem]:grid-cols-2">
           <button
             type="button"
             onClick={() => onComparisonChange({ ...comparison, mode: "style_grid_2x2" })}
             aria-pressed={exploreTab === "style_grid_2x2"}
             data-testid="look-mode-style-compare"
-            className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
+            className={`sticker-panel p-[8px] text-start transition-all cursor-pointer @min-[18rem]:p-3.5 ${
               exploreTab === "style_grid_2x2"
                 ? "sticker-panel-active bg-[#FFF3C4]/65"
                 : "bg-[#FFFDF7] hover:bg-white"
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-black text-[#1E1B2E]">
                 {copy("4-Style Compare (2×2)")}
               </span>
@@ -557,13 +559,13 @@ export function CharacterLookbookPanel({
             onClick={() => onComparisonChange({ ...comparison, mode: "variant_grid_2x2" })}
             aria-pressed={exploreTab === "variant_grid_2x2"}
             data-testid="look-mode-variant-takes"
-            className={`sticker-panel p-3.5 text-left transition-all cursor-pointer ${
+            className={`sticker-panel p-[8px] text-start transition-all cursor-pointer @min-[18rem]:p-3.5 ${
               exploreTab === "variant_grid_2x2"
                 ? "sticker-panel-active bg-[#FFF3C4]/65"
                 : "bg-[#FFFDF7] hover:bg-white"
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-black text-[#1E1B2E]">
                 {copy("4 Design Takes (2×2)")}
               </span>
@@ -579,7 +581,7 @@ export function CharacterLookbookPanel({
 
         {/* 4-Style Compare Pills */}
         {exploreTab === "style_grid_2x2" && (
-          <div className="space-y-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FAF8F3] p-3">
+          <div className="space-y-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FAF8F3] p-[8px] @min-[18rem]:p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-extrabold text-[#1E1B2E]">
                 {copy("Comparing 4 styles ({value0}/4):", { value0: compareStyleIds.length })}
@@ -588,9 +590,9 @@ export function CharacterLookbookPanel({
                 type="button"
                 onClick={() => onComparisonChange({ ...comparison, pickerOpen: !showComparePicker })}
                 aria-expanded={showComparePicker}
-                className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
+                className="inline-flex items-center gap-[4px] rounded-full border border-[#1E1B2E]/25 bg-white px-[10px] py-0.5 text-[11px] font-extrabold text-[#1E1B2E] hover:bg-[#FFF3C4] cursor-pointer"
               >
-                <SlidersHorizontal className="h-3 w-3" />
+                <SlidersHorizontal className="size-[12px] shrink-0" />
                 <span>{showComparePicker ? copy("Done") : copy("Customize 4 Styles")}</span>
               </button>
             </div>
@@ -602,7 +604,7 @@ export function CharacterLookbookPanel({
                 return (
                   <li
                     key={sid}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/25 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#1E1B2E]"
+                    className="inline-flex items-center gap-[4px] rounded-full border border-[#1E1B2E]/25 bg-white px-[10px] py-1 text-[11px] font-extrabold text-[#1E1B2E]"
                   >
                     <span className="text-[10px] text-[#645E78]">#{i + 1}</span>
                     <span>{preset.badgeEmoji}</span>
@@ -628,7 +630,7 @@ export function CharacterLookbookPanel({
                       type="button"
                       aria-pressed={chosen}
                       onClick={() => toggleCompareStyle(preset.id)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`rounded-full px-[10px] py-1 text-[11px] font-bold transition-colors cursor-pointer ${
                         chosen
                           ? "border-2 border-[#1E1B2E] bg-[#FFF3C4] text-[#1E1B2E]"
                           : "border border-[#1E1B2E]/15 bg-white text-[#645E78] hover:border-[#1E1B2E]"
@@ -659,18 +661,18 @@ export function CharacterLookbookPanel({
           {!isAuthenticated ? (
             <Link
               href="/auth"
-              className="sticker-btn inline-flex items-center gap-1.5 bg-[#E04848] px-5 py-2 text-xs font-black text-white"
+              className={`${previewActionClass} bg-[#E04848] py-2 text-white`}
             >
-              <Eye className="h-4 w-4" />
+              <Eye />
               <span>{copy("Sign In to Preview Look")}</span>
             </Link>
           ) : insufficientLookCredits ? (
             <button
               type="button"
               disabled
-              className="sticker-btn inline-flex items-center gap-1.5 bg-[#FFF3C4] px-5 py-2 text-xs font-black text-[#1E1B2E] opacity-75 cursor-not-allowed"
+              className={`${previewActionClass} bg-[#FFF3C4] py-2 text-[#1E1B2E] opacity-75 cursor-not-allowed`}
             >
-              <Coins className="h-4 w-4 text-[#FB5607]" />
+              <Coins className="text-[#FB5607]" />
               <span>
                 {copy("Insufficient credits (needs {value0}).", {
                   value0: lookExploreCost,
@@ -684,16 +686,16 @@ export function CharacterLookbookPanel({
               disabled={exploring || locking || anyUploading || !canRunLook}
               aria-describedby={incompleteComparison ? "look-compare-help" : undefined}
               data-testid="generate-look-btn"
-              className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer disabled:opacity-55"
+              className={`${previewActionClass} bg-[#E04848] py-2.5 text-white cursor-pointer disabled:opacity-55 @min-[32rem]:text-sm`}
             >
               {exploring ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="animate-spin" />
                   <span><LookElapsedLabel active={exploring} /></span>
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-4 w-4" />
+                  <Sparkles />
                   <span>
                     {exploreTab === "style_grid_2x2"
                       ? copy("Preview 4 Styles ({value0} Credits)", { value0: lookExploreCost })
