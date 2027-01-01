@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
-import { checkStudioMutation, checkUserRateLimit } from "@/lib/studio-request";
+import { checkExpectedUser, checkStudioMutation, checkUserRateLimit } from "@/lib/studio-request";
 import { getCreditPackageById } from "@/config/pricing";
 import { getDb, paymentOrders } from "@/db";
 import { getPaymentProvider } from "@/lib/payment/factory";
@@ -36,10 +36,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid checkout request" }, { status: 400 });
   }
 
-  // Older clients omit the buyer. Only the server session can own the order.
-  if (parsed.data.expectedUserId !== undefined && parsed.data.expectedUserId !== session.user.id) {
-    return NextResponse.json({ error: "Account changed", code: "ACCOUNT_CHANGED" }, { status: 409 });
-  }
+  const accountFailure = checkExpectedUser(session.user.id, parsed.data.expectedUserId);
+  if (accountFailure) return accountFailure;
 
   const pkg = getCreditPackageById(parsed.data.packageId);
   if (!pkg) {

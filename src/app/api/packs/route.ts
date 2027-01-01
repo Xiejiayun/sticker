@@ -7,6 +7,7 @@ import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
 import {
+  checkExpectedUser,
   checkStudioMutation,
   classifyGenerationError,
   runWithWaitUntil,
@@ -141,6 +142,7 @@ async function signReferenceImages<T extends { url: string }>(
 
 const CreatePackSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
+  expectedUserId: z.string().min(1).optional(),
   expectedCreditCost: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   gridSize: z.enum(["3x3", "4x4"]),
   styleId: z.string().min(1),
@@ -353,7 +355,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = await getServerSession(request.headers);
+  const session = await getServerSession(request.headers, { disableCookieCache: true });
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -368,6 +370,9 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+
+  const accountFailure = checkExpectedUser(session.user.id, parsed.data.expectedUserId);
+  if (accountFailure) return accountFailure;
 
   const data = parsed.data;
   if (!isR2Configured()) {

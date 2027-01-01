@@ -45,6 +45,15 @@ export function checkStudioMutation(request: Request): Response | null {
   return null;
 }
 
+// A different tab may have changed the session while a paid action was being prepared.
+// Older clients omit the account. Always charge the server session, never the supplied ID.
+export function checkExpectedUser(userId: string, expectedUserId: string | undefined): Response | null {
+  if (expectedUserId !== undefined && expectedUserId !== userId) {
+    return Response.json({ error: "Account changed", code: "ACCOUNT_CHANGED" }, { status: 409 });
+  }
+  return null;
+}
+
 export type GenerationErrorCode =
   | "UPSTREAM_TIMEOUT"
   | "UPSTREAM_RATE_LIMITED"

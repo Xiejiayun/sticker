@@ -85,6 +85,7 @@ import {
   getCachedStudioCosts,
   isCreditBalance,
   isCreditCost,
+  markWalletAccountChanged,
   refreshUnconfirmedBalance,
   subscribeCreditsBalance,
   type StudioCreditCosts,
@@ -2140,6 +2141,7 @@ export function StudioWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientRequestId,
+          expectedUserId: session.user.id,
           expectedCreditCost: lookExploreCost,
           mode: params.mode,
           styleId: params.styleId,
@@ -2194,7 +2196,10 @@ export function StudioWorkspace({
       }
       if (!res.ok || !canonicalSheetUrl) {
         const nextCost = data.creditCost;
-        if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextCost)) {
+        if (res.status === 409 && data.code === "ACCOUNT_CHANGED") {
+          markWalletAccountChanged(session.user.id);
+          setLookError(copy("Your account has changed. Reload the page to continue."));
+        } else if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextCost)) {
           setUpdatedCosts((costs) => ({ ...costs, lookExploreCost: nextCost }));
           setLookError(copy("The AI price changed. No credits were charged. Check the new price before trying again."));
         } else if (data.code === "INSUFFICIENT_CREDITS") {
@@ -2410,6 +2415,7 @@ export function StudioWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientRequestId,
+          expectedUserId: session.user.id,
           expectedCreditCost: currentCost,
           gridSize,
           styleId,
@@ -2498,7 +2504,10 @@ export function StudioWorkspace({
         clearPendingGeneration(session.user.id, expectedPackId);
       }
       const nextBase = data.baseCreditCost ?? data.creditCost;
-      if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
+      if (res.status === 409 && data.code === "ACCOUNT_CHANGED") {
+        markWalletAccountChanged(session.user.id);
+        setError(copy("Your account has changed. Reload the page to continue."));
+      } else if (res.status === 409 && data.code === "CREDIT_COST_CHANGED" && isCreditCost(nextBase)) {
         setUpdatedCosts((costs) => ({ ...costs, [gridSize === "4x4" ? "cost4x4" : "cost3x3"]: nextBase }));
         if (rebateLookId && data.rebateAmount === 0) clearUsedRebate();
         if (rebateLookId && isCreditCost(data.rebateAmount)) setRebateAmount(data.rebateAmount);

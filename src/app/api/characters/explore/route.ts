@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerSession } from "@/lib/auth";
 import {
+  checkExpectedUser,
   checkStudioMutation,
   classifyGenerationError,
   generationFailureResponse,
@@ -50,6 +51,7 @@ function extensionForLookMime(
 
 const ExploreLookSchema = z.object({
   clientRequestId: z.string().regex(UUID_RE).optional(),
+  expectedUserId: z.string().min(1).optional(),
   expectedCreditCost: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   mode: z.enum(["style_grid_2x2", "variant_grid_2x2", "single_refine"]),
   styleId: z.string().min(1),
@@ -101,7 +103,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = await getServerSession(request.headers);
+  const session = await getServerSession(request.headers, { disableCookieCache: true });
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -116,6 +118,9 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+
+  const accountFailure = checkExpectedUser(session.user.id, parsed.data.expectedUserId);
+  if (accountFailure) return accountFailure;
 
   if (!isR2Configured()) {
     return NextResponse.json(

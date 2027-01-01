@@ -602,6 +602,7 @@ const STUDIO_COPY_MESSAGES: readonly string[] = [
   "Witty",
   "Yawning with a coffee mug\nWearing sunglasses giving peace sign\nStaring at screen in shock...",
   "Yawning with a coffee mug | Need coffee\nWearing sunglasses peace sign | Done!\nStaring at screen in shock | SOS",
+  "Your account has changed. Reload the page to continue.",
   "Your custom theme still has {value0} empty slot(s). Fill them in, use AI Plan, or click Auto-Fill Blanks.",
   "Your first look preview ({value0} cr) is 100% rebated when you generate your sticker pack.",
   "credits",
