@@ -2827,7 +2827,7 @@ export function StudioWorkspace({
                   </span>
                 )}
               </div>
-              <p className="truncate text-xs font-semibold text-[#645E78] max-w-xl">
+              <p dir="auto" className="truncate text-xs font-semibold text-[#645E78] max-w-xl">
                 {subjectSummary}
               </p>
             </div>

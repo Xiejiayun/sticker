@@ -1005,6 +1005,46 @@ test("Studio character actions stay inside their card and navigate at 320px in e
   }
 });
 
+test("Studio shows the start of each description even when its direction differs from the page", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  await blockServices(page);
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
+  for (const [locale, prefix, rest, direction] of [
+    ["en", "42 قطة", " برتقالية لطيفة", "rtl"],
+    ["ar", "🙂 Cat", " with a long scarf", "ltr"],
+    ["ar", "小橘猫", "戴着一条蓝围巾", "ltr"],
+  ]) {
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    const prompt = page.locator("#studio-prompt");
+    const subject = prefix + rest.repeat(16);
+    await prompt.fill(subject);
+    const card = page.getByTestId("studio-context-pill");
+    for (const step of [2, 3]) {
+      await page.getByTestId(`stepper-step-${step}`).press("Enter");
+      await page.getByTestId(`studio-stage-${step}`).waitFor();
+      const summary = card.locator("p");
+      assert.equal(await summary.textContent(), subject);
+      assert.equal(await card.evaluate(el => getComputedStyle(el).direction), getLocaleDirection(locale));
+      const layout = await summary.evaluate((el, length) => {
+        const start = document.createRange();
+        start.setStart(el.firstChild, 0);
+        start.setEnd(el.firstChild, length);
+        const text = start.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return {
+          direction: getComputedStyle(el).direction,
+          truncated: el.scrollWidth > el.clientWidth,
+          startVisible: text.left >= box.left - 1 && text.right <= box.right + 1,
+        };
+      }, prefix.length);
+      assert.deepEqual(layout, { direction, truncated: true, startVisible: true }, prefix);
+    }
+    await card.getByRole("button").first().press("Enter");
+    assert.equal(await prompt.inputValue(), subject);
+  }
+});
+
 test("Studio keeps the full preview price together in the character summary", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
