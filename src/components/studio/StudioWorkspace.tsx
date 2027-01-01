@@ -629,7 +629,8 @@ export function StudioWorkspace({
   const [submitting, setSubmitting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [guestUploadNotice, setGuestUploadNotice] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Keep each blocked attempt distinct from asynchronous failures and previous clicks.
+  const [error, setError] = useState<string | { reason: "sign-in" | "slots" } | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [activeJob, setActiveJob] = useState<ActivePackJob | null>(null);
   const [statusCheck, setStatusCheck] = useState<"checking" | "paused" | null>(null);
@@ -697,7 +698,9 @@ export function StudioWorkspace({
   }, [userId]);
 
   useEffect(() => {
-    if (error && document.activeElement === document.body) errorRef.current?.focus();
+    if (error && typeof error === "string" && document.activeElement === document.body) {
+      errorRef.current?.focus();
+    }
   }, [error]);
 
   useEffect(() => {
@@ -2299,7 +2302,7 @@ export function StudioWorkspace({
     setError(null);
 
     if (!session?.user) {
-      setError(copy("Please sign in to continue."));
+      setError({ reason: "sign-in" });
       return;
     }
 
@@ -2311,9 +2314,7 @@ export function StudioWorkspace({
     }
 
     if (isCustomTheme && emptySlotCount > 0) {
-      setError(
-        copy("Your custom theme still has {value0} empty slot(s). Fill them in, use AI Plan, or click Auto-Fill Blanks.", { value0: emptySlotCount })
-      );
+      setError({ reason: "slots" });
       return;
     }
 
@@ -2547,6 +2548,23 @@ export function StudioWorkspace({
     }
   }, [stepHint, anyUploading, hasSubjectInput]);
 
+  const generationHint = typeof error === "string" ? null : error;
+  const needsSignIn = generationHint?.reason === "sign-in";
+  const hintResolved = needsSignIn ? Boolean(userId) : !isCustomTheme || emptySlotCount === 0;
+  useLayoutEffect(() => {
+    if (!generationHint) return;
+    if (workflowStep !== 3 || hintResolved) {
+      setError(null);
+      return;
+    }
+    // Editing a slot changes the count, but only a new attempt should move focus.
+    const alert = errorRef.current;
+    if (alert) {
+      alert.focus({ preventScroll: true });
+      revealStudioControl(alert);
+    }
+  }, [generationHint, workflowStep, hintResolved]);
+
   const subjectSummary = useMemo(() => {
     const trimmed = userPrompt.trim();
     if (trimmed) return trimmed;
@@ -2618,8 +2636,8 @@ export function StudioWorkspace({
       onKeyDownCapture={() => { pressingControl.current = false; }}
       onFocus={({ target }) => {
         // Firefox can focus a tapped textarea between mousedown and mouseup, after :active ends.
-        // The step hint needs the caret check even when a prior click suppressed :focus-visible.
-        const reveal = target === stepHintRef.current || target.matches(":focus-visible");
+        // Validation needs the caret check even when a prior click suppressed :focus-visible.
+        const reveal = target === stepHintRef.current || target === errorRef.current || target.matches(":focus-visible");
         if (!pressingControl.current && reveal && !target.closest("dialog")) {
           revealStudioControl(target);
           // A pending caret scroll can outlive several quick Tab presses in Firefox.
@@ -4060,9 +4078,26 @@ export function StudioWorkspace({
 
       {/* Error Message */}
       {error && (
-        <div ref={errorRef} tabIndex={-1} role="alert" className="flex scroll-mb-32 items-center gap-2 rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] px-4 py-3 text-sm font-bold text-[#C93636]">
-          <AlertCircle className="h-5 w-5 shrink-0" />
-          <span>{error}</span>
+        <div
+          ref={errorRef}
+          tabIndex={-1}
+          role="alert"
+          aria-labelledby="studio-generation-error"
+          className="flex scroll-mb-32 flex-wrap items-center gap-[8px] rounded-2xl border-2 border-[#C93636] bg-[#FFF0F0] p-[10px] text-xs leading-[1.2] font-bold text-[#942828] focus-visible:outline-2 focus-visible:outline-offset-2 @min-[24rem]:px-4 @min-[24rem]:text-sm"
+        >
+          <span id="studio-generation-error" className="min-w-0 flex-[1_1_12rem] wrap-anywhere hyphens-auto">
+            <AlertCircle className="me-[6px] inline-block size-[18px] align-middle" />
+            {typeof error === "string"
+              ? error
+              : needsSignIn
+                ? copy("Please sign in to continue.")
+                : copy("Your custom theme still has {value0} empty slot(s). Fill them in, use AI Plan, or click Auto-Fill Blanks.", { value0: emptySlotCount })}
+          </span>
+          {needsSignIn && (
+            <Link href="/auth" className="rounded-full bg-[#C93636] px-3 py-1.5 font-black text-white hover:underline">
+              {copy("Sign In")}
+            </Link>
+          )}
         </div>
       )}
 

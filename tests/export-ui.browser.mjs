@@ -4060,6 +4060,44 @@ test('studio restores authored captions and language after No Text without submi
   assert.doesNotMatch(JSON.stringify(requests[0]), /手書きテスト/);
 });
 
+test('studio refreshes the number of empty custom slots without interrupting edits', async suite => {
+  const requests = [];
+  const page = await browserFixture(suite, (route, pack) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({status:201, json:packReceipt({...pack, themeId:'custom'}, 90)});
+  });
+  await page.goto(new URL('/en/studio?theme=custom', origin).href);
+  await page.locator('#studio-prompt').fill('A tabby');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const generate = page.getByTestId('generate-pack-btn');
+  const warning = page.getByRole('alert').filter({hasText:'Your custom theme still has'});
+  const pose = page.getByLabel('Slot 1 action pose', {exact:true});
+  await generate.click();
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /9 empty slot/);
+  assert.ok(await warning.evaluate(el => el === document.activeElement));
+  await pose.fill('Waving');
+  assert.match(await warning.innerText(), /8 empty slot/);
+  assert.ok(await pose.evaluate(el => el === document.activeElement));
+  await page.getByTestId('stepper-step-1').press('Enter');
+  await page.locator('#studio-prompt').waitFor();
+  assert.equal(await warning.count(), 0);
+  await page.getByTestId('stepper-step-3').press('Enter');
+  await generate.press('Enter');
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /8 empty slot/);
+  assert.ok(await warning.evaluate(el => el === document.activeElement));
+  await page.getByRole('button', {name:'Auto-Fill Blanks (8)', exact:true}).click();
+  assert.equal(await warning.count(), 0);
+  assert.equal(await pose.inputValue(), 'Waving');
+  assert.equal(requests.length, 0);
+  await generate.click();
+  await page.getByTestId('generation-complete').waitFor();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].themeId, 'custom');
+  assert.equal(requests[0].slots.length, 9);
+});
+
 test('studio preserves custom text through wordless action edits but respects explicit clearing', async suite => {
   const page = await browserFixture(suite);
   await page.goto(new URL('/en/studio', origin).href);
