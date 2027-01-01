@@ -6411,6 +6411,7 @@ test('Studio protects local reference photos until an explicit retry succeeds or
   await page.evaluate(() => window.finishPhoto());
   await failure.waitFor();
   assert.equal(await uploading.count(), 0);
+  assert.ok(await page.locator('#studio-prompt').evaluate(el => el === document.activeElement));
   assert.equal(await guarded(), true);
   assert.deepEqual(await stored(), []);
   try {
@@ -6425,6 +6426,8 @@ test('Studio protects local reference photos until an explicit retry succeeds or
   }
   await warning.waitFor({state:'hidden'});
   assert.equal(await uploading.count(), 0);
+  const photoRole = page.getByRole('combobox', {name:'Role of photo 1', exact:true});
+  assert.ok(await photoRole.evaluate(el => el === document.activeElement));
   assert.equal(await failure.count(), 0);
   assert.equal(await guarded(), false);
   assert.equal((await stored())[0].url, objectUrl);

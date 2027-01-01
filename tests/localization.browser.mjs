@@ -623,10 +623,18 @@ test("Studio validation reveals the missing subject on each attempt and clears i
       for (const id of ["step1-next-btn", "step1-skip-to-pack-btn"]) {
         await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
         const action = page.getByTestId(id);
-        if (id === "step1-next-btn") await action.press("Enter");
-        else await action.click();
+        if (id === "step1-next-btn") {
+          await action.press("Enter");
+        } else {
+          // Reproduce the late caret scroll Firefox can deliver after a pointer interaction.
+          await hint.evaluate(el => el.addEventListener("focus", () => {
+            queueMicrotask(() => document.querySelector("#studio-prompt").scrollIntoView({ block: "start" }));
+          }, { once: true }));
+          await action.click();
+        }
         await hint.waitFor();
-        assert.ok(await hint.evaluate(el => {
+        assert.ok(await hint.evaluate(async el => {
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
           const r = el.getBoundingClientRect();
           const top = document.querySelector("header").getBoundingClientRect().bottom;
           const bar = document.querySelector('[data-testid="studio-bottom-bar"]');
@@ -636,7 +644,16 @@ test("Studio validation reveals the missing subject on each attempt and clears i
         }), `${locale} ${width}px ${size}% ${id}`);
         assert.equal(await page.getByTestId("stepper-step-1").getAttribute("aria-current"), "step");
       }
-      await hint.getByRole("button", { name: copy("Dismiss") }).click();
+      const dismiss = hint.getByRole("button", { name: copy("Dismiss") });
+      if (size === 100) {
+        await dismiss.click();
+      } else {
+        await page.keyboard.press("Tab");
+        assert.ok(await dismiss.evaluate(el => el === document.activeElement));
+        await page.keyboard.press("Enter");
+        const add = page.getByRole("button", { name: copy("Add Photo"), exact: true });
+        assert.ok(await add.evaluate(el => el === document.activeElement));
+      }
       assert.equal(await hint.count(), 0);
     }
     await page.getByTestId("stepper-step-2").press("Enter");

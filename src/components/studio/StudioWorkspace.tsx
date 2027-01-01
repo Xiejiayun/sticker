@@ -676,8 +676,8 @@ export function StudioWorkspace({
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
-  // Retry and remove both unmount the activating button. Wait for photo numbers
-  // to update before focusing the remaining control at that position.
+  // Wait for photo numbers and the validation hint to update before returning
+  // focus from a control that was removed.
   useLayoutEffect(() => {
     const index = photoFocusIndex.current;
     if (index === null) return;
@@ -686,7 +686,7 @@ export function StudioWorkspace({
       ? photoRoleRefs.current[Math.min(index, references.length - 1)]
       : addPhotoRef.current;
     target?.focus();
-  }, [references]);
+  }, [references, stepHint]);
 
   // Uploads and local preparation belong to this editor. Once a paid POST
   // starts, its own timeout and receipt recovery must survive navigation.
@@ -2526,11 +2526,18 @@ export function StudioWorkspace({
     }
   }
 
+  function dismissStepHint() {
+    if (stepHintRef.current?.contains(document.activeElement)) {
+      photoFocusIndex.current = 0;
+    }
+    setStepHint(null);
+  }
+
   const hasSubjectInput = Boolean(userPrompt.trim() || references.length > 0 || lockedAnchor);
   useLayoutEffect(() => {
     if (!stepHint) return;
     if (stepHint.reason === "upload" ? !anyUploading : hasSubjectInput) {
-      setStepHint(null);
+      dismissStepHint();
       return;
     }
     const hint = stepHintRef.current;
@@ -2611,7 +2618,9 @@ export function StudioWorkspace({
       onKeyDownCapture={() => { pressingControl.current = false; }}
       onFocus={({ target }) => {
         // Firefox can focus a tapped textarea between mousedown and mouseup, after :active ends.
-        if (!pressingControl.current && target.matches(":focus-visible") && !target.closest("dialog")) {
+        // The step hint needs the caret check even when a prior click suppressed :focus-visible.
+        const reveal = target === stepHintRef.current || target.matches(":focus-visible");
+        if (!pressingControl.current && reveal && !target.closest("dialog")) {
           revealStudioControl(target);
           // A pending caret scroll can outlive several quick Tab presses in Firefox.
           const position = window.scrollY;
@@ -2754,7 +2763,7 @@ export function StudioWorkspace({
           </span>
           <button
             type="button"
-            onClick={() => setStepHint(null)}
+            onClick={dismissStepHint}
             className="flex size-[32px] shrink-0 items-center justify-center rounded-full hover:bg-[#1E1B2E]/10 cursor-pointer"
             aria-label={copy("Dismiss")}
           >
