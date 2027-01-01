@@ -585,7 +585,7 @@ PR 触发 `Sticker quality` 工作流（Node 24），自动执行两阶段验证
 | `npm run test:localization-ui` | 本地 Worker 验证 12 语切换、首次加载与重载期间的控件状态、持久性、移动端宽度与阿拉伯语 RTL |
 | `npm run test:verification-ui` | 本地 Worker 验证 Turnstile 登录弹窗、取消重试及 Studio 不触发验证 |
 | `npm run test:admin-ui` | 单独挂载后台组件，用 Playwright 和本地接口夹具测试交互，无需管理员账号或线上数据 |
-| `npm run test:pricing-ui` | 用本地会话和积分接口夹具测试定价组件，无需开启付费页或连接 Stripe |
+| `npm run test:pricing-ui` | 用本地会话、积分和结账接口夹具测试定价组件，加载项目样式检查套餐价格、余额与长流水备注的窄屏布局，无需开启付费页或连接 Stripe |
 | `npm run test:export-ui` | 本地 Worker 从工作台与导出按钮实测 PNG、GIF 和 ZIP。整份测试复用一个浏览器进程，每个用例单独创建并关闭浏览器上下文。浏览器解码 PNG 和 GIF 首帧，Sharp 逐帧校验 GIF 的剧情、转场、透明度和时长，同时核对排序与打包内容 |
 
 国际化测试在 Windows 默认使用 Edge，在其他系统默认使用 Chrome。可通过 `STICKER_TEST_BROWSER` 选择 `msedge`、`chrome`、`firefox` 或 `webkit`。本地 Worker 就绪后，运行 `npx --no-install playwright-core install firefox` 安装匹配版本，再设置 `STICKER_TEST_BROWSER=firefox` 运行 `npm run test:localization-ui`，可复测 Firefox 特有的表单状态恢复行为。

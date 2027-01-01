@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import test from "node:test";
+import tailwind from "@tailwindcss/postcss";
+import postcss from "postcss";
 import { mountClient } from "./client-fixture.mjs";
 
 async function mountPricing(t, onCredits, { account = () => "owner", onCheckout, props = {} } = {}) {
@@ -44,6 +48,52 @@ test("pricing retains a valid wallet and quotes on invalid numeric updates", { t
   const body = await page.locator("body").innerText();
   assert.match(body, /3×3 packs cost 10 credits, 4×4 packs cost 15 credits/);
   assert.match(body, /Current Balance: 42 Credits/);
+});
+
+test("pricing keeps package amounts, balances and long ledger notes inside their cards", { timeout: 30_000 }, async t => {
+  const packId = "11111111-2222-4333-8444-555555555555";
+  const note = "A".repeat(300);
+  const page = await mountPricing(t, route => route.fulfill({ json: {
+    balance: 2147483647,
+    ledger: [
+      { id: "signup", type: "SIGNUP_BONUS", delta: 2147483647, note: null, createdAt: "2026-01-01" },
+      { id: "adjust", type: "ADJUSTMENT", delta: -1000000, note, createdAt: "2026-01-01" },
+      { id: "refund", type: "REFUND", delta: 15, note: `Auto refund for failed pack ${packId}`, createdAt: "2026-01-01" },
+    ],
+  } }));
+  const from = resolve("src/app/globals.css");
+  const { css } = await postcss([tailwind()]).process(await readFile(from, "utf8"), { from });
+  await page.addStyleTag({ content: css });
+  await page.getByText(note).waitFor();
+  await page.getByText("Current Balance: 2,147,483,647 Credits").waitFor();
+  for (const [width, size, dir] of [[768, 100, "ltr"], [320, 200, "rtl"], [1280, 100, "ltr"]]) {
+    await page.setViewportSize({ width, height: 740 });
+    const layout = await page.evaluate(({ dir, size }) => {
+      const root = document.documentElement;
+      root.dir = dir;
+      root.style.scrollbarGutter = "stable";
+      document.body.style.fontFamily = "Verdana, system-ui, sans-serif";
+      root.style.fontSize = size + "%";
+      const cards = [...document.querySelectorAll(".sticker-card")];
+      const fits = cards.every(card => {
+        const { left, right } = card.getBoundingClientRect();
+        return card.scrollWidth <= card.clientWidth + 1 && [...card.querySelectorAll("bdi, span, button, div")].every(el => {
+          const box = el.getBoundingClientRect();
+          return box.left >= left - 1 && box.right <= right + 1;
+        });
+      });
+      return { count: cards.length, fits, scroll: root.scrollWidth > root.clientWidth };
+    }, { dir, size });
+    assert.deepEqual(layout, { count: 4, fits: true, scroll: false }, `${width}px / ${size}% / ${dir}`);
+    const lines = await page.getByText("+2,147,483,647", { exact: true }).evaluate(amount => {
+      const range = new Range();
+      range.selectNodeContents(amount);
+      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+    });
+    assert.equal(lines, 1, `ledger amount at ${width}px / ${size}%`);
+  }
+  assert.equal(await page.getByText(packId, { exact: true }).getAttribute("dir"), "ltr");
+  assert.equal(await page.getByRole("button", { name: "Buy Now" }).count(), 3);
 });
 
 test("pricing publishes a settled zero balance and positive integer costs", { timeout: 30_000 }, async t => {
