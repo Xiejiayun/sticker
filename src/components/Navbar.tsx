@@ -59,10 +59,10 @@ export function Navbar() {
   }, [failed, menuOpen]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    const toggle = menuButton.current;
+    if (!menuOpen || !toggle) return;
     const listeners = new AbortController();
     const { signal } = listeners;
-    const desktop = window.matchMedia("(min-width: 64rem)"); // Tailwind lg
 
     function dismissOutside(event: Event) {
       const target = event.target;
@@ -80,15 +80,20 @@ export function Navbar() {
     document.addEventListener("pointerdown", dismissOutside, { capture: true, signal });
     document.addEventListener("click", dismissOutside, { capture: true, signal });
     document.addEventListener("focusin", dismissOutside, { capture: true, signal });
-    desktop.addEventListener("change", event => {
-      if (event.matches) setMenuOpen(false);
-    }, { signal });
-    if (desktop.matches) setMenuOpen(false);
-    return () => listeners.abort();
+    // Text resizing can change the container layout without changing the viewport.
+    const observer = new ResizeObserver(() => {
+      if (!toggle.offsetWidth) setMenuOpen(false);
+    });
+    observer.observe(toggle);
+    return () => {
+      observer.disconnect();
+      listeners.abort();
+    };
   }, [menuOpen]);
 
   const normalizedPath = extractLocalePrefix(pathname)?.pathname ?? pathname;
 
+  const MenuIcon = menuOpen ? X : Menu;
   const navLinks = [
     { href: "/studio", label: t("nav.studio") },
     { href: "/packs", label: t("nav.packs") },
@@ -115,17 +120,17 @@ export function Navbar() {
   );
 
   return (
-    <header className="sticky top-0 z-40 border-b-2 border-[#1E1B2E] bg-[#FFFDF7]/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+    <header className="@container sticky top-0 z-40 border-b-2 border-[#1E1B2E] bg-[#FFFDF7]/95 backdrop-blur">
+      <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between px-[8px] @max-[14rem]:grid @max-[14rem]:grid-cols-[minmax(0,1fr)_auto] @max-[14rem]:gap-[6px] @max-[14rem]:py-[6px] @xs:px-4 @min-[40rem]:px-6">
         <Link
           href={session?.user ? "/studio" : "/"}
-          className="flex shrink-0 items-center gap-2 font-extrabold tracking-tight"
+          className="flex shrink-0 items-center justify-self-start gap-2 font-extrabold tracking-tight"
         >
-          <img src="/brand-icon.svg" alt="" width={40} height={40} className="h-9 w-9 shrink-0 sm:h-10 sm:w-10" />
-          <span className="whitespace-nowrap text-lg font-black text-[#1E1B2E] max-[480px]:sr-only sm:text-xl">{t("brand.name")}</span>
+          <img src="/brand-icon.svg" alt="" width={40} height={40} className="size-[36px] shrink-0 @xs:size-9 @min-[40rem]:size-10" />
+          <span className="sr-only whitespace-nowrap text-sm font-black text-[#1E1B2E] @max-[14rem]:not-sr-only @min-[30rem]:not-sr-only @min-[30rem]:text-lg @min-[40rem]:text-xl">{t("brand.name")}</span>
         </Link>
 
-        <nav className="hidden items-center gap-2 text-sm font-bold text-[#1E1B2E] lg:flex" aria-label={t("nav.mainNavigation")}>
+        <nav className="hidden items-center gap-2 text-sm font-bold text-[#1E1B2E] @5xl:flex" aria-label={t("nav.mainNavigation")}>
           {navLinks.map((item) => {
             const active = isActive(item.href);
             return (
@@ -135,7 +140,7 @@ export function Navbar() {
                 prefetch={"isAdminLink" in item && item.isAdminLink ? false : undefined}
                 aria-current={active ? "page" : undefined}
                 className={`inline-flex items-center gap-1 rounded-full border-2 py-1 transition-colors ${
-                  isAdmin ? "px-1.5 xl:px-3.5" : "px-3.5"
+                  isAdmin ? "px-1.5 @7xl:px-3.5" : "px-3.5"
                 } ${
                   active
                     ? "border-[#1E1B2E] bg-[#FFF3C4] font-extrabold text-[#1E1B2E]"
@@ -149,7 +154,7 @@ export function Navbar() {
           })}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-3">
+        <div className="flex shrink-0 items-center gap-[4px] whitespace-nowrap @max-[14rem]:contents @xs:gap-1.5 @min-[40rem]:gap-3">
           <LocaleSelector disabled={!hydrated} />
 
           {session?.user ? (
@@ -157,18 +162,18 @@ export function Navbar() {
               <Link
                 href="/studio"
                 aria-label={`${t("nav.credits")}: ${balance ?? "..."} · ${session.user.name || session.user.email}`}
-                className="flex items-center gap-1.5 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-2.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:bg-[#FFE891] sm:px-3"
+                className="flex items-center gap-[4px] rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-[8px] py-1.5 text-xs font-extrabold text-[#1E1B2E] hover:bg-[#FFE891] @xs:gap-1.5 @xs:px-2.5 @min-[40rem]:px-3"
               >
-                <Coins className="h-3.5 w-3.5 text-[#FB5607]" />
+                <Coins className="size-[16px] text-[#FB5607] @xs:size-3.5" />
                 <span className="tabular-nums">
                   {balance === null ? "..." : new Intl.NumberFormat(locale).format(balance)}
-                  <span className="hidden sm:inline"> {t("nav.credits")}</span>
+                  <span className="hidden @min-[40rem]:inline"> {t("nav.credits")}</span>
                 </span>
               </Link>
               <button
                 type="button"
                 {...signOutProps}
-                className="relative hidden cursor-pointer rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold enabled:hover:bg-neutral-100 disabled:cursor-wait md:block"
+                className="relative hidden cursor-pointer rounded-full border-2 border-[#1E1B2E] bg-white px-3 py-1.5 text-xs font-bold enabled:hover:bg-neutral-100 disabled:cursor-wait @3xl:block"
               >
                 {signOutLabel}
               </button>
@@ -176,7 +181,7 @@ export function Navbar() {
           ) : (
             <Link
               href="/auth"
-              className="sticker-btn bg-[#E04848] px-4 py-1.5 text-sm font-extrabold text-white"
+              className="sticker-btn justify-self-start bg-[#E04848] px-[10px] py-1.5 text-center text-sm font-extrabold text-white @max-xs:whitespace-normal @xs:px-4"
             >
               {t("nav.signIn")}
             </Link>
@@ -191,9 +196,9 @@ export function Navbar() {
             aria-controls={menuOpen ? menuId : undefined}
             aria-expanded={menuOpen}
             aria-label={menuOpen ? t("nav.closeMenu") : t("nav.openMenu")}
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 lg:hidden"
+            className="flex size-[36px] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-white text-[#1E1B2E] enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 @xs:size-9 @5xl:hidden"
           >
-            {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            <MenuIcon aria-hidden="true" className="size-[18px] @xs:size-4" />
           </button>
         </div>
       </div>
@@ -224,7 +229,7 @@ export function Navbar() {
               action.scrollIntoView({ block: "nearest", inline: "nearest" });
             }
           }}
-          className="absolute inset-x-0 top-full max-h-[calc(100dvh-100%)] scroll-py-1 overflow-y-auto overscroll-contain border-y-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 lg:hidden"
+          className="absolute inset-x-0 top-full max-h-[calc(100dvh-100%)] scroll-py-1 overflow-y-auto overscroll-contain border-y-2 border-[#1E1B2E] bg-[#FFFDF7] px-4 py-3 wrap-anywhere @max-xs:px-2 @5xl:hidden"
         >
           <div className="flex flex-col gap-2">
             {navLinks.map((item) => {
@@ -251,7 +256,7 @@ export function Navbar() {
                 ref={mobileSignOut}
                 type="button"
                 {...signOutProps}
-                className="relative rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold disabled:cursor-wait md:hidden"
+                className="relative rounded-xl border-2 border-[#1E1B2E] bg-white px-4 py-2.5 text-start text-sm font-extrabold disabled:cursor-wait @3xl:hidden"
               >
                 {signOutLabel}
               </button>

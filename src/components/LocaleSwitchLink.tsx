@@ -24,15 +24,15 @@ export function LocaleSelector({ disabled }: { disabled: boolean }) {
   }
 
   return (
-    <label className="relative flex shrink-0 items-center" title={`${t("language")}: ${getLocaleLabel(locale)}`}>
-      <Globe aria-hidden="true" className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-[#1E1B2E]" />
+    <label className="relative flex shrink-0 items-center justify-center" title={`${t("language")}: ${getLocaleLabel(locale)}`}>
+      <Globe aria-hidden="true" className="pointer-events-none absolute size-[16px] text-[#1E1B2E] @xs:size-3.5 @min-[40rem]:start-2.5" />
       <select
         aria-label={t("language")}
         autoComplete="off"
         disabled={disabled}
         value={locale}
         onChange={(event) => handleSwitch(event.target.value)}
-        className="h-9 w-9 cursor-pointer appearance-none rounded-full border-2 border-[#1E1B2E] bg-white ps-8 pe-2 text-xs font-bold text-transparent enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 sm:w-36 sm:text-[#1E1B2E]"
+        className="size-[36px] cursor-pointer appearance-none rounded-full border-2 border-[#1E1B2E] bg-white text-xs font-bold text-transparent enabled:hover:bg-[#FFF3C4] disabled:cursor-wait disabled:opacity-60 @xs:size-9 @min-[40rem]:w-36 @min-[40rem]:ps-8 @min-[40rem]:pe-2 @min-[40rem]:text-[#1E1B2E]"
       >
         {supportedLocales.map((value) => (
           <option key={value} value={value} lang={value} dir={getLocaleDirection(value)} className="text-[#1E1B2E]">
