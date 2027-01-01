@@ -9,7 +9,7 @@ import { getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/m
 import { STYLE_PRESETS } from "@/config/styles";
 import { THEME_CATEGORIES, THEME_PACKS } from "@/config/themes";
 import { getAdvertisedSignupBonusCredits } from "@/config/pricing";
-import { HomeEntry } from "@/components/HomeEntry";
+import { HomeCreationLink, HomeEntry } from "@/components/HomeEntry";
 
 export default async function HomePage({ params }: {
   params: Promise<{ locale: string }>;
@@ -53,13 +53,14 @@ export default async function HomePage({ params }: {
       <HomeEntry>
       {/* Split Hero Section */}
       <section className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.95fr)]">
-        <div className="min-w-0 space-y-6 text-center lg:text-left">
-          <div className="inline-flex items-center gap-2 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-4 py-1.5 text-xs sm:text-sm font-extrabold text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E]">
-            <Sparkles className="h-4 w-4 text-[#FB5607]" />
+        <div className="@container min-w-0 space-y-6 text-center lg:text-start">
+          <div className="inline-flex max-w-full items-center gap-2 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-[10px] py-1.5 text-center text-xs font-extrabold text-balance wrap-anywhere text-[#1E1B2E] shadow-[2px_2px_0px_#1E1B2E] @max-[15rem]:flex-col @xs:rounded-full @xs:px-4 sm:text-sm">
+            <Sparkles className="h-4 w-4 shrink-0 text-[#FB5607]" />
             <span>{t("hero.badge")}</span>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight leading-[1.15] text-[#1E1B2E]">
+          {/* Keep the title growing through text zoom, up to the usual 4xl and 5xl sizes. */}
+          <h1 className="font-display text-[min(2.25rem,1rem_+_7cqi)] sm:text-[min(3rem,1rem_+_7cqi)] font-bold tracking-tight leading-[1.15] hyphens-auto text-[#1E1B2E]">
             {t("hero.title")}
           </h1>
 
@@ -68,21 +69,20 @@ export default async function HomePage({ params }: {
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-4 pt-1 lg:justify-start">
-            <Link
-              href="/studio"
-              className="sticker-btn inline-flex items-center gap-2 bg-[#E04848] px-7 py-3.5 text-base font-extrabold text-white"
+            <HomeCreationLink
+              className="sticker-btn inline-flex max-w-full items-center gap-2 bg-[#E04848] px-[12px] py-3.5 text-center text-base font-extrabold text-balance wrap-anywhere text-white @max-[15rem]:flex-col @max-[15rem]:rounded-2xl! @xs:px-7"
             >
               <span>{t("hero.ctaPrimary")}</span>
-              <ArrowRight className="h-5 w-5 rtl:-scale-x-100" />
-            </Link>
+              <ArrowRight className="h-5 w-5 shrink-0 rtl:-scale-x-100" />
+            </HomeCreationLink>
           </div>
 
           <div className="flex flex-col gap-1.5 items-center lg:items-start">
             {signupBonus !== null && signupBonus > 0 && <p className="text-xs sm:text-sm font-extrabold text-[#0F766E]">
               🎁 {t("hero.bonusNote", { credits: signupBonus })}
             </p>}
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-[#645E78]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E]" />
+            <p className="flex max-w-full items-center gap-1.5 text-xs font-semibold text-balance text-[#645E78] @max-[15rem]:flex-col">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
               <span>
                 {copy("Draft before signing in · Auto-refund on any failure")}
               </span>
@@ -133,12 +133,11 @@ export default async function HomePage({ params }: {
                 {copy("Turn a photo or idea into your own sticker pack")}
               </p>
             </div>
-            <Link
-              href="/studio"
+            <HomeCreationLink
               className="max-w-full shrink-0 rounded-full bg-[#FFF3C4] px-[10px] py-1.5 text-center text-xs font-black text-balance wrap-anywhere text-[#1E1B2E] hover:bg-[#FFE891] @xs:max-w-[45%] @xs:px-3"
             >
               {copy("Try it")}
-            </Link>
+            </HomeCreationLink>
           </div>
         </div>
       </section>
