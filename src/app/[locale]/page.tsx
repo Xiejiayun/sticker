@@ -91,7 +91,7 @@ export default async function HomePage({ params }: {
         </div>
 
         {/* Visual Proof Showcase Card */}
-        <div className="sticker-card min-w-0 bg-white p-5 sm:p-6 space-y-4">
+        <div className="sticker-card @container min-w-0 bg-white p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
             <span className="rounded-full bg-[#F4EFE6] px-3 py-1 text-[#1E1B2E]">
               {copy("🎨 Art Style Samples")}
@@ -123,16 +123,16 @@ export default async function HomePage({ params }: {
           </div>
 
           {/* Creation invitation */}
-          <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#1E1B2E] px-4 py-3 text-white">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex flex-col items-center justify-between gap-2 rounded-2xl bg-[#1E1B2E] px-[12px] py-3 text-white @xs:flex-row @xs:gap-3 @xs:px-4">
+            <div className="flex min-w-0 items-center gap-2.5 @max-[14rem]:flex-col @max-[14rem]:text-center">
               <MessageCircleHeart className="h-5 w-5 shrink-0 text-[#4CC9F0]" />
-              <p className="truncate text-xs font-bold text-white/90">
+              <p className="text-xs font-bold text-balance wrap-anywhere hyphens-auto text-white/90">
                 {copy("Turn a photo or idea into your own sticker pack")}
               </p>
             </div>
             <Link
               href="/studio"
-              className="shrink-0 rounded-full bg-[#FFF3C4] px-3 py-1 text-[11px] font-black text-[#1E1B2E] hover:bg-[#FFE891]"
+              className="max-w-full shrink-0 rounded-full bg-[#FFF3C4] px-[10px] py-1.5 text-center text-xs font-black text-balance wrap-anywhere text-[#1E1B2E] hover:bg-[#FFE891] @xs:max-w-[45%] @xs:px-3"
             >
               {copy("Try it")}
             </Link>

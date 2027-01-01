@@ -191,6 +191,43 @@ test("guest sign-in links wait for intent and share the request with navigation"
   }
 });
 
+test("the sample card keeps its full invitation and studio link usable as text grows", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 740 } });
+  await blockServices(page);
+  for (const locale of ["en", "de", "ar"]) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    await page.goto(new URL(`/${locale}`, origin).href);
+    const link = page.getByRole("link", { name: copy("Try it"), exact: true });
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), "/studio");
+    await page.evaluate(() => document.fonts.ready);
+    for (const size of [100, 200]) {
+      await link.blur();
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, size);
+      await link.focus();
+      const state = await link.evaluate(el => {
+        const strip = el.parentElement;
+        const box = strip.getBoundingClientRect();
+        const message = strip.querySelector("p");
+        const fits = [message, strip.querySelector("svg"), el].every(item => {
+          const r = item.getBoundingClientRect();
+          return r.width > 0 && r.left >= box.left && r.right <= box.right &&
+            item.scrollWidth <= item.clientWidth + 1 && item.scrollHeight <= item.clientHeight + 1;
+        });
+        const r = el.getBoundingClientRect();
+        return { text: message.textContent, fits, reachable: document.activeElement === el &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
+      });
+      assert.deepEqual(state, {
+        text: copy("Turn a photo or idea into your own sticker pack"), fits: true, reachable: true,
+      }, `${locale}, ${size}%`);
+    }
+    await link.press("Enter");
+    await page.getByTestId("studio-stage-1").waitFor();
+  }
+});
+
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
   const browser = await launchBrowser(suite);
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
