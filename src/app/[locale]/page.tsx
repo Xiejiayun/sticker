@@ -221,26 +221,26 @@ export default async function HomePage({ params }: {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4">
           {orderedThemes.map((theme) => {
             const categoryMeta = THEME_CATEGORIES.find((c) => c.id === theme.category);
             return (
               <Link
                 key={theme.id}
                 href={`/studio?theme=${theme.id}`}
-                className="sticker-card sticker-card-hover min-w-0 p-5 space-y-3"
+                className="sticker-card sticker-card-hover @container min-w-0 space-y-3 p-[min(1.25rem,4vw)]"
               >
-                <div className="flex items-start gap-3">
+                <div className="flex flex-col gap-2 @[15rem]:flex-row @[15rem]:items-start @[15rem]:gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#1E1B2E] bg-[#FFF3C4] text-xl">
                     {theme.emoji}
                   </span>
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="min-w-0 space-y-0.5 @[15rem]:flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="min-w-0 font-black text-base">
+                      <h3 className="min-w-0 text-base font-black text-balance hyphens-auto">
                         {copy(theme.nameEn)}
                       </h3>
                       {categoryMeta && (
-                        <span className="shrink-0 rounded-full border border-[#1E1B2E]/15 bg-[#E8FAF8] px-2 py-0.5 text-[10px] font-extrabold text-[#0F766E]">
+                        <span className="max-w-full rounded-xl border border-[#1E1B2E]/15 bg-[#E8FAF8] px-2 py-0.5 text-center text-[0.6875rem] font-extrabold text-balance wrap-anywhere text-[#0F766E]">
                           {copy(categoryMeta.nameEn)}
                         </span>
                       )}
@@ -254,7 +254,7 @@ export default async function HomePage({ params }: {
                   {theme.slots.slice(0, 6).map((slot, idx) => (
                     <span
                       key={idx}
-                      className="rounded-full bg-[#F4EFE6] px-2.5 py-0.5 text-xs font-bold text-[#1E1B2E]"
+                      className="max-w-full rounded-xl bg-[#F4EFE6] px-[10px] py-0.5 text-center text-xs font-bold text-balance wrap-anywhere text-[#1E1B2E]"
                     >
                       {getPresetCaption(slot, captionLang)}
                     </span>

@@ -324,6 +324,52 @@ test("the sample card keeps its full invitation and studio link usable as text g
   }
 });
 
+test("home theme cards keep titles, categories and six captions in bounds as text grows", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  await blockServices(page);
+  for (const locale of ["fr", "ja", "ar"]) {
+    await page.goto(new URL(`/${locale}`, origin).href);
+    const cards = page.locator('main a[href^="/studio?theme="]');
+    await cards.first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.deepEqual(
+      await cards.evaluateAll(links => links.map(link => link.getAttribute("href")).sort()),
+      THEME_PACKS.map(theme => `/studio?theme=${theme.id}`).sort(),
+    );
+    for (const [width, size] of [[320, 200], [640, 150], [1024, 150], [1280, 100]]) {
+      await page.setViewportSize({ width, height: 740 });
+      const result = await cards.evaluateAll((links, size) => {
+        document.documentElement.style.fontSize = size + "%";
+        const overflow = links.filter(link => {
+          const box = link.getBoundingClientRect();
+          const title = link.querySelector("h3");
+          const description = link.querySelector("p");
+          const fields = [title, ...link.querySelectorAll("span")];
+          return link.scrollWidth > link.clientWidth + 1 || !title.nextElementSibling?.textContent.trim() ||
+            link.lastElementChild.children.length !== 6 ||
+            title.parentElement.clientWidth < 6 * parseFloat(getComputedStyle(title).fontSize) ||
+            description.clientHeight > 2 * parseFloat(getComputedStyle(description).lineHeight) + 1 ||
+            fields.some(field => {
+              const r = field.getBoundingClientRect();
+              return !field.textContent.trim() || !r.width || r.left < box.left - 1 || r.right > box.right + 1 ||
+                field.scrollWidth > field.clientWidth + 1;
+            });
+        });
+        return {
+          overflow: overflow.map(link => link.getAttribute("href")),
+          columns: new Set(links.map(link => link.getBoundingClientRect().x)).size,
+        };
+      }, size);
+      const context = `${locale} at ${width}px, ${size}%`;
+      assert.deepEqual(result.overflow, [], context);
+      if (width === 1280) assert.equal(result.columns, 3, context);
+      const layout = await viewportLayout(page);
+      assert.equal(layout.content, layout.viewport, context);
+    }
+  }
+});
+
 test("all languages can be selected and persist across refresh and navigation without mobile overflow", async suite => {
   const browser = await launchBrowser(suite);
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
