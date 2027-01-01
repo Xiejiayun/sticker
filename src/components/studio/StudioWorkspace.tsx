@@ -661,6 +661,8 @@ export function StudioWorkspace({
   const photoRoleRefs = useRef<(HTMLSelectElement | null)[]>([]);
   const photoFocusIndex = useRef<number | null>(null);
   const studioTopRef = useRef<HTMLDivElement | null>(null);
+  const studioActionsRef = useRef<HTMLDivElement>(null);
+  const pressingControl = useRef(false);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const removedRefIdsRef = useRef<Set<string>>(new Set());
   const referencesRef = useRef<UploadedReference[]>(references);
@@ -1133,6 +1135,25 @@ export function StudioWorkspace({
       if (timer) clearTimeout(timer);
     };
   }, [activeJobId, activeJobGridSize, statusCheck, userId, clearUsedRebate, finishDeletedRequest]);
+
+  function revealStudioControl(control: Element) {
+    const box = control.getBoundingClientRect();
+    const top = (document.querySelector("header")?.getBoundingClientRect().bottom ?? 0) + 6;
+    let bottom = document.documentElement.clientHeight - 6;
+    const actions = studioActionsRef.current;
+    if (actions && !actions.contains(control)) {
+      const style = getComputedStyle(actions);
+      const bar = actions.getBoundingClientRect();
+      // Coming back from the footer moves the bar down to its sticky position.
+      if (style.position === "sticky" && box.left < bar.right && box.right > bar.left) {
+        bottom -= bar.height + parseFloat(style.bottom);
+      }
+    }
+    // Native Tab navigation can leave a focused control underneath either sticky surface.
+    if (box.top < top || box.bottom > bottom) {
+      window.scrollBy(0, box.top + box.height / 2 - (top + bottom) / 2);
+    }
+  }
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     if (workflowActionRef.current || workflowBusy) return;
@@ -2572,6 +2593,22 @@ export function StudioWorkspace({
   return (
     <div
       ref={studioTopRef}
+      onMouseDownCapture={() => { pressingControl.current = true; }}
+      onMouseUpCapture={() => { pressingControl.current = false; }}
+      onKeyDownCapture={() => { pressingControl.current = false; }}
+      onFocus={({ target }) => {
+        // Firefox can focus a tapped textarea between mousedown and mouseup, after :active ends.
+        if (!pressingControl.current && target.matches(":focus-visible") && !target.closest("dialog")) {
+          revealStudioControl(target);
+          // A pending caret scroll can outlive several quick Tab presses in Firefox.
+          const position = window.scrollY;
+          requestAnimationFrame(() => {
+            if (document.activeElement === target && !pressingControl.current && window.scrollY !== position) {
+              revealStudioControl(target);
+            }
+          });
+        }
+      }}
       className="@container mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6 scroll-mt-20"
     >
       {temporaryDraft && (
@@ -4035,6 +4072,7 @@ export function StudioWorkspace({
       {/* Keep the actions within the workspace. Short or narrow views need the full editing area. */}
       {!isGenerating && (
         <div
+          ref={studioActionsRef}
           data-testid="studio-bottom-bar"
           className="bottom-3 z-30 mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-[8px] rounded-[24px] border-2 border-[#1E1B2E] bg-white p-[8px] shadow-[4px_4px_0px_#1E1B2E]
             @min-[16rem]:[@media(min-height:36rem)]:sticky @min-[36rem]:gap-2.5 @min-[36rem]:rounded-4xl @min-[36rem]:px-5 @min-[36rem]:py-2.5
