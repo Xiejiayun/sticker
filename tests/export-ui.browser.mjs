@@ -5920,7 +5920,7 @@ test('studio preserves draft photos and the locked look until previews can be re
   assert.deepEqual(requests, Array.from({length:3}, () => [photo, anchor]));
 });
 
-async function openLookbook(suite, { refineCost = 2, lookMetadata } = {}) {
+async function openLookbook(suite, { locale = 'en', refineCost = 2, lookMetadata } = {}) {
   const exploreRequests = [];
   const packRequests = [];
   const lookIds = [];
@@ -6007,7 +6007,7 @@ async function openLookbook(suite, { refineCost = 2, lookMetadata } = {}) {
     return route.fallback();
   });
 
-  await page.goto(new URL('/en/studio', origin).href);
+  await page.goto(new URL('/' + locale + '/studio', origin).href);
   await page.getByTestId('studio-stage-1').waitFor();
   await page.locator('#studio-prompt').fill('Orange tabby cat with knit scarf');
   await page.getByTestId('step1-next-btn').click();
@@ -6698,6 +6698,47 @@ test('studio waits for a preview or lock before allowing other actions and can r
   assert.equal(packRequests[0].references[0].url, anchorUrl);
   assert.equal(packRequests[0].references[0].role, 'character_anchor');
   assert.equal(packRequests[0].styleId, exploreRequests[0].candidateStyleIds[1]);
+});
+
+test('studio keeps the refinement field, cost and lock action usable with large text', async suite => {
+  const { page, exploreRequests, packRequests } = await openLookbook(suite, { locale:'fr' });
+  await page.getByTestId('generate-look-btn').click();
+  await page.getByTestId('look-candidate-2').click();
+  const toggle = page.getByTestId('toggle-refine-look-btn');
+  const lock = page.getByTestId('lock-look-btn');
+  const submit = page.getByTestId('submit-refine-look-btn');
+  const panel = page.getByTestId('look-refine-panel');
+  const input = panel.locator('input');
+  await toggle.press('Enter');
+  await input.fill('Garder la même écharpe');
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => document.fonts.ready);
+
+  for (const [width, size] of [[1280, 100], [640, 175], [320, 200]]) {
+    await page.setViewportSize({ width, height:800 });
+    await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, size);
+    for (const control of [toggle, lock, submit]) {
+      assert.ok(await control.evaluate(button => {
+        const box = button.getBoundingClientRect();
+        const row = button.parentElement.getBoundingClientRect();
+        return box.left >= row.left - 1 && box.right <= row.right + 1 &&
+          button.scrollWidth <= button.clientWidth + 1 &&
+          [...button.querySelectorAll('svg')].every(icon => icon.getBoundingClientRect().width >= 14);
+      }), await control.textContent());
+    }
+    const field = await input.boundingBox();
+    const action = await submit.boundingBox();
+    assert.ok(field.width >= 120);
+    if (width === 1280) assert.ok(field.x + field.width <= action.x);
+    else assert.ok(field.y + field.height <= action.y);
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }
+  await page.getByTestId('look-candidate-1').press('Enter');
+  await page.getByTestId('look-candidate-2').press('Enter');
+  assert.equal(await input.inputValue(), 'Garder la même écharpe');
+  assert.equal(await submit.isEnabled(), true);
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(packRequests.length, 0);
 });
 
 test('studio keeps unfinished refinements per look and candidate until that result is visible', async suite => {
