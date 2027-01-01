@@ -443,6 +443,49 @@ test("browser regions choose the right script and Arabic critical pages use RTL"
   }
 });
 
+test("Studio balance and guest entry fit the heading at 200% without splitting the amount", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  const user = { id: "studio-balance", name: "Layout Tester" };
+  const balance = 2147483647;
+  let signedIn = true;
+  await blockServices(page);
+  await page.route("**/api/auth/get-session*", route => route.fulfill({ json: signedIn ? { user, session: { userId: user.id } } : null }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance } }));
+
+  for (const locale of ["en", "zh", "ar", "fr"]) {
+    signedIn = locale !== "fr";
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    const control = signedIn
+      ? page.getByTestId("studio-credit-balance").filter({ hasText: String(balance) })
+      : page.getByRole("main").getByRole("link", { name: copy("Sign In to Create"), exact: true });
+    await control.waitFor();
+    await page.addStyleTag({ content: "html { font-size: 200%; scrollbar-gutter: stable } main { font-family: Verdana, system-ui, sans-serif }" });
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(await control.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const heading = el.parentElement.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return bounds.left >= heading.left - 1 && bounds.right <= heading.right + 1 &&
+        el.scrollWidth <= el.clientWidth && [...range.getClientRects()].every(r =>
+          r.left >= bounds.left - 1 && r.right <= bounds.right + 1);
+    }), locale);
+    if (signedIn) {
+      assert.equal(await control.textContent(), copy("Credits: ") + balance);
+      const amount = control.getByText(String(balance), { exact: true });
+      assert.ok(await amount.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return getComputedStyle(el).direction === "ltr" && range.getClientRects().length === 1;
+      }), locale);
+    } else {
+      assert.equal(await control.getAttribute("href"), "/auth");
+    }
+  }
+});
+
 test("Studio photo and description controls fit narrow cards with enlarged text", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
