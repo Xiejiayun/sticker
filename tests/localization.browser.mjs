@@ -431,6 +431,55 @@ test("the admin link follows the page language on desktop and mobile without pre
   assert.equal(dashboardRequests, 0);
 });
 
+test("resizing text keeps the full balance or sign-in link and mobile controls reachable", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en", serviceWorkers: "block" });
+  const user = { id: "nav-size", name: "Layout Tester" };
+  let signedIn = true;
+  await blockServices(page);
+  await page.route("**/api/auth/get-session*", route => route.fulfill({ json: signedIn ? { user, session: { userId: user.id } } : null }));
+  await page.route("**/api/credits*", route => route.fulfill({ json: { balance: 2147483647, isAdmin: true } }));
+  const toggle = page.locator("header button[aria-expanded]");
+  const panel = page.locator("header nav[id]");
+
+  for (const locale of ["de", "ar", "fr"]) {
+    signedIn = locale !== "fr";
+    await page.goto(new URL(`/${locale}/terms`, origin).href);
+    const account = page.locator(signedIn ? 'header a[aria-label*="2147483647"]' : 'header a[href="/auth"]');
+    await account.waitFor();
+    await page.locator("header select:enabled").waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, size] of [[320, 200], [640, 150], [1024, 150]]) {
+      await page.setViewportSize({ width, height: 640 });
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, size);
+      const clipped = await page.locator("header :is(a,button,select):visible").evaluateAll(items => items.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.left < -1 || r.right > document.documentElement.clientWidth + 1 ||
+          !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map(el => el.tagName));
+      assert.deepEqual(clipped, [], `${locale} at ${width}px and ${size}%`);
+      const { content, viewport } = await page.locator("header").evaluate(header => ({
+        content: header.scrollWidth, viewport: document.documentElement.clientWidth,
+      }));
+      assert.equal(content, viewport, `header in ${locale} at ${width}px and ${size}%`);
+      if (signedIn) assert.ok(await account.evaluate((link, lang) =>
+        link.innerText.includes(new Intl.NumberFormat(lang).format(2147483647)), locale));
+      await toggle.press("Enter");
+      await panel.waitFor();
+      await panel.getByRole("link").first().press("Escape");
+      assert.ok(await toggle.evaluate(el => document.activeElement === el));
+    }
+
+    // The viewport stays at 1024px. Only the text size changes.
+    await toggle.click();
+    await panel.waitFor();
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await panel.waitFor({ state: "detached" });
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    await page.locator("header nav:visible").waitFor();
+  }
+});
+
 test("mobile navigation dismisses without moving the page or stealing the next interaction", async suite => {
   const browser = await launchBrowser(suite);
   const viewport = { width: 390, height: 844 };
