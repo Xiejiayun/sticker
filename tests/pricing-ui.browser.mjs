@@ -379,6 +379,36 @@ for (const changed of ["summary", "full"]) {
   });
 }
 
+for (const source of ["summary", "recheck", "checkout"]) {
+  test(`a 401 during ${source} hides the wallet even before the session hook updates`, { timeout: 30_000 }, async t => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    const expired = route => route.fulfill({ status: 401, contentType: "text/plain", body: "Unauthorized" });
+    let reads = 0;
+    const page = await mountPricing(t, route => {
+      if (++reads > 1) return expired(route);
+      return route.fulfill({ json: {
+        userId: "owner", balance: 92, isAdmin: true, gridCosts: { "3x3": 11, "4x4": 20 }, lookExploreCost: 3,
+        ledger: [{ id: "item", type: "PURCHASE", delta: 50, note: "Private purchase", createdAt: "2026-01-01" }],
+        order: source === "recheck" ? null : {
+          id, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z",
+        },
+      } });
+    }, { onCheckout: expired, props: { checkoutStatus: "success", checkoutOrderId: id } });
+    await page.getByText("Private purchase").waitFor();
+    if (source !== "recheck") await page.getByText(/Payment confirmed/).waitFor();
+    if (source === "summary") await page.evaluate(() => window.refreshSummary());
+    else await page.getByRole("button", { name: source === "recheck" ? "Recheck" : "Buy Now" }).first().click();
+
+    await page.getByRole("alert").filter({ hasText: "Please sign in to continue." }).waitFor({ timeout: 4000 });
+    assert.deepEqual(await page.evaluate(() => window.readWallet()), { balance: null, costs: null, admin: false });
+    assert.doesNotMatch(await page.locator("body").innerText(), /Private purchase|Current Balance|Payment confirmed|Buy Now|Recheck/);
+    const signIn = page.getByRole("link", { name: "Sign In", exact: true });
+    assert.equal(await signIn.getAttribute("href"), "/auth");
+    await signIn.focus();
+    assert.deepEqual(await page.evaluate(() => window.prefetches), ["/auth"]);
+  });
+}
+
 test("a failed wallet read after switching accounts cannot show the former buyer's ledger or receipt", { timeout: 30_000 }, async t => {
   let owner = "owner";
   const orderId = "11111111-2222-4333-8444-555555555555";

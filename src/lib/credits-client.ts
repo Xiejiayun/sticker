@@ -29,13 +29,15 @@ export function isCreditCost(value: unknown): value is number {
   return isCreditBalance(value) && value > 0;
 }
 
+type WalletSessionIssue = "changed" | "signed-out";
+
 const DEFAULT_TTL_MS = 15_000;
 
 let cachedBalance: number | null = null;
 let cachedStudioCosts: StudioCreditCosts | null = null;
 let cachedIsAdmin = false;
 let cachedUserId: string | null = null;
-let changedAccount: string | null = null;
+let inactiveWallet: { userId: string; reason: WalletSessionIssue } | null = null;
 let cachedAt = 0;
 let inFlightRequest: Promise<number | null> | null = null;
 let cacheEpoch = 0;
@@ -136,22 +138,22 @@ export function refreshUnconfirmedBalance(userId: string): void {
 // Only the current session may select an owner. A delayed payment or generation
 // response must never switch the store back to the account that submitted it.
 export function resetCreditsStore(userId: string | null = null): void {
-  if (cachedUserId === userId && changedAccount === null) return;
+  if (cachedUserId === userId && inactiveWallet === null) return;
   clearWallet(userId, null);
 }
 
-export function hasWalletAccountChanged(userId: string | null): boolean {
-  return userId !== null && userId === changedAccount;
+export function getWalletSessionIssue(userId: string | null): WalletSessionIssue | null {
+  return inactiveWallet?.userId === userId ? inactiveWallet.reason : null;
 }
 
-export function markWalletAccountChanged(userId: string): void {
-  if (userId && userId === cachedUserId) clearWallet(null, userId);
+export function markWalletAccountChanged(userId: string, reason: WalletSessionIssue = "changed"): void {
+  if (userId && userId === cachedUserId) clearWallet(null, { userId, reason });
 }
 
-function clearWallet(userId: string | null, previousAccount: string | null) {
+function clearWallet(userId: string | null, previousAccount: typeof inactiveWallet) {
   invalidateCreditsCache();
   cachedUserId = userId;
-  changedAccount = previousAccount;
+  inactiveWallet = previousAccount;
   cachedBalance = null;
   cachedStudioCosts = null;
   cachedIsAdmin = false;
@@ -222,6 +224,8 @@ export async function fetchCreditsBalanceSummary(options: {
   const publish = createCreditsSnapshotUpdater(userId);
   const request: Promise<number | null> = fetch("/api/credits?summary=1")
     .then(async (res) => {
+      if (inFlightRequest !== request) return null;
+      if (res.status === 401) markWalletAccountChanged(userId, "signed-out");
       if (!res.ok) return null;
       const data = (await res.json()) as CreditSnapshot | null;
       // A forced summary supersedes an older summary, even if it failed.
