@@ -654,7 +654,9 @@ export function StudioWorkspace({
     isRemix ? 3 : 1
   );
   const [showSlotEditor, setShowSlotEditor] = useState<boolean>(() => isRemix);
-  const [stepHint, setStepHint] = useState<string | null>(null);
+  // A second attempt must reveal the same warning again, even when the reason hasn't changed.
+  const [stepHint, setStepHint] = useState<{ reason: "subject" | "upload" } | null>(null);
+  const stepHintRef = useRef<HTMLDivElement>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const addPhotoRef = useRef<HTMLButtonElement | null>(null);
@@ -674,8 +676,8 @@ export function StudioWorkspace({
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
-  // Retry and remove both unmount the activating button. Wait for photo numbers
-  // to update before focusing the remaining control at that position.
+  // Wait for photo numbers and the validation hint to update before returning
+  // focus from a control that was removed.
   useLayoutEffect(() => {
     const index = photoFocusIndex.current;
     if (index === null) return;
@@ -684,7 +686,7 @@ export function StudioWorkspace({
       ? photoRoleRefs.current[Math.min(index, references.length - 1)]
       : addPhotoRef.current;
     target?.focus();
-  }, [references]);
+  }, [references, stepHint]);
 
   // Uploads and local preparation belong to this editor. Once a paid POST
   // starts, its own timeout and receipt recovery must survive navigation.
@@ -1157,20 +1159,18 @@ export function StudioWorkspace({
 
   function navigateToStep(nextStep: StudioWorkflowStep, options?: { skipValidation?: boolean }) {
     if (workflowActionRef.current || workflowBusy) return;
-    setStepHint(null);
     if (nextStep > 1 && !options?.skipValidation) {
       const hasInput = Boolean(userPrompt.trim() || referencesRef.current.length > 0 || lockedAnchor);
       if (!hasInput) {
-        setStepHint(
-          copy("Please enter a character description or upload at least 1 reference photo")
-        );
+        setStepHint({ reason: "subject" });
         return;
       }
       if (anyUploading) {
-        setStepHint(copy("Reference photos are still uploading..."));
+        setStepHint({ reason: "upload" });
         return;
       }
     }
+    setStepHint(null);
     setWorkflowStep(nextStep);
     if (typeof window !== "undefined") {
       studioTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2526,7 +2526,27 @@ export function StudioWorkspace({
     }
   }
 
+  function dismissStepHint() {
+    if (stepHintRef.current?.contains(document.activeElement)) {
+      photoFocusIndex.current = 0;
+    }
+    setStepHint(null);
+  }
+
   const hasSubjectInput = Boolean(userPrompt.trim() || references.length > 0 || lockedAnchor);
+  useLayoutEffect(() => {
+    if (!stepHint) return;
+    if (stepHint.reason === "upload" ? !anyUploading : hasSubjectInput) {
+      dismissStepHint();
+      return;
+    }
+    const hint = stepHintRef.current;
+    if (hint) {
+      hint.focus({ preventScroll: true });
+      revealStudioControl(hint);
+    }
+  }, [stepHint, anyUploading, hasSubjectInput]);
+
   const subjectSummary = useMemo(() => {
     const trimmed = userPrompt.trim();
     if (trimmed) return trimmed;
@@ -2598,7 +2618,9 @@ export function StudioWorkspace({
       onKeyDownCapture={() => { pressingControl.current = false; }}
       onFocus={({ target }) => {
         // Firefox can focus a tapped textarea between mousedown and mouseup, after :active ends.
-        if (!pressingControl.current && target.matches(":focus-visible") && !target.closest("dialog")) {
+        // The step hint needs the caret check even when a prior click suppressed :focus-visible.
+        const reveal = target === stepHintRef.current || target.matches(":focus-visible");
+        if (!pressingControl.current && reveal && !target.closest("dialog")) {
           revealStudioControl(target);
           // A pending caret scroll can outlive several quick Tab presses in Firefox.
           const position = window.scrollY;
@@ -2726,15 +2748,23 @@ export function StudioWorkspace({
 
       {/* Step Validation Hint */}
       {stepHint && !isGenerating && (
-        <div className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#FB5607] bg-[#FFF9EC] px-4 py-3 text-xs sm:text-sm font-bold text-[#1E1B2E]">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#FB5607]" />
-            <span>{stepHint}</span>
-          </div>
+        <div
+          ref={stepHintRef}
+          role="alert"
+          tabIndex={-1}
+          aria-labelledby="studio-step-hint"
+          className="flex items-center gap-[8px] rounded-2xl border-2 border-[#FB5607] bg-[#FFF9EC] p-[10px] text-xs font-bold text-[#1E1B2E] focus-visible:outline-2 focus-visible:outline-offset-2 @min-[24rem]:px-4 @min-[24rem]:text-sm"
+        >
+          <AlertCircle className="size-[18px] shrink-0 text-[#FB5607]" />
+          <span id="studio-step-hint" className="flex-1 wrap-anywhere hyphens-auto">
+            {stepHint.reason === "upload"
+              ? copy("Reference photos are still uploading...")
+              : copy("Please enter a character description or upload at least 1 reference photo")}
+          </span>
           <button
             type="button"
-            onClick={() => setStepHint(null)}
-            className="shrink-0 rounded-full p-1 hover:bg-[#1E1B2E]/10 cursor-pointer"
+            onClick={dismissStepHint}
+            className="flex size-[32px] shrink-0 items-center justify-center rounded-full hover:bg-[#1E1B2E]/10 cursor-pointer"
             aria-label={copy("Dismiss")}
           >
             <X className="h-4 w-4" />
@@ -3023,10 +3053,7 @@ export function StudioWorkspace({
               rows={4}
               maxLength={600}
               value={userPrompt}
-              onChange={(e) => {
-                setUserPrompt(e.target.value);
-                if (stepHint) setStepHint(null);
-              }}
+              onChange={(e) => setUserPrompt(e.target.value)}
               placeholder={
                 copy("e.g., A chubby orange-and-white tabby cat wearing a cozy red knit scarf and round glasses...")
               }
@@ -3040,10 +3067,7 @@ export function StudioWorkspace({
                 <button
                   key={item.labelEn}
                   type="button"
-                  onClick={() => {
-                    setUserPrompt(copy(item.promptEn));
-                    setStepHint(null);
-                  }}
+                  onClick={() => setUserPrompt(copy(item.promptEn))}
                   className="rounded-full bg-[#F4EFE6] px-2.5 py-1 text-[11px] font-bold text-[#1E1B2E] hover:bg-[#FFF3C4] transition-colors cursor-pointer"
                 >
                   {copy(item.labelEn)}
