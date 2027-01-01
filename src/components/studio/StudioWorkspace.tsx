@@ -3590,11 +3590,11 @@ export function StudioWorkspace({
 
         {/* Active Theme Description or Custom Theme Workbench */}
         {isCustomTheme ? (
-          <div className="rounded-2xl border-2 border-[#1E1B2E]/15 bg-[#FAF8F3] p-4 space-y-3.5">
+          <div className="@container space-y-3.5 rounded-2xl border-2 border-[#1E1B2E]/15 bg-[#FAF8F3] p-[min(1rem,3vw)] [&_svg]:shrink-0">
             {/* AI One-Liner Theme Planner */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="custom-theme-idea" className="text-xs font-black text-[#1E1B2E] flex items-center gap-1.5">
+                <label htmlFor="custom-theme-idea" className="flex items-center gap-[6px] text-xs font-black text-[#1E1B2E]">
                   <Wand2 className="h-3.5 w-3.5 text-[#0F766E]" />
                   <span>
                     {copy("AI One-Liner Planner ({value0} slots)", { value0: activeSlotCount })}
@@ -3620,10 +3620,11 @@ export function StudioWorkspace({
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   id="custom-theme-idea"
                   type="text"
+                  dir="auto"
                   maxLength={160}
                   value={customIdea}
                   onChange={(e) => setCustomIdea(e.target.value)}
@@ -3638,13 +3639,13 @@ export function StudioWorkspace({
                   placeholder={
                     copy("Describe any theme, e.g., software engineer debugging day, chaotic house cat, cafe shop mascot...")
                   }
-                  className="flex-1 rounded-xl border-2 border-[#1E1B2E]/20 bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B2E] outline-none focus:border-[#0F766E]"
+                  className="min-w-0 flex-[1_1_16rem] rounded-xl border-2 border-[#1E1B2E]/20 bg-white px-[min(0.875rem,3vw)] py-2 text-xs font-bold text-[#1E1B2E] outline-none focus:border-[#0F766E]"
                 />
                 <button
                   type="button"
                   onClick={handleAiPlanTheme}
                   disabled={planningTheme}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border-2 border-[#1E1B2E] bg-[#0F766E] px-4 py-2 text-xs font-black text-white hover:bg-[#0D655E] cursor-pointer disabled:opacity-60"
+                  className="inline-flex max-w-full items-center justify-center gap-[6px] rounded-xl border-2 border-[#1E1B2E] bg-[#0F766E] px-[min(1rem,3vw)] py-2 text-xs font-black text-white hover:bg-[#0D655E] cursor-pointer disabled:opacity-60 @max-[32rem]:w-full"
                 >
                   {planningTheme ? (
                     <>
@@ -3694,7 +3695,7 @@ export function StudioWorkspace({
 
             {/* Local Custom Theme Quick Tools */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1E1B2E]/10 pt-3">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 @max-[20rem]:[&>button]:gap-[6px] @max-[20rem]:[&>button]:rounded-xl @max-[20rem]:[&>button]:px-[8px]">
                 <button
                   type="button"
                   aria-expanded={showBulkPaste}
@@ -3733,7 +3734,7 @@ export function StudioWorkspace({
             </div>
 
             {showBulkPaste && (
-              <div className="space-y-2 rounded-xl border border-[#1E1B2E]/20 bg-white p-3">
+              <div className="space-y-2 rounded-xl border border-[#1E1B2E]/20 bg-white p-[min(0.75rem,2.5vw)]">
                 <label htmlFor="bulk-paste-lines" className="block text-[11px] font-bold text-[#645E78]">
                   {captionMode === "none"
                     ? copy("Enter 1 pose description per line (fills slots 1..9 or 1..16):")
@@ -3750,9 +3751,9 @@ export function StudioWorkspace({
                       ? copy("Yawning with a coffee mug\nWearing sunglasses giving peace sign\nStaring at screen in shock...")
                       : copy("Yawning with a coffee mug | Need coffee\nWearing sunglasses peace sign | Done!\nStaring at screen in shock | SOS")
                   }
-                  className="w-full rounded-lg border border-[#1E1B2E]/25 bg-[#FFFDF7] p-2.5 text-xs font-medium text-[#1E1B2E] outline-none focus:border-[#1E1B2E] focus:bg-white"
+                  className="w-full rounded-lg border border-[#1E1B2E]/25 bg-[#FFFDF7] p-[min(0.625rem,2.5vw)] text-xs font-medium text-[#1E1B2E] outline-none focus:border-[#1E1B2E] focus:bg-white"
                 />
-                <div className="flex items-center justify-end gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 @max-[20rem]:[&>button]:w-full @max-[20rem]:[&>button]:px-[8px]">
                   <button
                     type="button"
                     onClick={() => setShowBulkPaste(false)}

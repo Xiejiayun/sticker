@@ -3799,6 +3799,47 @@ test('studio restores unfinished custom plans without submitting or applying pas
   assert.equal(plans[0].tone, 'sarcastic');
 });
 
+test('studio fits custom planning and bulk actions on narrow screens with enlarged text', async suite => {
+  const page = await browserFixture(suite);
+  const copy = createCopy(JSON.parse(await readFile(new URL('../src/messages/fr.json', import.meta.url), 'utf8')));
+  await page.goto(new URL('/fr/studio?theme=custom', origin).href);
+  await page.getByTestId('studio-credit-balance').waitFor();
+  await page.locator('#studio-prompt').fill('Un chat en vacances');
+  await page.getByTestId('stepper-step-3').press('Enter');
+  const stage = page.getByTestId('studio-stage-3');
+  await stage.getByRole('button', { name:/4 × 4/ }).press('Enter');
+  await stage.locator('select').selectOption('none');
+  const idea = stage.locator('#custom-theme-idea');
+  const bulk = stage.getByRole('button', { name:copy('Bulk Paste Lines') });
+  const lines = stage.locator('#bulk-paste-lines');
+  await idea.fill('Une journée à la plage');
+  await bulk.press('Enter');
+  await lines.fill('Nager\nSauter');
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  for (const width of [640, 320]) {
+    await page.setViewportSize({ width, height:680 });
+    assert.ok(await idea.evaluate(input => {
+      const panel = input.parentElement.parentElement.parentElement;
+      const fits = el => el.scrollWidth <= el.clientWidth + 1;
+      const usable = field => {
+        const style = getComputedStyle(field);
+        return field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= 100;
+      };
+      return fits(document.documentElement) && fits(panel) &&
+        usable(input) && usable(panel.querySelector('textarea')) &&
+        [...panel.querySelectorAll('button')].every(fits) &&
+        [...panel.querySelectorAll('svg')].every(icon => icon.getBoundingClientRect().width >= 10);
+    }), `planner at ${width}px`);
+  }
+  await stage.getByRole('button', { name:copy('Cancel'), exact:true }).click();
+  await bulk.press('Enter');
+  assert.equal(await lines.inputValue(), 'Nager\nSauter');
+  await stage.getByRole('button', { name:copy('Apply to Slots'), exact:true }).click();
+  assert.equal(await bulk.getAttribute('aria-expanded'), 'false');
+  assert.equal(await idea.inputValue(), 'Une journée à la plage');
+  assert.equal(await stage.getByLabel(copy('Slot {value0} action pose', { value0:2 }), { exact:true }).inputValue(), 'Sauter');
+});
+
 test('studio batch tools only replace the visible grid and preserve hidden draft slots', async suite => {
   const page = await browserFixture(suite);
   const grids = [];
