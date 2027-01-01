@@ -5,7 +5,8 @@ import { getCreditSnapshot } from "@/lib/credits";
 import { UUID_RE } from "@/lib/pack-request-id";
 
 export async function GET(request: Request) {
-  const session = await getServerSession(request.headers);
+  // A revoked session can still be present in the short-lived cookie cache.
+  const session = await getServerSession(request.headers, { disableCookieCache: true });
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

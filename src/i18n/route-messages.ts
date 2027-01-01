@@ -113,6 +113,7 @@ const PRICING_COPY_MESSAGES: readonly string[] = [
   "Recheck",
   "Redirecting to Stripe...",
   "Reload page",
+  "Sign In",
   "Sign In to Buy",
   "Signup Bonus",
   "Store assets",

@@ -25,7 +25,7 @@ import {
   getCachedCreditsBalance,
   getCachedIsAdmin,
   getCachedStudioCosts,
-  hasWalletAccountChanged,
+  getWalletSessionIssue,
   invalidateCreditsCache,
   refreshUnconfirmedBalance,
   resetCreditsStore,
@@ -673,7 +673,7 @@ test("the wallet waits for the session after a read identifies another account",
   assert.equal(createCreditsSnapshotUpdater(owner)(initial), 42);
   const late = createCreditsSnapshotUpdater(owner);
   assert.equal(createCreditsSnapshotUpdater(owner)(changed), null);
-  assert.equal(hasWalletAccountChanged(owner), true);
+  assert.equal(getWalletSessionIssue(owner), "changed");
   assert.equal(getCachedIsAdmin(owner), false);
   assert.equal(getCachedStudioCosts(owner), null);
   setCachedBalance(90, owner);
@@ -682,12 +682,12 @@ test("the wallet waits for the session after a read identifies another account",
   assert.equal(getCachedCreditsBalance(other), null);
 
   resetCreditsStore(other);
-  assert.equal(hasWalletAccountChanged(owner), false);
+  assert.equal(getWalletSessionIssue(owner), null);
   assert.equal(createCreditsSnapshotUpdater(other)(changed), 75);
   assert.equal(late(initial), null);
   assert.equal(getCachedCreditsBalance(other), 75);
   assert.equal(getCachedIsAdmin(other), false);
-  assert.equal(hasWalletAccountChanged(other), false);
+  assert.equal(getWalletSessionIssue(other), null);
 });
 
 test("overlapping wallet reads compare SQL times and cannot undo a write or account change", t => {
@@ -779,6 +779,37 @@ test("only the latest credit summary may publish balances, prices and admin visi
   assert.equal(await fetchCreditsBalanceSummary({ userId: "user-b", force: true }), null);
   assert.equal(getCachedCreditsBalance("user-b"), null);
   assert.equal(requests.length, 4);
+});
+
+test("only a current 401 can clear the wallet, unlike a transient failure or a late 401", async t => {
+  const originalFetch = globalThis.fetch;
+  const delayed = Promise.withResolvers();
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    resetCreditsStore();
+  });
+  resetCreditsStore("buyer");
+  const refresh = () => fetchCreditsBalanceSummary({ userId: "buyer", force: true });
+  globalThis.fetch = () => delayed.promise;
+  const previous = refresh();
+  globalThis.fetch = async () => Response.json({ balance: 32, isAdmin: true });
+  assert.equal(await refresh(), 32);
+  delayed.resolve(new Response(null, { status: 401 }));
+  assert.equal(await previous, null);
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  assert.equal(await refresh(), null);
+  assert.equal(getCachedCreditsBalance("buyer"), 32);
+  assert.equal(getCachedIsAdmin("buyer"), true);
+
+  globalThis.fetch = async () => new Response(null, { status: 401 });
+  assert.equal(await refresh(), null);
+  assert.equal(getWalletSessionIssue("buyer"), "signed-out");
+  assert.equal(getCachedCreditsBalance("buyer"), null);
+  assert.equal(getCachedIsAdmin("buyer"), false);
+  assert.equal(await refresh(), null);
+  resetCreditsStore("buyer");
+  globalThis.fetch = async () => Response.json({ balance: 19 });
+  assert.equal(await refresh(), 19);
 });
 
 test("unconfirmed refunds invalidate stale balances without disturbing a different account", async (suite) => {

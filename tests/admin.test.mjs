@@ -1157,4 +1157,8 @@ test("real Better Auth getServerSession with disableCookieCache verifies live ad
   await pg.exec(`DELETE FROM session WHERE id = '${adminSession.session.id}';`);
   const afterRevoke = await adminAuth.getAdminSession(new Headers({ cookie: adminCookie }));
   assert.equal(afterRevoke, null);
+  for (const path of ["/api/credits?summary=1", "/api/credits"]) {
+    const response = await creditsRoute.GET(new Request(ORIGIN + path, { headers: { cookie: adminCookie } }));
+    assert.equal(response.status, 401, path);
+  }
 });

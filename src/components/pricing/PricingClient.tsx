@@ -16,7 +16,7 @@ import {
   createCreditsSnapshotUpdater,
   getCachedCreditsBalance,
   getCachedStudioCosts,
-  hasWalletAccountChanged,
+  getWalletSessionIssue,
   isCreditCost,
   markWalletAccountChanged,
   type CreditSnapshot,
@@ -147,25 +147,29 @@ function revealCheckoutError(actions: HTMLDivElement | null) {
 export function PricingClient(props: PricingClientProps) {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
-  const changed = useSyncExternalStore(subscribeCreditsBalance, () => hasWalletAccountChanged(userId), () => false);
+  const sessionIssue = useSyncExternalStore(subscribeCreditsBalance, () => getWalletSessionIssue(userId), () => null);
   const copy = useCopy();
   useLayoutEffect(() => {
     // The footer can keep the old scroll offset after the wallet disappears.
-    if (changed && document.activeElement === document.body) window.scrollTo({ top: 0, behavior: "instant" });
-  }, [changed]);
-  if (changed) {
+    if (sessionIssue && document.activeElement === document.body) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [sessionIssue]);
+  if (sessionIssue) {
+    const signedOut = sessionIssue === "signed-out";
+    const actionClass = "sticker-btn inline-flex min-h-11 max-w-full cursor-pointer items-center justify-center bg-[#FFF3C4] px-[min(1.5rem,5vw)] py-2 text-sm font-extrabold";
     return (
       <div className="mx-auto max-w-xl space-y-4 px-[min(1rem,5vw)] py-[min(3rem,8vh)] text-center wrap-anywhere">
         <p role="alert" className="text-balance text-base font-bold text-[#1E1B2E]">
-          {copy("Your account has changed. Reload the page to continue.")}
+          {signedOut
+            ? copy("Please sign in to continue.")
+            : copy("Your account has changed. Reload the page to continue.")}
         </p>
-        <button
-          type="button"
-          className="sticker-btn min-h-11 max-w-full cursor-pointer bg-[#FFF3C4] px-[min(1.5rem,5vw)] py-2 text-sm font-extrabold"
-          onClick={() => window.location.reload()}
-        >
-          {copy("Reload page")}
-        </button>
+        {signedOut ? (
+          <Link href="/auth" className={actionClass}>{copy("Sign In")}</Link>
+        ) : (
+          <button type="button" className={actionClass} onClick={() => window.location.reload()}>
+            {copy("Reload page")}
+          </button>
+        )}
       </div>
     );
   }
@@ -253,6 +257,8 @@ function AccountPricing({
       try {
         const request = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
         const res = await fetch(endpoint, { signal: request, cache: "no-store" });
+        request.throwIfAborted();
+        if (res.status === 401) return markWalletAccountChanged(userId, "signed-out");
         if (!res.ok) throw new Error(`Wallet request failed (${res.status})`);
         const data = (await res.json()) as CreditsResponse;
         request.throwIfAborted();
@@ -323,6 +329,11 @@ function AccountPricing({
         body: JSON.stringify({ packageId, locale, expectedUserId: userId }),
       });
 
+      signal.throwIfAborted();
+      if (res.status === 401) {
+        markWalletAccountChanged(userId, "signed-out");
+        return finish(null);
+      }
       const data = (await res.json().catch(() => ({}))) as {
         checkoutUrl?: string;
         code?: string;
