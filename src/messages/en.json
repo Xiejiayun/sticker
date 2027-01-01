@@ -6,6 +6,7 @@
   "nav": {
     "studio": "Studio",
     "packs": "My Packs",
+    "admin": "Admin",
     "pricing": "Pricing",
     "signIn": "Sign In",
     "signOut": "Sign Out",

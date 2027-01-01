@@ -93,7 +93,7 @@ export function Navbar() {
     { href: "/studio", label: t("nav.studio") },
     { href: "/packs", label: t("nav.packs") },
     ...(session?.user && isAdmin
-      ? [{ href: "/admin", label: locale.startsWith("zh") ? "管理后台" : "Admin", isAdminLink: true }]
+      ? [{ href: "/admin", label: t("nav.admin"), isAdminLink: true }]
       : []),
   ];
 
