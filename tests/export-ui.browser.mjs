@@ -3877,6 +3877,58 @@ test('studio fits the theme controls and full wordless previews at 320px with en
   assert.equal(await stage.locator('textarea').first().inputValue(), action);
 });
 
+test('studio keeps slot actions, captions and preview backgrounds usable with enlarged text', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL('/en/studio?theme=daily-essentials', origin).href);
+  await page.getByTestId('studio-credit-balance').waitFor();
+  await page.locator('#studio-prompt').fill('A playful kitten');
+  await page.getByTestId('stepper-step-3').press('Enter');
+  const stage = page.getByTestId('studio-stage-3');
+  const large = stage.getByRole('button', { name:/4 × 4/ });
+  await large.press('Space');
+  await stage.getByTestId('toggle-slot-editor-btn').press('Enter');
+  await page.setViewportSize({ width:320, height:640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  const light = stage.getByRole('button', { name:'Light', exact:true });
+  const dark = stage.getByRole('button', { name:'Dark', exact:true });
+  assert.equal(await light.getAttribute('aria-pressed'), 'true');
+  await dark.press('Space');
+  assert.equal(await dark.getAttribute('aria-pressed'), 'true');
+  assert.equal(await light.getAttribute('aria-pressed'), 'false');
+
+  const first = stage.getByLabel('Slot 1 action pose', { exact:true });
+  const last = stage.getByLabel('Caption for #16', { exact:true });
+  const original = await first.inputValue();
+  const long = '👩‍🎨'.repeat(24);
+  await first.fill('Catch the moon');
+  await last.fill(long);
+  await stage.getByRole('button', { name:/3 × 3/ }).press('Enter');
+  assert.equal(await last.count(), 0);
+  await large.press('Enter');
+  assert.equal(await last.inputValue(), long);
+  const caption = stage.getByTestId('slot-preview-caption-15').locator('span');
+  assert.equal(await caption.textContent(), long);
+  assert.ok(await caption.evaluate(el => {
+    const preview = el.closest('[data-testid="slot-preview-15"]');
+    const rect = el.getBoundingClientRect();
+    const box = preview.getBoundingClientRect();
+    return box.width >= 120 && rect.left >= box.left && rect.right <= box.right &&
+      rect.bottom <= box.bottom && rect.top >= preview.querySelector('img').getBoundingClientRect().bottom &&
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+  }));
+  const reset = stage.getByRole('button', { name:'Reset slot 1', exact:true });
+  const center = await reset.evaluate(button => {
+    button.scrollIntoView({ block:'center', behavior:'instant' });
+    const box = button.getBoundingClientRect();
+    return { x:box.x + box.width / 2, y:box.y + box.height / 2 };
+  });
+  await page.mouse.click(center.x, center.y);
+  await reset.waitFor({ state:'hidden' });
+  assert.equal(await first.inputValue(), original);
+  assert.equal(await last.inputValue(), long);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth), true);
+});
+
 test('studio keeps edits when collapsing the editor or reselecting a theme and allows an explicit reset', async suite => {
   const page = await browserFixture(suite);
   await page.setViewportSize({ width:390, height:844 });

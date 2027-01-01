@@ -3862,7 +3862,7 @@ export function StudioWorkspace({
         {/* Per-Slot Rough Preview Legend & Grid (expanded on demand or for Custom theme) */}
         {effectiveShowSlotEditor && (
         <>
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FFFDF7] px-3.5 py-2 text-[11px] font-semibold text-[#645E78]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1E1B2E]/12 bg-[#FFFDF7] px-[min(0.875rem,3vw)] py-2 text-[11px] font-semibold text-[#645E78]">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
               <span>{activeStyle.badgeEmoji}</span>
@@ -3870,7 +3870,7 @@ export function StudioWorkspace({
             </span>
             {captionMode !== "none" && (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B2E]/15 bg-[#FFF3C4]/70 px-2 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
-                <Type className="h-3 w-3 text-[#E04848]" />
+                <Type className="h-3 w-3 shrink-0 text-[#E04848]" />
                 <span>{copy(resolvedCaptionFont.nameEn)}</span>
               </span>
             )}
@@ -3880,9 +3880,10 @@ export function StudioWorkspace({
                 : copy("Rough style & font preview — final stickers are freshly drawn by AI")}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
+              aria-pressed={!slotPreviewDark}
               onClick={() => setSlotPreviewDark(false)}
               className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
                 !slotPreviewDark
@@ -3894,6 +3895,7 @@ export function StudioWorkspace({
             </button>
             <button
               type="button"
+              aria-pressed={slotPreviewDark}
               onClick={() => setSlotPreviewDark(true)}
               className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer ${
                 slotPreviewDark
@@ -3909,10 +3911,8 @@ export function StudioWorkspace({
         {/* Keep editor indices aligned with the generated sheet in every writing direction. */}
         <div
           dir="ltr"
-          className={`grid gap-3 ${
-            activeSlotCount === 9
-              ? "grid-cols-2 sm:grid-cols-3"
-              : "grid-cols-2 sm:grid-cols-4"
+          className={`grid grid-cols-1 gap-3 @min-[24rem]:grid-cols-2 ${
+            activeSlotCount === 9 ? "@min-[36rem]:grid-cols-3" : "@min-[48rem]:grid-cols-4"
           }`}
         >
           {visibleSlots.map((slot) => {
@@ -3938,23 +3938,23 @@ export function StudioWorkspace({
               <div
                 key={slot.index}
                 dir={locale === "ar" ? "rtl" : "ltr"}
-                className="sticker-panel bg-[#FFFDF7] p-3 space-y-2"
+                className="sticker-panel min-w-0 space-y-2 bg-[#FFFDF7] p-[min(0.75rem,3vw)]"
               >
-                <div className="flex items-center justify-between gap-1 text-[11px] font-black text-[#645E78]">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span>#{slot.index + 1}</span>
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-black text-[#645E78]">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span dir="ltr" className="shrink-0">#{slot.index + 1}</span>
                     {activeTheme.storyMode && storyboard && slot.index < activeSlotCount - storyboard.remaining.length && (
                       <span dir="ltr" className="shrink-0 text-[10px] text-[#E04848]">
                         GIF {Math.floor(slot.index / STORY_LENGTH[activeTheme.storyMode]) + 1}
                       </span>
                     )}
                     {hasCustomPose ? (
-                      <span className="truncate rounded bg-[#FFF3C4] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
+                      <span className="rounded bg-[#FFF3C4] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1E1B2E]">
                         {copy("Custom")}
                       </span>
                     ) : isCrossSwapped && sourceTheme ? (
                       <span
-                        className="truncate rounded bg-[#E8FAF8] px-1.5 py-0.5 text-[10px] font-extrabold text-[#0F766E]"
+                        className="rounded bg-[#E8FAF8] px-1.5 py-0.5 text-[10px] font-extrabold text-[#0F766E]"
                         title={copy(sourceTheme.nameEn)}
                       >
                         {sourceTheme.emoji} {copy(sourceTheme.nameEn)}
@@ -3966,7 +3966,7 @@ export function StudioWorkspace({
                     ) : null}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
                       onClick={() => handleShuffleSingleSlot(slot.index)}
@@ -4027,7 +4027,7 @@ export function StudioWorkspace({
                       ? copy("Type pose for #{value0} or pick from library...", { value0: slot.index + 1 })
                       : copy("Describe custom pose or reaction...")
                   }
-                  className={`w-full resize-none rounded-lg border px-1.5 py-1 -mx-1.5 text-[11px] font-medium leading-snug text-[#1E1B2E]/85 outline-none hover:border-[#1E1B2E]/25 focus:border-[#1E1B2E] focus:bg-white transition-colors ${
+                  className={`w-full resize-none rounded-lg border px-1.5 py-1 text-[11px] font-medium leading-snug text-[#1E1B2E]/85 outline-none hover:border-[#1E1B2E]/25 focus:border-[#1E1B2E] focus:bg-white transition-colors ${
                     slotBlank
                       ? "border-dashed border-[#1E1B2E]/20 bg-white/80"
                       : "border-transparent bg-transparent"
