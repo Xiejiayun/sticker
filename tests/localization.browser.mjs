@@ -444,6 +444,13 @@ test("legal notices and contact links stay inside the card at enlarged text size
       await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; return document.fonts.ready; }, size);
       const layout = await viewportLayout(page);
       assert.equal(layout.content, layout.viewport, `${path} overflows: ${JSON.stringify(layout.overflowing)}`);
+      const footer = page.locator("footer nav");
+      assert.ok(await footer.evaluate(nav => {
+        // A wider fallback font can push a long legal link outside the footer.
+        nav.style.fontFamily = "Verdana, sans-serif";
+        return nav.scrollWidth <= nav.clientWidth + 1 &&
+          [...nav.querySelectorAll("a")].every(link => link.scrollWidth <= link.clientWidth + 1);
+      }), `${path} footer links stay inside the navigation`);
       const card = page.locator("main .sticker-card");
       assert.ok(await card.evaluate(el => {
         const box = el.getBoundingClientRect();
