@@ -85,6 +85,62 @@ test("only an exact, settled order with positive credits confirms payment", { ti
   assert.equal(await retry.count(), 0);
 });
 
+async function installRequestClock(page) {
+  // Playwright advances window timers, not the browser's native timeout signal.
+  await page.clock.install();
+  await page.evaluate(() => {
+    AbortSignal.timeout = ms => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+      return controller.signal;
+    };
+  });
+}
+
+test("interrupted payment reads can recheck the same order without claiming a settlement result", { timeout: 30_000 }, async t => {
+  const id = "aaaaaaaa-2222-4333-8444-555555555555";
+  const reads = [];
+  const stalled = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const page = await mountPricing(t, async (route, url) => {
+    reads.push(url.searchParams.get("orderId"));
+    if (reads.length === 1) return route.fulfill({ status: 503, json: {} });
+    if (reads.length === 2) return route.fulfill({ contentType: "application/json", body: '{"balance":' });
+    if (reads.length === 3) return route.abort("connectionreset");
+    if (reads.length === 4) {
+      stalled.resolve(route.request());
+      await release.promise;
+      return route.fulfill({ json: { balance: 7 } });
+    }
+    return route.fulfill({ json: {
+      balance: 92, ledger: [],
+      order: { id, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z" },
+    } });
+  }, { props: { checkoutStatus: "success", checkoutOrderId: id } });
+  const retry = page.getByRole("button", { name: "Recheck" });
+  try {
+    await installRequestClock(page);
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      if (attempt === 4) {
+        const request = await stalled.promise;
+        const aborted = page.waitForEvent("requestfailed", { predicate: r => r === request });
+        await page.clock.fastForward(21_000);
+        await aborted;
+      }
+      await retry.waitFor({ timeout: 4000 });
+      assert.equal(reads.length, attempt);
+      assert.doesNotMatch(await page.locator("body").innerText(), /Payment confirmed|did not settle|not posted yet/);
+      await retry.click();
+    }
+    await page.getByText(/Payment confirmed! 50 credits/).waitFor();
+    await page.getByText("Current Balance: 92 Credits").waitFor();
+    assert.deepEqual(reads, Array(5).fill(id));
+    assert.equal(await retry.count(), 0);
+  } finally {
+    release.resolve();
+  }
+});
+
 test("a matching pending order polls until an explicit failure", { timeout: 30_000 }, async t => {
   const id = "aaaaaaaa-2222-4333-8444-555555555555";
   let reads = 0;
