@@ -6384,6 +6384,10 @@ test('Studio protects local reference photos until an explicit retry succeeds or
   const warning = page.getByRole('status').filter({hasText:'Photos that haven’t finished uploading'});
   const retry = page.getByRole('button', {name:'Retry', exact:true});
   const failure = page.getByRole('alert').filter({hasText:'Failed to upload reference image'});
+  const missing = page.getByRole('alert').filter({hasText:'Please enter a character description'});
+  const uploading = page.getByRole('alert').filter({hasText:'Reference photos are still uploading'});
+  await page.getByTestId('step1-next-btn').press('Enter');
+  await missing.waitFor();
   assert.equal(await guarded(), false);
   await page.evaluate(() => {
     const encode = HTMLCanvasElement.prototype.toBlob;
@@ -6395,21 +6399,32 @@ test('Studio protects local reference photos until an explicit retry succeeds or
   });
   await selectStudioPhoto(page);
   await page.waitForFunction(() => !!window.finishPhoto);
+  assert.equal(await missing.count(), 0);
+  await page.getByTestId('stepper-step-2').press('Enter');
+  await uploading.waitFor();
+  assert.ok(await uploading.evaluate(el => el === document.activeElement));
+  await page.locator('#studio-prompt').fill('A blue kitten');
+  assert.ok(await uploading.isVisible());
   assert.equal(await guarded(), true);
   assert.equal(await warning.isVisible(), true);
   assert.deepEqual(await stored(), []);
   await page.evaluate(() => window.finishPhoto());
   await failure.waitFor();
+  assert.equal(await uploading.count(), 0);
   assert.equal(await guarded(), true);
   assert.deepEqual(await stored(), []);
   try {
     await Promise.all([page.waitForRequest('**/api/uploads/presign'), retry.click()]);
     assert.equal(await guarded(), true);
     assert.equal(await page.getByTestId('step1-skip-to-pack-btn').isDisabled(), true);
+    await page.getByTestId('stepper-step-3').click();
+    await uploading.waitFor();
+    assert.ok(await page.getByTestId('studio-stage-1').isVisible());
   } finally {
     release.resolve();
   }
   await warning.waitFor({state:'hidden'});
+  assert.equal(await uploading.count(), 0);
   assert.equal(await failure.count(), 0);
   assert.equal(await guarded(), false);
   assert.equal((await stored())[0].url, objectUrl);

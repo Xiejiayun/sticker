@@ -605,6 +605,52 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
   }
 });
 
+test("Studio validation reveals the missing subject on each attempt and clears it on edit", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  await blockServices(page);
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
+  for (const locale of ["en", "de", "ar"]) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    const prompt = page.locator("#studio-prompt");
+    const hint = page.getByRole("alert", { name: copy("Please enter a character description or upload at least 1 reference photo") });
+    await prompt.fill("   ");
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, height, size] of [[320, 740, 100], [320, 740, 200], [640, 360, 200]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, size);
+      for (const id of ["step1-next-btn", "step1-skip-to-pack-btn"]) {
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        const action = page.getByTestId(id);
+        if (id === "step1-next-btn") await action.press("Enter");
+        else await action.click();
+        await hint.waitFor();
+        assert.ok(await hint.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          const top = document.querySelector("header").getBoundingClientRect().bottom;
+          const bar = document.querySelector('[data-testid="studio-bottom-bar"]');
+          const bottom = Math.min(innerHeight, bar.getBoundingClientRect().top);
+          return el === document.activeElement && r.top >= top && r.bottom <= bottom &&
+            r.left >= 0 && r.right <= document.documentElement.clientWidth && el.scrollWidth <= el.clientWidth + 1;
+        }), `${locale} ${width}px ${size}% ${id}`);
+        assert.equal(await page.getByTestId("stepper-step-1").getAttribute("aria-current"), "step");
+      }
+      await hint.getByRole("button", { name: copy("Dismiss") }).click();
+      assert.equal(await hint.count(), 0);
+    }
+    await page.getByTestId("stepper-step-2").press("Enter");
+    await hint.waitFor();
+    await prompt.fill(" ");
+    assert.ok(await hint.isVisible());
+    assert.ok(await prompt.evaluate(el => el === document.activeElement));
+    await prompt.fill("A blue kitten");
+    assert.equal(await hint.count(), 0);
+    await page.getByTestId("step1-next-btn").click();
+    await page.getByTestId("studio-stage-2").waitFor();
+  }
+});
+
 test("Studio keyboard navigation back through the description keeps Add Photo and the previous step control visible", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 640, height: 360 } });
