@@ -271,6 +271,50 @@ test("a stalled checkout releases purchases without redirecting or resubmitting"
   }
 });
 
+test("checkout stays locked through navigation and recovers on return or cancellation", { timeout: 30_000 }, async t => {
+  const purchases = [];
+  const page = await mountPricing(t, route => route.fulfill({ json: { balance: 42, ledger: [] } }), {
+    onCheckout: route => {
+      purchases.push(route.request().postDataJSON().packageId);
+      return route.fulfill({ json: { checkoutUrl: "/local-checkout" } });
+    },
+  });
+  await installRequestClock(page);
+  const buy = page.getByRole("button", { name: "Buy Now" });
+  const start = async index => {
+    // A 204 keeps the pricing page in place. Firefox reports it as a canceled navigation.
+    const destination = Promise.withResolvers();
+    await page.route("**/local-checkout", async route => {
+      await route.fulfill({ status: 204 });
+      destination.resolve(route.request());
+    }, { times: 1 });
+    await buy.nth(index).click();
+    assert.ok((await destination.promise).isNavigationRequest());
+    assert.equal(new URL(page.url()).pathname, "/");
+    assert.equal(await page.locator("button:disabled").count(), 3);
+    await page.locator("button:disabled").last().evaluate(button => button.click());
+  };
+
+  await start(0);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await buy.nth(2).waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.clock.fastForward(10_000);
+  await start(1);
+  await page.clock.fastForward(21_000);
+  assert.equal(await page.locator("button:disabled").count(), 3, "the previous redirect cannot release a new one");
+  await page.clock.fastForward(10_000);
+  await page.getByRole("alert").getByText(/Could not connect to checkout/).waitFor();
+  await buy.nth(2).waitFor();
+  assert.deepEqual(purchases, ["pack-starter", "pack-creator"]);
+  await start(2);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  await buy.nth(2).waitFor();
+  await page.clock.fastForward(31_000);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.deepEqual(purchases, ["pack-starter", "pack-creator", "pack-studio"]);
+});
+
 test("an old checkout cannot disable purchases or redirect a new buyer", { timeout: 30_000 }, async t => {
   let owner = "owner";
   const started = Promise.withResolvers();
