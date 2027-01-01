@@ -3241,90 +3241,59 @@ export function StudioWorkspace({
       {!isGenerating && workflowStep === 3 && (
       <div className="space-y-6" data-testid="studio-stage-3">
       {/* Pack Format & Captions */}
-      <section className="sticker-card p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
-              3A
-            </span>
-            <h2 className="text-lg font-black">
-              {copy("Grid Layout & Caption Mode")}
-            </h2>
-          </div>
+      <section className="sticker-card @container space-y-5 p-[min(1.5rem,4vw)] [overflow-wrap:anywhere]">
+        <div className="flex items-center gap-[10px]">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#8ECAE6] text-xs font-black">
+            3A
+          </span>
+          <h2 className="text-base font-black @min-[20rem]:text-lg">
+            {copy("Grid Layout & Caption Mode")}
+          </h2>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 @min-[46rem]:grid-cols-2">
           {/* Grid Size */}
-          <div className="space-y-2">
+          <div className="@container space-y-2">
             <div className="text-xs font-extrabold text-[#1E1B2E]">
               {copy("HD 1:1 Grid Size")}
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => handleSelectGridSize("3x3")}
-                aria-description={net3x3Cost < cost3x3 ? copy("-{value0} cr rebate", { value0: cost3x3 - net3x3Cost }) : undefined}
-                className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
-                  gridSize === "3x3" ? "sticker-panel-active" : "bg-[#FFFDF7]"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Grid3x3 className="h-5 w-5" />
-                  <div>
-                    <div className="text-sm font-black">3 × 3 (9 {copy("pcs")})</div>
-                    <div className="text-[11px] font-bold text-[#645E78]">
-                      {net3x3Cost < cost3x3 ? (
-                        <>
-                          <span aria-hidden="true" className="line-through opacity-60 me-1">{cost3x3}</span>
-                          <span className="text-[#0F766E] font-black">
-                            {net3x3Cost} {copy("credits")}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          {cost3x3} {copy("credits")}
-                        </>
+            <div className="grid grid-cols-1 gap-3 @min-[22rem]:grid-cols-2">
+              {([
+                { size: "3x3", label: "3 × 3", count: 9, Icon: Grid3x3, cost: cost3x3, net: net3x3Cost },
+                { size: "4x4", label: "4 × 4", count: 16, Icon: LayoutGrid, cost: cost4x4, net: net4x4Cost },
+              ] as const).map(({ size, label, count, Icon, cost, net }) => (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => handleSelectGridSize(size)}
+                  aria-pressed={gridSize === size}
+                  aria-description={net < cost ? copy("-{value0} cr rebate", { value0: cost - net }) : undefined}
+                  className={`sticker-panel flex min-w-0 items-center gap-[10px] p-[10px] text-start cursor-pointer @min-[26rem]:p-3.5 ${
+                    gridSize === size ? "sticker-panel-active" : "bg-[#FFFDF7]"
+                  }`}
+                >
+                  <Icon className="size-5 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-black">
+                      <span className="whitespace-nowrap">{label}</span> ({count} {copy("pcs")})
+                    </span>
+                    <span className="block text-[11px] font-bold text-[#645E78]">
+                      {net < cost && (
+                        <span aria-hidden="true" className="me-1 inline-block whitespace-nowrap line-through opacity-60">{cost}</span>
                       )}
-                    </div>
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectGridSize("4x4")}
-                aria-description={net4x4Cost < cost4x4 ? copy("-{value0} cr rebate", { value0: cost4x4 - net4x4Cost }) : undefined}
-                className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
-                  gridSize === "4x4" ? "sticker-panel-active" : "bg-[#FFFDF7]"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <LayoutGrid className="h-5 w-5" />
-                  <div>
-                    <div className="text-sm font-black">4 × 4 (16 {copy("pcs")})</div>
-                    <div className="text-[11px] font-bold text-[#645E78]">
-                      {net4x4Cost < cost4x4 ? (
-                        <>
-                          <span aria-hidden="true" className="line-through opacity-60 me-1">{cost4x4}</span>
-                          <span className="text-[#0F766E] font-black">
-                            {net4x4Cost} {copy("credits")}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          {cost4x4} {copy("credits")}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </button>
+                      <span className={net < cost ? "text-[#0F766E] font-black" : undefined}>
+                        <span className="inline-block whitespace-nowrap">{net}</span> {copy("credits")}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
 
           {/* Caption Mode */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-[#1E1B2E]">
                 {copy("Sticker Captions")}
               </div>
@@ -3343,20 +3312,27 @@ export function StudioWorkspace({
                 </button>
               )}
             </div>
-            <select
-              aria-label={copy("Sticker Captions")}
-              value={captionMode}
-              onChange={(event) => {
-                if (isCaptionMode(event.target.value)) handleSelectCaptionMode(event.target.value);
-              }}
-              className="sticker-panel w-full min-w-0 bg-white px-3 py-3.5 text-sm font-bold"
-            >
-              {CAPTION_MODES.map((mode) => (
-                <option key={mode} value={mode}>
-                  {mode === "none" ? copy("No Text") : getLocaleLabel(mode)}
-                </option>
-              ))}
-            </select>
+            {/* Let long language names wrap while keeping the native menu and keyboard behavior. */}
+            <div className="sticker-panel relative flex items-center justify-between gap-[6px] px-[10px] py-3.5 text-sm font-bold focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#1E1B2E]">
+              <bdi aria-hidden="true" lang={captionMode === "none" ? undefined : captionMode}>
+                {captionMode === "none" ? copy("No Text") : getLocaleLabel(captionMode)}
+              </bdi>
+              <ChevronDown aria-hidden="true" className="size-[18px] shrink-0" />
+              <select
+                aria-label={copy("Sticker Captions")}
+                value={captionMode}
+                onChange={(event) => {
+                  if (isCaptionMode(event.target.value)) handleSelectCaptionMode(event.target.value);
+                }}
+                className="absolute inset-0 size-full min-w-0 cursor-pointer opacity-0"
+              >
+                {CAPTION_MODES.map((mode) => (
+                  <option key={mode} value={mode} lang={mode === "none" ? undefined : mode} dir="auto">
+                    {mode === "none" ? copy("No Text") : getLocaleLabel(mode)}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -3366,7 +3342,7 @@ export function StudioWorkspace({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1E1B2E]">
-                  <Type className="h-3.5 w-3.5 text-[#E04848]" />
+                  <Type className="size-3.5 shrink-0 text-[#E04848]" />
                   <span>{copy("Caption Font")}</span>
                 </span>
                 <span className="text-[11px] font-medium text-[#645E78]">
@@ -3381,7 +3357,7 @@ export function StudioWorkspace({
             </div>
 
             <div
-              className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+              className="grid grid-cols-1 gap-2.5 @min-[19rem]:grid-cols-2 @min-[30rem]:grid-cols-3 @min-[60rem]:grid-cols-6"
               role="group"
               aria-label={copy("Caption Font")}
             >
@@ -3399,19 +3375,19 @@ export function StudioWorkspace({
                     data-testid={`caption-font-${font.id}`}
                     aria-pressed={active}
                     onClick={() => setCaptionFontId(font.id)}
-                    className={`sticker-panel flex min-w-0 flex-col overflow-hidden p-2.5 text-left cursor-pointer ${
+                    className={`sticker-panel flex min-w-0 flex-col p-[10px] text-start cursor-pointer ${
                       active
                         ? "sticker-panel-active -translate-y-0.5"
                         : "bg-[#FFFDF7] hover:bg-white"
                     }`}
                   >
                     <div
-                      className="mb-2 flex h-11 w-full items-center justify-center overflow-hidden rounded-lg border border-[#1E1B2E]/12 px-2"
+                      className="mb-2 flex min-h-11 w-full items-center justify-center rounded-lg border border-[#1E1B2E]/12 px-[8px] py-1.5"
                       style={{ backgroundColor: activeStyleTreatment.tintLightBg }}
                     >
                       <span
                         dir="auto"
-                        className="max-w-full truncate text-sm leading-none"
+                        className="min-w-0 max-w-full text-center text-sm leading-snug"
                         style={{
                           fontFamily: previewFont.cssFontFamily,
                           fontWeight: previewFont.fontWeight,
@@ -3431,10 +3407,10 @@ export function StudioWorkspace({
                         {fontSampleCaption}
                       </span>
                     </div>
-                    <div className="truncate text-xs font-black text-[#1E1B2E]">
+                    <div className="text-xs font-black text-[#1E1B2E]">
                       {copy(font.nameEn)}
                     </div>
-                    <div className="mt-0.5 line-clamp-1 text-[10px] font-medium text-[#645E78]">
+                    <div className="mt-0.5 text-[10px] font-medium text-[#645E78]">
                       {copy(font.taglineEn)}
                     </div>
                   </button>
