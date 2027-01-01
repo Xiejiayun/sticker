@@ -38,7 +38,7 @@ interface OrderStatusPayload {
 
 interface CreditsResponse {
   balance?: number;
-  ledger?: LedgerEntry[];
+  ledger?: unknown;
   gridCosts?: { "3x3"?: number; "4x4"?: number };
   order?: OrderStatusPayload;
 }
@@ -83,6 +83,34 @@ const LEDGER_LABELS: Record<
     badgeClass: "bg-[#F4EFE6] text-[#1E1B2E]",
   },
 };
+
+function isLedgerEntry(value: unknown): value is LedgerEntry {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<LedgerEntry>;
+  return typeof item.id === "string" && item.id.trim().length > 0 &&
+    typeof item.type === "string" && Object.hasOwn(LEDGER_LABELS, item.type) &&
+    typeof item.delta === "number" && Number.isInteger(item.delta) &&
+    item.delta >= -2_147_483_648 && item.delta <= 2_147_483_647 &&
+    (item.note === null || typeof item.note === "string") &&
+    typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt));
+}
+
+function readLedger(value: unknown) {
+  const entries: LedgerEntry[] = [];
+  if (!Array.isArray(value)) return { entries, incomplete: true };
+  const seen = new Set<string>();
+  let incomplete = false;
+  for (const item of value) {
+    if (!isLedgerEntry(item) || seen.has(item.id)) {
+      incomplete = true;
+      continue;
+    }
+    seen.add(item.id);
+    // Zero-value adjustments mark redeemed lookbook rebates without changing the balance.
+    if (item.type !== "ADJUSTMENT" || item.delta !== 0) entries.push(item);
+  }
+  return { entries, incomplete };
+}
 
 interface PricingClientProps {
   checkoutStatus?: string;
@@ -162,7 +190,7 @@ function AccountPricing({
   }
 
   const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
-  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [ledger, setLedger] = useState(() => readLedger([]));
   const [activeCost3x3, setActiveCost3x3] = useState(cost3x3);
   const [activeCost4x4, setActiveCost4x4] = useState(cost4x4);
   const id = checkoutOrderId?.trim().toLowerCase();
@@ -205,7 +233,7 @@ function AccountPricing({
         if (isCreditBalance(data.balance)) {
           setCachedBalance(data.balance, userId);
         }
-        if (Array.isArray(data.ledger)) setLedger(data.ledger);
+        setLedger(readLedger(data.ledger));
         if (isCreditCost(data.gridCosts?.["3x3"])) {
           setActiveCost3x3(data.gridCosts["3x3"]);
         }
@@ -227,8 +255,10 @@ function AccountPricing({
           }
         }
       } catch {
+        if (signal.aborted) return;
+        setLedger(previous => ({ ...previous, incomplete: true }));
         // Only a matching pending order can tell us that credits haven't posted.
-        if (!signal.aborted && orderId) setConfirmState("unverified");
+        if (orderId) setConfirmState("unverified");
       }
     }
 
@@ -526,23 +556,24 @@ function AccountPricing({
       </p>
 
       {/* Credit Ledger History */}
-      {userId && ledger.length > 0 && (
+      {userId && ledger.incomplete && (
+        <p aria-live="polite" className="rounded-xl border-2 border-[#FB5607] bg-[#FFF4EE] p-3 text-sm font-bold text-[#1E1B2E]">
+          {copy("Your credit history could not be loaded in full. Refresh the page to try again.")}
+        </p>
+      )}
+      {userId && ledger.entries.length > 0 && (
         <section className="sticker-card space-y-4 p-[min(1.5rem,4vw)]">
           <h2 className="text-lg font-black">{copy("Recent Credit History")}</h2>
           <div className="divide-y divide-[#1E1B2E]/10">
-            {ledger
-              .filter((item) => !(item.type === "ADJUSTMENT" && item.delta === 0))
-              .map((item) => {
+            {ledger.entries.map((item) => {
               const meta = LEDGER_LABELS[item.type];
               return (
                 <div key={item.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs">
                   <div className="min-w-0 flex-1 basis-48 space-y-1">
                     <span
-                      className={`inline-flex max-w-full rounded-xl border border-[#1E1B2E]/20 px-2.5 py-0.5 text-[0.6875rem] font-extrabold ${
-                        meta ? meta.badgeClass : "bg-neutral-100 text-[#1E1B2E]"
-                      }`}
+                      className={`inline-flex max-w-full rounded-xl border border-[#1E1B2E]/20 px-2.5 py-0.5 text-[0.6875rem] font-extrabold ${meta.badgeClass}`}
                     >
-                      {meta ? (copy(meta.en)) : item.type}
+                      {copy(meta.en)}
                     </span>
                     {item.note && <div className="text-[#645E78]" dir="auto">{ledgerNote(item)}</div>}
                   </div>
