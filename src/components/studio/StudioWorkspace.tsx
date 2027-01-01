@@ -2685,18 +2685,18 @@ export function StudioWorkspace({
         {session?.user ? (
           <div
             data-testid="studio-credit-balance"
-            className="sticker-card flex items-center gap-2 bg-[#FFF3C4] px-4 py-2 text-sm font-extrabold"
+            className="sticker-card max-w-full bg-[#FFF3C4] px-4 py-2 text-center text-sm font-extrabold @max-[12rem]:px-[8px]"
           >
-            <Coins className="h-4 w-4 text-[#FB5607]" />
+            <Coins className="me-2 inline-block size-4 align-middle text-[#FB5607]" />
             <span>
               {copy("Credits: ")}
-              {balance === null ? "..." : balance}
+              <bdi dir="ltr" className="inline-block whitespace-nowrap">{balance === null ? "..." : balance}</bdi>
             </span>
           </div>
         ) : (
           <Link
             href="/auth"
-            className="sticker-btn bg-[#E04848] px-5 py-2 text-sm font-extrabold text-white"
+            className="sticker-btn max-w-full bg-[#E04848] px-5 py-2 text-center text-sm font-extrabold text-white @max-[12rem]:px-[10px]"
           >
             {copy("Sign In to Create")}
           </Link>
