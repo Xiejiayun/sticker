@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { launchBrowser } from "./launch-browser.mjs";
+import { getLookExploreCreditCost } from "../src/config/pricing.ts";
 import { THEME_PACKS } from "../src/config/themes.ts";
 import { getLocaleDirection, supportedLocales } from "../src/i18n/locales.ts";
 import { createCopy } from "../src/i18n/copy.ts";
@@ -512,6 +513,70 @@ test("Studio photo roles have room for the longest localized option", async suit
     });
     assert.ok(fits, `French photo role at ${size}%`);
     assert.equal(await role.inputValue(), "pet");
+  }
+});
+
+test("Studio step names and details stay readable when text grows", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 800 } });
+  await blockServices(page);
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
+  for (const locale of ["en", "pt", "ja", "ar"]) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    await page.goto(new URL(`/${locale}/studio`, origin).href);
+    if (locale === "pt" || locale === "ja") {
+      await page.addStyleTag({ content: "html { scrollbar-gutter: stable } main { font-family: Verdana, system-ui, sans-serif }" });
+    }
+    const progress = page.getByTestId("studio-workflow-stepper");
+    const steps = progress.getByRole("button");
+    await page.locator("#studio-prompt").fill("A cat with a scarf");
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, size] of [[320, 100], [320, 200], [640, 150], [1024, 200], [1280, 100]]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate(scale => { document.documentElement.style.fontSize = scale + "%"; }, size);
+      const names = width < 640
+        ? ["Character", "Look", "Generate"]
+        : ["1. Character & Style", "2. Look Preview", "3. Direct & Generate"];
+      const labels = await steps.evaluateAll(buttons => buttons.map(button => {
+        const box = button.getBoundingClientRect();
+        const parts = [...button.querySelectorAll("span, div")].filter(el => el.getBoundingClientRect().height > 0);
+        const visible = parts.every(el => {
+          const rect = el.getBoundingClientRect();
+          // Inline labels have no client box, even when Firefox reports a scroll width.
+          const inline = getComputedStyle(el).display === "inline";
+          const text = document.createRange();
+          text.selectNodeContents(el);
+          return rect.width > 0 && rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+            el.scrollWidth <= (inline ? rect.width : el.clientWidth) + 1 &&
+            el.scrollHeight <= (inline ? rect.height : el.clientHeight) + 1 &&
+            [...text.getClientRects()].every(line => line.left >= box.left - 1 && line.right <= box.right + 1);
+        });
+        return { text: button.innerText, visible };
+      }));
+      assert.equal(labels.length, 3);
+      for (const [index, label] of labels.entries()) {
+        assert.ok(label.visible && label.text.includes(copy(names[index])), `${locale} ${width}px ${size}% step ${index + 1}`);
+      }
+      if (locale === "pt" && width === 320) {
+        const title = steps.first().getByText(copy("Character"), { exact: true });
+        assert.equal(await title.evaluate(el => {
+          const text = document.createRange();
+          text.selectNodeContents(el);
+          return text.getClientRects().length;
+        }), 1, "Portuguese name fits one line");
+      }
+      if (width >= 640) {
+        const rebate = copy("Optional · {value0} cr rebated", { value0: getLookExploreCreditCost() });
+        assert.ok(labels[1].text.includes(rebate), locale);
+      }
+    }
+    for (const step of [2, 3, 1]) {
+      const target = steps.nth(step - 1);
+      await target.press("Enter");
+      await page.getByTestId(`studio-stage-${step}`).waitFor();
+      assert.equal(await target.getAttribute("aria-current"), "step");
+      assert.equal(await target.evaluate(el => el === document.activeElement), true);
+    }
   }
 });
 
