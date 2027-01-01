@@ -117,6 +117,7 @@ const PRICING_COPY_MESSAGES: readonly string[] = [
   "Store assets",
   "This order did not settle. Contact support if you were charged.",
   "Trusted checkout · Photo privacy protected",
+  "Your credit history could not be loaded in full. Refresh the page to try again.",
   "credits",
   "{value0}× (3×3) or {value1}× (4×4) HD sticker packs. Never expires.",
   "~{value0} / 3×3 pack",

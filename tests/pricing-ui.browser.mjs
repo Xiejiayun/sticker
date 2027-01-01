@@ -100,6 +100,47 @@ test("pricing keeps package amounts, balances and long ledger notes inside their
   assert.equal(await page.getByRole("button", { name: "Buy Now" }).count(), 3);
 });
 
+test("pricing keeps valid entries and a paid receipt when part of the credit history is unusable", { timeout: 30_000 }, async t => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const entry = { id: "valid", type: "ADJUSTMENT", note: "Correction", delta: -15, createdAt: "2026-01-01" };
+  const invalid = { ...entry, id: "bad", type: "PURCHASE", note: "Invalid entry" };
+  const page = await mountPricing(t, route => route.fulfill({ json: {
+    balance: 55,
+    order: { id, status: "PAID", credited: true, creditsGranted: 50, paidAt: "2026-01-01T00:00:00Z" },
+    ledger: [
+      null, entry, { ...invalid, id: entry.id }, { ...invalid, note: 12 },
+      { ...invalid, id: "" }, { ...invalid, delta: "15" }, { ...invalid, delta: 1.5 },
+      { ...invalid, delta: 2_147_483_648 }, { ...invalid, delta: -2_147_483_649 }, { ...invalid, type: "UNKNOWN" },
+      { ...invalid, type: {} }, { ...invalid, createdAt: "not-a-date" }, { ...invalid, createdAt: null },
+      { ...entry, id: "refund", type: "REFUND", note: null, delta: 10 },
+    ],
+  } }), { props: { checkoutStatus: "success", checkoutOrderId: id } });
+  await page.getByText("Current Balance: 55 Credits").waitFor({ timeout: 5000 });
+  await page.getByText(/Payment confirmed! 50 credits/).waitFor();
+  const history = page.locator("section");
+  await page.getByText(/credit history could not be loaded in full/).waitFor();
+  assert.match(await history.innerText(), /Correction/);
+  assert.doesNotMatch(await history.innerText(), /Invalid entry|NaN|Invalid Date|1970/);
+  assert.deepEqual(await history.locator("bdi").allTextContents(), ["-15", "+10"]);
+  assert.equal(await page.getByRole("button", { name: "Buy Now" }).count(), 3);
+});
+
+test("an invalid ledger can recover to only hidden adjustments without a blank history section", { timeout: 30_000 }, async t => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  let reads = 0;
+  const page = await mountPricing(t, route => route.fulfill({ json: ++reads === 1
+    ? { balance: 42, ledger: {} }
+    : { balance: 0, ledger: [{ id: "rebate", type: "ADJUSTMENT", delta: 0, note: "Internal marker", createdAt: "2026-01-01" }] },
+  }), { props: { checkoutStatus: "success", checkoutOrderId: id } });
+  const notice = page.getByText(/credit history could not be loaded in full/);
+  await notice.waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Recheck" }).click();
+  await page.getByText("Current Balance: 0 Credits").waitFor();
+  assert.equal(await notice.count(), 0);
+  assert.doesNotMatch(await page.locator("body").innerText(), /Recent Credit History|Internal marker/);
+  assert.equal(reads, 2);
+});
+
 test("pricing publishes a settled zero balance and positive integer costs", { timeout: 30_000 }, async t => {
   const page = await mountPricing(t, route => route.fulfill({ json: {
     balance: 0, gridCosts: { "3x3": 11, "4x4": 17 },
@@ -183,12 +224,14 @@ test("interrupted payment reads can recheck the same order without claiming a se
       }
       await retry.waitFor({ timeout: 4000 });
       assert.equal(reads.length, attempt);
+      assert.equal(await page.getByText(/credit history could not be loaded in full/).count(), 1);
       assert.doesNotMatch(await page.locator("body").innerText(), /Payment confirmed|did not settle|not posted yet/);
       await retry.click();
     }
     await page.getByText(/Payment confirmed! 50 credits/).waitFor();
     await page.getByText("Current Balance: 92 Credits").waitFor();
     assert.deepEqual(reads, Array(5).fill(id));
+    assert.equal(await page.getByText(/credit history could not be loaded in full/).count(), 0);
     assert.equal(await retry.count(), 0);
   } finally {
     release.resolve();
