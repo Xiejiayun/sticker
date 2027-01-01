@@ -171,10 +171,11 @@ function AccountPricing({
 
     async function loadCredits() {
       try {
-        const res = await fetch(endpoint, { signal, cache: "no-store" });
-        if (!res.ok || signal.aborted) return;
+        const request = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+        const res = await fetch(endpoint, { signal: request, cache: "no-store" });
+        if (!res.ok) throw new Error(`Wallet request failed (${res.status})`);
         const data = (await res.json()) as CreditsResponse;
-        if (signal.aborted) return;
+        request.throwIfAborted();
 
         if (isCreditBalance(data.balance)) {
           setCachedBalance(data.balance, userId);
@@ -201,9 +202,8 @@ function AccountPricing({
           }
         }
       } catch {
-        if (!signal.aborted && orderId) {
-          setConfirmState("delayed");
-        }
+        // Only a matching pending order can tell us that credits haven't posted.
+        if (!signal.aborted && orderId) setConfirmState("unverified");
       }
     }
 
