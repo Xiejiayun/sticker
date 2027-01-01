@@ -191,6 +191,58 @@ test("guest sign-in links wait for intent and share the request with navigation"
   }
 });
 
+test("primary home creation controls stay inside the text column at enlarged sizes", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 320, height: 740 } });
+  await blockServices(page);
+  for (const locale of ["de", "fr", "ar"]) {
+    const messages = JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8"));
+    await page.goto(new URL(`/${locale}`, origin).href);
+    const action = page.getByRole("link", { name: messages.hero.ctaPrimary, exact: true });
+    await action.waitFor();
+    assert.equal(await action.getAttribute("href"), "/studio");
+    await page.evaluate(() => document.fonts.ready);
+    let previousTitleSize = 0;
+    for (const size of [100, 115, 120, 150, 200]) {
+      await action.blur();
+      await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, size);
+      // Leave part of the button in view so native focus may decide not to scroll.
+      if (size === 115) await action.evaluate(el => {
+        const top = document.querySelector("header").getBoundingClientRect().bottom;
+        window.scrollBy(0, el.getBoundingClientRect().top - top + el.clientHeight / 2);
+      });
+      await action.focus();
+      assert.equal(await arrowDirection(action), getLocaleDirection(locale) === "rtl" ? -1 : 1);
+      const { titleSize, ...state } = await action.evaluate(el => {
+        const title = el.closest("section").querySelector("h1");
+        const titleSize = Number.parseFloat(getComputedStyle(title).fontSize);
+        const column = title.parentElement;
+        const outer = column.getBoundingClientRect();
+        const icons = [...column.querySelectorAll("svg")];
+        const groups = icons.map(icon => icon.parentElement);
+        const fits = groups.every(group => {
+          const box = group.getBoundingClientRect();
+          return box.left >= outer.left - 1 && box.right <= outer.right + 1 &&
+            group.scrollWidth <= group.clientWidth + 1 && group.scrollHeight <= group.clientHeight + 1;
+        });
+        const square = icons.every(icon => {
+          const r = icon.getBoundingClientRect();
+          return r.width >= 12 && Math.abs(r.width - r.height) < 1;
+        });
+        const r = el.getBoundingClientRect();
+        return { titleSize, icons: icons.length, fits, square, focused: document.activeElement === el &&
+          r.top >= document.querySelector("header").getBoundingClientRect().bottom - 1 && r.bottom <= innerHeight + 1 &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
+      });
+      assert.ok(titleSize > previousTitleSize, `Title shrank in ${locale} at ${size}%`);
+      previousTitleSize = titleSize;
+      assert.deepEqual(state, { icons: 3, fits: true, square: true, focused: true }, `${locale} at ${size}%`);
+    }
+    await action.press("Enter");
+    await page.getByTestId("studio-stage-1").waitFor();
+  }
+});
+
 test("home samples keep nine readable images and captions at mobile and desktop text sizes", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block" });

@@ -4,6 +4,28 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useSession } from "@/lib/auth-client";
+import { NavigationLink } from "./NavigationLink";
+
+export function HomeCreationLink({ className, children }: { className: string; children: ReactNode }) {
+  return (
+    <NavigationLink
+      href="/studio"
+      className={className}
+      onFocus={({ currentTarget: link }) => {
+        if (!link.matches(":focus-visible")) return;
+        // Native focus can leave most of the link below the fold or under the sticky header.
+        const top = (document.querySelector("header")?.getBoundingClientRect().bottom ?? 0) + 6;
+        const bottom = document.documentElement.clientHeight - 6;
+        const box = link.getBoundingClientRect();
+        if (box.top < top || box.bottom > bottom) {
+          window.scrollBy(0, box.top + box.height / 2 - (top + bottom) / 2);
+        }
+      }}
+    >
+      {children}
+    </NavigationLink>
+  );
+}
 
 export function HomeEntry({ children }: { children: ReactNode }) {
   const { data: session, isPending } = useSession();
