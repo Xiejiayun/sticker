@@ -112,6 +112,58 @@ test("home shows the public landing page only to guests", async suite => {
     });
   }
 
+  await suite.test("guest studio links prefetch only the chosen destination on intent", async scenario => {
+    const page = await browser.newPage({ locale: "en", serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+    scenario.after(() => page.close());
+    await page.route("**/*", route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin.origin || request.method() !== "GET") return route.abort();
+      if (url.pathname === sessionPath) return route.fulfill({ json: null });
+      return url.pathname.startsWith("/api/") ? route.abort() : route.continue();
+    });
+    const requests = [];
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname === "/studio") {
+        url.searchParams.delete("_rsc");
+        requests.push(url.pathname + url.search);
+      }
+    });
+
+    for (const href of ["/studio", "/studio?style=pixel-retro", "/studio?theme=office-worker"]) {
+      await page.mouse.move(0, 0);
+      requests.length = 0;
+      await page.goto(origin.href);
+      const link = page.locator(`main a[href="${href}"]`).first();
+      await link.waitFor();
+      await link.scrollIntoViewIfNeeded();
+      await page.waitForLoadState("networkidle");
+      assert.deepEqual(requests, [], href);
+
+      const [prefetch] = await Promise.all([
+        page.waitForRequest(request => new URL(request.url()).pathname === "/studio"),
+        href === "/studio" ? link.hover() : link.focus(),
+      ]);
+      assert.equal(prefetch.isNavigationRequest(), false);
+      assert.deepEqual(requests, [href]);
+      await link.press("Enter");
+      await page.waitForURL(new URL(href, origin).href);
+      await page.getByTestId("studio-stage-1").waitFor();
+      if (href.includes("?style=")) {
+        await page.getByRole("button", { name: /Retro Pixel Art/ }).getByText("Selected", { exact: true }).waitFor();
+      } else if (href.includes("?theme=")) {
+        await page.locator("#studio-prompt").fill("A tabby cat working in an office");
+        await page.getByTestId("step1-skip-to-pack-btn").click();
+        await page.getByRole("button", { name: "Office Worker", exact: true, pressed: true }).waitFor();
+      }
+      assert.deepEqual(requests, [href]);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   await suite.test("the static landing page remains usable without JavaScript", async scenario => {
     const page = await browser.newPage({ javaScriptEnabled: false, locale: "en" });
     scenario.after(() => page.close());

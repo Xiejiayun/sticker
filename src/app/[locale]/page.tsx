@@ -2,7 +2,7 @@ import { createCopy } from "@/i18n/copy";
 import { pickRouteMessages } from "@/i18n/route-messages";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages, getTranslations, setRequestLocale } from "next-intl/server";
-import Link from "next/link";
+import { NavigationLink as Link } from "@/components/NavigationLink";
 import { Sparkles, Grid3x3, Scissors, Palette, ArrowRight, ShieldCheck, MessageCircleHeart } from "lucide-react";
 import { getDefaultCaptionMode, getPresetCaption } from "@/config/captions.mjs";
 import { getOrderedStylesForLocale, getOrderedThemesForLocale } from "@/config/markets";
