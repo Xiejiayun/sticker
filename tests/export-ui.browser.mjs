@@ -6811,6 +6811,51 @@ test('studio keeps unfinished refinements per look and candidate until that resu
   assert.equal(exploreRequests.length, 2);
 });
 
+test('studio keeps the locked look, rebate and actions readable when returning from a 4 × 4 grid', async suite => {
+  const { page, exploreRequests, packRequests } = await openLookbook(suite);
+  await page.getByTestId('generate-look-btn').click();
+  const chosen = page.getByTestId('look-candidate-1');
+  await chosen.press('Enter');
+  const style = await chosen.getAttribute('aria-label');
+  await page.getByTestId('lock-look-btn').click();
+  await page.getByRole('button', { name:/4 × 4/ }).press('Enter');
+  const back = page.getByTestId('stepper-step-2');
+  await back.press('Enter');
+
+  const summary = page.getByTestId('locked-anchor-summary');
+  const image = summary.getByRole('img', { name:'Locked character look' });
+  const source = await image.getAttribute('src');
+  await page.setViewportSize({ width:320, height:640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await page.mouse.move(0, 0);
+  await image.evaluate(img => img.decode());
+  const picture = await image.boundingBox();
+  const title = await summary.getByText('Character Look Locked').boundingBox();
+  assert.ok(picture.width >= 48 && picture.width === picture.height);
+  assert.ok(title.y >= picture.y + picture.height - 1 && title.width >= 100);
+  assert.ok(await summary.getByText(style, { exact:true }).isVisible());
+  assert.ok(await summary.getByText('-2 cr rebate ready').isVisible());
+  assert.ok(await summary.evaluate(card => {
+    const bounds = card.getBoundingClientRect();
+    return card.scrollWidth <= card.clientWidth + 1 && [...card.querySelectorAll('button, svg')].every(el => {
+      const box = el.getBoundingClientRect();
+      return box.width >= 12 && box.left >= bounds.left && box.right <= bounds.right;
+    });
+  }));
+
+  await summary.getByRole('button', { name:'Try Another Look' }).press('Enter');
+  await summary.getByRole('button', { name:'Done' }).press('Enter');
+  assert.equal(await image.getAttribute('src'), source);
+  await summary.getByTestId('lookbook-continue-btn').press('Enter');
+  assert.match(await page.getByTestId('generate-pack-btn').textContent(), /13 Credits/);
+  await back.press('Enter');
+  await summary.getByRole('button', { name:'Clear Lock' }).press('Enter');
+  assert.equal(await summary.count(), 0);
+  assert.equal(await chosen.getAttribute('aria-pressed'), 'true');
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(packRequests.length, 0);
+});
+
 test('studio honors a closed locked editor and shows a recovered refinement without charging again', async suite => {
   const { page, exploreRequests } = await openLookbook(suite);
   await page.route('**/api/uploads/preview', route => route.fulfill({

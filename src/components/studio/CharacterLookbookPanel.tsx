@@ -435,33 +435,29 @@ export function CharacterLookbookPanel({
       {/* Already Locked Anchor Banner */}
       {lockedAnchor && (
         <div
-          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-[#0F766E] bg-[#E8FAF8] p-4 sm:p-5 shadow-[3px_3px_0px_#0F766E]"
+          className="@container space-y-3 rounded-2xl border-2 border-[#0F766E] bg-[#E8FAF8] p-[8px] shadow-[3px_3px_0px_#0F766E] [overflow-wrap:anywhere] @min-[20rem]:p-4 @min-[32rem]:p-5"
           data-testid="locked-anchor-summary"
         >
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-[#1E1B2E] bg-white shadow-[2px_2px_0px_#1E1B2E]">
-              <img
-                src={lockedAnchor.previewUrl}
-                alt={copy("Locked character look")}
-                className="h-full w-full object-cover"
-              />
-              <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#1E1B2E] bg-[#0F766E] text-white">
-                <Check className="h-3.5 w-3.5" />
-              </span>
-            </div>
-            <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-[12px]">
+            <img
+              src={lockedAnchor.previewUrl}
+              alt={copy("Locked character look")}
+              className="size-[80px] shrink-0 rounded-[16px] border-2 border-[#1E1B2E] bg-white object-contain shadow-[2px_2px_0px_#1E1B2E]"
+            />
+            <div className="min-w-0 flex-[1_1_14rem] space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-base font-black text-[#0F766E]">
+                <span className="text-sm font-black text-[#0F766E] @min-[20rem]:text-base">
+                  <CheckCircle2 className="me-[6px] inline-block size-[20px]" />
                   {copy("Character Look Locked")}
                 </span>
-                <span className="rounded-full border border-[#1E1B2E]/20 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E1B2E]">
+                <span className="rounded-full border border-[#1E1B2E]/20 bg-white px-[10px] py-0.5 text-[11px] font-extrabold text-[#1E1B2E]">
                   {copy(
                     getStylePresetById(lockedAnchor.styleId)?.nameEn ??
                       activeStyle.nameEn
                   )}
                 </span>
                 {rebateLookId && rebateAmount > 0 && (
-                  <span className="rounded-full bg-[#FFF3C4] border border-[#1E1B2E]/25 px-2.5 py-0.5 text-[11px] font-black text-[#1E1B2E]">
+                  <span className="rounded-full bg-[#FFF3C4] border border-[#1E1B2E]/25 px-[10px] py-0.5 text-[11px] font-black text-[#1E1B2E]">
                     {copy("-{value0} cr rebate ready", { value0: rebateAmount })}
                   </span>
                 )}
@@ -480,9 +476,9 @@ export function CharacterLookbookPanel({
                 if (showExplorerControls && showRefinePanel) changeRefinement({ expanded: false });
                 onComparisonChange({ ...comparison, editing: !showExplorerControls });
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#0F766E]/35 bg-white px-3.5 py-2 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#FFFDF7] cursor-pointer"
+              className="max-w-full rounded-full border border-[#0F766E]/35 bg-white px-3.5 py-2 text-xs font-extrabold text-[#0F766E] hover:border-[#0F766E] hover:bg-[#FFFDF7] cursor-pointer @max-[18rem]:w-full @max-[18rem]:rounded-[16px] @max-[18rem]:px-[6px]"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="me-[6px] inline-block size-3.5" />
               <span>
                 {showExplorerControls
                   ? copy("Done")
@@ -492,7 +488,7 @@ export function CharacterLookbookPanel({
             <button
               type="button"
               onClick={onUnlockAnchor}
-              className="rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-2 text-xs font-bold text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer"
+              className="max-w-full rounded-full border border-[#1E1B2E]/25 bg-white px-3 py-2 text-xs font-bold text-[#645E78] hover:border-[#E04848] hover:text-[#E04848] cursor-pointer @max-[18rem]:w-full @max-[18rem]:rounded-[16px] @max-[18rem]:px-[6px]"
             >
               {copy("Clear Lock")}
             </button>
@@ -500,10 +496,10 @@ export function CharacterLookbookPanel({
               type="button"
               onClick={onProceedToStep2}
               data-testid="lookbook-continue-btn"
-              className="sticker-btn inline-flex items-center gap-1.5 bg-[#0F766E] px-5 py-2.5 text-xs sm:text-sm font-black text-white cursor-pointer"
+              className={`${previewActionClass} bg-[#0F766E] py-2.5 text-white cursor-pointer @min-[32rem]:text-sm`}
             >
               <span>{copy("Next: Direct Expressions")}</span>
-              <ArrowRight className="h-4 w-4 rtl:-scale-x-100" />
+              <ArrowRight className="ms-[6px] rtl:-scale-x-100" />
             </button>
           </div>
         </div>
