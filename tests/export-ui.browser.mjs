@@ -3474,6 +3474,8 @@ test('studio re-quotes a restored draft, keeping an eligible rebate and dropping
   for (const [postCount, cost] of [[1, 12], [2, 14]]) {
     await generate.click();
     await generate.filter({ hasText:`(${cost} Credits)` }).waitFor({ timeout:5000 });
+    const grid = page.getByRole('button', { name:`3 × 3 (9 pcs) ${cost} credits`, exact:true });
+    assert.equal(await grid.getAttribute('aria-description'), postCount === 1 ? '-2 cr rebate' : null);
     const alert = page.getByRole('alert').filter({ hasText:'No credits were charged' });
     await alert.waitFor({ timeout:5000 });
     assert.equal(await alert.evaluate(element => element === document.activeElement), true);
@@ -6919,12 +6921,20 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
   await page.getByTestId('lock-look-btn').click();
   await page.getByTestId('studio-stage-3').waitFor();
   await page.getByTestId('studio-context-pill').waitFor();
+  for (const [name, original, net] of [['4 × 4 (16 pcs)', 15, 13], ['3 × 3 (9 pcs)', 10, 8]]) {
+    const grid = page.getByRole('button', { name:name + ' ' + net + ' credits', exact:true });
+    assert.equal(await grid.getAttribute('aria-description'), '-2 cr rebate');
+    assert.equal(await grid.getByText(String(original), { exact:true }).isVisible(), true);
+    await grid.press('Enter');
+    assert.equal(await page.getByTestId('generate-pack-btn').textContent(), 'Generate HD Pack (' + net + ' Credits)');
+  }
   await page.getByRole('button', { name: /Generate HD Pack \(8 Credits\)/ }).waitFor();
   await page.getByRole('button', { name: /Generate HD Pack \(8 Credits\)/ }).click();
   await page.getByTestId('generation-complete').waitFor();
 
   assert.equal(packRequests.length, 1);
   assert.equal(packRequests[0].rebateLookId, lookIds[0]);
+  assert.equal(packRequests[0].expectedCreditCost, 8);
   assert.equal(packRequests[0].references[0].role, 'character_anchor');
   assert.equal(packRequests[0].references[0].url, anchorUrl);
 
@@ -6940,6 +6950,8 @@ test('studio: character lookbook previews 4 styles, refines, locks anchors, and 
   const generate = page.getByRole('button', { name:/Generate HD Pack/ });
   await createAnotherWithLook(1);
   assert.match(await generate.innerText(), /10 Credits/);
+  const fullPrice = page.getByRole('button', { name:'3 × 3 (9 pcs) 10 credits', exact:true });
+  assert.equal(await fullPrice.getAttribute('aria-description'), null);
   await generate.click();
   await page.getByTestId('generation-complete').waitFor();
   assert.equal(packRequests.length, 2);

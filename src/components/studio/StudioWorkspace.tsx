@@ -3263,6 +3263,7 @@ export function StudioWorkspace({
               <button
                 type="button"
                 onClick={() => handleSelectGridSize("3x3")}
+                aria-description={net3x3Cost < cost3x3 ? copy("-{value0} cr rebate", { value0: cost3x3 - net3x3Cost }) : undefined}
                 className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
                   gridSize === "3x3" ? "sticker-panel-active" : "bg-[#FFFDF7]"
                 }`}
@@ -3274,7 +3275,7 @@ export function StudioWorkspace({
                     <div className="text-[11px] font-bold text-[#645E78]">
                       {net3x3Cost < cost3x3 ? (
                         <>
-                          <span className="line-through opacity-60 me-1">{cost3x3}</span>
+                          <span aria-hidden="true" className="line-through opacity-60 me-1">{cost3x3}</span>
                           <span className="text-[#0F766E] font-black">
                             {net3x3Cost} {copy("credits")}
                           </span>
@@ -3292,6 +3293,7 @@ export function StudioWorkspace({
               <button
                 type="button"
                 onClick={() => handleSelectGridSize("4x4")}
+                aria-description={net4x4Cost < cost4x4 ? copy("-{value0} cr rebate", { value0: cost4x4 - net4x4Cost }) : undefined}
                 className={`sticker-panel flex items-center justify-between p-3.5 text-left cursor-pointer ${
                   gridSize === "4x4" ? "sticker-panel-active" : "bg-[#FFFDF7]"
                 }`}
@@ -3303,7 +3305,7 @@ export function StudioWorkspace({
                     <div className="text-[11px] font-bold text-[#645E78]">
                       {net4x4Cost < cost4x4 ? (
                         <>
-                          <span className="line-through opacity-60 me-1">{cost4x4}</span>
+                          <span aria-hidden="true" className="line-through opacity-60 me-1">{cost4x4}</span>
                           <span className="text-[#0F766E] font-black">
                             {net4x4Cost} {copy("credits")}
                           </span>
