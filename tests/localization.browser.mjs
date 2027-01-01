@@ -605,6 +605,97 @@ test("Studio arrows follow the step order without reversing GIF frames", async s
   }
 });
 
+test("Studio keyboard navigation back through the description keeps Add Photo visible", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 640, height: 360 } });
+  await blockServices(page);
+  await page.goto(new URL("/en/studio", origin).href);
+  const prompt = page.locator("#studio-prompt");
+  const add = page.getByRole("button", { name: "Add Photo", exact: true });
+  await prompt.fill("A kitten");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "150%"; });
+  await page.evaluate(() => document.fonts.ready);
+  const example = prompt.locator("..").getByRole("button").first();
+  for (let pass = 0; pass < 3; pass++) {
+    await example.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await add.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = el.getBoundingClientRect();
+      return el === document.activeElement && box.top >= document.querySelector("header").getBoundingClientRect().bottom + 4 &&
+        box.bottom <= innerHeight - 4;
+    }));
+  }
+});
+
+test("Studio keyboard focus clears both sticky bars without moving a pressed control", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block", hasTouch: true, viewport: { width: 320, height: 740 } });
+  await blockServices(page);
+  await page.goto(new URL("/en/studio", origin).href);
+  const prompt = page.locator("#studio-prompt");
+  await prompt.fill("A sleepy kitten");
+  await prompt.blur();
+  await page.evaluate(() => document.fonts.ready);
+  const tap = await prompt.evaluate(el => {
+    const header = document.querySelector("header").getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    window.scrollBy(0, rect.y + rect.height / 2 - header.bottom);
+    return { x: rect.x + rect.width / 2, y: header.bottom + 16, scroll: scrollY };
+  });
+  await page.touchscreen.tap(tap.x, tap.y);
+  assert.equal(await page.evaluate(() => scrollY), tap.scroll, "a tap must not reposition the textarea");
+  const next = page.getByTestId("step1-next-btn");
+  await next.focus();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  const lastStyle = page.getByTestId("studio-stage-1").getByRole("button").last();
+  assert.ok(await lastStyle.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el === document.activeElement && box.top >= document.querySelector("header").getBoundingClientRect().bottom + 4 &&
+      box.bottom <= document.querySelector('[data-testid="studio-bottom-bar"]').getBoundingClientRect().top - 4;
+  }), "returning from the footer exposes the last style and its focus ring");
+  await next.click();
+  const compare = page.getByTestId("look-mode-style-compare");
+  const variants = page.getByTestId("look-mode-variant-takes");
+  await variants.waitFor();
+
+  // Leave part of the next control under a sticky bar, within the native viewport.
+  const straddle = (action, edge) => action.evaluate((el, edge) => {
+    const boundary = edge === "top"
+      ? document.querySelector("header").getBoundingClientRect().bottom
+      : document.querySelector('[data-testid="studio-bottom-bar"]').getBoundingClientRect().top;
+    const box = el.getBoundingClientRect();
+    window.scrollBy({ top: box.y + box.height / 2 - boundary, behavior: "instant" });
+  }, edge);
+  for (const width of [320, 1024]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const [from, to, edge, key] of [[compare, variants, "bottom", "Tab"], [variants, compare, "top", "Shift+Tab"]]) {
+      await from.focus();
+      await straddle(to, edge);
+      await page.keyboard.press(key);
+      const visible = await to.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const top = document.querySelector("header").getBoundingClientRect().bottom;
+        const bottom = document.querySelector('[data-testid="studio-bottom-bar"]').getBoundingClientRect().top;
+        return el === document.activeElement && el.matches(":focus-visible") &&
+          rect.top >= top + 4 && rect.bottom <= bottom - 4;
+      });
+      assert.ok(visible, `${key} at ${width}px`);
+    }
+  }
+  await straddle(variants, "bottom");
+  const { x, y, width } = await variants.boundingBox();
+  const before = await page.evaluate(() => scrollY);
+  await page.mouse.move(x + width / 2, y + 12);
+  await page.mouse.down();
+  assert.equal(await page.evaluate(() => scrollY), before);
+  await page.mouse.up();
+  assert.equal(await variants.getAttribute("aria-pressed"), "true");
+});
+
 test("Studio bottom actions remain reachable without covering the footer", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ serviceWorkers: "block" });
