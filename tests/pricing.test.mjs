@@ -181,14 +181,25 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
     "@/lib/pack-request-id": packRequestId,
   });
 
-  const checkoutRes = await checkoutRoute.POST(
+  const checkout = expectedUserId => checkoutRoute.POST(
     new Request("https://sticker.example/api/billing/checkout", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ packageId: "pack-starter", locale: "zh" }),
+      body: JSON.stringify({ packageId: "pack-starter", locale: "zh", expectedUserId }),
     })
   );
+  const changed = await checkout("buyer-b");
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).code, "ACCOUNT_CHANGED");
+  for (const invalid of ["", null, 42]) {
+    assert.equal((await checkout(invalid)).status, 400);
+  }
+  assert.equal(capturedCheckoutInput, null);
+  assert.deepEqual((await pg.query("select id from payment_orders")).rows, []);
+
+  const checkoutRes = await checkout("buyer-a");
   assert.equal(checkoutRes.status, 200);
+  assert.equal(capturedCheckoutInput.userId, "buyer-a");
   const { orderId } = await checkoutRes.json();
   assert.ok(capturedCheckoutInput.successUrl.includes(`checkout=success&orderId=${orderId}`));
 
