@@ -6115,6 +6115,42 @@ test('studio only bills a custom comparison after all four styles are selected',
   }
 });
 
+test('studio keeps the selected badge off the artwork and full candidate names visible', async suite => {
+  const { page, exploreRequests, packRequests } = await openLookbook(suite);
+  await page.getByTestId('generate-look-btn').click();
+  await page.getByTestId('look-candidate-3').waitFor();
+  const cards = page.locator('[data-testid^="look-candidate-"]');
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, size, columns] of [[1280, 100, 4], [640, 100, 2], [390, 100, 2], [320, 200, 1]]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, size);
+    const positions = await cards.evaluateAll(items => items.map(card => card.offsetLeft));
+    assert.equal(new Set(positions).size, columns);
+    const heights = await cards.evaluateAll(items => items.map(card => card.offsetHeight));
+    for (const index of [1, 3, 2, 0]) {
+      const card = cards.nth(index);
+      await card.press('Enter');
+      assert.equal(await card.getAttribute('aria-pressed'), 'true');
+      assert.equal(await cards.and(page.locator('[aria-pressed=true]')).count(), 1);
+      const name = await card.locator('img').getAttribute('alt');
+      assert.equal(await card.getAttribute('aria-label'), name);
+      const label = card.getByText(name, { exact: true });
+      assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), name);
+      const image = await card.locator('img').boundingBox();
+      const selected = await card.getByText('Selected', { exact: true }).boundingBox();
+      const box = await card.boundingBox();
+      assert.ok(Math.abs(image.width - image.height) <= 1);
+      assert.ok(selected.y >= image.y + image.height - 1);
+      assert.ok(selected.x >= box.x && selected.x + selected.width <= box.x + box.width + 1);
+      assert.ok(selected.y + selected.height <= box.y + box.height + 1);
+      assert.deepEqual(await cards.evaluateAll(items => items.map(card => card.offsetHeight)), heights);
+    }
+  }
+  assert.equal(exploreRequests.length, 1);
+  assert.equal(packRequests.length, 0);
+});
+
 for (const variants of [false, true]) {
   test('studio keeps the submitted ' + (variants ? 'variants' : 'styles') + ' when a receipt echoes a different layout', async suite => {
     const { page, exploreRequests, packRequests, lookIds } = await openLookbook(suite, {

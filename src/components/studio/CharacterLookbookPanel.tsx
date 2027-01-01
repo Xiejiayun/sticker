@@ -751,7 +751,7 @@ export function CharacterLookbookPanel({
       {/* Interactive Candidate Review Stage (focused: collapses once locked unless user clicks Try Another Look) */}
       {activeEntry && activeCandidates.length > 0 && !exploring && !previewRecovery && (!lockedAnchor || showExplorerControls) && (
         <div
-          className="rounded-2xl border-2 border-[#1E1B2E] bg-white p-4 sm:p-5 space-y-4 shadow-[4px_4px_0px_#1E1B2E]"
+          className="@container space-y-4 rounded-2xl border-2 border-[#1E1B2E] bg-white p-[8px] shadow-[4px_4px_0px_#1E1B2E] @min-[20rem]:p-4 @min-[32rem]:p-5"
           data-testid="look-review-stage"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -794,10 +794,10 @@ export function CharacterLookbookPanel({
 
           {/* Candidate Cards */}
           <div
-            className={`grid gap-3 ${
+            className={`grid grid-cols-1 gap-3 ${
               activeCandidates.length === 1
-                ? "max-w-xs mx-auto grid-cols-1"
-                : "grid-cols-2 sm:grid-cols-4"
+                ? "mx-auto max-w-xs"
+                : "@min-[16rem]:grid-cols-2 @min-[38rem]:grid-cols-4"
             }`}
           >
             {activeCandidates.map((cand) => {
@@ -807,6 +807,8 @@ export function CharacterLookbookPanel({
                   key={`${activeEntry.lookId}-${cand.cellIndex}`}
                   type="button"
                   aria-pressed={selected}
+                  aria-label={cand.label}
+                  aria-describedby={cand.hint ? `look-hint-${cand.cellIndex}` : undefined}
                   data-testid={`look-candidate-${cand.cellIndex}`}
                   onClick={() => {
                     onSelectCandidate(cand.cellIndex);
@@ -814,34 +816,36 @@ export function CharacterLookbookPanel({
                       onStyleChange(cand.styleId);
                     }
                   }}
-                  className={`sticker-panel group overflow-hidden text-left transition-all cursor-pointer ${
+                  className={`sticker-panel group flex flex-col overflow-hidden text-start transition-all cursor-pointer ${
                     selected
                       ? "sticker-panel-active -translate-y-0.5 ring-2 ring-[#E04848]"
                       : "bg-[#FFFDF7] hover:bg-white"
                   }`}
                 >
-                  <div className="relative aspect-square w-full overflow-hidden border-b border-[#1E1B2E]/15 bg-white">
+                  <div className="w-full overflow-hidden border-b border-[#1E1B2E]/15 bg-white p-[3%]">
                     <img
                       src={cand.previewUrl}
                       alt={cand.label}
-                      className="h-full w-full object-contain p-1 transition-transform duration-200 group-hover:scale-105"
+                      className="aspect-square w-full object-contain transition-transform duration-200 group-hover:scale-105"
                     />
-                    {selected && (
-                      <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border-2 border-[#1E1B2E] bg-[#E04848] px-2 py-0.5 text-[10px] font-black text-white shadow-[1.5px_1.5px_0px_#1E1B2E]">
-                        <Check className="h-3 w-3" />
-                        {copy("Selected")}
-                      </span>
-                    )}
                   </div>
-                  <div className="p-2.5">
-                    <div className="truncate text-xs font-black text-[#1E1B2E]">
+                  <div className="flex w-full flex-1 flex-col gap-[4px] p-[8px]">
+                    <div className="text-xs font-black text-[#1E1B2E]">
                       {cand.label}
                     </div>
                     {cand.hint && (
-                      <div className="mt-0.5 line-clamp-1 text-[10px] font-medium text-[#645E78]">
+                      <div id={`look-hint-${cand.cellIndex}`} className="text-[10px] font-medium text-[#645E78]">
                         {cand.hint}
                       </div>
                     )}
+                    <div aria-hidden="true" className="mt-auto flex flex-wrap items-center justify-between gap-[4px] pt-[4px]">
+                      <bdi dir="ltr" className="text-[11px] font-black text-[#645E78]">#{cand.cellIndex + 1}</bdi>
+                      {/* Reserve the same space on every card so changing the selection never moves a row. */}
+                      <span className={`inline-flex items-center gap-[4px] rounded-full bg-coral-dark px-[7px] py-[3px] text-[10px] font-black text-white ${selected ? "" : "invisible"}`}>
+                        <Check className="size-[12px] shrink-0" />
+                        {copy("Selected")}
+                      </span>
+                    </div>
                   </div>
                 </button>
               );
