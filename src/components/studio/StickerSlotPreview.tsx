@@ -187,7 +187,7 @@ export const StickerSlotPreview = memo(function StickerSlotPreview({
   return (
     <div
       data-testid={`slot-preview-${slotIndex}`}
-      className={`relative flex h-32 w-full flex-col items-center justify-center overflow-hidden rounded-xl border transition-colors ${
+      className={`relative flex min-h-32 w-full flex-col items-center justify-center gap-[10px] overflow-hidden rounded-xl border px-[6px] pt-[18px] pb-[8px] transition-colors ${
         darkBg ? "border-white/15" : "border-[#1E1B2E]/15"
       }`}
       style={{
@@ -214,7 +214,7 @@ export const StickerSlotPreview = memo(function StickerSlotPreview({
           <div
             className="relative flex items-center justify-center transition-transform duration-200"
             style={{
-              transform: `translateY(${hasVisibleCaption ? -10 : 0}px) rotate(${mood.tiltDeg}deg)`,
+              transform: `rotate(${mood.tiltDeg}deg)`,
             }}
           >
             <div
@@ -290,12 +290,12 @@ export const StickerSlotPreview = memo(function StickerSlotPreview({
           {/* Live sticker caption preview in selected font */}
           {hasVisibleCaption && (
             <div
-              className="pointer-events-none absolute inset-x-1.5 bottom-1.5 flex justify-center"
+              className="pointer-events-none relative flex w-full justify-center"
               data-testid={`slot-preview-caption-${slotIndex}`}
             >
               <span
                 dir="auto"
-                className={`max-w-full truncate px-1.5 leading-tight ${captionSizeClass}`}
+                className={`max-w-full px-1.5 text-center leading-tight [overflow-wrap:anywhere] ${captionSizeClass}`}
                 style={{
                   fontFamily: resolvedFont.cssFontFamily,
                   fontWeight: resolvedFont.fontWeight,
