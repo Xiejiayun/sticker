@@ -172,6 +172,7 @@ test("GET /api/credits?summary=1 skips ledger query while preserving full defaul
   const sum1 = await creditsRoute.GET(new Request(`${ORIGIN}/api/credits?summary=1`));
   assert.equal(sum1.status, 200);
   const sum1Body = await sum1.json();
+  assert.equal(sum1Body.userId, "user-a");
   assert.equal(sum1Body.balance, 42);
   assert.deepEqual(sum1Body.ledger, []);
   assert.deepEqual(sum1Body.gridCosts, { "3x3": 10, "4x4": 15 });
@@ -193,6 +194,7 @@ test("GET /api/credits?summary=1 skips ledger query while preserving full defaul
   const full = await creditsRoute.GET(new Request(`${ORIGIN}/api/credits`));
   assert.equal(full.status, 200);
   const fullBody = await full.json();
+  assert.equal(fullBody.userId, "user-a");
   assert.equal(fullBody.balance, 42);
   assert.deepEqual(fullBody.ledger, sampleLedger);
   assert.equal(ledgerCalls, 1);

@@ -16,6 +16,7 @@ import {
   createCreditsSnapshotUpdater,
   getCachedCreditsBalance,
   getCachedStudioCosts,
+  hasWalletAccountChanged,
   isCreditCost,
   type CreditSnapshot,
   subscribeCreditsBalance,
@@ -145,6 +146,28 @@ function revealCheckoutError(actions: HTMLDivElement | null) {
 export function PricingClient(props: PricingClientProps) {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
+  const changed = useSyncExternalStore(subscribeCreditsBalance, () => hasWalletAccountChanged(userId), () => false);
+  const copy = useCopy();
+  useLayoutEffect(() => {
+    // The footer can keep the old scroll offset after the wallet disappears.
+    if (changed && document.activeElement === document.body) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [changed]);
+  if (changed) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 px-[min(1rem,5vw)] py-[min(3rem,8vh)] text-center wrap-anywhere">
+        <p role="alert" className="text-balance text-base font-bold text-[#1E1B2E]">
+          {copy("Your account has changed. Reload the page to continue.")}
+        </p>
+        <button
+          type="button"
+          className="sticker-btn min-h-11 max-w-full cursor-pointer bg-[#FFF3C4] px-[min(1.5rem,5vw)] py-2 text-sm font-extrabold"
+          onClick={() => window.location.reload()}
+        >
+          {copy("Reload page")}
+        </button>
+      </div>
+    );
+  }
   // Clear the previous receipt and history before the next buyer's first render.
   const key = JSON.stringify([userId, props.checkoutStatus, props.checkoutOrderId]);
   return <AccountPricing key={key} {...props} userId={userId} />;
@@ -238,6 +261,7 @@ function AccountPricing({
           if (isCreditCost(data.gridCosts?.["3x3"])) setGridCost3x3(data.gridCosts["3x3"]);
           if (isCreditCost(data.gridCosts?.["4x4"])) setGridCost4x4(data.gridCosts["4x4"]);
         }
+        if (data.userId !== undefined && data.userId !== userId) return;
         setLedger(readLedger(data.ledger));
 
         if (orderId) {

@@ -25,6 +25,7 @@ import {
   getCachedCreditsBalance,
   getCachedIsAdmin,
   getCachedStudioCosts,
+  hasWalletAccountChanged,
   invalidateCreditsCache,
   refreshUnconfirmedBalance,
   resetCreditsStore,
@@ -661,6 +662,32 @@ test("a late transaction balance cannot replace a newer wallet snapshot, even af
   assert.equal(await offline, null);
   assert.equal(getCachedCreditsBalance("owner"), 80);
   assert.deepEqual(seen, [72, 75, null, null, 80]);
+});
+
+test("the wallet waits for the session after a read identifies another account", t => {
+  const owner = "owner", other = "other";
+  resetCreditsStore(owner);
+  t.after(() => resetCreditsStore());
+  const initial = { userId: owner, balance: 42, gridCosts: { "3x3": 11, "4x4": 15 }, lookExploreCost: 3, isAdmin: true };
+  const changed = { ...initial, userId: other, balance: 75, isAdmin: false };
+  assert.equal(createCreditsSnapshotUpdater(owner)(initial), 42);
+  const late = createCreditsSnapshotUpdater(owner);
+  assert.equal(createCreditsSnapshotUpdater(owner)(changed), null);
+  assert.equal(hasWalletAccountChanged(owner), true);
+  assert.equal(getCachedIsAdmin(owner), false);
+  assert.equal(getCachedStudioCosts(owner), null);
+  setCachedBalance(90, owner);
+  setCachedBalance(91, other);
+  assert.equal(getCachedCreditsBalance(owner), null);
+  assert.equal(getCachedCreditsBalance(other), null);
+
+  resetCreditsStore(other);
+  assert.equal(hasWalletAccountChanged(owner), false);
+  assert.equal(createCreditsSnapshotUpdater(other)(changed), 75);
+  assert.equal(late(initial), null);
+  assert.equal(getCachedCreditsBalance(other), 75);
+  assert.equal(getCachedIsAdmin(other), false);
+  assert.equal(hasWalletAccountChanged(other), false);
 });
 
 test("overlapping wallet reads compare SQL times and cannot undo a write or account change", t => {
