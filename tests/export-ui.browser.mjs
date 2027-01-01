@@ -5071,6 +5071,60 @@ test('exporter: dragging stickers reorders cards, chat ZIP, WeChat bundle, and r
   assert.equal(await page.getByTestId('sticker-card-8').getAttribute('data-sticker-cell'), '8');
 });
 
+test('studio keeps grid prices, caption language and font choices readable with enlarged text', async suite => {
+  const page = await browserFixture(suite);
+  await page.route('**/api/credits?summary=1', route => route.fulfill({ json:{
+    balance:2147483647, gridCosts:{ '3x3':1073741823, '4x4':2147483647 }, lookExploreCost:2,
+  } }));
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.locator('#studio-prompt').fill('A cat with a scarf');
+  await page.getByTestId('step1-skip-to-pack-btn').click();
+  const small = page.getByRole('button', { name:'3 × 3 (9 pcs) 1073741823 credits', exact:true });
+  const large = page.getByRole('button', { name:'4 × 4 (16 pcs) 2147483647 credits', exact:true });
+  const language = page.getByLabel('Sticker Captions', { exact:true });
+  await language.selectOption('id');
+  await page.setViewportSize({ width:320, height:640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await page.mouse.move(0, 0);
+  assert.equal(await small.getAttribute('aria-pressed'), 'true');
+  await large.press('Space');
+  assert.equal(await large.getAttribute('aria-pressed'), 'true');
+  assert.equal(await small.getAttribute('aria-pressed'), 'false');
+  assert.match(await page.getByTestId('generate-pack-btn').textContent(), /2147483647 Credits/);
+  for (const [grid, amount] of [[small, '1073741823'], [large, '2147483647']]) {
+    assert.ok(await grid.getByText(amount, { exact:true }).evaluate(price => {
+      const button = price.closest('button');
+      const range = document.createRange();
+      range.selectNodeContents(price);
+      return range.getClientRects().length === 1 && button.scrollWidth <= button.clientWidth + 1 &&
+        button.querySelector('svg').getBoundingClientRect().width >= 12;
+    }));
+  }
+
+  await language.focus();
+  assert.ok(await language.evaluate(select => {
+    const control = select.parentElement;
+    const label = control.querySelector('bdi');
+    return label.innerText === 'Bahasa Indonesia' && label.clientWidth > 0 &&
+      label.scrollWidth <= label.clientWidth + 1 && control.scrollWidth <= control.clientWidth + 1 &&
+      getComputedStyle(control).outlineStyle !== 'none';
+  }));
+  const fonts = page.getByRole('group', { name:'Caption Font', exact:true }).getByRole('button');
+  assert.equal(await fonts.count(), 6);
+  assert.ok(await fonts.evaluateAll(buttons => buttons.every(button =>
+    button.querySelector('span').getBoundingClientRect().width >= 10 &&
+    [button, ...button.querySelectorAll('div, span')].every(el =>
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+    )
+  )));
+  await fonts.last().press('Enter');
+  await language.selectOption('none');
+  assert.equal(await fonts.count(), 0);
+  await language.selectOption('ar');
+  assert.equal(await fonts.last().getAttribute('aria-pressed'), 'true');
+  assert.equal(await large.getAttribute('aria-pressed'), 'true');
+});
+
 test('studio: caption font picker and per-slot rough style previews update live and submit chosen font', async suite => {
   const requests = [];
   const page = await browserFixture(suite, (route, pack) => {
