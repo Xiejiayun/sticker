@@ -1,45 +1,67 @@
 "use client";
 
-import { useRef, type ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps, type RefObject } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+const HOVER_DELAY_MS = 80;
+
+function clearTimer(timer: RefObject<number | undefined>) {
+  window.clearTimeout(timer.current);
+  timer.current = undefined;
+}
+
 export function NavigationLink(props: ComponentProps<typeof Link>) {
   const router = useRouter();
-  const hoveredHref = useRef<string | null>(null);
-  const { href } = props;
-  if (
-    props.prefetch !== undefined || typeof href !== "string" ||
-    (href !== "/studio" && href !== "/auth" && !href.startsWith("/packs/view?"))
-  ) {
+  const { href, prefetch } = props;
+  const hovered = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  function cancelHover() {
+    clearTimer(timer);
+    hovered.current = false;
+  }
+
+  useEffect(() => cancelHover, [href, prefetch]);
+
+  if (prefetch !== undefined || typeof href !== "string" || !href.startsWith("/") || href.startsWith("//")) {
     return <Link {...props} />;
   }
 
-  // Populate the router cache during the event. Re-enabling viewport prefetch
-  // after a render can issue a second request after navigation has started.
+  // Warm the router directly so navigation can reuse the same request.
+  const prefetchNow = () => {
+    clearTimer(timer);
+    router.prefetch(href);
+  };
+
   return (
     <Link
       {...props}
       prefetch={false}
       onMouseMove={(event) => {
-        // WebKit can fire mouseenter when a link replaces the sign-out button
-        // under a stationary cursor. Wait for movement, once per visit.
-        if (hoveredHref.current !== href) {
-          hoveredHref.current = href;
-          router.prefetch(href);
+        // WebKit can report movement as a dialog closes under a stationary
+        // pointer. Ignore brief passes and schedule only once per visit.
+        if (!hovered.current) {
+          hovered.current = true;
+          timer.current = window.setTimeout(prefetchNow, HOVER_DELAY_MS);
         }
         props.onMouseMove?.(event);
       }}
       onMouseLeave={(event) => {
-        hoveredHref.current = null;
+        cancelHover();
         props.onMouseLeave?.(event);
       }}
+      onClick={(event) => {
+        // WebKit can navigate without focusing the link first.
+        clearTimer(timer);
+        props.onClick?.(event);
+      }}
       onFocus={(event) => {
-        router.prefetch(href);
+        prefetchNow();
         props.onFocus?.(event);
       }}
       onTouchStart={(event) => {
-        router.prefetch(href);
+        prefetchNow();
         props.onTouchStart?.(event);
       }}
     />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { NavigationLink as Link } from "@/components/NavigationLink";
 import { useTranslations } from "next-intl";
 import { useCopy } from "@/i18n/useCopy";
 import { signIn } from "@/lib/auth-client";

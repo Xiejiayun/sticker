@@ -1,6 +1,6 @@
 import { createCopy } from "@/i18n/copy";
 import { getMessages } from "next-intl/server";
-import Link from "next/link";
+import { NavigationLink as Link } from "@/components/NavigationLink";
 import { setRequestLocale } from "next-intl/server";
 import { ArrowLeft, FileText, Mail } from "lucide-react";
 import { BRAND } from "@/config/brand";

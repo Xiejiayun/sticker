@@ -98,6 +98,57 @@ test("static controls wait for hydration before accepting the first interaction"
   assert.equal(page.url(), target.href);
 });
 
+test("public links wait for intent even when the menu or footer appears", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 720 } });
+  await blockServices(page);
+  const routes = [];
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.searchParams.has("_rsc")) routes.push(url.pathname);
+  });
+
+  await page.goto(new URL("/terms", origin).href);
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const menu = page.getByRole("navigation", { name: "Mobile navigation" });
+  await menu.waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(routes, []);
+  await menu.locator('a[href="/packs"]').evaluate(link => {
+    link.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  await menu.waitFor({ state: "detached" });
+  const privacy = page.locator('footer a[href="/privacy"]');
+  await privacy.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  assert.deepEqual(routes, []);
+
+  const [prefetch] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === "/privacy"),
+    privacy.hover(),
+  ]);
+  assert.equal(prefetch.isNavigationRequest(), false);
+  await privacy.press("Enter");
+  await page.waitForURL(new URL("/privacy", origin).href);
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(routes, ["/privacy"]);
+
+  await page.goto(new URL("/auth", origin).href);
+  const terms = page.locator('main a[href="/terms"]');
+  await terms.waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(routes, ["/privacy"]);
+  await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === "/terms"),
+    terms.focus(),
+  ]);
+  assert.deepEqual(routes, ["/privacy", "/terms"]);
+  assert.deepEqual(errors, []);
+});
+
 test("guest sign-in links wait for intent and share the request with navigation", async suite => {
   const browser = await launchBrowser(suite);
   const page = await browser.newPage({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -110,6 +161,7 @@ test("guest sign-in links wait for intent and share the request with navigation"
 
   for (const [path, selector, action] of [
     ["/terms", "header", "hover"],
+    ["/privacy", "header", "click"],
     ["/packs/view?id=11111111-2222-4333-8444-555555555555", "main", "focus"],
     ["/packs", "main", "tap"],
   ]) {
@@ -121,6 +173,8 @@ test("guest sign-in links wait for intent and share the request with navigation"
     assert.equal(reads, 0, `Unexpected login prefetch on ${path}`);
     if (action === "tap") {
       await link.tap();
+    } else if (action === "click") {
+      await link.click();
     } else {
       const [prefetch] = await Promise.all([
         page.waitForRequest(isAuthRequest, { timeout: 5000 }),
@@ -131,6 +185,7 @@ test("guest sign-in links wait for intent and share the request with navigation"
     }
     await page.waitForURL(new URL("/auth", origin).href);
     await page.getByRole("button", { name: "Continue with Google" }).waitFor();
+    if (action === "click") await page.waitForLoadState("networkidle");
     assert.equal(reads, 1, `Unexpected request count after ${action}`);
     await page.mouse.move(0, 0);
   }
