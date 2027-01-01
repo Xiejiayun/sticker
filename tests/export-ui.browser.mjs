@@ -3907,6 +3907,9 @@ for (const remix of [false, true]) {
     await page.reload();
     await selectedStyle(/Flat Vector Sticker/).waitFor({ timeout:5000 });
     await page.goto(new URL('/en/privacy', origin).href);
+    // Finish the signed-in visit before navigating away. WebKit can report a session fetch started during unload as a page error.
+    await page.getByRole('heading', { name:'Privacy Policy', level:1 }).waitFor();
+    await page.getByRole('link', { name:`Credits: 100 · ${user.name}`, exact:true }).waitFor();
     await page.goto(link.href);
     if (remix) {
       await page.getByTestId('studio-stage-3').waitFor();
