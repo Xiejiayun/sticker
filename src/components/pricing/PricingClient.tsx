@@ -18,6 +18,7 @@ import {
   getCachedStudioCosts,
   hasWalletAccountChanged,
   isCreditCost,
+  markWalletAccountChanged,
   type CreditSnapshot,
   subscribeCreditsBalance,
 } from "@/lib/credits-client";
@@ -319,15 +320,20 @@ function AccountPricing({
         method: "POST",
         signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ packageId, locale }),
+        body: JSON.stringify({ packageId, locale, expectedUserId: userId }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
         checkoutUrl?: string;
+        code?: string;
         error?: string;
       };
 
       signal.throwIfAborted();
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        markWalletAccountChanged(userId);
+        return finish(null);
+      }
       if (!res.ok || !data.checkoutUrl) {
         return finish(errorCopy(copy, data.error, "Failed to start checkout"));
       }

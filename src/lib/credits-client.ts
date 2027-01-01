@@ -144,6 +144,10 @@ export function hasWalletAccountChanged(userId: string | null): boolean {
   return userId !== null && userId === changedAccount;
 }
 
+export function markWalletAccountChanged(userId: string): void {
+  if (userId && userId === cachedUserId) clearWallet(null, userId);
+}
+
 function clearWallet(userId: string | null, previousAccount: string | null) {
   invalidateCreditsCache();
   cachedUserId = userId;
@@ -163,7 +167,7 @@ export function createCreditsSnapshotUpdater(userId: string) {
     // Another tab may have switched accounts before the session hook refreshed.
     // Never select the new owner from the response. Older Workers omitted userId.
     if (data.userId !== undefined && data.userId !== userId) {
-      clearWallet(null, userId);
+      markWalletAccountChanged(userId);
       return null;
     }
     if (!isCreditBalance(data.balance)) return null;

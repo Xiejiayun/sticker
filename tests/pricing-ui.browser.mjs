@@ -592,6 +592,31 @@ test("checkout stays locked through navigation and recovers on return or cancell
   assert.deepEqual(purchases, ["pack-starter", "pack-creator", "pack-studio"]);
 });
 
+test("checkout verifies the displayed buyer and hides the wallet only on an account conflict", { timeout: 30_000 }, async t => {
+  const requests = [];
+  const page = await mountPricing(t, route => route.fulfill({ json: {
+    userId: "owner", balance: 42, isAdmin: true,
+    ledger: [{ id: "one", type: "ADJUSTMENT", delta: 42, note: "Owner entry", createdAt: "2026-01-01" }],
+  } }), { onCheckout: route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: requests.length === 1 ? {} : { code: "ACCOUNT_CHANGED" } });
+  } });
+  await page.getByText("Owner entry").waitFor();
+  const buy = page.getByRole("button", { name: "Buy Now" }).first();
+  await buy.click();
+  await page.getByText("Failed to start checkout").waitFor();
+  const expected = { packageId: "pack-starter", locale: "en", expectedUserId: "owner" };
+  assert.deepEqual(requests, [expected]);
+  assert.equal((await page.evaluate(() => window.readWallet())).balance, 42);
+
+  await buy.click();
+  await page.getByRole("alert").filter({ hasText: /account has changed/ }).waitFor({ timeout: 4000 });
+  assert.deepEqual(requests, [expected, expected]);
+  assert.doesNotMatch(await page.locator("body").innerText(), /Owner entry|Current Balance|Buy Now/);
+  assert.deepEqual(await page.evaluate(() => window.readWallet()), { balance: null, costs: null, admin: false });
+  assert.ok(await page.getByRole("button", { name: "Reload page" }).isEnabled());
+});
+
 test("an old checkout cannot disable purchases or redirect a new buyer", { timeout: 30_000 }, async t => {
   let owner = "owner";
   const started = Promise.withResolvers();

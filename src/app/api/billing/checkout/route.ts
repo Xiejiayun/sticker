@@ -14,6 +14,7 @@ const CHECKOUT_RATE_LIMIT = { limit: 15, windowMs: 60_000 };
 
 const CheckoutSchema = z.object({
   packageId: z.string().min(1),
+  expectedUserId: z.string().min(1).optional(),
   locale: z.enum(CAPTION_LANGUAGES).default("en"),
 });
 
@@ -33,6 +34,11 @@ export async function POST(request: Request) {
   const parsed = CheckoutSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid checkout request" }, { status: 400 });
+  }
+
+  // Older clients omit the buyer. Only the server session can own the order.
+  if (parsed.data.expectedUserId !== undefined && parsed.data.expectedUserId !== session.user.id) {
+    return NextResponse.json({ error: "Account changed", code: "ACCOUNT_CHANGED" }, { status: 409 });
   }
 
   const pkg = getCreditPackageById(parsed.data.packageId);

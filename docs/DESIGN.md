@@ -518,6 +518,7 @@ flowchart LR
 
 #### 当前实现（`src/lib/payment/`）
 
+- 定价页提交购买时带上当前显示的 `expectedUserId`。若与服务端会话不符，返回 `409 ACCOUNT_CHANGED`，不创建订单或支付会话。页面隐藏原钱包并提示刷新，不自动重试。旧版客户端可省略该字段，订单归属始终由服务端会话决定。
 - `POST /api/billing/checkout` 校验登录态与服务端套餐 ID，创建 `payment_orders(PENDING)` 快照后由 `StripePaymentProvider` 创建一次性 Checkout Session，透传当前 `locale`（Arabic/Hindi 由 Stripe 自动协商支持语言），并把 `orderId` 写入 metadata。
 - `POST /api/webhooks/stripe` 对原始请求体做 Stripe Webhook 验签，确认 `checkout.session.completed` 且 `payment_status === "paid"` 后，调用 `settlePaidOrderAndGrantCredits` 原子转 `PAID` 并入账积分。定价页回跳后轮询 `GET /api/credits` 核实真实 `PURCHASE` 流水后再提示到账。
 - 订单号按标准 UUID 小写形式核对。仅当前用户的 `PAID` 订单与同一订单的正数购买流水等额时，接口才标记已入账。页面同时核对回执订单号、状态和积分数。只有待付款时自动轮询，回执缺失或矛盾时可手动重查原订单。已确认的订单金额与当前可用余额分开显示。
