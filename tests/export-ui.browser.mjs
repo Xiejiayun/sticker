@@ -4227,6 +4227,46 @@ test('studio preserves custom text through wordless action edits but respects ex
   assert.equal(await pose.inputValue(), '');
 });
 
+test('studio action library can scroll to a search result with enlarged text', async suite => {
+  const page = await browserFixture(suite);
+  await page.goto(new URL('/en/studio', origin).href);
+  await page.getByTestId('studio-credit-balance').waitFor();
+  await page.locator('#studio-prompt').fill('A sleepy cat');
+  await page.getByTestId('stepper-step-3').press('Enter');
+  await page.getByTestId('toggle-slot-editor-btn').press('Enter');
+  await page.setViewportSize({ width:320, height:640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  const opener = page.getByRole('button', { name:'Pick library action for slot 1', exact:true });
+  await opener.click();
+  const library = page.getByRole('dialog');
+  const search = library.getByRole('searchbox');
+  assert.ok(await search.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el === document.activeElement && el.contains(document.elementFromPoint(
+      box.x + box.width / 2, box.y + box.height / 2
+    ));
+  }));
+  const all = library.getByRole('button', { name:/^All \(\d+\)$/ });
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await page.keyboard.insertText('记得带伞');
+  const result = library.getByRole('button', { name:/Umbrella!/ });
+  await result.waitFor({ state:'attached' });
+
+  // A locator click would scroll even an overflow-hidden panel on the user's behalf.
+  const card = await library.locator('.sticker-card').boundingBox();
+  await page.mouse.move(card.x + card.width / 2, card.y + 64);
+  await page.mouse.wheel(0, Math.ceil(card.height * 2));
+  await page.waitForFunction(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }, await result.elementHandle(), { timeout:5000 });
+  const box = await result.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await library.waitFor({ state:'detached' });
+  assert.match(await page.getByTestId('slot-preview-0').innerText(), /☔/);
+  assert.ok(await opener.evaluate(el => el === document.activeElement));
+});
+
 test('studio keeps the action library search when the credit balance arrives late', async suite => {
   const page = await browserFixture(suite);
   const balance = Promise.withResolvers();
