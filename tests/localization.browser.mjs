@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { launchBrowser } from "./launch-browser.mjs";
 import { getLookExploreCreditCost } from "../src/config/pricing.ts";
+import { STYLE_PRESETS } from "../src/config/styles.ts";
 import { THEME_PACKS } from "../src/config/themes.ts";
 import { getLocaleDirection, supportedLocales } from "../src/i18n/locales.ts";
 import { createCopy } from "../src/i18n/copy.ts";
@@ -513,6 +514,42 @@ test("Studio photo roles have room for the longest localized option", async suit
     });
     assert.ok(fits, `French photo role at ${size}%`);
     assert.equal(await role.inputValue(), "pet");
+  }
+});
+
+test("Studio names style previews in the current language and exposes both selections", async suite => {
+  const browser = await launchBrowser(suite);
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  await blockServices(page);
+  await page.addInitScript(key => sessionStorage.removeItem(key), studioDraftKey(null));
+  for (const locale of ["en", "zh", "ar"]) {
+    const copy = createCopy(JSON.parse(await readFile(new URL(`../src/messages/${locale}.json`, import.meta.url), "utf8")));
+    await page.goto(new URL(`/${locale}/studio?style=doodle-meme`, origin).href);
+    const stage = page.getByTestId("studio-stage-1");
+    const filters = stage.getByRole("group", { name: copy("Style category filter") });
+    const all = filters.getByRole("button", { name: copy("All ({value0})", { value0: STYLE_PRESETS.length }), exact: true });
+    const illustration = filters.getByRole("button", { name: copy("Illustration"), exact: true });
+    await filters.waitFor();
+    assert.equal(await all.getAttribute("aria-pressed"), "true");
+    assert.equal(await illustration.getAttribute("aria-pressed"), "false");
+    for (const style of STYLE_PRESETS) {
+      const name = copy(style.nameEn);
+      const card = stage.getByRole("button", { name, exact: true });
+      assert.equal(await card.getAttribute("aria-pressed"), String(style.id === "doodle-meme"), name);
+      assert.equal(await card.locator("img").getAttribute("alt"), copy("{value0} style preview", { value0: name }));
+      assert.equal(await card.evaluate(el => document.getElementById(el.getAttribute("aria-describedby"))?.textContent),
+        copy(style.taglineEn), name);
+    }
+    await illustration.press("Enter");
+    assert.equal(await all.getAttribute("aria-pressed"), "false");
+    assert.equal(await illustration.getAttribute("aria-pressed"), "true");
+    const chibi = stage.getByRole("button", { name: copy("Chibi Hand-Drawn"), exact: true });
+    await chibi.press("Space");
+    assert.equal(await chibi.getAttribute("aria-pressed"), "true");
+    await all.click();
+    assert.equal(await chibi.getAttribute("aria-pressed"), "true");
+    assert.equal(await stage.getByRole("button", { name: copy("Meme Doodle"), exact: true }).getAttribute("aria-pressed"), "false");
+    assert.equal(await filters.getByRole("button", { pressed: true }).count(), 1);
   }
 });
 
