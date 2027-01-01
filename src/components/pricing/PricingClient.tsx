@@ -112,7 +112,7 @@ function AccountPricing({
   const currency = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", currencyDisplay: "code" });
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
 
-  function ledgerNote(item: LedgerEntry): string | null {
+  function ledgerNote(item: LedgerEntry) {
     const note = item.note;
     if (!note || item.type === "ADJUSTMENT") return note;
     if (note === "Welcome signup bonus credits") return copy("Signup Bonus");
@@ -130,7 +130,7 @@ function AccountPricing({
     }
     if (note.startsWith("Character lookbook ")) return copy("Pack Generation");
     const refund = note.match(/^Auto refund for failed (?:pack|character look) ([\w-]+)$/);
-    if (refund) return `${copy("Auto Refund")} · ${refund[1]}`;
+    if (refund) return <>{copy("Auto Refund")} · <bdi dir="ltr">{refund[1]}</bdi></>;
     if (/^Generate store (cover|icon|banner|reward_guide|reward_thanks) \([\w-]+\) for pack [\w-]+$/.test(note)) return copy("Store assets");
     if (/^Auto refund for failed store (cover|icon|banner|reward_guide|reward_thanks) generation$/.test(note)) return `${copy("Auto Refund")} · ${copy("Store assets")}`;
     // Historical or manually authored notes retain their original wording.
@@ -274,19 +274,19 @@ function AccountPricing({
         setConfirmState("confirming");
         setConfirmAttempt((n) => n + 1);
       }}
-      className="sticker-btn bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer"
+      className="sticker-btn max-w-full bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#1E1B2E] cursor-pointer"
     >
       {copy("Recheck")}
     </button>
   );
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 space-y-10">
+    <div className="@container mx-auto max-w-5xl space-y-10 px-[min(1rem,5vw)] py-12 wrap-anywhere sm:px-6">
       {/* Checkout feedback banners (verified against owner's settled order & ledger) */}
       {checkoutStatus === "success" && confirmState === "confirming" && (
         <div
           role="status"
-          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-[min(1.25rem,4vw)] py-3.5 text-sm font-extrabold text-[#1E1B2E]"
         >
           <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#FB5607]" />
           <span>
@@ -298,7 +298,7 @@ function AccountPricing({
       {typeof confirmState === "object" && (
         <div
           role="status"
-          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2EC4B6] bg-[#E8FAF8] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2EC4B6] bg-[#E8FAF8] px-[min(1.25rem,4vw)] py-3.5 text-sm font-extrabold text-[#1E1B2E]"
         >
           <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <span>
@@ -310,7 +310,7 @@ function AccountPricing({
       {checkoutStatus === "success" && confirmState === "delayed" && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#FB5607] bg-[#FFF4EE] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#FB5607] bg-[#FFF4EE] px-[min(1.25rem,4vw)] py-3.5 text-sm font-extrabold text-[#1E1B2E]"
         >
           <span className="flex items-center gap-2.5">
             <AlertCircle className="h-5 w-5 shrink-0 text-[#FB5607]" />
@@ -325,7 +325,7 @@ function AccountPricing({
       {checkoutStatus === "success" && confirmState === "failed" && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-5 py-3.5 text-sm font-extrabold text-[#EE5253]"
+          className="flex items-center gap-2.5 rounded-2xl border-2 border-[#EE5253] bg-[#FFF0F0] px-[min(1.25rem,4vw)] py-3.5 text-sm font-extrabold text-[#EE5253]"
         >
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>
@@ -337,7 +337,7 @@ function AccountPricing({
       {checkoutStatus === "success" && confirmState === "unverified" && (
         <div
           role="status"
-          className="flex flex-wrap items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E]/30 bg-[#FFFDF7] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]"
+          className="flex flex-wrap items-center gap-2.5 rounded-2xl border-2 border-[#1E1B2E]/30 bg-[#FFFDF7] px-[min(1.25rem,4vw)] py-3.5 text-sm font-extrabold text-[#1E1B2E]"
         >
           <ShieldCheck className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <span className="min-w-0 flex-1 basis-52">
@@ -348,8 +348,8 @@ function AccountPricing({
       )}
 
       {checkoutStatus === "canceled" && (
-        <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#FB5607] bg-[#FFF4EE] px-5 py-3.5 text-sm font-extrabold text-[#1E1B2E]">
-          <AlertCircle className="h-5 w-5 text-[#FB5607]" />
+        <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#FB5607] bg-[#FFF4EE] px-[min(1.25rem,4vw)] py-3.5 text-sm font-extrabold text-[#1E1B2E]">
+          <AlertCircle className="h-5 w-5 shrink-0 text-[#FB5607]" />
           <span>{copy("Checkout was canceled.")}</span>
         </div>
       )}
@@ -364,8 +364,8 @@ function AccountPricing({
 
         {userId && balance !== null && (
           <div className="pt-2">
-            <span className="inline-flex items-center gap-2 rounded-full border-2 border-[#1E1B2E] bg-[#FFF3C4] px-5 py-1.5 text-sm font-black">
-              <Coins className="h-4 w-4 text-[#FB5607]" />
+            <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl border-2 border-[#1E1B2E] bg-[#FFF3C4] px-[min(1.25rem,4vw)] py-1.5 text-sm font-black @max-[10rem]:text-xs @min-[22rem]:rounded-full">
+              <Coins className="h-4 w-4 shrink-0 text-[#FB5607]" />
               <span>
                 {copy("Current Balance: {value0} Credits", { value0: numbers.format(balance) })}
               </span>
@@ -382,7 +382,7 @@ function AccountPricing({
       )}
 
       {/* Package Cards */}
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 @min-[42rem]:grid-cols-3">
         {DEFAULT_CREDIT_PACKAGES.map((pkg) => {
           const summary = formatCreditPackageSummary(pkg, activeCost3x3, activeCost4x4);
           const discountBadge =
@@ -393,13 +393,13 @@ function AccountPricing({
           return (
           <div
             key={pkg.id}
-            className={`sticker-card p-6 flex flex-col justify-between space-y-6 ${
+            className={`sticker-card @container flex flex-col justify-between gap-6 px-[min(1rem,4vw)] py-5 @min-[54rem]:p-6 ${
               pkg.popular ? "bg-[#FFF3C4]" : "bg-white"
             }`}
           >
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xl font-black">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xl font-black @max-[11rem]:text-base">
                   {copy(pkg.nameEn)}
                 </h2>
                 {pkg.popular && (
@@ -411,18 +411,19 @@ function AccountPricing({
               <p className="text-xs font-medium text-[#645E78]">
                 {copy("{value0}× (3×3) or {value1}× (4×4) HD sticker packs. Never expires.", { value0: numbers.format(summary.packs3x3), value1: numbers.format(summary.packs4x4) })}
               </p>
-              <span className="inline-block rounded-full bg-[#E8FAF8] px-2.5 py-0.5 text-[11px] font-extrabold text-[#0F766E]">
+              <span className="inline-block max-w-full rounded-xl bg-[#E8FAF8] px-2.5 py-0.5 text-[0.6875rem] font-extrabold text-[#0F766E]">
                 {discountBadge}
               </span>
             </div>
 
             <div className="space-y-4">
-              <div className="flex items-baseline gap-1">
-                <span className="text-4xl font-black tabular-nums">
-                  <bdi>{currency.format(pkg.priceCents / 100)}</bdi>
+              <div className="flex flex-col gap-1">
+                <span className="text-3xl font-black tabular-nums @min-[16rem]:text-4xl">
+                  {/* Allow a line break between the USD code and the localized amount. */}
+                  <bdi>{currency.format(pkg.priceCents / 100).replace("\u00a0", " ")}</bdi>
                 </span>
                 <span className="text-xs font-bold text-[#645E78]">
-                  / {numbers.format(pkg.credits)} {copy("credits")}
+                  {numbers.format(pkg.credits)} {copy("credits")}
                 </span>
               </div>
 
@@ -431,16 +432,16 @@ function AccountPricing({
                   type="button"
                   onClick={() => handleBuy(pkg.id)}
                   disabled={buyingId !== null}
-                  className="sticker-btn flex w-full items-center justify-center gap-2 bg-[#1E1B2E] py-2.5 text-sm font-extrabold text-white cursor-pointer disabled:opacity-60"
+                  className="sticker-btn flex w-full items-center justify-center gap-[6px] bg-[#1E1B2E] px-[6px] py-2.5 text-sm font-extrabold text-white cursor-pointer disabled:opacity-60"
                 >
                   {buyingId === pkg.id ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                       <span>{copy("Redirecting to Stripe...")}</span>
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-4 w-4" />
+                      <Sparkles className="h-4 w-4 shrink-0" />
                       <span>{copy("Buy Now")}</span>
                     </>
                   )}
@@ -448,7 +449,7 @@ function AccountPricing({
               ) : (
                 <Link
                   href="/auth"
-                  className="sticker-btn flex w-full items-center justify-center bg-[#E04848] py-2.5 text-sm font-extrabold text-white"
+                  className="sticker-btn flex w-full items-center justify-center bg-[#E04848] px-[6px] py-2.5 text-center text-sm font-extrabold text-white"
                 >
                   {copy("Sign In to Buy")}
                 </Link>
@@ -460,22 +461,22 @@ function AccountPricing({
       </div>
 
       {/* Trust Guarantee Strip */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div className="sticker-panel flex items-center gap-3 p-4">
+      <div className="grid grid-cols-1 gap-4 @min-[42rem]:grid-cols-3">
+        <div className="sticker-panel flex items-center gap-3 p-[min(1rem,4vw)]">
           <InfinityIcon className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <div className="text-xs">
             <div className="font-black text-[#1E1B2E]">{copy("Credits Never Expire")}</div>
             <div className="text-[#645E78]">{copy("Create anytime with zero subscriptions")}</div>
           </div>
         </div>
-        <div className="sticker-panel flex items-center gap-3 p-4">
+        <div className="sticker-panel flex items-center gap-3 p-[min(1rem,4vw)]">
           <RefreshCw className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <div className="text-xs">
             <div className="font-black text-[#1E1B2E]">{copy("Auto-Refund on Failure")}</div>
             <div className="text-[#645E78]">{copy("Instant wallet refund if generation fails")}</div>
           </div>
         </div>
-        <div className="sticker-panel flex items-center gap-3 p-4">
+        <div className="sticker-panel flex items-center gap-3 p-[min(1rem,4vw)]">
           <ShieldCheck className="h-5 w-5 shrink-0 text-[#0F766E]" />
           <div className="text-xs">
             <div className="font-black text-[#1E1B2E]">{copy("Encrypted Stripe Checkout")}</div>
@@ -499,7 +500,7 @@ function AccountPricing({
 
       {/* Credit Ledger History */}
       {userId && ledger.length > 0 && (
-        <section className="sticker-card p-6 space-y-4">
+        <section className="sticker-card space-y-4 p-[min(1.5rem,4vw)]">
           <h2 className="text-lg font-black">{copy("Recent Credit History")}</h2>
           <div className="divide-y divide-[#1E1B2E]/10">
             {ledger
@@ -507,10 +508,10 @@ function AccountPricing({
               .map((item) => {
               const meta = LEDGER_LABELS[item.type];
               return (
-                <div key={item.id} className="flex items-center justify-between py-2.5 text-xs">
-                  <div className="space-y-1">
+                <div key={item.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1 basis-48 space-y-1">
                     <span
-                      className={`inline-flex rounded-full border border-[#1E1B2E]/20 px-2.5 py-0.5 text-[11px] font-extrabold ${
+                      className={`inline-flex max-w-full rounded-xl border border-[#1E1B2E]/20 px-2.5 py-0.5 text-[0.6875rem] font-extrabold ${
                         meta ? meta.badgeClass : "bg-neutral-100 text-[#1E1B2E]"
                       }`}
                     >
@@ -518,15 +519,15 @@ function AccountPricing({
                     </span>
                     {item.note && <div className="text-[#645E78]" dir="auto">{ledgerNote(item)}</div>}
                   </div>
-                  <div className="text-end">
+                  <div className="ms-auto max-w-full text-end">
                     <div
-                      className={`font-black text-sm tabular-nums ${
+                      className={`font-black text-sm tabular-nums @max-[10rem]:text-xs ${
                         item.delta >= 0 ? "text-[#0F766E]" : "text-[#C93636]"
                       }`}
                     >
                       <bdi>{new Intl.NumberFormat(locale, { signDisplay: "exceptZero" }).format(item.delta)}</bdi>
                     </div>
-                    <div className="text-[11px] text-[#645E78]">
+                    <div className="text-[0.6875rem] text-[#645E78]">
                       {new Date(item.createdAt).toLocaleString(locale)}
                     </div>
                   </div>
