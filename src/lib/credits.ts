@@ -49,31 +49,35 @@ function isPgUniqueViolation(err: unknown, constraintHint?: string): boolean {
 // Compatible with databases both before and after the signup_bonus_claimed column migration.
 export const signupBonusClaimedSql = sql<boolean>`coalesce((to_jsonb(${creditWallets})->>'signup_bonus_claimed')::boolean, true)`;
 
-export async function ensureWalletWithSignupBonus(userId: string): Promise<number> {
+// The two wallet requests can overlap. Timestamp the SQL reads themselves,
+// independently of response delivery or the two Workers' clocks.
+const readAtMicros = sql<number>`(extract(epoch from statement_timestamp()) * 1000000)::double precision`;
+
+async function readOrCreateWallet(userId: string) {
   const db = getDb();
   const readWallet = async () =>
     (
       await db
-        .select({ balance: creditWallets.balance, claimed: signupBonusClaimedSql })
+        .select({ balance: creditWallets.balance, claimed: signupBonusClaimedSql, readAtMicros })
         .from(creditWallets)
         .where(eq(creditWallets.userId, userId))
         .limit(1)
     )[0];
   let wallet = await readWallet();
-  if (wallet?.claimed) return wallet.balance;
+  if (wallet?.claimed) return wallet;
   const userRow = (
     await db.select({ email: user.email }).from(user).where(eq(user.id, userId)).limit(1)
   )[0];
   const bonus = getSignupBonusCreditsForEmail(userRow?.email, getSignupBonusCredits());
   const grant = async (mutation: SQL) => {
-    const result = await db.execute<{ balance: number }>(sql`
+    const result = await db.execute<{ balance: number; readAtMicros: number }>(sql`
       with claimed as (${mutation} returning user_id, balance), recorded as (
         insert into ${creditLedger} (user_id, delta, type, note)
         select user_id, ${bonus}::integer, 'SIGNUP_BONUS', 'Welcome signup bonus credits' from claimed
         where ${bonus}::integer > 0
-      ) select balance from claimed
+      ) select balance, ${readAtMicros} as "readAtMicros" from claimed
     `);
-    return result.rows[0]?.balance;
+    return result.rows[0];
   };
   if (!wallet) {
     const opened = await grant(
@@ -82,13 +86,17 @@ export async function ensureWalletWithSignupBonus(userId: string): Promise<numbe
     if (opened !== undefined) return opened;
     wallet = await readWallet();
     if (!wallet) throw new Error("Credit wallet was not created");
-    if (wallet.claimed) return wallet.balance;
+    if (wallet.claimed) return wallet;
   }
   const claimed = await grant(sql`
     update ${creditWallets} set signup_bonus_claimed = true, balance = balance + ${bonus}, updated_at = now()
     where ${creditWallets.userId} = ${userId} and not ${creditWallets.signupBonusClaimed}
   `);
-  return claimed ?? (await readWallet())?.balance ?? 0;
+  return claimed ?? readWallet();
+}
+
+export async function ensureWalletWithSignupBonus(userId: string): Promise<number> {
+  return (await readOrCreateWallet(userId))?.balance ?? 0;
 }
 
 export async function getCreditBalance(userId: string): Promise<number> {
@@ -106,7 +114,11 @@ export function getCreditLedger(userId: string, limit = 30) {
 }
 
 export async function getCreditSnapshot(userId: string, summary: boolean, orderId?: string) {
-  if (summary && !orderId) return { balance: await getCreditBalance(userId), ledger: [] };
+  if (summary && !orderId) {
+    const wallet = await readOrCreateWallet(userId);
+    if (!wallet) throw new Error("Credit wallet was not initialized");
+    return { balance: wallet.balance, readAtMicros: wallet.readAtMicros, ledger: [] };
+  }
 
   // A settlement can commit between separate reads, even when issued in parallel.
   // Join the purchase independently of the most recent 30 entries.
@@ -117,6 +129,7 @@ export async function getCreditSnapshot(userId: string, summary: boolean, orderI
     const query = getDb()
       .select({
         balance: creditWallets.balance,
+        readAtMicros,
         claimed: signupBonusClaimedSql,
         ...(recent && {
           entry: {
@@ -167,6 +180,7 @@ export async function getCreditSnapshot(userId: string, summary: boolean, orderI
   const { order, purchaseDelta } = wallet;
   return {
     balance: wallet.balance,
+    readAtMicros: wallet.readAtMicros,
     ledger: rows.flatMap(({ entry }) => entry ? [entry] : []),
     ...(order && {
       order: {

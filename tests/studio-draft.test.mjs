@@ -19,6 +19,7 @@ import {
   writeStudioDraft,
 } from "../src/lib/studio-draft.ts";
 import {
+  createCreditsSnapshotUpdater,
   createReceiptBalanceUpdater,
   fetchCreditsBalanceSummary,
   getCachedCreditsBalance,
@@ -662,6 +663,44 @@ test("a late transaction balance cannot replace a newer wallet snapshot, even af
   assert.deepEqual(seen, [72, 75, null, null, 80]);
 });
 
+test("overlapping wallet reads compare SQL times and cannot undo a write or account change", t => {
+  const userId = "owner";
+  resetCreditsStore(userId);
+  t.after(() => resetCreditsStore());
+  const snapshot = (balance, readAtMicros) => ({
+    balance, readAtMicros, isAdmin: true, gridCosts: { "3x3": 7, "4x4": 14 }, lookExploreCost: 2,
+  });
+  const first = createCreditsSnapshotUpdater(userId);
+  const second = createCreditsSnapshotUpdater(userId);
+  assert.equal(second(snapshot(70, 200)), 70);
+  assert.equal(first(snapshot(63, 300)), 63, "the earlier request read the wallet after the debit");
+  const outdated = createCreditsSnapshotUpdater(userId);
+  const valid = createCreditsSnapshotUpdater(userId);
+  assert.equal(valid(snapshot(0, 400)), 0);
+  assert.equal(outdated(snapshot(63, 300)), null);
+  assert.equal(getCachedCreditsBalance(userId), 0);
+
+  // A legacy response without a timestamp can still publish when reads do not overlap.
+  for (const stamp of [undefined, "600", 510.5, null, 500]) {
+    const delayed = createCreditsSnapshotUpdater(userId);
+    assert.equal(createCreditsSnapshotUpdater(userId)(snapshot(11, 500)), 11);
+    assert.equal(delayed(snapshot(90, stamp)), null);
+  }
+  assert.equal(createCreditsSnapshotUpdater(userId)(snapshot(14)), 14);
+  const beforeDebit = createCreditsSnapshotUpdater(userId);
+  setCachedBalance(7, userId);
+  assert.equal(beforeDebit(snapshot(100, 1000)), null);
+  assert.equal(getCachedCreditsBalance(userId), 7);
+
+  const beforeExit = createCreditsSnapshotUpdater(userId);
+  resetCreditsStore("other");
+  resetCreditsStore(userId);
+  assert.equal(beforeExit(snapshot(55, 2000)), null);
+  assert.equal(getCachedCreditsBalance(userId), null);
+  assert.equal(getCachedStudioCosts(userId), null);
+  assert.equal(getCachedIsAdmin(userId), false);
+});
+
 test("only the latest credit summary may publish balances, prices and admin visibility", async (t) => {
   const originalFetch = globalThis.fetch;
   const requests = [];
@@ -787,7 +826,7 @@ test("credits-client coalesces in-flight summary fetches, caches within TTL, and
   assert.equal(b3, 120);
   assert.equal(calls, 1);
 
-  // Explicit balance update (e.g. after generation or full PricingClient fetch) notifies subscribers immediately.
+  // Explicit balance update (e.g. after generation) notifies subscribers immediately.
   setCachedBalance(110, "user-a");
   assert.equal(getCachedCreditsBalance("user-a"), 110);
   assert.equal(getCachedStudioCosts("user-a"), costs);

@@ -11,11 +11,18 @@ async function mountPricing(t, onCredits, { account = () => "owner", onCheckout,
     import { NextIntlClientProvider } from "next-intl";
     import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
     import { PricingClient } from "./src/components/pricing/PricingClient";
-    import { resetCreditsStore, setCachedBalance } from "./src/lib/credits-client";
+    import {
+      fetchCreditsBalanceSummary, getCachedCreditsBalance, getCachedIsAdmin, getCachedStudioCosts,
+      resetCreditsStore, setCachedBalance,
+    } from "./src/lib/credits-client";
 
     // A wallet summary may already be cached when the pricing session resolves.
     resetCreditsStore("owner");
     setCachedBalance(42, "owner");
+    window.refreshSummary = () => fetchCreditsBalanceSummary({ userId: "owner", force: true });
+    window.readWallet = () => ({
+      balance: getCachedCreditsBalance("owner"), costs: getCachedStudioCosts("owner"), admin: getCachedIsAdmin("owner"),
+    });
     // This isolated fixture runs outside Next.js. Record the route passed to prefetch.
     window.prefetches = [];
     const router = { prefetch: href => window.prefetches.push(href) };
@@ -147,6 +154,67 @@ test("pricing publishes a settled zero balance and positive integer costs", { ti
   } }));
   await page.getByText("Current Balance: 0 Credits").waitFor();
   assert.match(await page.locator("body").innerText(), /3×3 packs cost 11 credits, 4×4 packs cost 17 credits/);
+});
+
+test("a delayed wallet response cannot replace a newer summary or its prices", { timeout: 30_000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const page = await mountPricing(t, async (route, url) => {
+    if (url.searchParams.has("summary")) return route.fulfill({ json: {
+      balance: 13, readAtMicros: 200, gridCosts: { "3x3": 21, "4x4": 26 }, lookExploreCost: 4, isAdmin: true,
+    } });
+    started.resolve();
+    await release.promise;
+    return route.fulfill({ json: {
+      balance: 20, readAtMicros: 100, gridCosts: { "3x3": 7, "4x4": 14 }, lookExploreCost: 2, isAdmin: false,
+      ledger: [{ id: "older", type: "ADJUSTMENT", delta: 20, note: "Original credit", createdAt: "2026-01-01" }],
+    } });
+  });
+  try {
+    await started.promise;
+    await page.evaluate(() => window.refreshSummary());
+    await page.getByText("Current Balance: 13 Credits").waitFor({ timeout: 5000 });
+    release.resolve();
+    await page.getByText("Original credit").waitFor();
+    const text = await page.locator("body").innerText();
+    assert.match(text, /Current Balance: 13 Credits/);
+    assert.match(text, /3×3 packs cost 21 credits, 4×4 packs cost 26 credits/);
+    assert.deepEqual(await page.evaluate(() => window.readWallet()), {
+      balance: 13, costs: { cost3x3: 21, cost4x4: 26, lookExploreCost: 4 }, admin: true,
+    });
+  } finally {
+    release.resolve();
+  }
+});
+
+test("a full wallet shares the price and admin flag even before a pending summary finishes", { timeout: 30_000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const page = await mountPricing(t, async (route, url) => {
+    if (url.searchParams.has("summary")) {
+      started.resolve();
+      await release.promise;
+      return route.fulfill({ json: {
+        balance: 20, readAtMicros: 100, gridCosts: { "3x3": 10, "4x4": 15 }, lookExploreCost: 2, isAdmin: false,
+      } });
+    }
+    await started.promise;
+    return route.fulfill({ json: {
+      balance: 70, readAtMicros: 200, gridCosts: { "3x3": 21, "4x4": 26 }, lookExploreCost: 4, isAdmin: true, ledger: [],
+    } });
+  });
+  const pending = page.evaluate(() => window.refreshSummary());
+  try {
+    await page.getByText("Current Balance: 70 Credits").waitFor({ timeout: 5000 });
+    const current = { balance: 70, costs: { cost3x3: 21, cost4x4: 26, lookExploreCost: 4 }, admin: true };
+    assert.deepEqual(await page.evaluate(() => window.readWallet()), current);
+    release.resolve();
+    await pending;
+    assert.deepEqual(await page.evaluate(() => window.readWallet()), current);
+  } finally {
+    release.resolve();
+    await pending;
+  }
 });
 
 test("only an exact, settled order with positive credits confirms payment", { timeout: 30_000 }, async t => {

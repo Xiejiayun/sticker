@@ -6,6 +6,14 @@ export interface CreditsBalanceSnapshot {
   fetchedAt: number;
 }
 
+export interface CreditSnapshot {
+  balance?: unknown;
+  readAtMicros?: unknown;
+  gridCosts?: { "3x3"?: unknown; "4x4"?: unknown };
+  lookExploreCost?: unknown;
+  isAdmin?: unknown;
+}
+
 export interface StudioCreditCosts {
   cost3x3: number;
   cost4x4: number;
@@ -29,6 +37,8 @@ let cachedUserId: string | null = null;
 let cachedAt = 0;
 let inFlightRequest: Promise<number | null> | null = null;
 let cacheEpoch = 0;
+let lastInvalidation = 0;
+let lastSnapshot: { published: number; readAtMicros: number | null } | null = null;
 
 const listeners = new Set<(balance: number | null) => void>();
 const adminListeners = new Set<(isAdmin: boolean) => void>();
@@ -109,7 +119,8 @@ export function createReceiptBalanceUpdater(userId: string) {
 }
 
 export function invalidateCreditsCache(): void {
-  cacheEpoch++;
+  lastInvalidation = ++cacheEpoch;
+  lastSnapshot = null;
   cachedAt = 0;
   inFlightRequest = null;
 }
@@ -131,6 +142,39 @@ export function resetCreditsStore(userId: string | null = null): void {
   cachedIsAdmin = false;
   notifyListeners(null);
   notifyAdminListeners(false);
+}
+
+// Capture the read before starting fetch, including each pricing page poll.
+export function createCreditsSnapshotUpdater(userId: string) {
+  const started = ++cacheEpoch;
+  return (data: CreditSnapshot | null): number | null => {
+    if (!userId || userId !== cachedUserId || started < lastInvalidation || !isCreditBalance(data?.balance)) {
+      return null;
+    }
+    const stamp = data.readAtMicros;
+    const readAtMicros = typeof stamp === "number" && Number.isSafeInteger(stamp) && stamp > 0 ? stamp : null;
+    // If a different read published while this one was pending, only a later
+    // SQL snapshot may replace it. Legacy responses have no ordering evidence.
+    if (
+      lastSnapshot && lastSnapshot.published > started &&
+      (!readAtMicros || !lastSnapshot.readAtMicros || readAtMicros <= lastSnapshot.readAtMicros)
+    ) {
+      return null;
+    }
+    const cost3x3 = data.gridCosts?.["3x3"];
+    const cost4x4 = data.gridCosts?.["4x4"];
+    const lookExploreCost = data.lookExploreCost;
+    lastSnapshot = { published: ++cacheEpoch, readAtMicros };
+    cachedBalance = data.balance;
+    cachedStudioCosts = isCreditCost(cost3x3) && isCreditCost(cost4x4) && isCreditCost(lookExploreCost)
+      ? { cost3x3, cost4x4, lookExploreCost }
+      : null;
+    cachedIsAdmin = data.isAdmin === true;
+    cachedAt = Date.now();
+    notifyListeners(data.balance);
+    notifyAdminListeners(cachedIsAdmin);
+    return data.balance;
+  };
 }
 
 export async function fetchCreditsBalanceSummary(options: {
@@ -155,40 +199,13 @@ export async function fetchCreditsBalanceSummary(options: {
     return inFlightRequest;
   }
 
-  // Advance only after coalescing callers, so a forced refresh supersedes older reads.
-  const requestEpoch = ++cacheEpoch;
-  const request = fetch("/api/credits?summary=1")
+  const publish = createCreditsSnapshotUpdater(userId);
+  const request: Promise<number | null> = fetch("/api/credits?summary=1")
     .then(async (res) => {
       if (!res.ok) return null;
-      const data = (await res.json()) as {
-        balance?: unknown;
-        isAdmin?: unknown;
-        gridCosts?: { "3x3"?: unknown; "4x4"?: unknown };
-        lookExploreCost?: unknown;
-      };
-      if (!isCreditBalance(data?.balance)) return null;
-      const cost3x3 = data.gridCosts?.["3x3"];
-      const cost4x4 = data.gridCosts?.["4x4"];
-      const lookExploreCost = data.lookExploreCost;
-      return {
-        balance: data.balance,
-        isAdmin: data.isAdmin === true,
-        costs: isCreditCost(cost3x3) && isCreditCost(cost4x4) && isCreditCost(lookExploreCost)
-          ? { cost3x3, cost4x4, lookExploreCost }
-          : null,
-      };
-    })
-    .then((summary) => {
-      if (cacheEpoch !== requestEpoch) return null;
-      if (summary) {
-        cachedBalance = summary.balance;
-        cachedStudioCosts = summary.costs;
-        cachedIsAdmin = summary.isAdmin;
-        cachedAt = Date.now();
-        notifyListeners(summary.balance);
-        notifyAdminListeners(summary.isAdmin);
-      }
-      return summary?.balance ?? null;
+      const data = (await res.json()) as CreditSnapshot | null;
+      // A forced summary supersedes an older summary, even if it failed.
+      return inFlightRequest === request ? publish(data) : null;
     })
     .catch(() => null)
     .finally(() => {

@@ -202,6 +202,7 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   assert.equal(pendingBody.order.status, "PENDING");
   assert.equal(pendingBody.order.credited, false);
   assert.equal(pendingBody.balance, 20);
+  assert.ok(Number.isSafeInteger(pendingBody.readAtMicros) && pendingBody.readAtMicros > 0);
   assert.deepEqual(pendingBody.ledger.map(({ type, delta }) => [type, delta]), [["SIGNUP_BONUS", 20]]);
 
   // Another user querying buyer-a's orderId receives no order details.
@@ -220,6 +221,7 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   );
   const settledBody = await settledRes.json();
   assert.equal(settledBody.balance, 70);
+  assert.ok(settledBody.readAtMicros > pendingBody.readAtMicros);
   assert.equal(settledBody.order.status, "PAID");
   assert.equal(settledBody.order.credited, true);
   assert.equal(settledBody.order.creditsGranted, 50);
@@ -255,6 +257,7 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
       if (!id) assert.doesNotMatch(statements[0], /payment_orders/);
       if (!id && summary) assert.doesNotMatch(statements[0], /credit_ledger/);
       assert.equal(result.balance, 70);
+      assert.ok(Number.isSafeInteger(result.readAtMicros) && result.readAtMicros >= settledBody.readAtMicros);
       assert.equal(result.order?.credited, id ? true : undefined);
       assert.equal(result.ledger.length, summary ? 0 : 30);
       assert.ok(result.ledger.every((item, i, rows) =>
@@ -273,5 +276,8 @@ test("POST /api/billing/checkout embeds orderId into successUrl and GET /api/cre
   assert.equal(granted.balance, 20);
   assert.deepEqual(granted.ledger.map((entry) => entry.delta), [20]);
   await pg.exec("alter table credit_wallets drop column signup_bonus_claimed");
-  assert.deepEqual(await readWallet(), granted);
+  const { readAtMicros: grantedAt, ...expectedWallet } = granted;
+  const { readAtMicros: legacyAt, ...legacyWallet } = await readWallet();
+  assert.ok(Number.isSafeInteger(legacyAt) && legacyAt >= grantedAt);
+  assert.deepEqual(legacyWallet, expectedWallet);
 });

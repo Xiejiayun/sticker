@@ -13,10 +13,11 @@ import { getStylePresetById } from "@/config/styles";
 import { useSession } from "@/lib/auth-client";
 import { UUID_RE } from "@/lib/pack-request-id";
 import {
+  createCreditsSnapshotUpdater,
   getCachedCreditsBalance,
-  isCreditBalance,
+  getCachedStudioCosts,
   isCreditCost,
-  setCachedBalance,
+  type CreditSnapshot,
   subscribeCreditsBalance,
 } from "@/lib/credits-client";
 
@@ -36,10 +37,8 @@ interface OrderStatusPayload {
   credited: boolean;
 }
 
-interface CreditsResponse {
-  balance?: number;
+interface CreditsResponse extends CreditSnapshot {
   ledger?: unknown;
-  gridCosts?: { "3x3"?: number; "4x4"?: number };
   order?: OrderStatusPayload;
 }
 
@@ -191,8 +190,11 @@ function AccountPricing({
 
   const balance = useSyncExternalStore(subscribeCreditsBalance, () => getCachedCreditsBalance(userId), () => null);
   const [ledger, setLedger] = useState(() => readLedger([]));
-  const [activeCost3x3, setActiveCost3x3] = useState(cost3x3);
-  const [activeCost4x4, setActiveCost4x4] = useState(cost4x4);
+  const costs = useSyncExternalStore(subscribeCreditsBalance, () => getCachedStudioCosts(userId), () => null);
+  const [gridCost3x3, setGridCost3x3] = useState(cost3x3);
+  const [gridCost4x4, setGridCost4x4] = useState(cost4x4);
+  const activeCost3x3 = costs?.cost3x3 ?? gridCost3x3;
+  const activeCost4x4 = costs?.cost4x4 ?? gridCost4x4;
   const id = checkoutOrderId?.trim().toLowerCase();
   const orderId = checkoutStatus === "success" && id && UUID_RE.test(id) ? id : null;
   const [confirmState, setConfirmState] = useState<CheckoutConfirmState>(
@@ -207,8 +209,8 @@ function AccountPricing({
   useLayoutEffect(() => () => checkout.current?.abort(), []);
 
   useEffect(() => {
-    setActiveCost3x3(cost3x3);
-    setActiveCost4x4(cost4x4);
+    setGridCost3x3(cost3x3);
+    setGridCost4x4(cost4x4);
   }, [cost3x3, cost4x4]);
 
   useEffect(() => {
@@ -222,7 +224,8 @@ function AccountPricing({
     let polls = 0;
     const MAX_POLLS = 15;
 
-    async function loadCredits() {
+    const loadCredits = async () => {
+      const publish = createCreditsSnapshotUpdater(userId);
       try {
         const request = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
         const res = await fetch(endpoint, { signal: request, cache: "no-store" });
@@ -230,16 +233,12 @@ function AccountPricing({
         const data = (await res.json()) as CreditsResponse;
         request.throwIfAborted();
 
-        if (isCreditBalance(data.balance)) {
-          setCachedBalance(data.balance, userId);
+        if (publish(data) !== null) {
+          // Partial responses can quote a grid without all three Studio costs.
+          if (isCreditCost(data.gridCosts?.["3x3"])) setGridCost3x3(data.gridCosts["3x3"]);
+          if (isCreditCost(data.gridCosts?.["4x4"])) setGridCost4x4(data.gridCosts["4x4"]);
         }
         setLedger(readLedger(data.ledger));
-        if (isCreditCost(data.gridCosts?.["3x3"])) {
-          setActiveCost3x3(data.gridCosts["3x3"]);
-        }
-        if (isCreditCost(data.gridCosts?.["4x4"])) {
-          setActiveCost4x4(data.gridCosts["4x4"]);
-        }
 
         if (orderId) {
           const result = orderConfirmation(data.order, orderId);
@@ -260,7 +259,7 @@ function AccountPricing({
         // Only a matching pending order can tell us that credits haven't posted.
         if (orderId) setConfirmState("unverified");
       }
-    }
+    };
 
     loadCredits();
     return () => {
