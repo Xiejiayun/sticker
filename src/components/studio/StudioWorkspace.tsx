@@ -3124,6 +3124,7 @@ export function StudioWorkspace({
                 <button
                   key={cat.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setStyleCategory(cat.id)}
                   className={`rounded-full px-3 py-1 text-xs font-extrabold transition-colors cursor-pointer ${
                     active
@@ -3141,10 +3142,15 @@ export function StudioWorkspace({
         <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           {visibleStyles.map((style) => {
             const active = style.id === styleId;
+            const name = copy(style.nameEn);
+            const descriptionId = `studio-style-${style.id}-description`;
             return (
               <button
                 key={style.id}
                 type="button"
+                aria-label={name}
+                aria-describedby={descriptionId}
+                aria-pressed={active}
                 onClick={() => setStyleId(style.id)}
                 className={`sticker-panel group overflow-hidden text-left cursor-pointer ${
                   active
@@ -3155,7 +3161,7 @@ export function StudioWorkspace({
                 <div className="relative aspect-square w-full overflow-hidden border-b border-[#1E1B2E]/15 bg-[#FFFDF7]">
                   <img
                     src={style.previewImage}
-                    alt={copy("{value0} style preview", { value0: style.nameEn })}
+                    alt={copy("{value0} style preview", { value0: name })}
                     width={480}
                     height={480}
                     loading="lazy"
@@ -3170,9 +3176,9 @@ export function StudioWorkspace({
                 </div>
                 <div className="p-3.5">
                   <div className="font-black text-sm text-[#1E1B2E]">
-                    {copy(style.nameEn)}
+                    {name}
                   </div>
-                  <div className="mt-0.5 text-[11px] font-medium text-[#645E78] line-clamp-2">
+                  <div id={descriptionId} className="mt-0.5 text-[11px] font-medium text-[#645E78] line-clamp-2">
                     {copy(style.taglineEn)}
                   </div>
                 </div>
